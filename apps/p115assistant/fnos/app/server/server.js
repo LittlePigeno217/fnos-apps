@@ -121,6 +121,13 @@ function error(message, extra) {
   return Object.assign({ success: false, message, data: {} }, extra || {});
 }
 
+/** STRM 任务计数字段（进度回调与最终对账共用，保证两边口径一致）。 */
+const STRM_COUNT_KEYS = [
+  "added", "updated", "removed", "skipped", "errors",
+  "subtitles", "subtitles_skipped", "subtitles_errors",
+  "scrapes", "scrapes_skipped", "scrapes_errors",
+];
+
 function okResponse() {
   return ok;
 }
@@ -140,6 +147,7 @@ const PUBLIC_CONFIG_FIELDS = new Set([
   "upload_include_sidecars",
   "upload_generate_strm",
   "upload_delete_source",
+  "upload_mirror_delete",
   "upload_conflict_policy",
   "upload_media_extensions",
   "upload_sidecar_extensions",
@@ -166,6 +174,7 @@ const EDITABLE_CONFIG_FIELDS = new Set([
   "upload_include_sidecars",
   "upload_generate_strm",
   "upload_delete_source",
+  "upload_mirror_delete",
   "upload_conflict_policy",
   "upload_media_extensions",
   "upload_sidecar_extensions",
@@ -183,6 +192,11 @@ const EDITABLE_CONFIG_FIELDS = new Set([
   "relay_port",
   "trusted_origins",
 ]);
+
+// ── 反向删除（本地已删除 → 云端进回收站）硬限制 ──
+// 扫描结果仅在内存中保留 10 分钟，过期必须重新扫描；单次最多删除 200 项防误删整库。
+const MIRROR_DELETE_SCAN_TTL_MS = 10 * 60 * 1000;
+const MIRROR_DELETE_MAX_IDS = 200;
 
 function mask(value) {
   if (typeof value === "string" && value.length > 8) {
@@ -498,7 +512,15 @@ class Server {
     this._logAppendCount = 0;   // 自上次压实以来的追加条数（达 _logMax 触发压实）
     this._logPersistErr = false; // 落盘失败仅静默记一次标记，绝不经 console 输出（会递归回 recordLog）
     this._strmBusy = false;          // STRM 生成的并发闸（同步与一次性任务共用）
+    this._strmJob = null;            // 当前/最近一次后台 STRM 任务（保留供前端轮询）
+    this._strmQueue = [];            // 等待执行的 STRM 任务（严格串行）
+    this._strmWorkerActive = false;  // 队列消费者是否在跑（避免并发消费）
+    this._strmCancelFlag = false;    // 协作式取消标记（扫描/写入循环逐次检查）
+    this._strmJobSeq = 0;            // 任务 id 自增序号
+    this._strmJobCtx = new Map();    // jobId -> 任务上下文（映射快照/基础地址等，不进 job 对象）
+    this._strmJobClearTimers = new Map(); // jobId -> 10 分钟清理定时器（独立存放，避免被 JSON 序列化）
     this._uploadStrmSyncTimer = null; // 「上传后生成 STRM」防抖定时器（上传空闲回调触发）
+    this._mirrorDeleteScan = null;    // 反向删除：最近一次扫描候选缓存（内存，10 分钟有效）
     this._redirectUrlCache = new Map();   // 匿名 302 取链 URL 缓存（pickcode|ua → {url, expireAt}）
     this._redirectInflight = new Map();   // 匿名 302 singleflight 并发去重（同 key 共享一次取链）
     this._redirectCacheMax = 2048;        // 缓存容量上限（超限裁剪最旧）
@@ -716,6 +738,10 @@ class Server {
       // 联动：STRM 基础连接变更 → 防抖 2s 自动触发一次同步重写（免等 watch）
       const before = this.store.getConfig();
       this.store.updateConfig(updates);
+      // 反向删除开关变更 → 旧扫描候选立即失效，避免关闭后仍用旧缓存删云端文件。
+      if (Object.prototype.hasOwnProperty.call(updates, "upload_mirror_delete")) {
+        this._mirrorDeleteScan = null;
+      }
       const after = this.store.getConfig();
       this._syncWatcher();   // 常驻化：总开关（enabled）变更后对齐监听启停
       const relayChanged = String(before.relay_port) !== String(after.relay_port);
@@ -1127,6 +1153,243 @@ class Server {
       console.error(`删除上传映射失败：${err.message}`);
       return error(`删除上传映射失败: ${err.message}`);
     }
+  }
+
+  // ── 反向删除（本地已删除 → 云端进 115 回收站）──────────────────────────
+  // 高风险功能：默认关闭；只处理本应用 upload_records 中 method=upload/reused 的媒体文件；
+  // 必须先 mirrorScan 预览、再 mirrorDelete 二次确认；只删文件不删目录；单次上限 200。
+  _mirrorMappingForRecord(mappings, localPath, record) {
+    // 映射源目录可能嵌套：取「最具体」（source 最长）的匹配映射，避免父映射误认领子映射的记录。
+    let best = null;
+    for (const mapping of mappings) {
+      if (!mapping || typeof mapping !== "object") continue;
+      if (!pathWithinDirectory(mapping.source, localPath)) continue;
+      if (String(record.target || "") !== String(mapping.target_cid || "0")) continue;
+      if (!best || String(mapping.source).length > String(best.source).length) best = mapping;
+    }
+    return best;
+  }
+
+  // 单次扫描内按 cid 缓存目录列表：同一目录下多条记录只请求一次 115。
+  async _mirrorDirItems(client, cid, cache) {
+    const key = String(cid);
+    if (cache.has(key)) return cache.get(key);
+    const items = await client.getDirList(key);
+    const list = Array.isArray(items) ? items : [];
+    cache.set(key, list);
+    return list;
+  }
+
+  // 从映射目标目录逐级按名字定位云端父目录；任一级目录不存在 → null（云端文件必然已不在）。
+  async _mirrorResolveCloudDir(client, rootCid, segments, cache) {
+    let cid = String(rootCid || "0");
+    for (const name of segments) {
+      const items = await this._mirrorDirItems(client, cid, cache);
+      const found = items.find(
+        (raw) => raw && typeof raw === "object" && U115Client._isDirectory(raw) && U115Client._itemName(raw) === name
+      );
+      if (!found) return null;
+      cid = U115Client._itemId(found);
+      if (!cid) return null;
+    }
+    return cid;
+  }
+
+  _mirrorCloudDirPath(mapping, segments) {
+    let base = String(mapping.target_path || "/").replace(/\\/g, "/").trim();
+    if (!base.startsWith("/")) base = `/${base}`;
+    base = base.replace(/\/+$/, "");
+    return segments.length ? `${base}/${segments.join("/")}` : (base || "/");
+  }
+
+  /** 扫描本地已删除、云端仍存在的本应用上传记录（只预览，不删除任何东西）。 */
+  async mirrorScan(payload) {
+    const config = this.store.getConfig();
+    if (config.upload_mirror_delete !== true) {
+      return error("反向删除未开启：请先在「上传」页打开「反向删除」开关并保存");
+    }
+    const data = payload || {};
+    const mappingId = String(data.mapping_id || "").trim();
+    const allMappings = (config.upload_mappings || []).filter(
+      (m) => m && typeof m === "object"
+    );
+    if (!allMappings.some((m) => m.enabled !== false)) {
+      return error("没有启用的上传映射");
+    }
+    if (mappingId) {
+      const targetMapping = allMappings.find((m) => String(m.id || "") === mappingId);
+      if (!targetMapping || targetMapping.enabled === false) {
+        return error("未找到该启用中的上传映射");
+      }
+    }
+    const mediaExts = extensionSet(config.upload_media_extensions);
+    const records = this.store.getUploadRecords();
+    const dict = records.toDict();
+    const dirCache = new Map();
+    const candidates = [];
+    let alreadyGone = 0;
+    let scanned = 0;
+    try {
+      const client = this._getClient();
+      for (const [localPath, record] of Object.entries(dict)) {
+        if (!record || typeof record !== "object") continue;
+        const method = String(record.method || "");
+        if (method !== "upload" && method !== "reused") continue;
+        // 归属校验：本地路径必须在该映射 source 内，且记录 target 与映射目标一致（防记录篡改/串映射）。
+        const mapping = this._mirrorMappingForRecord(allMappings, localPath, record);
+        if (!mapping || mapping.enabled === false) continue;
+        if (mappingId && String(mapping.id || "") !== mappingId) continue;
+        // 只认媒体扩展名集合：不碰 STRM、字幕、刮削等附属文件。
+        if (!mediaExts.has(path.extname(localPath).toLowerCase())) continue;
+        scanned += 1;
+        if (fs.existsSync(localPath)) continue; // 本地还在 → 不是反向删除对象
+        const relative = path.relative(path.resolve(mapping.source), path.resolve(localPath));
+        const dirSegments = relative.split(path.sep).slice(0, -1).filter(Boolean);
+        const parentCid = await this._mirrorResolveCloudDir(
+          client, String(mapping.target_cid || "0"), dirSegments, dirCache
+        );
+        if (parentCid === null) {
+          // 云端父目录都不存在，云端文件必然已不在：清理记录，不计入待删。
+          alreadyGone += 1;
+          records.deleteByKey(localPath);
+          continue;
+        }
+        const items = await this._mirrorDirItems(client, parentCid, dirCache);
+        const cloudName = path.basename(localPath);
+        const match = items.find(
+          (raw) => raw && typeof raw === "object" && U115Client._itemName(raw) === cloudName
+        );
+        if (!match) {
+          // 云端已找不到同名项 → already_gone，顺带清理记录。
+          alreadyGone += 1;
+          records.deleteByKey(localPath);
+          continue;
+        }
+        // 同名目录绝不删除（只处理 is_dir === false 的文件项）。
+        if (U115Client._isDirectory(match)) continue;
+        const cloudId = U115Client._itemId(match);
+        if (!cloudId) continue;
+        const cloudSize = U115Client._itemSize(match);
+        const item = {
+          record_key: localPath,
+          local_path: localPath,
+          cloud_name: cloudName,
+          cloud_id: cloudId,
+          size: cloudSize === null || cloudSize === undefined
+            ? (parseInt(record.size, 10) || 0)
+            : cloudSize,
+          cloud_dir: this._mirrorCloudDirPath(mapping, dirSegments),
+          _is_dir: false,
+          _mapping_id: String(mapping.id || ""),
+        };
+        candidates.push(item);
+      }
+      if (alreadyGone > 0) this.store.saveUploadRecords(records);
+    } catch (err) {
+      console.error(`反向删除扫描失败：${err.message}`);
+      return error(`反向删除扫描失败: ${err.message}`);
+    }
+    this._mirrorDeleteScan = {
+      ts: Date.now(),
+      mapping_id: mappingId,
+      items: new Map(candidates.map((item) => [item.record_key, item])),
+    };
+    const publicCandidates = candidates.map((item) => ({
+      record_key: item.record_key,
+      local_path: item.local_path,
+      cloud_name: item.cloud_name,
+      cloud_id: item.cloud_id,
+      size: item.size,
+      cloud_dir: item.cloud_dir,
+    }));
+    return ok(
+      { candidates: publicCandidates, already_gone: alreadyGone, scanned },
+      `扫描完成：可删除 ${publicCandidates.length} 项`
+    );
+  }
+
+  /** 执行反向删除：必须 confirm=true，且只允许删除最近一次 mirrorScan 的候选。 */
+  async mirrorDelete(payload) {
+    const config = this.store.getConfig();
+    if (config.upload_mirror_delete !== true) {
+      return error("反向删除未开启：请先在「上传」页打开「反向删除」开关并保存");
+    }
+    const data = payload || {};
+    if (data.confirm !== true) {
+      return error("请先扫描预览并二次确认（confirm=true）");
+    }
+    const rawIds = Array.isArray(data.ids) ? data.ids.map((value) => String(value)) : [];
+    if (!rawIds.length) return error("请选择要删除的项");
+    if (rawIds.length > MIRROR_DELETE_MAX_IDS) {
+      return error(`单次最多删除 ${MIRROR_DELETE_MAX_IDS} 项（本次 ${rawIds.length} 项），已拒绝`);
+    }
+    const ids = [...new Set(rawIds)];
+    const scan = this._mirrorDeleteScan;
+    if (!scan || !(scan.items instanceof Map) || Date.now() - scan.ts > MIRROR_DELETE_SCAN_TTL_MS) {
+      this._mirrorDeleteScan = null;
+      return error("扫描结果已过期或不存在，请重新扫描后再删除");
+    }
+    const picked = [];
+    const unknown = [];
+    for (const id of ids) {
+      const item = scan.items.get(id);
+      if (item) picked.push(item);
+      else unknown.push(id);
+    }
+    if (unknown.length) {
+      const preview = unknown.slice(0, 5).join("，");
+      return error(
+        `以下项目不在本次扫描候选中，已拒绝全部删除：${preview}${unknown.length > 5 ? " …" : ""}`
+      );
+    }
+    // 删除前安全复核：映射/路径/记录/扩展名/本地状态任一变化都整批拒绝，避免用陈旧候选误删。
+    const mappings = (config.upload_mappings || []).filter((m) => m && typeof m === "object");
+    const mediaExts = extensionSet(config.upload_media_extensions);
+    const records = this.store.getUploadRecords();
+    for (const item of picked) {
+      const mapping = mappings.find(
+        (m) => String(m.id || "") === item._mapping_id && m.enabled !== false
+      );
+      const record = records.getByKey(item.record_key) || {};
+      const safe =
+        item._is_dir === false &&
+        /^\d{1,20}$/.test(String(item.cloud_id)) &&
+        mapping &&
+        pathWithinDirectory(mapping.source, item.local_path) &&
+        String(mapping.target_cid || "0") === String(record.target || "0") &&
+        mediaExts.has(path.extname(item.local_path).toLowerCase()) &&
+        !fs.existsSync(item.local_path);
+      if (!safe) {
+        this._mirrorDeleteScan = null;
+        return error("候选项已发生变化（映射/记录/本地文件/类型校验失败），已拒绝删除，请重新扫描");
+      }
+    }
+    let deleted = 0;
+    try {
+      const client = this._getClient();
+      // 一次性批量删除；115 默认移入回收站。任一失败则整批不落账、记录全部保留。
+      const cloudIds = [...new Set(picked.map((item) => String(item.cloud_id)))];
+      await client.deleteFile(cloudIds);
+      deleted = picked.length;
+    } catch (err) {
+      console.error(`反向删除失败：${err.message}`);
+      return error(`删除失败，上传记录已保留：${err.message}`);
+    }
+    for (const item of picked) {
+      records.deleteByKey(item.record_key);
+      scan.items.delete(item.record_key);
+    }
+    this.store.saveUploadRecords(records);
+    if (!scan.items.size) this._mirrorDeleteScan = null;
+    this.store.appendHistory({
+      ts: Date.now(),
+      type: "upload",
+      title: "反向删除",
+      detail: `已删除 ${deleted} 项（进 115 回收站）`,
+      ok: true,
+    });
+    this.recordLog(`反向删除：已删除 ${deleted} 项（进 115 回收站）`, "WARN", "UPLOAD");
+    return ok({ deleted }, `已删除 ${deleted} 项（已移入 115 回收站）`);
   }
 
   // ---- 上传失败清单（1.2.1：失败文件可单条重试）----
@@ -1910,6 +2173,8 @@ class Server {
       manual_base_url: this.store.getConfig().strm_base_url || "",
       // 自动推导状态：true=未配置 strm_base_url（全部自动），false=用户手动填写了基础地址
       auto_base_url: !this.store.getConfig().strm_base_url,
+      // 后台任务快照（保留原有字段，仅追加）：前端轮询进度用
+      job: this._strmJob,
     });
   }
 
@@ -1964,6 +2229,8 @@ class Server {
   }
 
   // ── STRM 同步：扫描 115 目录树 -> 生成 .strm 文件（对齐插件 strm.py 语义）──
+  // 后台化（1.4.7）：strmSync 只做校验 + 入队，立即返回 job_id；由 _strmRunLoop 串行消费。
+  // 前端通过 strm_job 轮询进度、strm_cancel 协作式取消；一次性的 strmOnce 仍同步执行。
   async strmSync(payload) {
     payload = payload || {};
     const config = this.store.getConfig();
@@ -1976,68 +2243,218 @@ class Server {
     }
     mappings = mappings.filter((m) => m && typeof m === "object" && m.enabled !== false);
     if (!mappings.length) return error("没有启用的 STRM 映射");
-    if (this._strmBusy) return error("已有 STRM 任务在执行中，请稍候");
-    const incremental = config.strm_incremental !== false;
-    const mediaExts = extensionSet(config.upload_media_extensions);
-    const totals = { added: 0, updated: 0, removed: 0, skipped: 0, errors: 0, subtitles: 0, subtitles_skipped: 0, subtitles_errors: 0, scrapes: 0, scrapes_skipped: 0, scrapes_errors: 0 };
-    this._strmBusy = true;
+    // 排队允许并发提交：不再用 _strmBusy 拒绝，改为串行队列
+    const job = this._strmCreateJob(mappings);
+    this._strmJobCtx.set(job.id, {
+      mappings,
+      baseUrl,
+      incremental: config.strm_incremental !== false,
+      mediaExts: extensionSet(config.upload_media_extensions),
+    });
+    this._strmQueue.push(job);
+    const queueLength = this._strmQueue.length;
+    this.recordLog(`STRM 同步任务已入队：${job.id}（队列 ${queueLength}）`, "INFO", "STRM");
+    if (!this._strmWorkerActive) {
+      this._strmWorkerActive = true;
+      this._strmRunLoop().catch((err) => {
+        // 兜底：队列消费者绝不以未捕获异常收场（unhandledRejection）
+        this._strmWorkerActive = false;
+        console.error(`STRM 队列执行异常：${err.message}`);
+      });
+    }
+    return ok({ queued: true, job_id: job.id, queue: queueLength }, "已加入 STRM 同步队列");
+  }
+
+  _strmCreateJob(mappings) {
+    this._strmJobSeq += 1;
+    return {
+      id: `${Date.now()}-${this._strmJobSeq}`,
+      state: "queued",
+      createdAt: Date.now(),
+      startedAt: null,
+      finishedAt: null,
+      mappingTotal: mappings.length,
+      mappingIndex: 0,
+      mappingName: "",
+      phase: "scan",
+      dirsScanned: 0,
+      filesFound: 0,
+      added: 0,
+      updated: 0,
+      removed: 0,
+      skipped: 0,
+      errors: 0,
+      subtitles: 0,
+      subtitles_skipped: 0,
+      subtitles_errors: 0,
+      scrapes: 0,
+      scrapes_skipped: 0,
+      scrapes_errors: 0,
+      message: "",
+    };
+  }
+
+  // 串行消费队列：一个任务执行完再取下一个。取消只影响当前任务，后续排队任务照常执行。
+  async _strmRunLoop() {
     try {
-      const client = this._getClient();
-      for (const mapping of mappings) {
-        if (this._uploadWorker.cancelled()) break;
-        const sourceCid = String(mapping.source_cid || "");
-        const targetDir = String(mapping.target_dir || "");
-        const [targetResolved, targetErr] = this._authorizedLocalPath(targetDir);
-        if (targetResolved === null || !sourceCid) {
-          totals.errors += 1;
-          console.warn(`[STRM] 映射 ${mapping.name} 无效：${targetErr || "源目录缺失"}`);
-          continue;
-        }
-        console.log(`[STRM] 开始同步 ${mapping.name}: ${sourceCid} -> ${targetDir}`);
-        try {
-          const result = await this._runStrmMapping(client, mapping, sourceCid, targetResolved, baseUrl, incremental, mediaExts);
-          totals.added += result.added;
-          totals.updated += result.updated;
-          totals.removed += result.removed;
-          totals.skipped += result.skipped;
-          totals.errors += result.errors;
-          totals.subtitles += result.subtitles;
-          totals.subtitles_skipped += result.subtitles_skipped;
-          totals.subtitles_errors += result.subtitles_errors;
-          totals.scrapes += result.scrapes;
-          totals.scrapes_skipped += result.scrapes_skipped;
-          totals.scrapes_errors += result.scrapes_errors;
-        } catch (err) {
-          if (err instanceof U115AccessLimitError) {
-            this._riskPause(err.message);
-            break;
+      while (this._strmQueue.length) {
+        const job = this._strmQueue.shift();
+        const ctx = this._strmJobCtx.get(job.id);
+        this._strmJobCtx.delete(job.id);
+        if (!ctx) continue;
+        // 上一个已结束任务让位：清掉它的延迟清理定时器，由本任务接管 _strmJob
+        if (this._strmJob && this._strmJob.id !== job.id) {
+          const prevTimer = this._strmJobClearTimers.get(this._strmJob.id);
+          if (prevTimer) {
+            clearTimeout(prevTimer);
+            this._strmJobClearTimers.delete(this._strmJob.id);
           }
-          totals.errors += 1;
-          console.warn(`[STRM] 映射 ${mapping.name} 同步异常：${err.message}`);
+        }
+        this._strmJob = job;
+        job.state = "running";
+        job.startedAt = Date.now();
+        job.finishedAt = null;
+        this._strmCancelFlag = false;   // 每个任务独立取消语义
+        this._strmBusy = true;
+        try {
+          await this._strmExecuteJob(job, ctx);
+        } catch (err) {
+          job.state = "error";
+          job.message = `STRM 同步异常：${err.message}`;
+          console.error(`[STRM] 任务 ${job.id} 异常：${err.message}`);
+        } finally {
+          this._strmBusy = false;
+          this._strmCancelFlag = false;
+          if (!job.finishedAt) job.finishedAt = Date.now();
+          this._strmScheduleJobClear(job);
         }
       }
-      const sideSummary =
-        `字幕 ${totals.subtitles}/${totals.subtitles_skipped}/${totals.subtitles_errors}，` +
-        `刮削 ${totals.scrapes}/${totals.scrapes_skipped}/${totals.scrapes_errors}`;
-      const detail = `新增 ${totals.added}，更新 ${totals.updated}，删除 ${totals.removed}，跳过 ${totals.skipped}，错误 ${totals.errors}；${sideSummary}`;
-      this.store.appendHistory({
-        ts: Date.now(), type: "strm", title: "STRM 同步",
-        detail,
-        ok: totals.errors === 0,
-      });
-      this.recordLog(`STRM 同步完成：${detail}`, totals.errors === 0 ? "INFO" : "WARN", "STRM");
-      return ok(totals, `STRM 同步完成：${detail}`);
-    } catch (err) {
-      console.error(`STRM 同步异常：${err.message}`);
-      return error(`STRM 同步异常: ${err.message}`);
     } finally {
-      this._strmBusy = false;
+      this._strmWorkerActive = false;
+      // 收尾竞态：入队恰发生在 finally 之前时，strmSync 看到 worker 活跃不会启动 → 这里补启
+      if (this._strmQueue.length) {
+        this._strmWorkerActive = true;
+        this._strmRunLoop().catch((err) => {
+          this._strmWorkerActive = false;
+          console.error(`STRM 队列执行异常：${err.message}`);
+        });
+      }
     }
   }
 
-  async _runStrmMapping(client, mapping, sourceCid, targetDir, baseUrl, incremental, mediaExts) {
+  async _strmExecuteJob(job, ctx) {
+    const totals = { added: 0, updated: 0, removed: 0, skipped: 0, errors: 0, subtitles: 0, subtitles_skipped: 0, subtitles_errors: 0, scrapes: 0, scrapes_skipped: 0, scrapes_errors: 0 };
+    // 已完成映射的精确累计：进度回调负责实时展示，映射返回后再按返回值对账
+    const settled = { added: 0, updated: 0, removed: 0, skipped: 0, errors: 0, subtitles: 0, subtitles_skipped: 0, subtitles_errors: 0, scrapes: 0, scrapes_skipped: 0, scrapes_errors: 0 };
+    let riskMessage = "";
+    const client = this._getClient();
+    for (let i = 0; i < ctx.mappings.length; i += 1) {
+      if (this._strmCancelled()) break;
+      const mapping = ctx.mappings[i];
+      job.mappingIndex = i + 1;
+      job.mappingName = String(mapping.name || "");
+      job.phase = "scan";
+      const sourceCid = String(mapping.source_cid || "");
+      const targetDir = String(mapping.target_dir || "");
+      const [targetResolved, targetErr] = this._authorizedLocalPath(targetDir);
+      if (targetResolved === null || !sourceCid) {
+        totals.errors += 1;
+        job.errors += 1;
+        settled.errors += 1;
+        console.warn(`[STRM] 映射 ${mapping.name} 无效：${targetErr || "源目录缺失"}`);
+        continue;
+      }
+      console.log(`[STRM] 开始同步 ${mapping.name}: ${sourceCid} -> ${targetDir}`);
+      try {
+        const result = await this._runStrmMapping(
+          client, mapping, sourceCid, targetResolved, ctx.baseUrl, ctx.incremental, ctx.mediaExts,
+          (delta) => this._strmApplyProgress(job, delta)
+        );
+        for (const key of STRM_COUNT_KEYS) {
+          totals[key] += Number(result[key] || 0);
+          settled[key] += Number(result[key] || 0);
+        }
+        // 以映射最终计数对账（覆盖进度回调的瞬时偏差：失败写入、sidecar 等）
+        for (const key of STRM_COUNT_KEYS) job[key] = settled[key];
+      } catch (err) {
+        if (err instanceof U115AccessLimitError) {
+          riskMessage = err.message;
+          this._riskPause(err.message);
+          break;
+        }
+        totals.errors += 1;
+        job.errors += 1;
+        // 保留该映射已上报的部分进度，作为后续映射的对账基线
+        for (const key of STRM_COUNT_KEYS) settled[key] = Number(job[key]) || 0;
+        console.warn(`[STRM] 映射 ${mapping.name} 同步异常：${err.message}`);
+      }
+    }
+    job.phase = "finalize";
+    const cancelled = this._strmCancelled();
+    job.state = cancelled ? "cancelled" : "done";
+    job.message = cancelled ? "STRM 同步已取消" : riskMessage;
+    job.finishedAt = Date.now();
+    const sideSummary =
+      `字幕 ${totals.subtitles}/${totals.subtitles_skipped}/${totals.subtitles_errors}，` +
+      `刮削 ${totals.scrapes}/${totals.scrapes_skipped}/${totals.scrapes_errors}`;
+    const detail = `${cancelled ? "已取消，" : ""}新增 ${totals.added}，更新 ${totals.updated}，删除 ${totals.removed}，跳过 ${totals.skipped}，错误 ${totals.errors}；${sideSummary}`;
+    const okFlag = !cancelled && totals.errors === 0;
+    this.store.appendHistory({ ts: Date.now(), type: "strm", title: "STRM 同步", detail, ok: okFlag });
+    this.recordLog(`STRM 同步${cancelled ? "已取消" : "完成"}：${detail}`, okFlag ? "INFO" : "WARN", "STRM");
+    return totals;
+  }
+
+  // 保留已结束任务 10 分钟供前端轮询；下一个任务启动或超时后清理。
+  // 定时器放在独立 Map（不挂 job 上），否则会被 strmJob() 的 JSON 响应序列化出去。
+  _strmScheduleJobClear(job) {
+    if (!job || !job.id) return;
+    const timer = setTimeout(() => {
+      this._strmJobClearTimers.delete(job.id);
+      if (this._strmJob && this._strmJob.id === job.id) this._strmJob = null;
+    }, 10 * 60 * 1000);
+    if (timer && typeof timer.unref === "function") timer.unref();
+    this._strmJobClearTimers.set(job.id, timer);
+  }
+
+  // 进度回调入口：只累加增量，任务对象是唯一事实源
+  _strmApplyProgress(job, delta) {
+    if (!job || !delta || typeof delta !== "object") return;
+    if (delta.phase) job.phase = String(delta.phase);
+    for (const key of STRM_COUNT_KEYS) {
+      const value = Number(delta[key]);
+      if (Number.isFinite(value) && value !== 0) job[key] = (Number(job[key]) || 0) + value;
+    }
+    const dirs = Number(delta.dirsScanned);
+    if (Number.isFinite(dirs) && dirs !== 0) job.dirsScanned = (Number(job.dirsScanned) || 0) + dirs;
+    const files = Number(delta.filesFound);
+    if (Number.isFinite(files) && files !== 0) job.filesFound = (Number(job.filesFound) || 0) + files;
+  }
+
+  // 协作式取消：仅响应 strm_cancel 的后台任务取消标记
+  _strmCancelled() {
+    return this._strmCancelFlag === true;
+  }
+
+  strmJob() {
+    return ok({ job: this._strmJob, queue: this._strmQueue.length });
+  }
+
+  strmCancel() {
+    if (this._strmJob && this._strmJob.state === "running") {
+      this._strmCancelFlag = true;
+      this.recordLog("收到 STRM 同步取消请求，正在停止…", "WARN", "STRM");
+      return ok({ cancelling: true }, "正在取消 STRM 同步…");
+    }
+    return ok({ cancelling: false }, "当前没有正在执行的 STRM 任务");
+  }
+
+  async _runStrmMapping(client, mapping, sourceCid, targetDir, baseUrl, incremental, mediaExts, progress) {
     const counts = { added: 0, updated: 0, removed: 0, skipped: 0, errors: 0, subtitles: 0, subtitles_skipped: 0, subtitles_errors: 0, scrapes: 0, scrapes_skipped: 0, scrapes_errors: 0 };
     const mappingId = String(mapping.id || sourceCid || "default");
+    // 进度回调（可选）：只报增量，由调用方累计；回调异常绝不影响同步主流程
+    const report = typeof progress === "function"
+      ? (patch) => { try { progress(patch); } catch (err) { console.warn(`[STRM] 进度回调异常：${err.message}`); } }
+      : null;
     // 源目录的云路径：账本核对要靠它把本地 .strm 对回云上的目录
     const sourcePath = await this._resolveSourcePath(client, mapping, sourceCid);
     // 1) 递归收集 115 目录树中的媒体文件（不依赖 cache，直接走 getDirList）
@@ -2049,9 +2466,10 @@ class Server {
     const stack = [{ cid: sourceCid, prefix: "" }];
     seenDirs.add(String(sourceCid));
     while (stack.length) {
-      if (this._uploadWorker.cancelled()) break;
+      if (this._strmCancelled() || this._uploadWorker.cancelled()) break;
       const current = stack.pop();
       const items = await client.getDirList(current.cid);
+      if (report) report({ phase: "scan", dirsScanned: 1, filesFound: items.length });
       for (const raw of items) {
         if (!raw || typeof raw !== "object") continue;
         const name = String(U115Client._itemName(raw) || "").trim();
@@ -2108,6 +2526,8 @@ class Server {
         });
       }
     }
+    // 扫描阶段被取消：不进入写入/清理，避免取消后仍产生新文件
+    if (this._strmCancelled()) return counts;
 
     // 刮削候选统一过滤：cloudFiles 已收集完毕，按同目录媒体 base 匹配（isScrapeSidecar），
     // 任一媒体命中即保留，全不匹配则移除。dirKey 语义：空字符串 = 根目录。
@@ -2146,7 +2566,11 @@ class Server {
         : a.sanRel.localeCompare(b.sanRel)
     );
     for (const { file, sanRel, base } of prepared) {
-      if (!sanRel) { counts.errors += 1; continue; } // 名称清洗后为空，跳过
+      if (!sanRel) { // 名称清洗后为空，跳过
+        counts.errors += 1;
+        if (report) report({ phase: "write", errors: 1 });
+        continue;
+      }
       // 同基础名多文件 → 保留原扩展以区分（a.mp4.strm / a.mkv.strm）
       let outName = baseCount.get(base) > 1 ? strmOutName(sanRel, true) : base;
       // 仍冲突（sanitize 后完全同名）→ 追加 -N 序号，杜绝静默覆盖
@@ -2161,6 +2585,7 @@ class Server {
       const resolved = path.resolve(outputPath);
       if (resolved !== path.resolve(targetDir) && !resolved.startsWith(path.resolve(targetDir) + path.sep)) {
         counts.errors += 1;
+        if (report) report({ phase: "write", errors: 1 });
         console.warn(`[STRM] 丢弃越界输出路径：${outName}`);
         continue;
       }
@@ -2175,7 +2600,7 @@ class Server {
 
     // 3) 写文件（增量：内容一致跳过）
     for (const [outName, target] of expectedByRel) {
-      if (this._uploadWorker.cancelled()) break;
+      if (this._strmCancelled() || this._uploadWorker.cancelled()) break;
       try {
         fs.mkdirSync(path.dirname(target.outputPath), { recursive: true });
         let current = "";
@@ -2185,9 +2610,15 @@ class Server {
         } catch { /* 不存在 */ }
         if (current === target.content) {
           counts.skipped += 1;
+          if (report) report({ phase: "write", skipped: 1 });
         } else {
-          if (incremental && current) counts.updated += 1;
-          else if (!current) counts.added += 1;
+          if (incremental && current) {
+            counts.updated += 1;
+            if (report) report({ phase: "write", updated: 1 });
+          } else if (!current) {
+            counts.added += 1;
+            if (report) report({ phase: "write", added: 1 });
+          }
           const tmp = `${target.outputPath}.${process.pid}.tmp`;
           fs.writeFileSync(tmp, target.content);
           fs.renameSync(tmp, target.outputPath);
@@ -2216,9 +2647,12 @@ class Server {
         }
       } catch (err) {
         counts.errors += 1;
+        if (report) report({ phase: "write", errors: 1 });
         console.warn(`[STRM] 写入失败 ${target.outputPath}：${err.message}`);
       }
     }
+    // 写入阶段被取消：跳过失效清理与记账，已写文件由下次同步修正
+    if (this._strmCancelled()) return counts;
 
     // 4) 增量清理：删除目标目录中本映射产生的、云端已不存在的 .strm。
     //    只碰「本映射拥有」的文件（记录里没有，或记录就属于本映射）：多条映射共用一个输出
@@ -2231,11 +2665,14 @@ class Server {
       const owned = String(record.path || "").trim();
       if (owned) ownedByOthers.add(owned);
     }
+    if (report) report({ phase: "finalize" });
     if (incremental) {
       const walkRemove = (directory) => {
+        if (this._strmCancelled()) return;
         let names;
         try { names = fs.readdirSync(directory); } catch { return; }
         for (const name of names) {
+          if (this._strmCancelled()) return;
           const fullPath = path.join(directory, name);
           let st;
           try { st = fs.statSync(fullPath); } catch { continue; }
@@ -2248,14 +2685,17 @@ class Server {
           try {
             fs.unlinkSync(fullPath);
             counts.removed += 1;
+            if (report) report({ phase: "finalize", removed: 1 });
             console.log(`[STRM] 删除失效 STRM：${relPart}`);
           } catch (err) {
             counts.errors += 1;
+            if (report) report({ phase: "finalize", errors: 1 });
             console.warn(`[STRM] 删除失败 ${relPart}：${err.message}`);
           }
         }
       };
       walkRemove(targetDir);
+      if (this._strmCancelled()) return counts;
     }
 
     // 5) 记账：每个生成出来的 .strm 一条记录，媒体账本与云端核对都读它。
@@ -2958,6 +3398,16 @@ function cookieUserIdText(client) {
     }
   }
   return "";
+}
+
+/** target 是否位于 base 目录之内（不含 base 自身）；反向删除用于防记录篡改。 */
+function pathWithinDirectory(base, target) {
+  const baseText = String(base || "").trim();
+  const targetText = String(target || "").trim();
+  if (!baseText || !targetText) return false;
+  const relative = path.relative(path.resolve(baseText), path.resolve(targetText));
+  if (!relative) return false;
+  return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
 function extensionSet(value) {

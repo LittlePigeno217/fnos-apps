@@ -20,7 +20,7 @@ const TRIM_PKGVAR = process.env.TRIM_PKGVAR || "/tmp/p115assistant_data";
 // 与插件同源的默认配置骨架；更新时只接受 DEFAULT_CONFIG 里已存在的键。
 const DEFAULT_CONFIG = {
   enabled: false,
-  version: "1.4.6",
+  version: "1.4.7",
   rate_limit_profile: "balanced",
   cookie: "",
   tokens: {},
@@ -31,6 +31,8 @@ const DEFAULT_CONFIG = {
   upload_include_sidecars: true,
   upload_generate_strm: false,
   upload_delete_source: false,
+  // 反向删除（高风险，默认关闭）：本地源文件已删除时，把本应用上传记录对应的云端文件移入 115 回收站。
+  upload_mirror_delete: false,
   upload_conflict_policy: "ask",
   upload_media_extensions:
     ".mp4,.mkv,.ts,.iso,.rmvb,.avi,.mov,.mpeg,.mpg,.wmv,.3gp,.asf,.m4v,.m4a,.flv,.m2ts,.tp,.f4v",
