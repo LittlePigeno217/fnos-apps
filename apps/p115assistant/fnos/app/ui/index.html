@@ -544,7 +544,7 @@
       </button>
     </nav>
     <div class="sidebar-foot">
-      <span class="ver" id="appVersion">v1.4.8</span>
+      <span class="ver" id="appVersion">v1.4.9</span>
       <button class="btn btn-mini" id="hotfixMiniBtn" onclick="hotfixMiniClick()" title="检查并应用功能更新（免 fpk）">检查功能更新</button>
     </div>
     <div class="sidebar-foot-status" id="hotfixMiniStatus" hidden></div>
@@ -925,8 +925,9 @@
                 <span>启用反向删除</span>
               </label>
               <span class="muted" id="strmDeleteStatusLine" style="font-size:12px"></span>
+              <button class="btn" id="strmReverseRetryBtn" onclick="retryStrmReverseDelete()" style="font-size:12px;padding:2px 10px" disabled>立即处理</button>
             </div>
-            <p class="muted" style="margin-top:6px;font-size:12px">删除本地 .strm 后，自动删除云端对应媒体、字幕/刮削；该剧集目录内已无媒体时删除该目录（115 回收站可恢复）</p>
+            <p class="muted" style="margin-top:6px;font-size:12px">删除本地 .strm 后 1~2 秒内自动删除云端对应媒体、字幕/刮削；剧集目录内已无媒体时目录一并删除（115 回收站可恢复）</p>
             <p class="muted" style="margin-top:4px;font-size:12px">只处理本应用生成并记录过的 .strm；删除全部进入 115 回收站，可恢复。开关改动立即生效。</p>
           </div>
         </details>
@@ -3715,7 +3716,7 @@ async function saveStrmCfg(){
   if (r.success){ clearDirty("strm"); saveStrmBase && saveStrmBase(); return; }
   alert("保存失败：" + (r.message || ""));
 }
-/* ---- STRM 反向删除（本地 .strm 已删 → 云端媒体进 115 回收站，1.4.8） ---- */
+/* ---- STRM 反向删除（本地 .strm 已删 → 云端媒体进 115 回收站，1.4.9 事件驱动+墓碑） ---- */
 let strmDeleteTimer = null;   // 状态轮询定时器：仅 STRM 页签激活时存在
 async function toggleStrmReverseDelete(){
   const cb = el("strmReverseDelete");
@@ -3734,11 +3735,40 @@ async function toggleStrmReverseDelete(){
 }
 function renderStrmDeleteStatus(d){
   const line = el("strmDeleteStatusLine");
-  if (!line) return;
-  if (!d || d.enabled !== true){ line.textContent = "已关闭"; return; }
-  const parts = [d.running ? "运行中" : "等待启动", `每 ${Number(d.interval_s) || 10}s 检查`];
-  if (Number(d.pending) > 0) parts.push(`待处理 ${Number(d.pending)}`);
-  line.textContent = parts.join(" · ");
+  const btn = el("strmReverseRetryBtn");
+  if (line){
+    if (!d || d.enabled !== true){
+      line.textContent = "已关闭";
+      line.style.color = "";
+    } else {
+      const parts = [d.running ? "运行中" : "等待启动", `每 ${Number(d.interval_s) || 10}s 检查`];
+      const tb = d.tombstones || {};
+      const pending = Number(tb.pending != null ? tb.pending : d.pending) || 0;
+      const failed = Number(tb.failed) || 0;
+      if (pending > 0 || failed > 0){
+        parts.push(`待处理 ${pending}${failed > 0 ? `（失败 ${failed}）` : ""}`);
+      }
+      line.textContent = parts.join(" · ");
+      // 有失败墓碑时状态行标红，提示需要人工介入
+      line.style.color = failed > 0 ? "var(--danger,#e5534b)" : "";
+    }
+  }
+  if (btn) btn.disabled = !d || d.enabled !== true || !d.running;
+}
+async function retryStrmReverseDelete(){
+  const btn = el("strmReverseRetryBtn");
+  if (btn) btn.disabled = true;
+  try {
+    const r = await call("strm_reverse_retry", "POST");
+    if (!r.success){
+      alert("处理失败：" + (r.message || ""));
+      return;
+    }
+    const d = r.data || {};
+    alert(`处理完成：删除 ${Number(d.deleted) || 0}，跳过 ${Number(d.skipped) || 0}，失败 ${Number(d.failed) || 0}`);
+  } finally {
+    await refreshStrmDeleteStatus();
+  }
 }
 async function refreshStrmDeleteStatus(){
   const r = await call("strm_delete_status");

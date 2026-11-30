@@ -572,3 +572,341 @@ test("i) 开关动态启停：开启启动定时器，关闭真正停止", async
     cleanup(out, store);
   }
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 1.4.9：事件驱动 + 墓碑 + 每日全量重写修复
+// ─────────────────────────────────────────────────────────────────────────────
+
+function mediaExtsSet() {
+  return new Set(MEDIA_EXTS.split(",").map((ext) => ext.trim().toLowerCase()));
+}
+
+function readTombstones(store) {
+  const file = path.join(store.dir, "strm_delete_tombstones.json");
+  if (!fs.existsSync(file)) return null;
+  return JSON.parse(fs.readFileSync(file, "utf8"));
+}
+
+function addTombstone(api, strmPath, opts) {
+  const entry = {
+    mapping_id: opts.mappingId || "m1",
+    name: opts.name,
+    pickcode: opts.pickcode,
+    cloud_dir: opts.cloudDir,
+    cloud_path: opts.cloudPath,
+    source_cid: SOURCE_CID,
+    target_dir: opts.targetDir || "",
+  };
+  return api._strmDeleteWatcher._addTombstone(strmPath, entry);
+}
+
+function strmContent(baseUrl, pickcode, expires, sign) {
+  return `${baseUrl}/api/v1/plugin/P115LiteAssistant/redirect?pickcode=${encodeURIComponent(pickcode)}` +
+    `&file_name=E01.mkv&expires=${expires}&sign=${sign || "deadbeef"}\n`;
+}
+
+async function runSync(api, client, out, options) {
+  const mapping = makeMapping((options && options.mappingId) || "m1");
+  return api._runStrmMapping(
+    client,
+    mapping,
+    SOURCE_CID,
+    out,
+    (options && options.baseUrl) || "http://nas:3667",
+    true,
+    mediaExtsSet()
+  );
+}
+
+test("1.4.9-a) 目录事件（unlink）→ 300ms 复核后立即写墓碑", async () => {
+  const out = tmpOut();
+  const tree = { [SOURCE_CID]: [dirItem("剧集A", "c1")], c1: [fileItem("E01.mkv", "f-e01", "pc-e01")] };
+  const client = makeClient(tree);
+  const store = makeStore([makeMapping()]);
+  const api = makeApi(store, client);
+  try {
+    store._config.strm_reverse_delete = true;
+    const strmPath = addStrm(store, out, {
+      rel: "剧集A/E01.strm",
+      name: "E01.mkv",
+      pickcode: "pc-e01",
+      cloudPath: `${SOURCE_PATH}/剧集A/E01.mkv`,
+      cloudDir: `${SOURCE_PATH}/剧集A`,
+    });
+    fs.unlinkSync(strmPath);
+
+    // 直接喂 watcher 事件回调（等价 fs.watch 的 rename/unlink 事件）
+    api._strmDeleteWatcher._onWatchEvent(out, "rename", "剧集A/E01.strm");
+    assert.strictEqual(api._strmDeleteWatcher.tombstoneFor(strmPath), null,
+      "防抖窗口内不得提前写墓碑");
+    await new Promise((resolve) => setTimeout(resolve, 450));
+
+    const tombstone = api._strmDeleteWatcher.tombstoneFor(strmPath);
+    assert.ok(tombstone, "事件静默后应立即生成墓碑");
+    assert.strictEqual(tombstone.pickcode, "pc-e01", "墓碑应带云端坐标");
+    assert.strictEqual(tombstone.cloud_dir, `${SOURCE_PATH}/剧集A`);
+    assert.strictEqual(tombstone.state, "pending");
+    assert.strictEqual(tombstone.attempts, 0);
+    assert.strictEqual(client.deletes.length, 0, "_running=false 时不应在测试里处理云端");
+  } finally {
+    cleanup(out, store);
+  }
+});
+
+test("1.4.9-b) 存在墓碑 → 同步不写回被删除的 .strm（不复活）", async () => {
+  const out = tmpOut();
+  const tree = {
+    [SOURCE_CID]: [dirItem("剧集A", "c1")],
+    c1: [fileItem("E01.mkv", "f-e01", "pc-e01"), fileItem("E02.mkv", "f-e02", "pc-e02")],
+  };
+  const client = makeClient(tree);
+  const store = makeStore([makeMapping()]);
+  const api = makeApi(store, client);
+  try {
+    store._config.strm_reverse_delete = true;
+    const strmPath = path.join(out, "剧集A/E01.strm");
+    addTombstone(api, strmPath, {
+      name: "E01.mkv",
+      pickcode: "pc-e01",
+      cloudPath: `${SOURCE_PATH}/剧集A/E01.mkv`,
+      cloudDir: `${SOURCE_PATH}/剧集A`,
+      targetDir: out,
+    });
+
+    const counts = await runSync(api, client, out);
+
+    assert.ok(!fs.existsSync(strmPath), "墓碑保护：同步不得写回 .strm");
+    assert.ok(fs.existsSync(path.join(out, "剧集A/E02.strm")), "其他文件正常生成");
+    assert.ok(counts.skipped >= 1, "被墓碑拦下的写入应计入 skipped");
+    assert.ok(api._strmDeleteWatcher.tombstoneFor(strmPath), "同步不得删除墓碑（由监听器独占）");
+    assert.strictEqual(client.deletes.length, 0, "同步本身不得触发云端删除");
+  } finally {
+    cleanup(out, store);
+  }
+});
+
+test("1.4.9-c) 墓碑处理成功 → 云端媒体删除、墓碑移除", async () => {
+  const out = tmpOut();
+  const tree = {
+    [SOURCE_CID]: [dirItem("剧集A", "c1")],
+    c1: [fileItem("E01.mkv", "f-e01", "pc-e01"), fileItem("E02.mkv", "f-e02", "pc-e02")],
+  };
+  const client = makeClient(tree);
+  const store = makeStore([makeMapping()]);
+  const api = makeApi(store, client);
+  try {
+    store._config.strm_reverse_delete = true;
+    const strmPath = path.join(out, "剧集A/E01.strm");
+    addTombstone(api, strmPath, {
+      name: "E01.mkv",
+      pickcode: "pc-e01",
+      cloudPath: `${SOURCE_PATH}/剧集A/E01.mkv`,
+      cloudDir: `${SOURCE_PATH}/剧集A`,
+      targetDir: out,
+    });
+
+    await runTick(api);
+
+    assert.deepStrictEqual(client.deletes, [["f-e01"]], "应按墓碑删除云端媒体");
+    assert.strictEqual(api._strmDeleteWatcher.tombstoneFor(strmPath), null, "成功后墓碑应移除");
+    assert.deepStrictEqual(readTombstones(store), {}, "墓碑文件应清空");
+    assert.match(api._strmDeleteWatcher._lastResult, /删除 1/);
+    const entry = store.history.find((h) => h && h.title === "反向删除");
+    assert.ok(entry && entry.ok === true, "应写成功历史");
+  } finally {
+    cleanup(out, store);
+  }
+});
+
+test("1.4.9-d) 墓碑处理失败 → 保留墓碑、累加 attempts，满 5 次标 failed", async () => {
+  const out = tmpOut();
+  const client = makeClient({ [SOURCE_CID]: [] });
+  client.getDirList = async () => { throw new Error("115 接口超时"); };
+  const store = makeStore([makeMapping()]);
+  const api = makeApi(store, client);
+  try {
+    store._config.strm_reverse_delete = true;
+    const strmPath = path.join(out, "剧集A/E01.strm");
+    addTombstone(api, strmPath, {
+      name: "E01.mkv",
+      pickcode: "pc-e01",
+      cloudPath: `${SOURCE_PATH}/剧集A/E01.mkv`,
+      cloudDir: `${SOURCE_PATH}/剧集A`,
+      targetDir: out,
+    });
+
+    await runTick(api);
+    let tombstone = api._strmDeleteWatcher.tombstoneFor(strmPath);
+    assert.ok(tombstone, "失败后墓碑必须保留");
+    assert.strictEqual(tombstone.attempts, 1, "失败应累加 attempts");
+    assert.strictEqual(tombstone.state, "pending", "未满 5 次仍为 pending");
+    assert.match(tombstone.last_error, /115 接口超时/);
+    assert.match(api._strmDeleteWatcher._lastResult, /失败 1/);
+
+    for (let i = 0; i < 4; i += 1) await runTick(api);
+    tombstone = api._strmDeleteWatcher.tombstoneFor(strmPath);
+    assert.strictEqual(tombstone.attempts, 5);
+    assert.strictEqual(tombstone.state, "failed", "满 5 次应标 failed 等待手动重试");
+    assert.ok(store.history.some((h) => h && h.title === "反向删除失败" && h.ok === false),
+      "应写失败历史");
+    assert.ok(store.logs.some((l) => l.level === "WARN" && /手动重试/.test(l.text)));
+
+    const status = api.strmDeleteStatus().data;
+    assert.deepStrictEqual(status.tombstones, { pending: 0, failed: 1 }, "状态应区分 pending/failed");
+  } finally {
+    cleanup(out, store);
+  }
+});
+
+test("1.4.9-e) .strm 的 expires 仍 >3 天 → 同步跳过重写（mtime 不变）", async () => {
+  const out = tmpOut();
+  const tree = { [SOURCE_CID]: [fileItem("E01.mkv", "f-e01", "pc-e01")] };
+  const client = makeClient(tree);
+  const store = makeStore([makeMapping()]);
+  const api = makeApi(store, client);
+  try {
+    const baseUrl = "http://nas:3667";
+    await runSync(api, client, out, { baseUrl });
+    const strmPath = path.join(out, "E01.strm");
+    assert.ok(fs.existsSync(strmPath), "首轮应生成 .strm");
+
+    // 签名不同但 expires 仍在 5 天后：应视为内容未变化
+    const freshExpires = Math.floor(Date.now() / 1000) + 5 * 86400;
+    fs.writeFileSync(strmPath, strmContent(baseUrl, "pc-e01", freshExpires));
+    const oldTime = new Date(1600000000000);
+    fs.utimesSync(strmPath, oldTime, oldTime);
+
+    const counts = await runSync(api, client, out, { baseUrl });
+
+    assert.strictEqual(counts.added, 0);
+    assert.strictEqual(counts.updated, 0, "expires 仍新鲜时不得重写");
+    assert.strictEqual(counts.skipped, 1);
+    assert.ok(Math.abs(fs.statSync(strmPath).mtimeMs - oldTime.getTime()) < 1000,
+      "文件 mtime 应保持不变");
+    assert.ok(fs.readFileSync(strmPath, "utf8").includes(`expires=${freshExpires}`),
+      "原内容应保留");
+  } finally {
+    cleanup(out, store);
+  }
+});
+
+test("1.4.9-f) .strm 的 expires 临近（<3 天）→ 同步重写", async () => {
+  const out = tmpOut();
+  const tree = { [SOURCE_CID]: [fileItem("E01.mkv", "f-e01", "pc-e01")] };
+  const client = makeClient(tree);
+  const store = makeStore([makeMapping()]);
+  const api = makeApi(store, client);
+  try {
+    const baseUrl = "http://nas:3667";
+    await runSync(api, client, out, { baseUrl });
+    const strmPath = path.join(out, "E01.strm");
+    const nearExpires = Math.floor(Date.now() / 1000) + 86400;
+    fs.writeFileSync(strmPath, strmContent(baseUrl, "pc-e01", nearExpires));
+    const oldTime = new Date(1600000000000);
+    fs.utimesSync(strmPath, oldTime, oldTime);
+
+    const counts = await runSync(api, client, out, { baseUrl });
+
+    assert.strictEqual(counts.updated, 1, "临近过期应重写");
+    assert.strictEqual(counts.skipped, 0);
+    const content = fs.readFileSync(strmPath, "utf8");
+    assert.ok(!content.includes(`expires=${nearExpires}`), "应替换为新的有效期");
+    assert.ok(content.includes(`expires=${api._redirectSignExpires()}`));
+    assert.ok(fs.statSync(strmPath).mtimeMs > oldTime.getTime() + 1000, "mtime 应更新");
+  } finally {
+    cleanup(out, store);
+  }
+});
+
+test("1.4.9-g) 同步自身增量清理删掉的 .strm 不产生墓碑", async () => {
+  const out = tmpOut();
+  const tree = { [SOURCE_CID]: [fileItem("E01.mkv", "f-e01", "pc-e01")] };
+  const client = makeClient(tree);
+  const store = makeStore([makeMapping()]);
+  const api = makeApi(store, client);
+  try {
+    store._config.strm_reverse_delete = true;
+    const stalePath = addStrm(store, out, {
+      rel: "旧剧集/已失效.strm",
+      name: "已失效.mkv",
+      pickcode: "pc-stale",
+      cloudPath: `${SOURCE_PATH}/旧剧集/已失效.mkv`,
+      cloudDir: `${SOURCE_PATH}/旧剧集`,
+    });
+
+    await runSync(api, client, out);
+
+    assert.ok(!fs.existsSync(stalePath), "云端已不存在的 .strm 应被增量清理");
+    // 模拟目录监听对这次 unlink 的迟到事件：自清理标记应吞掉它
+    api._strmDeleteWatcher._handleSettledPath(stalePath);
+    assert.strictEqual(api._strmDeleteWatcher.tombstoneFor(stalePath), null,
+      "同步自身清理不得生成墓碑");
+  } finally {
+    cleanup(out, store);
+  }
+});
+
+test("1.4.9-h) strm_reverse_retry 立即处理 pending 墓碑", async () => {
+  const out = tmpOut();
+  const tree = {
+    [SOURCE_CID]: [dirItem("剧集A", "c1")],
+    c1: [fileItem("E01.mkv", "f-e01", "pc-e01")],
+  };
+  const client = makeClient(tree);
+  const store = makeStore([makeMapping()]);
+  const api = makeApi(store, client);
+  try {
+    store._config.strm_reverse_delete = true;
+    const strmPath = path.join(out, "剧集A/E01.strm");
+    addTombstone(api, strmPath, {
+      name: "E01.mkv",
+      pickcode: "pc-e01",
+      cloudPath: `${SOURCE_PATH}/剧集A/E01.mkv`,
+      cloudDir: `${SOURCE_PATH}/剧集A`,
+      targetDir: out,
+    });
+
+    const res = await api.strmReverseRetry();
+
+    assert.strictEqual(res.success, true, res.message);
+    assert.deepStrictEqual(res.data, { processed: 1, deleted: 1, skipped: 0, failed: 0 });
+    // 该剧集目录内只剩这一集 → 媒体删除后空目录一并清理
+    assert.deepStrictEqual(client.deletes, [["f-e01"], ["c1"]]);
+    assert.strictEqual(api._strmDeleteWatcher.tombstoneFor(strmPath), null);
+  } finally {
+    cleanup(out, store);
+  }
+});
+
+test("1.4.9-i) 目录监听不可用（ENOSPC）→ 退回轮询、不抛异常", async () => {
+  const out = tmpOut();
+  const store = makeStore([makeMapping()]);
+  const client = makeClient({ [SOURCE_CID]: [] });
+  const api = makeApi(store, client);
+  const watcher = api._strmDeleteWatcher;
+  const originalWatch = fs.watch;
+  try {
+    const mapping = makeMapping();
+    mapping.target_dir = out;
+    store._config.strm_mappings = [mapping];
+    store._config.strm_reverse_delete = true;
+
+    fs.watch = () => { throw new Error("ENOSPC: inotify watch limit reached"); };
+    assert.doesNotThrow(() => api._syncStrmDeleteWatcher(), "监听失败不得冒泡");
+
+    assert.strictEqual(watcher._running, true, "应退回轮询继续运行");
+    assert.ok(watcher._timer, "轮询定时器应存在");
+    const status = api.strmDeleteStatus().data;
+    assert.strictEqual(status.running, true);
+    assert.strictEqual(status.watching.length, 1);
+    assert.strictEqual(status.watching[0].dir, path.resolve(out));
+    assert.strictEqual(status.watching[0].ok, false);
+    assert.match(status.watching[0].error, /ENOSPC/);
+
+    await watcher._tick();   // 轮询路径仍可正常工作
+  } finally {
+    fs.watch = originalWatch;
+    watcher.stop();
+    cleanup(out, store);
+  }
+});

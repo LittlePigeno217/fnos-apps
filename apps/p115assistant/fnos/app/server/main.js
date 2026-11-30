@@ -82,6 +82,7 @@ const ACTIONS = new Map([
   ["upload_conflicts", ["GET", "uploadConflicts"]],
   ["upload_conflicts_resolve", ["POST", "resolveUploadConflicts"]],
   ["strm_delete_status", ["GET", "strmDeleteStatus"]],
+  ["strm_reverse_retry", ["POST", "strmReverseRetry"]],
   ["task_cancel", ["POST", "taskCancel"]],
   ["checkin_now", ["POST", "checkinNow"]],
   ["fnos_login", ["POST", "fnosLogin"]],

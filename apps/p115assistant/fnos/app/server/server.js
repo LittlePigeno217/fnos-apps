@@ -201,6 +201,12 @@ const STRM_DELETE_MAX_PER_TICK = 200;
 const STRM_DELETE_DEFAULT_SECONDS = 10;
 const STRM_DELETE_MIN_SECONDS = 5;
 const STRM_DELETE_MAX_SECONDS = 300;
+// 墓碑连续失败上限：满 5 次标记 failed，保留待「立即处理」手动重试。
+const STRM_DELETE_TOMBSTONE_MAX_ATTEMPTS = 5;
+// 目录事件静默窗口：fs.watch 一次删除会连发多个事件，300ms 后统一复核。
+const STRM_WATCH_DEBOUNCE_MS = 300;
+// .strm 内 expires 距现在超过 3 天视为内容仍新鲜，同步不重写（避免每日全量重写）。
+const STRM_FRESHNESS_MIN_SECONDS = 3 * 86400;
 
 function mask(value) {
   if (typeof value === "string" && value.length > 8) {
@@ -417,17 +423,19 @@ class FileWatcher {
     }
   }
 }
-
 /**
- * STRM 反向删除监听（1.4.8 推倒重做）。
+ * STRM 反向删除监听（1.4.9：事件驱动 + 墓碑）。
  *
- * 只认「本应用生成、记在 strm_records 账本里的 .strm」：本地 .strm 消失后，
- * 按快照坐标在 115 上精确定位同 pickcode 媒体，把媒体与同目录字幕/刮削一起
- * 移入 115 回收站；该目录已无媒体时删除目录并逐级向上清空空目录，
- * 但绝不删除映射源目录本身。
+ * 事件：对每个启用映射的 target_dir 建立 fs.watch({recursive:true})；.strm 消失后
+ * 300ms 复核仍不存在 → 立即写墓碑并处理。监听建立失败（ENOSPC、平台不支持递归等）
+ * 只记 WARN，自动退回 10s 快照轮询，异常绝不冒泡。
  *
- * 快照 <data>/strm_watch_snapshot.json 是持久账本：应用重启后仍能发现
- * 停机期间被删的 .strm；删除成功或云端已不存在时移除对应条目。
+ * 墓碑：<data>/strm_delete_tombstones.json，key=绝对 .strm 路径。它是「删除意图」的
+ * 持久事实源：删除成功后同步不得把 .strm 写回来；处理成功/云端已不存在时移除，
+ * 失败累加 attempts，满 5 次标记 failed 等手动重试。
+ *
+ * 快照 <data>/strm_watch_snapshot.json 继续记录磁盘上仍存在的 .strm 云端坐标，
+ * 用于发现停机期间被删的 .strm（转墓碑）以及进程重启后的兜底。
  */
 class StrmDeleteWatcher {
   constructor(server) {
@@ -436,17 +444,29 @@ class StrmDeleteWatcher {
     this._running = false;
     this._intervalMs = STRM_DELETE_DEFAULT_SECONDS * 1000;
     this._snapshot = null;
+    this._tombstones = null;
     this._ticking = false;
     this._lastTickAt = 0;
     this._lastResult = "";
     this._inflightPickcodes = new Set();
     this._deletedThisTick = new Set();
+    this._watchTargets = new Map();   // dir -> { watcher, ok, error }
+    this._watchTimers = new Map();    // 绝对路径 -> 300ms 防抖定时器
+    this._selfUnlinks = new Map();    // 绝对路径 -> 自清理标记过期定时器
+  }
+
+  _dataFile(name) {
+    const store = this._server.store || {};
+    const dir = store.dir || store._dir;
+    return dir ? path.join(dir, name) : null;
   }
 
   _snapshotPath() {
-    const store = this._server.store || {};
-    const dir = store.dir || store._dir;
-    return dir ? path.join(dir, "strm_watch_snapshot.json") : null;
+    return this._dataFile("strm_watch_snapshot.json");
+  }
+
+  _tombstonePath() {
+    return this._dataFile("strm_delete_tombstones.json");
   }
 
   _ensureSnapshot() {
@@ -473,24 +493,263 @@ class StrmDeleteWatcher {
     }
   }
 
+  _ensureTombstones() {
+    if (this._tombstones !== null) return this._tombstones;
+    this._tombstones = {};
+    const file = this._tombstonePath();
+    if (!file) return this._tombstones;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) this._tombstones = parsed;
+    } catch { /* 首次运行或墓碑损坏：从空开始 */ }
+    return this._tombstones;
+  }
+
+  _saveTombstones() {
+    const file = this._tombstonePath();
+    if (!file) return;
+    try {
+      const tmp = `${file}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(this._tombstones || {}));
+      fs.renameSync(tmp, file);
+    } catch (err) {
+      console.warn(`[STRM] 反向删除墓碑保存失败：${err.message}`);
+    }
+  }
+
   _intervalSeconds(config) {
     const raw = parseInt((config || this._server.store.getConfig()).strm_delete_poll_seconds, 10);
     if (!Number.isFinite(raw)) return STRM_DELETE_DEFAULT_SECONDS;
     return Math.min(STRM_DELETE_MAX_SECONDS, Math.max(STRM_DELETE_MIN_SECONDS, raw));
   }
 
+  // ── 墓碑条目 ──
+
+  _pickEntry(source) {
+    const entry = source && typeof source === "object" ? source : {};
+    return {
+      mapping_id: String(entry.mapping_id || ""),
+      name: String(entry.name || ""),
+      pickcode: String(entry.pickcode || ""),
+      cloud_dir: String(entry.cloud_dir || ""),
+      cloud_path: String(entry.cloud_path || ""),
+      source_cid: String(entry.source_cid || ""),
+      target_dir: String(entry.target_dir || ""),
+    };
+  }
+
+  /** 读取某绝对路径的墓碑（同步写回保护用）：pending / failed 都算。 */
+  tombstoneFor(filePath) {
+    if (!filePath) return null;
+    const key = path.resolve(String(filePath));
+    const tombstones = this._ensureTombstones();
+    return tombstones[key] || null;
+  }
+
+  _addTombstone(filePath, entry, options) {
+    const key = path.resolve(String(filePath));
+    const tombstones = this._ensureTombstones();
+    const existing = tombstones[key];
+    if (existing && typeof existing === "object") {
+      // 已存在（失败重试/重复事件）：刷新云端坐标，保留重试状态
+      Object.assign(existing, this._pickEntry(entry));
+      existing.path = key;
+      if (!existing.ts) existing.ts = Date.now();
+      return existing;
+    }
+    const tombstone = this._pickEntry(entry);
+    tombstone.path = key;
+    tombstone.ts = Date.now();
+    tombstone.state = (options && options.state) || "pending";
+    tombstone.attempts = parseInt(options && options.attempts, 10) || 0;
+    tombstones[key] = tombstone;
+    this._saveTombstones();
+    return tombstone;
+  }
+
+  _deleteTombstone(key) {
+    const tombstones = this._ensureTombstones();
+    if (Object.prototype.hasOwnProperty.call(tombstones, key)) {
+      delete tombstones[key];
+      this._saveTombstones();
+    }
+  }
+
+  _lookupTrackedEntry(filePath) {
+    const snapshot = this._ensureSnapshot();
+    if (snapshot[filePath]) return this._pickEntry(snapshot[filePath]);
+    try {
+      const records = this._server._getStrmRecords();
+      for (const record of Object.values(records)) {
+        if (record && typeof record === "object" && String(record.path || "") === filePath) {
+          return this._pickEntry(record);
+        }
+      }
+    } catch { /* 账本暂不可读：当作未跟踪 */ }
+    return null;
+  }
+
+  // ── 目录事件监听 ──
+
+  _enabledTargetDirs(config) {
+    const mappings = Array.isArray(config && config.strm_mappings) ? config.strm_mappings : [];
+    const dirs = [];
+    const seen = new Set();
+    for (const mapping of mappings) {
+      if (!mapping || typeof mapping !== "object" || mapping.enabled === false) continue;
+      const raw = String(mapping.target_dir || "").trim();
+      if (!raw) continue;
+      let dir;
+      try { dir = path.resolve(raw); } catch { continue; }
+      if (seen.has(dir)) continue;
+      seen.add(dir);
+      dirs.push(dir);
+    }
+    return dirs;
+  }
+
+  /** 按当前映射对齐监听目录：多映射同一目录只建一个 watch；失败只记状态。 */
+  syncWatchTargets() {
+    if (!this._running) return;
+    let config;
+    try { config = this._server.store.getConfig(); } catch { return; }
+    const desired = new Set(
+      config.strm_reverse_delete === true ? this._enabledTargetDirs(config) : []
+    );
+    for (const [dir, info] of Array.from(this._watchTargets.entries())) {
+      if (desired.has(dir)) continue;
+      this._closeWatcher(dir, info);
+    }
+    for (const dir of desired) {
+      if (this._watchTargets.has(dir)) continue;
+      this._openWatcher(dir);
+    }
+  }
+
+  _openWatcher(dir) {
+    const info = { watcher: null, ok: false, error: "" };
+    this._watchTargets.set(dir, info);
+    try {
+      const watcher = fs.watch(dir, { recursive: true }, (eventType, filename) => {
+        this._onWatchEvent(dir, eventType, filename);
+      });
+      watcher.on("error", (err) => {
+        info.ok = false;
+        info.error = String((err && err.message) || err);
+        console.warn(`[STRM] 反向删除目录监听异常（已退回轮询）：${dir}：${info.error}`);
+        try { watcher.close(); } catch { /* 忽略 */ }
+        if (info.watcher === watcher) info.watcher = null;
+      });
+      info.watcher = watcher;
+      info.ok = true;
+      info.error = "";
+    } catch (err) {
+      // ENOSPC / 平台不支持 recursive / 目录暂不可读：退回轮询，不抛
+      info.ok = false;
+      info.error = String((err && err.message) || err);
+      console.warn(`[STRM] 反向删除目录监听不可用（已退回轮询）：${dir}：${info.error}`);
+    }
+  }
+
+  _closeWatcher(dir, info) {
+    try {
+      if (info && info.watcher) info.watcher.close();
+    } catch { /* 忽略 */ }
+    this._watchTargets.delete(dir);
+  }
+
+  _closeWatchers() {
+    for (const [dir, info] of Array.from(this._watchTargets.entries())) {
+      this._closeWatcher(dir, info);
+    }
+    for (const timer of this._watchTimers.values()) clearTimeout(timer);
+    this._watchTimers.clear();
+  }
+
+  _onWatchEvent(dir, eventType, filename) {
+    let name = "";
+    try { name = filename == null ? "" : String(filename); } catch { return; }
+    if (!name || !name.toLowerCase().endsWith(".strm")) return;
+    let fullPath;
+    try {
+      fullPath = path.resolve(path.isAbsolute(name) ? name : path.join(dir, name));
+    } catch { return; }
+    const previous = this._watchTimers.get(fullPath);
+    if (previous) clearTimeout(previous);
+    // 写入/改名会在几毫秒内连发多个事件：300ms 后统一复核文件是否真的消失
+    const timer = setTimeout(() => {
+      this._watchTimers.delete(fullPath);
+      this._handleSettledPath(fullPath);
+    }, STRM_WATCH_DEBOUNCE_MS);
+    if (typeof timer.unref === "function") timer.unref();
+    this._watchTimers.set(fullPath, timer);
+  }
+
+  /** 事件静默 300ms 后复核：仍不存在 → 写墓碑并立即处理；已存在 → 视为写入/恢复。 */
+  _handleSettledPath(filePath) {
+    const key = path.resolve(String(filePath));
+    let exists = false;
+    try { exists = fs.existsSync(key); } catch { exists = false; }
+    if (exists) return;
+    if (this._consumeSelfUnlink(key)) return;  // 同步自身清理产生的删除，不写墓碑
+    let config;
+    try { config = this._server.store.getConfig(); } catch { return; }
+    if (config.strm_reverse_delete !== true) return;
+    const entry = this._lookupTrackedEntry(key);
+    if (!entry || (!entry.pickcode && !entry.name)) {
+      console.warn(`[STRM] 反向删除：未找到 ${path.basename(key)} 的云端坐标，跳过`);
+      return;
+    }
+    this._addTombstone(key, entry);
+    this._removeEntry(key);
+    this._tick().catch((err) => console.warn(`[STRM] 反向删除事件处理异常：${err.message}`));
+  }
+
+  /** 同步的增量清理删除 .strm 前调用：标记这是本应用自己删的。 */
+  noteSelfUnlink(filePath) {
+    if (!filePath) return;
+    const key = path.resolve(String(filePath));
+    const previous = this._selfUnlinks.get(key);
+    if (previous) clearTimeout(previous);
+    const timer = setTimeout(() => this._selfUnlinks.delete(key), 15000);
+    if (typeof timer.unref === "function") timer.unref();
+    this._selfUnlinks.set(key, timer);
+  }
+
+  clearSelfUnlink(filePath) {
+    if (!filePath) return;
+    const key = path.resolve(String(filePath));
+    const timer = this._selfUnlinks.get(key);
+    if (timer) clearTimeout(timer);
+    this._selfUnlinks.delete(key);
+  }
+
+  _consumeSelfUnlink(key) {
+    const timer = this._selfUnlinks.get(key);
+    if (!timer) return false;
+    clearTimeout(timer);
+    this._selfUnlinks.delete(key);
+    return true;
+  }
+
+  // ── 生命周期 ──
+
   start() {
     if (this._timer) return;
     this._ensureSnapshot();
+    this._ensureTombstones();
     this._intervalMs = this._intervalSeconds() * 1000;
     this._running = true;
     this._timer = setInterval(() => {
       this._tick().catch((err) => console.warn(`[STRM] 反向删除轮询异常：${err.message}`));
     }, this._intervalMs);
+    this.syncWatchTargets();
     setImmediate(() => {
       this._tick().catch((err) => console.warn(`[STRM] 反向删除轮询异常：${err.message}`));
     });
-    console.log(`[STRM] 反向删除已启动，检查间隔 ${this._intervalMs / 1000}s`);
+    console.log(
+      `[STRM] 反向删除已启动，检查间隔 ${this._intervalMs / 1000}s，目录监听 ${this._watchTargets.size} 个`
+    );
   }
 
   stop() {
@@ -499,6 +758,9 @@ class StrmDeleteWatcher {
       this._timer = null;
     }
     this._running = false;
+    this._closeWatchers();
+    for (const timer of this._selfUnlinks.values()) clearTimeout(timer);
+    this._selfUnlinks.clear();
     console.log("[STRM] 反向删除已停止");
   }
 
@@ -508,23 +770,34 @@ class StrmDeleteWatcher {
       enabled = this._server.store.getConfig().strm_reverse_delete === true;
     } catch { /* 配置暂不可读时按关闭处理 */ }
     const snapshot = this._ensureSnapshot();
-    const paths = Object.keys(snapshot);
+    const tombstones = this._ensureTombstones();
     let pending = 0;
-    for (const filePath of paths) {
-      try {
-        if (!fs.existsSync(filePath)) pending += 1;
-      } catch { pending += 1; }
+    let failed = 0;
+    for (const tombstone of Object.values(tombstones)) {
+      if (!tombstone || typeof tombstone !== "object") continue;
+      if (tombstone.state === "failed") failed += 1;
+      else pending += 1;
     }
+    const watching = Array.from(this._watchTargets.entries()).map(([dir, info]) => ({
+      dir,
+      ok: info && info.ok === true,
+      error: (info && info.error) || "",
+    }));
     return {
       enabled,
       running: this._running,
       interval_s: Math.round(this._intervalMs / 1000),
-      snapshot_count: paths.length,
+      snapshot_count: Object.keys(snapshot).length,
+      // 兼容旧字段：pending 只算待处理墓碑（failed 另列）
       pending,
+      tombstones: { pending, failed },
+      watching,
       last_tick_at: this._lastTickAt,
       last_result: this._lastResult,
     };
   }
+
+  // ── 轮询（事件失败/停机兜底）──
 
   async _tick() {
     if (!this._running || this._ticking) return;
@@ -534,8 +807,17 @@ class StrmDeleteWatcher {
       const config = this._server.store.getConfig();
       if (config.strm_reverse_delete !== true) return;
       const snapshot = this._ensureSnapshot();
+      const tombstones = this._ensureTombstones();
       const records = this._server._getStrmRecords();
       const now = Date.now();
+
+      // 0) 本地 .strm 又出现（用户恢复）→ 撤销删除意图，不碰云端
+      for (const key of Object.keys(tombstones)) {
+        let exists = false;
+        try { exists = fs.existsSync(key); } catch { exists = false; }
+        if (exists) delete tombstones[key];
+      }
+
       // 1) 用账本刷新快照：账本里存在、磁盘上仍在的 .strm → 记录/更新云端坐标。
       const recordPaths = new Set();
       for (const record of Object.values(records)) {
@@ -556,68 +838,146 @@ class StrmDeleteWatcher {
           first_seen: previous && previous.first_seen ? previous.first_seen : now,
         };
       }
-      // 2) 候选：快照有、磁盘已无。磁盘文件重新出现（用户恢复）→ 移出快照，不碰云端。
-      const candidates = [];
-      for (const [filePath, entry] of Object.entries(snapshot)) {
+
+      // 2) 先处理已有墓碑（事件刚写入的优先），再处理快照发现的删除。
+      //    attempted 保证同一轮 tick 内同一条墓碑不会被第二次 drain 重复尝试。
+      const attempted = new Set();
+      let total = await this._drainTombstones(STRM_DELETE_MAX_PER_TICK, false, attempted);
+
+      // 3) 快照有、磁盘已无 → 转墓碑（快照让位给墓碑）；磁盘恢复的条目移出快照。
+      for (const filePath of Object.keys(snapshot)) {
         let exists = false;
         try { exists = fs.existsSync(filePath); } catch { exists = false; }
         if (exists) {
           if (!recordPaths.has(filePath)) delete snapshot[filePath];
           continue;
         }
-        candidates.push({ filePath, entry });
+        const entry = snapshot[filePath] || {};
+        delete snapshot[filePath];
+        this._addTombstone(filePath, entry);
       }
-      if (candidates.length > STRM_DELETE_MAX_PER_TICK) {
-        candidates.length = STRM_DELETE_MAX_PER_TICK;
+
+      // 4) 本轮剩余额度内处理刚转出来的墓碑
+      const remaining = STRM_DELETE_MAX_PER_TICK - total.processed;
+      if (remaining > 0) {
+        const second = await this._drainTombstones(remaining, false, attempted);
+        total = {
+          processed: total.processed + second.processed,
+          deleted: total.deleted + second.deleted,
+          skipped: total.skipped + second.skipped,
+          failed: total.failed + second.failed,
+        };
       }
-      let deleted = 0;
-      let skipped = 0;
-      let failed = 0;
-      for (const candidate of candidates) {
-        // 每个候选处理前重新读开关：中途关闭 → 立即停止后续删除。
-        if (this._server.store.getConfig().strm_reverse_delete !== true) break;
-        const pickcode = String((candidate.entry && candidate.entry.pickcode) || "");
-        if (pickcode && (this._inflightPickcodes.has(pickcode) || this._deletedThisTick.has(pickcode))) {
-          continue;
-        }
-        if (pickcode) this._inflightPickcodes.add(pickcode);
-        try {
-          const result = await this._processCandidate(candidate.filePath, candidate.entry || {});
-          if (result === "deleted") {
-            deleted += 1;
-            if (pickcode) this._deletedThisTick.add(pickcode);
-          } else if (result === "skipped") {
-            skipped += 1;
-          } else {
-            failed += 1;
-          }
-        } catch (err) {
-          failed += 1;
-          console.warn(`[STRM] 反向删除失败 ${candidate.filePath}：${err.message}`);
-        } finally {
-          if (pickcode) this._inflightPickcodes.delete(pickcode);
-        }
-      }
-      this._lastTickAt = Date.now();
-      this._lastResult = `本轮：删除 ${deleted}，跳过 ${skipped}，失败 ${failed}`;
-      // 每轮都落盘：新 .strm 的坐标必须持久化，应用重启后才能发现停机期间的删除。
+
       this._saveSnapshot();
+      this._saveTombstones();
+      this._lastTickAt = Date.now();
+      this._lastResult = `本轮：删除 ${total.deleted}，跳过 ${total.skipped}，失败 ${total.failed}`;
     } finally {
       this._ticking = false;
     }
   }
 
-  async _processCandidate(filePath, entry) {
-    // 恢复竞态：真正处理前再确认 .strm 仍不存在；已恢复则撤出候选。
+  /** 手动重试：处理全部 pending + failed 墓碑，立即返回四项计数。 */
+  async retryPending() {
+    let summary = { processed: 0, deleted: 0, skipped: 0, failed: 0 };
+    try {
+      const config = this._server.store.getConfig();
+      if (config.strm_reverse_delete !== true) return summary;
+      this._ensureTombstones();
+      summary = await this._drainTombstones(Number.MAX_SAFE_INTEGER, true);
+      this._lastTickAt = Date.now();
+      this._lastResult = `手动处理：删除 ${summary.deleted}，跳过 ${summary.skipped}，失败 ${summary.failed}`;
+    } catch (err) {
+      console.warn(`[STRM] 反向删除手动处理异常：${err.message}`);
+    }
+    return summary;
+  }
+
+  async _drainTombstones(limit, includeFailed, attempted) {
+    const summary = { processed: 0, deleted: 0, skipped: 0, failed: 0 };
+    const tombstones = this._ensureTombstones();
+    const keys = Object.keys(tombstones)
+      .filter((key) => {
+        if (attempted && attempted.has(key)) return false;
+        const tombstone = tombstones[key];
+        if (!tombstone || typeof tombstone !== "object") return false;
+        return includeFailed === true ? true : tombstone.state !== "failed";
+      })
+      .slice(0, Math.max(0, limit));
+    for (const key of keys) {
+      const tombstone = tombstones[key];
+      if (!tombstone || typeof tombstone !== "object") continue;
+      if (attempted) attempted.add(key);
+      const pickcode = String(tombstone.pickcode || "");
+      if (pickcode && (this._inflightPickcodes.has(pickcode) || this._deletedThisTick.has(pickcode))) {
+        continue;
+      }
+      if (pickcode) this._inflightPickcodes.add(pickcode);
+      try {
+        const result = await this._processTombstone(key, tombstone);
+        if (result === "off") break;   // 处理中途关闭开关：保留墓碑，立即停手
+        summary.processed += 1;
+        if (result === "deleted") {
+          summary.deleted += 1;
+          if (pickcode) this._deletedThisTick.add(pickcode);
+        } else {
+          summary.skipped += 1;
+        }
+      } catch (err) {
+        summary.processed += 1;
+        summary.failed += 1;
+        this._recordTombstoneFailure(key, tombstone, err);
+      } finally {
+        if (pickcode) this._inflightPickcodes.delete(pickcode);
+      }
+    }
+    this._saveTombstones();
+    return summary;
+  }
+
+  async _processTombstone(key, tombstone) {
+    const filePath = String(tombstone.path || key);
+    // 恢复竞态：真正处理前再确认 .strm 仍不存在；已恢复则撤销墓碑。
     let exists = false;
-    try { exists = fs.existsSync(filePath); } catch { exists = false; }
+    try { exists = fs.existsSync(key); } catch { exists = false; }
     if (exists) {
+      this._deleteTombstone(key);
       this._removeEntry(filePath);
       this._removeRecordByPath(filePath);
       return "skipped";
     }
     const config = this._server.store.getConfig();
-    if (config.strm_reverse_delete !== true) return "skipped";
+    if (config.strm_reverse_delete !== true) return "off";
+    const result = await this._deleteTrackedEntry(filePath, tombstone, config);
+    this._deleteTombstone(key);
+    this._removeEntry(filePath);
+    return result;
+  }
+
+  _recordTombstoneFailure(key, tombstone, err) {
+    const attempts = (parseInt(tombstone.attempts, 10) || 0) + 1;
+    tombstone.attempts = attempts;
+    tombstone.last_error = String((err && err.message) || err).slice(0, 300);
+    tombstone.last_attempt_at = Date.now();
+    const filePath = String(tombstone.path || key);
+    console.warn(`[STRM] 反向删除失败（第 ${attempts} 次）${filePath}：${tombstone.last_error}`);
+    if (attempts >= STRM_DELETE_TOMBSTONE_MAX_ATTEMPTS && tombstone.state !== "failed") {
+      tombstone.state = "failed";
+      const detail = `已重试 ${attempts} 次仍未成功：${path.basename(filePath)}（${tombstone.last_error}）`;
+      try {
+        this._server.store.appendHistory({
+          ts: Date.now(), type: "strm", title: "反向删除失败", detail, ok: false,
+        });
+      } catch (historyErr) {
+        console.warn(`[STRM] 反向删除失败历史写入失败：${historyErr.message}`);
+      }
+      this._server.recordLog(`反向删除失败已达 ${attempts} 次，保留待手动重试：${path.basename(filePath)}`, "WARN", "STRM");
+    }
+  }
+
+  /** 按墓碑/快照坐标删除云端媒体与附属；成功或云端已不存在都返回结果字符串。 */
+  async _deleteTrackedEntry(filePath, entry, config) {
     const mappingId = String(entry.mapping_id || "");
     const mappings = Array.isArray(config.strm_mappings) ? config.strm_mappings : [];
     const mapping = mappings.find(
@@ -626,7 +986,6 @@ class StrmDeleteWatcher {
     if (!mapping) {
       // 一次性任务的记录（once:<cid>）或映射已删除：没有稳定的源根可校验，放弃处理。
       console.warn(`[STRM] 反向删除跳过 ${filePath}：映射 ${mappingId || "(空)"} 不存在`);
-      this._removeEntry(filePath);
       this._removeRecordByPath(filePath);
       return "skipped";
     }
@@ -634,7 +993,6 @@ class StrmDeleteWatcher {
     const segments = relativeCloudSegments(sourcePath, entry.cloud_dir);
     if (segments === null) {
       console.warn(`[STRM] 反向删除跳过 ${filePath}：云目录 ${entry.cloud_dir || "(空)"} 不在映射源内`);
-      this._removeEntry(filePath);
       this._removeRecordByPath(filePath);
       return "skipped";
     }
@@ -651,7 +1009,6 @@ class StrmDeleteWatcher {
       const cid = found ? U115Client._itemId(found) : "";
       if (!cid) {
         // 云端目录整条链已不存在 → 媒体必然不在，清理跟踪即可。
-        this._removeEntry(filePath);
         this._removeRecordByPath(filePath);
         return "skipped";
       }
@@ -678,8 +1035,7 @@ class StrmDeleteWatcher {
       }
     }
     if (!media) {
-      // 云端媒体已不存在（或已被替换）：不报错、不重试，清理快照与账本。
-      this._removeEntry(filePath);
+      // 云端媒体已不存在（或已被替换）：不报错、不重试，清理账本。
       this._removeRecordByPath(filePath);
       return "skipped";
     }
@@ -704,7 +1060,6 @@ class StrmDeleteWatcher {
     } catch (err) {
       console.warn(`[STRM] 反向删除：云端媒体已删，目录清理失败 ${filePath}：${err.message}`);
     }
-    this._removeEntry(filePath);
     this._removeRecordByPath(filePath);
     const detail = `删除 1 个媒体 + ${sidecars} 个附属，目录 ${dirs} 个`;
     try {
@@ -1669,6 +2024,9 @@ class Server {
       } else if (!shouldRun && status.running) {
         this._strmDeleteWatcher.stop();
         this.recordLog("STRM 反向删除监听已关闭", "INFO", "STRM");
+      } else if (shouldRun && status.running) {
+        // 间隔未变但映射增删/改目录：对齐 fs.watch 目标（幂等）。
+        this._strmDeleteWatcher.syncWatchTargets();
       }
     } catch (err) {
       console.warn(`同步 STRM 反向删除状态失败：${err.message}`);
@@ -2317,6 +2675,8 @@ class Server {
       if (existingIndex >= 0) mappings[existingIndex] = entry;
       else mappings.push(entry);
       this.store.updateConfig({ strm_mappings: mappings });
+      // 映射目录变化后立即对齐目录事件监听（幂等，失败只退回轮询）。
+      this._strmDeleteWatcher.syncWatchTargets();
       return ok({ id: entryId }, "STRM 映射已保存");
     } catch (err) {
       console.error(`保存 STRM 映射失败：${err.message}`);
@@ -2334,6 +2694,7 @@ class Server {
       const next = mappings.filter((m) => String(m.id || "") !== entryId);
       if (next.length === mappings.length) return error("映射不存在");
       this.store.updateConfig({ strm_mappings: next });
+      this._strmDeleteWatcher.syncWatchTargets();
       return ok(undefined, "STRM 映射已删除");
     } catch (err) {
       console.error(`删除 STRM 映射失败：${err.message}`);
@@ -2360,6 +2721,20 @@ class Server {
       return ok(this._strmDeleteWatcher.status());
     } catch (err) {
       return error(`读取反向删除状态失败：${err.message}`);
+    }
+  }
+
+  // POST STRM 反向删除「立即处理」：跳过等待，处理全部 pending + failed 墓碑。
+  async strmReverseRetry() {
+    try {
+      const config = this.store.getConfig();
+      if (config.strm_reverse_delete !== true) {
+        return error("反向删除未开启，请先打开开关");
+      }
+      const summary = await this._strmDeleteWatcher.retryPending();
+      return ok(summary, `处理完成：删除 ${summary.deleted}，跳过 ${summary.skipped}，失败 ${summary.failed}`);
+    } catch (err) {
+      return error(`反向删除处理失败：${err.message}`);
     }
   }
 
@@ -2783,17 +3158,30 @@ class Server {
       expectedByRel.set(outName, { content, outputPath, sign, file });
     }
 
-    // 3) 写文件（增量：内容一致跳过）
+    // 3) 写文件（增量：内容一致或签名仍新鲜 → 跳过）
+    const tombstoneSkipLogged = new Set();
     for (const [outName, target] of expectedByRel) {
       if (this._strmCancelled() || this._uploadWorker.cancelled()) break;
       try {
+        // 反向删除墓碑优先：用户删掉的 .strm 绝不写回（否则删除意图被同步复活）。
+        if (this._strmDeleteWatcher.tombstoneFor(target.outputPath)) {
+          counts.skipped += 1;
+          if (report) report({ phase: "write", skipped: 1 });
+          if (!tombstoneSkipLogged.has(target.outputPath)) {
+            tombstoneSkipLogged.add(target.outputPath);
+            console.log(`[STRM] 墓碑保护，跳过写回：${outName}`);
+          }
+          continue;
+        }
         fs.mkdirSync(path.dirname(target.outputPath), { recursive: true });
         let current = "";
         try {
           const stat = fs.statSync(target.outputPath);
           if (stat.isFile() && stat.size < 8192) current = fs.readFileSync(target.outputPath, "utf8");
         } catch { /* 不存在 */ }
-        if (current === target.content) {
+        // 1.4.9：pickcode/基址一致且 expires 仍 >3 天 → 视为未变化。
+        // 每日 expires 漂移不再触发全量重写，避免同步期间把用户删除的 .strm 复活。
+        if (current === target.content || this._strmContentFresh(current, target.file.pickcode, baseUrl)) {
           counts.skipped += 1;
           if (report) report({ phase: "write", skipped: 1 });
         } else {
@@ -2819,6 +3207,15 @@ class Server {
           const dirKey = path.posix.dirname(relOut);
           const sidecars = sidecarMap.get(dirKey === "." ? "" : dirKey) || [];
           if (sidecars.length) {
+            // 附属文件下载/跳过/失败同样计入任务进度（1.4.9 修复前端字幕/刮削数一直为 0）。
+            const before = {
+              subtitles: counts.subtitles,
+              subtitles_skipped: counts.subtitles_skipped,
+              subtitles_errors: counts.subtitles_errors,
+              scrapes: counts.scrapes,
+              scrapes_skipped: counts.scrapes_skipped,
+              scrapes_errors: counts.scrapes_errors,
+            };
             const base = path.basename(relOut).replace(/\.strm$/i, "").toLowerCase();
             for (const sidecar of sidecars) {
               if (sidecar.kind === "subtitle") {
@@ -2827,6 +3224,17 @@ class Server {
               } else {
                 counts.scrapes_skipped += await this._copySidecarFile(client, sidecar, path.dirname(target.outputPath), counts, "刮削");
               }
+            }
+            const delta = {
+              subtitles: counts.subtitles - before.subtitles,
+              subtitles_skipped: counts.subtitles_skipped - before.subtitles_skipped,
+              subtitles_errors: counts.subtitles_errors - before.subtitles_errors,
+              scrapes: counts.scrapes - before.scrapes,
+              scrapes_skipped: counts.scrapes_skipped - before.scrapes_skipped,
+              scrapes_errors: counts.scrapes_errors - before.scrapes_errors,
+            };
+            if (report && Object.values(delta).some((value) => value !== 0)) {
+              report(Object.assign({ phase: "write" }, delta));
             }
           }
         }
@@ -2868,11 +3276,14 @@ class Server {
           if (expectedByRel.has(relPart)) continue;
           if (ownedByOthers.has(fullPath)) continue;   // 别的映射的地盘，不碰
           try {
+            // 本应用自己的增量清理：标记后再删，目录监听不把它当成「用户删除」写墓碑。
+            this._strmDeleteWatcher.noteSelfUnlink(fullPath);
             fs.unlinkSync(fullPath);
             counts.removed += 1;
             if (report) report({ phase: "finalize", removed: 1 });
             console.log(`[STRM] 删除失效 STRM：${relPart}`);
           } catch (err) {
+            this._strmDeleteWatcher.clearSelfUnlink(fullPath);
             counts.errors += 1;
             if (report) report({ phase: "finalize", errors: 1 });
             console.warn(`[STRM] 删除失败 ${relPart}：${err.message}`);
@@ -3112,11 +3523,26 @@ class Server {
         console.warn(`上传后生成 STRM 失败：越界输出路径 ${outName}`);
         return;
       }
+      // 反向删除墓碑保护：用户删掉的 .strm 不因上传兜底再生成。
+      if (this._strmDeleteWatcher.tombstoneFor(outPath)) {
+        console.log(`[STRM] 墓碑保护，跳过生成：${outName}`);
+        return;
+      }
       const expires = this._redirectSignExpires(); // TTL（v2）
       const sign = this.buildRedirectSignature(String(fileInfo.pickcode || ""), expires);
       const qs = new URLSearchParams({ pickcode: fileInfo.pickcode, file_name: name, expires, sign });
       // STRM 内容完全对齐插件（strm.py build_strm_url）与全量同步 _runStrmMapping
       const content = `${baseUrl}/api/v1/plugin/P115LiteAssistant/redirect?${qs.toString()}\n`;
+      // 已存在且 pickcode/基址一致、expires 仍 >3 天 → 不重写（与全量同步同一判据）。
+      let current = "";
+      try {
+        const stat = fs.statSync(outPath);
+        if (stat.isFile() && stat.size < 8192) current = fs.readFileSync(outPath, "utf8");
+      } catch { /* 不存在 */ }
+      if (current === content ||
+          this._strmContentFresh(current, String(fileInfo.pickcode || ""), baseUrl)) {
+        return;
+      }
       const outDir = path.dirname(outPath);
       if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
       // TOP7：原子写（临时文件 + rename），避免半截 .strm 被播放器读到
@@ -3200,6 +3626,31 @@ class Server {
     const now = new Date();
     const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59);
     return Math.floor(endOfToday.getTime() / 1000) + days * 86400;
+  }
+
+  /**
+   * 现有 .strm 是否仍可用（1.4.9 修复每日全量重写）：
+   * 基址一致 + pickcode 一致 + expires 距今超过 3 天，视为内容未变化。
+   * 每日同步的 expires 会随「今天结束 + 7 天」漂移，只比字符串会导致每天重写全部文件，
+   * 既耗时又把用户删除的 .strm 复活；这里允许签名不同但仍在有效期内。
+   */
+  _strmContentFresh(current, pickcode, baseUrl) {
+    const text = String(current || "").trim();
+    if (!text) return false;
+    const marker = "/api/v1/plugin/P115LiteAssistant/redirect?";
+    const idx = text.indexOf(marker);
+    if (idx < 0) return false;
+    if (text.slice(0, idx) !== String(baseUrl || "")) return false;
+    let params;
+    try {
+      params = new URL(text).searchParams;
+    } catch {
+      return false;
+    }
+    if (String(params.get("pickcode") || "") !== String(pickcode || "")) return false;
+    const expires = parseInt(params.get("expires"), 10);
+    if (!Number.isFinite(expires)) return false;
+    return expires > Math.floor(Date.now() / 1000) + STRM_FRESHNESS_MIN_SECONDS;
   }
 
   verifyRedirectSignature(pickcode, sign, expires) {
