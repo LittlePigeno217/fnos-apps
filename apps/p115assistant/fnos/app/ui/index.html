@@ -544,7 +544,7 @@
       </button>
     </nav>
     <div class="sidebar-foot">
-      <span class="ver" id="appVersion">v1.4.7</span>
+      <span class="ver" id="appVersion">v1.4.8</span>
       <button class="btn btn-mini" id="hotfixMiniBtn" onclick="hotfixMiniClick()" title="检查并应用功能更新（免 fpk）">检查功能更新</button>
     </div>
     <div class="sidebar-foot-status" id="hotfixMiniStatus" hidden></div>
@@ -778,31 +778,6 @@
             <p class="muted" style="margin-top:6px;font-size:12px">上传与 STRM 生成都会按媒体扩展名判定文件；附属文件扩展名在「上传附属文件」开启时生效。</p>
           </div>
         </details>
-        <details class="adv-block" id="advMirrorDelete" style="margin-top:10px;font-size:13px">
-          <summary style="cursor:pointer;padding:8px 12px;border-radius:6px;background:var(--surface);color:var(--danger,#e5534b);">高风险：反向删除 <span class="muted">（本地文件已删 → 云端文件进 115 回收站；默认关闭）</span></summary>
-          <div class="pane" style="padding:12px 16px;margin-top:6px">
-            <div class="field-row" style="align-items:center;gap:8px">
-              <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
-                <input type="checkbox" id="upMirrorDel" onchange="toggleMirrorDelete()">
-                <span>启用反向删除</span>
-              </label>
-              <span class="muted" style="font-size:12px">只处理本应用上传记录且云端仍存在的媒体文件；删除进 115 回收站，可恢复。开关改动立即生效。</span>
-            </div>
-            <div id="mirrorDelBody" style="margin-top:10px">
-              <div class="field-row" style="align-items:center;gap:8px">
-                <button class="btn" id="mirrorScanBtn" onclick="scanMirrorDelete()">扫描可删除项</button>
-                <span class="muted" id="mirrorScanStatus"></span>
-              </div>
-              <div id="mirrorCandList" style="margin-top:8px;max-height:220px;overflow:auto;font-size:12px"></div>
-              <div class="field-row" style="margin-top:10px;align-items:center;gap:8px">
-                <button class="btn" id="mirrorDeleteBtn" onclick="confirmMirrorDelete()" disabled style="color:var(--danger);border-color:var(--danger)">确认删除</button>
-                <span class="muted" id="mirrorDeleteResult"></span>
-              </div>
-              <p class="muted" style="margin-top:6px;font-size:12px">扫描只预览、不删除；确认后会再次弹窗。扫描结果 10 分钟内有效，过期请重新扫描；单次最多 200 项。</p>
-            </div>
-            <p class="muted" id="mirrorOffHint" style="margin-top:8px;font-size:12px">反向删除已关闭：开启后才能扫描与删除。</p>
-          </div>
-        </details>
       </section>
 
       <!-- 签到 -->
@@ -938,6 +913,21 @@
           <div class="field-row" style="margin-top:10px;justify-content:flex-end;gap:8px">
             <span class="muted" id="strmCfgStatus"></span>
             <button class="btn primary" id="strmSaveBtn" onclick="saveStrmCfg()">保存设置</button>
+          </div>
+        </details>
+
+        <details class="adv-block" id="advStrmReverseDelete" style="margin-top:10px;font-size:13px">
+          <summary style="cursor:pointer;padding:8px 12px;border-radius:6px;background:var(--surface);color:var(--danger,#e5534b);">高风险：反向删除 <span class="muted">（删除本地 .strm → 云端对应媒体/字幕/刮削进 115 回收站；默认关闭）</span></summary>
+          <div class="pane" style="padding:12px 16px;margin-top:6px">
+            <div class="field-row" style="align-items:center;gap:8px">
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+                <input type="checkbox" id="strmReverseDelete" onchange="toggleStrmReverseDelete()">
+                <span>启用反向删除</span>
+              </label>
+              <span class="muted" id="strmDeleteStatusLine" style="font-size:12px"></span>
+            </div>
+            <p class="muted" style="margin-top:6px;font-size:12px">删除本地 .strm 后，自动删除云端对应媒体、字幕/刮削；该剧集目录内已无媒体时删除该目录（115 回收站可恢复）</p>
+            <p class="muted" style="margin-top:4px;font-size:12px">只处理本应用生成并记录过的 .strm；删除全部进入 115 回收站，可恢复。开关改动立即生效。</p>
           </div>
         </details>
 
@@ -3473,13 +3463,13 @@ document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{
   b.setAttribute("aria-current", "page");
   el("pageTitle").textContent = TITLES[b.dataset.tab] || "";
   // 离开 STRM 页：停止后台任务轮询并隐藏进度卡，避免隐藏页持续请求
-  if (b.dataset.tab !== "link") stopStrmJobPoll(true);
+  if (b.dataset.tab !== "link"){ stopStrmJobPoll(true); stopStrmDeletePoll(); }
   document.querySelectorAll("section").forEach(s=>s.hidden=true);
   el("tab-"+b.dataset.tab).hidden=false;
   if (b.dataset.tab === "history"){ refreshHistory(); refreshConflicts(); }
   if (b.dataset.tab === "log"){ pollLog(); const lb = el("logBox"); if (lb) lb.scrollTop = lb.scrollHeight; }
   if (b.dataset.tab === "upload"){ loadMappings(); loadExtensions(); startWatchPolling(); }
-  if (b.dataset.tab === "link"){ loadStrmMappings(); }
+  if (b.dataset.tab === "link"){ loadStrmMappings(); startStrmDeletePoll(); }
   if (b.dataset.tab === "signin"){ refreshSigninRange(); }
   // T7：autofocus 只对初始可见元素生效；切到含文本输入的面板时聚焦首个主输入
   const paneEl = el("tab-"+b.dataset.tab);
@@ -3690,7 +3680,6 @@ async function saveUploadCfg(){
     upload_include_sidecars: el("uploadIncludeSidecars").checked === true,
     upload_generate_strm: el("upGenStrm").checked === true,
     upload_delete_source: el("upDelSrc").checked === true,
-    upload_mirror_delete: el("upMirrorDel").checked === true,
     upload_conflict_policy: el("upConflict").value,
     upload_risk_profile: el("upRisk").value,
     rate_limit_profile: el("rateLimit").value,
@@ -3700,112 +3689,6 @@ async function saveUploadCfg(){
   const r = await call("save_config", "POST", updates);
   if (r.success){ clearDirty("upload"); return; }
   alert("保存失败：" + (r.message || ""));
-}
-// ── 反向删除（本地已删 → 云端进 115 回收站）──────────────────────────────
-let mirrorCandidates = [];
-function refreshMirrorDeleteUI(){
-  const on = el("upMirrorDel") && el("upMirrorDel").checked === true;
-  const hint = el("mirrorOffHint"), scanBtn = el("mirrorScanBtn");
-  if (hint) hint.style.display = on ? "none" : "";
-  if (scanBtn) scanBtn.disabled = !on;
-  if (!on) {
-    mirrorCandidates = [];
-    if (el("mirrorCandList")) el("mirrorCandList").innerHTML = "";
-    if (el("mirrorScanStatus")) el("mirrorScanStatus").textContent = "";
-    if (el("mirrorDeleteResult")) el("mirrorDeleteResult").textContent = "";
-  }
-  refreshMirrorDeleteBtn();
-}
-async function toggleMirrorDelete(){
-  const on = el("upMirrorDel").checked === true;
-  // 立即持久化：关闭开关必须马上生效，不能等「保存设置」。
-  const r = await call("save_config", "POST", { upload_mirror_delete: on });
-  if (!r.success){
-    el("upMirrorDel").checked = !on;
-    alert("保存失败：" + (r.message || ""));
-    return;
-  }
-  refreshMirrorDeleteUI();
-}
-function selectedMirrorCandidates(){
-  const out = [];
-  document.querySelectorAll("input.mirror-cand").forEach((cb) => {
-    if (cb.checked) {
-      const item = mirrorCandidates[Number(cb.dataset.i)];
-      if (item) out.push(item);
-    }
-  });
-  return out;
-}
-function refreshMirrorDeleteBtn(){
-  const btn = el("mirrorDeleteBtn");
-  const n = selectedMirrorCandidates().length;
-  if (btn) {
-    btn.disabled = n === 0;
-    btn.textContent = n ? `确认删除 ${n} 项` : "确认删除";
-  }
-}
-async function scanMirrorDelete(){
-  const btn = el("mirrorScanBtn"), st = el("mirrorScanStatus"), list = el("mirrorCandList");
-  mirrorCandidates = [];
-  if (el("mirrorDeleteResult")) el("mirrorDeleteResult").textContent = "";
-  refreshMirrorDeleteBtn();
-  if (btn) btn.disabled = true;
-  if (st) st.textContent = "扫描中…（云端目录较多时需要一会儿）";
-  if (list) list.innerHTML = "";
-  try {
-    const r = await call("mirror_scan", "POST", {});
-    if (!r.success) {
-      if (st) st.textContent = "";
-      alert("扫描失败：" + (r.message || ""));
-      return;
-    }
-    const d = r.data || {};
-    mirrorCandidates = Array.isArray(d.candidates) ? d.candidates : [];
-    if (st) {
-      st.textContent = `扫描 ${d.scanned || 0} 条上传记录：可删除 ${mirrorCandidates.length} 项；云端已不存在 ${d.already_gone || 0} 项（已清理记录）`;
-    }
-    if (!list) return;
-    if (!mirrorCandidates.length) {
-      list.innerHTML = '<p class="muted" style="margin:6px 0">没有可删除项。</p>';
-      return;
-    }
-    list.innerHTML = mirrorCandidates.map((c, i) => `
-      <label style="display:flex;align-items:flex-start;gap:8px;padding:5px 0;border-bottom:1px solid var(--border,#333);cursor:pointer">
-        <input type="checkbox" class="mirror-cand" data-i="${i}" checked style="margin-top:3px">
-        <span style="flex:1;min-width:0">
-          <span class="mono" style="display:block;word-break:break-all">${esc(c.cloud_name)}</span>
-          <span class="muted" style="display:block;word-break:break-all">${esc(c.local_path)}</span>
-          <span class="muted">${esc(c.cloud_dir || "")} · ${fmtSize(c.size)}</span>
-        </span>
-      </label>`).join("");
-    list.querySelectorAll("input.mirror-cand").forEach((cb) => cb.addEventListener("change", refreshMirrorDeleteBtn));
-    refreshMirrorDeleteBtn();
-  } finally {
-    refreshMirrorDeleteUI();
-  }
-}
-async function confirmMirrorDelete(){
-  const picked = selectedMirrorCandidates();
-  if (!picked.length) return;
-  const okGo = confirm(`确认把以下 ${picked.length} 项云端文件移入 115 回收站？\n\n本地源文件已不存在；删除后可在 115 回收站恢复。`);
-  if (!okGo) return;
-  const btn = el("mirrorDeleteBtn"), res = el("mirrorDeleteResult");
-  if (btn) btn.disabled = true;
-  if (res) res.textContent = "删除中…";
-  try {
-    const r = await call("mirror_delete", "POST", { confirm: true, ids: picked.map((c) => c.record_key) });
-    if (!r.success) {
-      if (res) res.textContent = "删除失败";
-      alert("删除失败：" + (r.message || ""));
-      return;
-    }
-    const deleted = (r.data && r.data.deleted) || picked.length;
-    await scanMirrorDelete();
-    if (res) res.textContent = `已移入 115 回收站：${deleted} 项`;
-  } finally {
-    refreshMirrorDeleteBtn();
-  }
 }
 async function saveSigninCfg(){
   const range = el("checkinTimeRange").value.trim();
@@ -3831,6 +3714,47 @@ async function saveStrmCfg(){
   const r = await call("save_config", "POST", updates);
   if (r.success){ clearDirty("strm"); saveStrmBase && saveStrmBase(); return; }
   alert("保存失败：" + (r.message || ""));
+}
+/* ---- STRM 反向删除（本地 .strm 已删 → 云端媒体进 115 回收站，1.4.8） ---- */
+let strmDeleteTimer = null;   // 状态轮询定时器：仅 STRM 页签激活时存在
+async function toggleStrmReverseDelete(){
+  const cb = el("strmReverseDelete");
+  const on = cb && cb.checked === true;
+  if (on && !confirm("确认开启「反向删除」？\n\n删除本地 .strm 后，会自动把云端对应媒体、字幕/刮削移入 115 回收站；剧集目录内已无媒体时目录也一并删除。\n\n删除可在 115 回收站恢复，请确认只删除确实不需要的内容。")){
+    cb.checked = false;
+    return;
+  }
+  const r = await call("save_config", "POST", { strm_reverse_delete: on });
+  if (!r.success){
+    cb.checked = !on;
+    alert("保存失败：" + (r.message || ""));
+    return;
+  }
+  await refreshStrmDeleteStatus();
+}
+function renderStrmDeleteStatus(d){
+  const line = el("strmDeleteStatusLine");
+  if (!line) return;
+  if (!d || d.enabled !== true){ line.textContent = "已关闭"; return; }
+  const parts = [d.running ? "运行中" : "等待启动", `每 ${Number(d.interval_s) || 10}s 检查`];
+  if (Number(d.pending) > 0) parts.push(`待处理 ${Number(d.pending)}`);
+  line.textContent = parts.join(" · ");
+}
+async function refreshStrmDeleteStatus(){
+  const r = await call("strm_delete_status");
+  if (!r.success || !r.data){ renderStrmDeleteStatus(null); return; }
+  const d = r.data;
+  const cb = el("strmReverseDelete");
+  if (cb && document.activeElement !== cb) cb.checked = d.enabled === true;
+  renderStrmDeleteStatus(d);
+}
+function startStrmDeletePoll(){
+  if (strmDeleteTimer) return;
+  refreshStrmDeleteStatus();
+  strmDeleteTimer = setInterval(refreshStrmDeleteStatus, 5000);
+}
+function stopStrmDeletePoll(){
+  if (strmDeleteTimer){ clearInterval(strmDeleteTimer); strmDeleteTimer = null; }
 }
 async function saveAppCfg(){
   const updates = {
@@ -4491,7 +4415,7 @@ async function runStrmSync(){
   pollStrmJob();
 }
 // 离开页面时清掉轮询定时器（不残留闭包/请求）
-window.addEventListener("beforeunload", () => stopStrmJobPoll(false));
+window.addEventListener("beforeunload", () => { stopStrmJobPoll(false); stopStrmDeletePoll(); });
 
 /* ---- 设置（配置项已迁移至应用中心「运行设置」，此处仅展示版本） ---- */
 async function loadSettings(){
@@ -4511,8 +4435,6 @@ async function loadAppSettings(d){
   setCfgCheck("cfgFeishuEnabled", d.feishu_enabled);
   setCfgCheck("upGenStrm", d.upload_generate_strm);
   setCfgCheck("upDelSrc", d.upload_delete_source);
-  setCfgCheck("upMirrorDel", d.upload_mirror_delete);
-  refreshMirrorDeleteUI();
   setCfgSelect("upConflict", d.upload_conflict_policy);
   setCfgSelect("upRisk", d.upload_risk_profile);
   setCfgSelect("rateLimit", d.rate_limit_profile);

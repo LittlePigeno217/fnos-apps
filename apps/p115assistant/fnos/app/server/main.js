@@ -81,9 +81,7 @@ const ACTIONS = new Map([
   ["upload_once", ["POST", "uploadOnce"]],
   ["upload_conflicts", ["GET", "uploadConflicts"]],
   ["upload_conflicts_resolve", ["POST", "resolveUploadConflicts"]],
-  // 反向删除（本地已删除 → 云端进 115 回收站）：扫描预览 + 二次确认删除。
-  ["mirror_scan", ["POST", "mirrorScan"]],
-  ["mirror_delete", ["POST", "mirrorDelete"]],
+  ["strm_delete_status", ["GET", "strmDeleteStatus"]],
   ["task_cancel", ["POST", "taskCancel"]],
   ["checkin_now", ["POST", "checkinNow"]],
   ["fnos_login", ["POST", "fnosLogin"]],
@@ -792,6 +790,13 @@ async function main(argv) {
     console.warn(`恢复文件监听失败：${err.message}`);
   }
 
+  // 启动时按配置恢复 STRM 反向删除监听（默认关闭；关闭时绝不起定时器）。
+  try {
+    api._syncStrmDeleteWatcher();
+  } catch (err) {
+    console.warn(`恢复 STRM 反向删除失败：${err.message}`);
+  }
+
   // 周期调度：每分钟推动一次 Server.schedulerTick。
   const scheduler = setInterval(() => {
     api.schedulerTick().catch((err) => {
@@ -818,6 +823,7 @@ async function main(argv) {
     if (shuttingDown) return;
     shuttingDown = true;
     clearInterval(scheduler);
+    try { api._strmDeleteWatcher.stop(); } catch { /* 忽略 */ }
     console.log("收到退出信号，正在退出");
     server.close(() => exitNow(0));
     // 兜底：长连接或有请求处理中时强制退出

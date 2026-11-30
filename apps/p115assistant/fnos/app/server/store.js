@@ -20,7 +20,7 @@ const TRIM_PKGVAR = process.env.TRIM_PKGVAR || "/tmp/p115assistant_data";
 // 与插件同源的默认配置骨架；更新时只接受 DEFAULT_CONFIG 里已存在的键。
 const DEFAULT_CONFIG = {
   enabled: false,
-  version: "1.4.7",
+  version: "1.4.8",
   rate_limit_profile: "balanced",
   cookie: "",
   tokens: {},
@@ -31,8 +31,6 @@ const DEFAULT_CONFIG = {
   upload_include_sidecars: true,
   upload_generate_strm: false,
   upload_delete_source: false,
-  // 反向删除（高风险，默认关闭）：本地源文件已删除时，把本应用上传记录对应的云端文件移入 115 回收站。
-  upload_mirror_delete: false,
   upload_conflict_policy: "ask",
   upload_media_extensions:
     ".mp4,.mkv,.ts,.iso,.rmvb,.avi,.mov,.mpeg,.mpg,.wmv,.3gp,.asf,.m4v,.m4a,.flv,.m2ts,.tp,.f4v",
@@ -40,6 +38,11 @@ const DEFAULT_CONFIG = {
   strm_mappings: [],
   strm_incremental: true,
   strm_copy_sidecar: true,
+  // STRM 反向删除（高风险，默认关闭）：本地 .strm 被删 → 云端对应媒体/字幕/刮削进 115 回收站。
+  // 仅认 strm_records 账本，与上传源目录无关；删除全部走 115 回收站可恢复。
+  strm_reverse_delete: false,
+  // 反向删除轮询间隔（秒，5-300）：默认 10 秒，不在前端设置中暴露。
+  strm_delete_poll_seconds: 10,
   strm_base_url: "",
   // STRM 播放模式（1.4.2）：redirect=302 直链（115 CDN，默认，等价 1.4.0）；
   // stream=由应用本地流代理（3668 https）转发 115 流，消除「115 直链完整 GET 单次有效 → 首播 403」。
