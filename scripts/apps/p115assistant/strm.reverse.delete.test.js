@@ -145,6 +145,10 @@ function addStrm(store, out, opts) {
   const filePath = path.join(out, opts.rel);
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, `http://127.0.0.1/stream?pc=${opts.pickcode}`);
+  // 1.5.0 增量清理新增「本轮新增」保护（mtime 晚于同步开始时刻 5 秒内不删）；
+  // 夹具统一回拨 mtime，保持「这些是历史存量 .strm」的语义。
+  const oldTime = new Date(1600000000000);
+  fs.utimesSync(filePath, oldTime, oldTime);
   store._records[`${mappingId}:${opts.rel}`] = {
     mapping_id: mappingId,
     mapping_name: "测试映射",
@@ -179,6 +183,7 @@ async function runTick(api) {
     await watcher._tick();
   } finally {
     watcher._running = false;
+    watcher._closeWatchers();   // 关掉本轮同步建立的目录监听，避免测试进程被句柄挂住
   }
 }
 
@@ -907,6 +912,244 @@ test("1.4.9-i) 目录监听不可用（ENOSPC）→ 退回轮询、不抛异常"
   } finally {
     fs.watch = originalWatch;
     watcher.stop();
+    cleanup(out, store);
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 1.5.0：以磁盘为准的快照 + 逐目录监听 + 写入即记账 + 清理时间保护
+// ─────────────────────────────────────────────────────────────────────────────
+
+function redirectStrm(baseUrl, pickcode, name) {
+  const qs = new URLSearchParams({
+    pickcode,
+    file_name: name,
+    expires: Math.floor(Date.now() / 1000) + 5 * 86400,
+    sign: "deadbeef",
+  });
+  return `${baseUrl}/api/v1/plugin/P115LiteAssistant/redirect?${qs.toString()}\n`;
+}
+
+test("1.5.0-a) 无账本 .strm：解析内容坐标并按映射源路径反推云目录，删除后正确反删", async () => {
+  const out = tmpOut();
+  const tree = {
+    [SOURCE_CID]: [dirItem("剧集A", "c1")],
+    c1: [fileItem("E01.mkv", "f-e01", "pc-e01"), fileItem("E02.mkv", "f-e02", "pc-e02")],
+  };
+  const client = makeClient(tree);
+  const mapping = makeMapping();
+  mapping.target_dir = out;
+  const store = makeStore([mapping]);
+  const api = makeApi(store, client);
+  try {
+    store._config.strm_reverse_delete = true;
+    const strmPath = path.join(out, "剧集A/E01.strm");
+    fs.mkdirSync(path.dirname(strmPath), { recursive: true });
+    fs.writeFileSync(strmPath, redirectStrm("http://nas:3667", "pc-e01", "E01.mkv"));
+
+    await runTick(api);
+    const snap = readSnapshot(store)[strmPath];
+    assert.ok(snap, "无账本的 .strm 也必须进入快照");
+    assert.strictEqual(snap.pickcode, "pc-e01", "应从内容解析 pickcode");
+    assert.strictEqual(snap.name, "E01.mkv", "应从内容解析 file_name");
+    assert.strictEqual(snap.source_cid, SOURCE_CID, "source_cid 取映射");
+    assert.strictEqual(snap.cloud_dir, `${SOURCE_PATH}/剧集A`, "云目录 = 映射源路径 + 相对子目录");
+    assert.strictEqual(snap.unresolved, undefined, "解析成功不得标记 unresolved");
+
+    fs.unlinkSync(strmPath);
+    await runTick(api);
+
+    assert.deepStrictEqual(client.deletes, [["f-e01"]], "无账本 .strm 删除后应反删云端媒体");
+    assert.ok(tree.c1.some((item) => item.fid === "f-e02"), "同目录其他媒体不得受影响");
+    assert.deepStrictEqual(readSnapshot(store), {}, "处理后快照清空");
+  } finally {
+    cleanup(out, store);
+  }
+});
+
+test("1.5.0-b) 账本坐标优先于 .strm 内容（内容被篡改也按账本删除）", async () => {
+  const out = tmpOut();
+  const tree = {
+    [SOURCE_CID]: [dirItem("剧集A", "c1")],
+    c1: [fileItem("E01.mkv", "f-e01", "pc-e01"), fileItem("坏文件.mkv", "f-evil", "pc-evil")],
+  };
+  const client = makeClient(tree);
+  const mapping = makeMapping();
+  mapping.target_dir = out;
+  const store = makeStore([mapping]);
+  const api = makeApi(store, client);
+  try {
+    store._config.strm_reverse_delete = true;
+    const strmPath = addStrm(store, out, {
+      rel: "剧集A/E01.strm",
+      name: "E01.mkv",
+      pickcode: "pc-e01",
+      cloudPath: `${SOURCE_PATH}/剧集A/E01.mkv`,
+      cloudDir: `${SOURCE_PATH}/剧集A`,
+    });
+    fs.writeFileSync(strmPath, redirectStrm("http://nas:3667", "pc-evil", "坏文件.mkv"));
+
+    await runTick(api);
+    const snap = readSnapshot(store)[strmPath];
+    assert.strictEqual(snap.pickcode, "pc-e01", "快照必须取账本 pickcode，不信任文件内容");
+    assert.strictEqual(snap.name, "E01.mkv");
+
+    fs.unlinkSync(strmPath);
+    await runTick(api);
+    assert.deepStrictEqual(client.deletes, [["f-e01"]], "应按账本坐标删除正确媒体");
+    assert.ok(tree.c1.some((item) => item.fid === "f-evil"), "内容里的伪造坐标不得被使用");
+  } finally {
+    cleanup(out, store);
+  }
+});
+
+test("1.5.0-c) 内容解析失败且无账本 → unresolved 只记录一次，绝不删除", async () => {
+  const out = tmpOut();
+  const tree = { [SOURCE_CID]: [dirItem("剧集A", "c1")], c1: [fileItem("E01.mkv", "f-e01", "pc-e01")] };
+  const client = makeClient(tree);
+  const mapping = makeMapping();
+  mapping.target_dir = out;
+  const store = makeStore([mapping]);
+  const api = makeApi(store, client);
+  const originalWarn = console.warn;
+  const warned = [];
+  try {
+    store._config.strm_reverse_delete = true;
+    console.warn = (text) => { warned.push(String(text)); };
+    const strmPath = path.join(out, "剧集A/E01.strm");
+    fs.mkdirSync(path.dirname(strmPath), { recursive: true });
+    fs.writeFileSync(strmPath, "这既不是 URL，也没有 pickcode\n");
+
+    await runTick(api);
+    let snap = readSnapshot(store)[strmPath];
+    assert.ok(snap, "解析失败也要记录到快照");
+    assert.strictEqual(snap.unresolved, true, "必须标记 unresolved");
+    assert.strictEqual(warned.filter((line) => line.includes("无法解析")).length, 1,
+      "同一路径只告警一次");
+
+    await runTick(api);
+    assert.strictEqual(warned.filter((line) => line.includes("无法解析")).length, 1,
+      "文件仍在时第二轮不得重复告警");
+
+    fs.unlinkSync(strmPath);
+    await runTick(api);
+    assert.strictEqual(client.deletes.length, 0, "unresolved 条目绝不能触发云端删除");
+    assert.deepStrictEqual(readSnapshot(store), {}, "unresolved 条目消失后从快照移除");
+  } finally {
+    console.warn = originalWarn;
+    cleanup(out, store);
+  }
+});
+
+test("1.5.0-d) 增量清理时间保护：本轮新增的 .strm 不删，旧文件照删", async () => {
+  const out = tmpOut();
+  const tree = { [SOURCE_CID]: [] };   // 云端为空：本地存量 .strm 全部属于失效
+  const client = makeClient(tree);
+  const mapping = makeMapping();
+  mapping.target_dir = out;
+  const store = makeStore([mapping]);
+  const api = makeApi(store, client);
+  try {
+    const freshPath = path.join(out, "本轮新增.strm");
+    const stalePath = path.join(out, "历史失效.strm");
+    fs.writeFileSync(freshPath, redirectStrm("http://nas:3667", "pc-new", "新.mkv"));
+    fs.writeFileSync(stalePath, redirectStrm("http://nas:3667", "pc-old", "旧.mkv"));
+    const oldTime = new Date(1600000000000);
+    fs.utimesSync(stalePath, oldTime, oldTime);
+
+    const counts = await runSync(api, client, out);
+
+    assert.ok(fs.existsSync(freshPath), "本轮新增的 .strm 不得被清理");
+    assert.ok(!fs.existsSync(stalePath), "历史失效 .strm 仍应清理");
+    assert.strictEqual(counts.removed, 1);
+    assert.strictEqual(counts.cleanup_skipped, 1, "跳过的本轮新增应单独计数");
+  } finally {
+    cleanup(out, store);
+  }
+});
+
+test("1.5.0-e) 历史 .strm（旧 mtime + 旧记账）仍会被正常清理", async () => {
+  const out = tmpOut();
+  const tree = { [SOURCE_CID]: [] };
+  const client = makeClient(tree);
+  const mapping = makeMapping();
+  mapping.target_dir = out;
+  const store = makeStore([mapping]);
+  const api = makeApi(store, client);
+  try {
+    const stalePath = addStrm(store, out, {
+      rel: "旧剧集/已失效.strm",
+      name: "已失效.mkv",
+      pickcode: "pc-stale",
+      cloudPath: `${SOURCE_PATH}/旧剧集/已失效.mkv`,
+      cloudDir: `${SOURCE_PATH}/旧剧集`,
+    });
+
+    const counts = await runSync(api, client, out);
+
+    assert.ok(!fs.existsSync(stalePath), "旧 .strm 不得因新保护被漏删");
+    assert.strictEqual(counts.removed, 1);
+    assert.strictEqual(counts.cleanup_skipped, 0);
+    assert.strictEqual(store._records["m1:旧剧集/已失效.strm"], undefined, "幽灵账本应清掉");
+  } finally {
+    cleanup(out, store);
+  }
+});
+
+test("1.5.0-f) 逐目录 non-recursive 监听：新建子目录下一轮补监听，消失的目录关闭", async () => {
+  const out = tmpOut();
+  const store = makeStore([makeMapping()]);
+  const client = makeClient({ [SOURCE_CID]: [] });
+  const api = makeApi(store, client);
+  const watcher = api._strmDeleteWatcher;
+  const originalWatch = fs.watch;
+  const calls = [];
+  const fakes = new Map();
+  try {
+    const mapping = makeMapping();
+    mapping.target_dir = out;
+    store._config.strm_mappings = [mapping];
+    store._config.strm_reverse_delete = true;
+    fs.mkdirSync(path.join(out, "剧集A"), { recursive: true });
+
+    fs.watch = function (dir) {
+      const handle = {
+        dir,
+        argCount: arguments.length,
+        closed: false,
+        on() { return this; },
+        close() { this.closed = true; },
+      };
+      calls.push(handle);
+      fakes.set(path.resolve(dir), handle);
+      return handle;
+    };
+    watcher._running = true;
+    watcher.syncWatchTargets();
+    const watchedDirs = () => Array.from(watcher._watchTargets.keys()).sort();
+    assert.deepStrictEqual(watchedDirs(), [path.resolve(out), path.join(path.resolve(out), "剧集A")].sort());
+    assert.ok(calls.every((call) => call.argCount === 2), "fs.watch(dir, listener)：必须逐目录 non-recursive（不得传 recursive 选项）");
+
+    const before = calls.length;
+    watcher.syncWatchTargets();
+    assert.strictEqual(calls.length, before, "目录树未变化时不得重复建监听");
+
+    fs.mkdirSync(path.join(out, "剧集B/Season1"), { recursive: true });
+    watcher.syncWatchTargets();
+    assert.ok(watchedDirs().includes(path.join(path.resolve(out), "剧集B")), "新增剧集B应补监听");
+    assert.ok(watchedDirs().includes(path.join(path.resolve(out), "剧集B/Season1")), "新增Season1应补监听");
+
+    fs.rmdirSync(path.join(out, "剧集B/Season1"));
+    fs.rmdirSync(path.join(out, "剧集B"));
+    watcher.syncWatchTargets();
+    assert.ok(!watchedDirs().includes(path.join(path.resolve(out), "剧集B")), "消失的目录应移出监听表");
+    assert.ok(!watchedDirs().includes(path.join(path.resolve(out), "剧集B/Season1")));
+    assert.ok(fakes.get(path.join(path.resolve(out), "剧集B")).closed, "消失目录的 watcher 应关闭");
+    assert.ok(fakes.get(path.join(path.resolve(out), "剧集B/Season1")).closed);
+  } finally {
+    fs.watch = originalWatch;
+    watcher._running = false;
+    watcher._closeWatchers();
     cleanup(out, store);
   }
 });

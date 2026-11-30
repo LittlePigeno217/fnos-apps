@@ -36,6 +36,31 @@ function posixDirname(value) {
   return text.slice(0, index);
 }
 
+/** 从 .strm 内容解析云端坐标（反向删除兜底）：115 302 地址里的 pickcode/file_name。
+ * 兼容 pc/name 别名；解析不出任何坐标返回 null（调用方标记 unresolved，绝不猜着删）。 */
+function parseStrmCoordinates(text) {
+  const raw = String(text || "").trim();
+  if (!raw) return null;
+  let query = "";
+  try {
+    query = new URL(raw).search || "";
+  } catch {
+    const index = raw.indexOf("?");
+    query = index >= 0 ? raw.slice(index) : "";
+  }
+  if (!query) return null;
+  let params;
+  try {
+    params = new URLSearchParams(query);
+  } catch {
+    return null;
+  }
+  const pickcode = String(params.get("pickcode") || params.get("pc") || "").trim();
+  const name = String(params.get("file_name") || params.get("name") || "").trim();
+  if (!pickcode && !name) return null;
+  return { pickcode, name };
+}
+
 /** STRM 路径 sanitize（TOP4）：云端文件/目录名不可信，可能含 ../、分隔符、控制字符 →
  * 逐段清洗，剔除路径穿越与非法字符，保证输出只落在目标目录内。 */
 function sanitizeStrmSegment(seg) {
@@ -207,6 +232,10 @@ const STRM_DELETE_TOMBSTONE_MAX_ATTEMPTS = 5;
 const STRM_WATCH_DEBOUNCE_MS = 300;
 // .strm 内 expires 距现在超过 3 天视为内容仍新鲜，同步不重写（避免每日全量重写）。
 const STRM_FRESHNESS_MIN_SECONDS = 3 * 86400;
+// 逐目录监听上限：Node 的 recursive 监听不可靠，改为枚举子目录逐个 watch；超过上限只监听前 2000 个。
+const STRM_WATCH_MAX_DIRS = 2000;
+// 增量清理宽限：本轮同步开始前 5 秒内写入/记账的 .strm 一律不当作失效（防秒传新文件被旧清单误删）。
+const STRM_SYNC_CLEANUP_GRACE_MS = 5000;
 
 function mask(value) {
   if (typeof value === "string" && value.length > 8) {
@@ -453,6 +482,7 @@ class StrmDeleteWatcher {
     this._watchTargets = new Map();   // dir -> { watcher, ok, error }
     this._watchTimers = new Map();    // 绝对路径 -> 300ms 防抖定时器
     this._selfUnlinks = new Map();    // 绝对路径 -> 自清理标记过期定时器
+    this._unresolvedLogged = new Set(); // 解析不出云端坐标的路径（每个只告警一次）
   }
 
   _dataFile(name) {
@@ -608,14 +638,230 @@ class StrmDeleteWatcher {
     return dirs;
   }
 
-  /** 按当前映射对齐监听目录：多映射同一目录只建一个 watch；失败只记状态。 */
+  /** 本轮需要扫描的根目录：启用映射的 target_dir + 账本记录的 target_dir（兼容旧记录）。
+   * 每条根尽量带上所属映射，供无账本 .strm 反推云端坐标（source_path/source_cid）。 */
+  _collectScanRoots(config, records) {
+    const mappings = Array.isArray(config && config.strm_mappings) ? config.strm_mappings : [];
+    const byId = new Map();
+    for (const mapping of mappings) {
+      if (!mapping || typeof mapping !== "object" || mapping.enabled === false) continue;
+      const id = String(mapping.id || "");
+      if (id) byId.set(id, mapping);
+    }
+    const roots = new Map();   // resolved dir -> { dir, mapping, mappingId }
+    const add = (rawDir, mapping, mappingId) => {
+      const raw = String(rawDir || "").trim();
+      if (!raw) return;
+      let dir;
+      try { dir = path.resolve(raw); } catch { return; }
+      const existing = roots.get(dir);
+      if (existing) {
+        if (!existing.mapping && mapping) {
+          existing.mapping = mapping;
+          existing.mappingId = String(mappingId || existing.mappingId || "");
+        }
+        return;
+      }
+      roots.set(dir, { dir, mapping: mapping || null, mappingId: String(mappingId || "") });
+    };
+    for (const mapping of mappings) {
+      if (!mapping || typeof mapping !== "object" || mapping.enabled === false) continue;
+      add(mapping.target_dir || mapping.targetDir, mapping, String(mapping.id || ""));
+    }
+    for (const record of Object.values(records || {})) {
+      if (!record || typeof record !== "object") continue;
+      const mappingId = String(record.mapping_id || "");
+      add(record.target_dir, byId.get(mappingId) || null, mappingId);
+    }
+    return Array.from(roots.values());
+  }
+
+  /** 递归扫描一个根目录下的全部 .strm，重建快照。
+   * 坐标优先级：账本同路径记录 → .strm 内容参数（cloud_dir = 映射源路径 + 相对子目录）；
+   * 两者都没有 → unresolved（只记一次日志，永不参与删除）。 */
+  _scanStrmRoot(rootInfo, recordsByPath, snapshot, diskPaths, scannedDirs) {
+    const root = rootInfo.dir;
+    const mapping = rootInfo.mapping;
+    let sourceBase = mapping
+      ? String(mapping.source_path || mapping.source_name || "").replace(/\\/g, "/")
+      : "";
+    if (sourceBase !== "/") sourceBase = sourceBase.replace(/\/+$/, "");
+    const sourceCid = mapping ? String(mapping.source_cid || mapping.sourceCid || "") : "";
+    const defaultMappingId = String(rootInfo.mappingId || (mapping ? mapping.id || "" : ""));
+    const stack = [root];
+    while (stack.length) {
+      const dir = stack.pop();
+      let entries;
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        continue;   // 目录暂不可读：不计入 scannedDirs，本轮不做删除推断
+      }
+      scannedDirs.add(dir);
+      for (const entry of entries) {
+        if (!entry || !entry.name) continue;
+        const fullPath = path.join(dir, entry.name);
+        if (typeof entry.isSymbolicLink === "function" && entry.isSymbolicLink()) continue;
+        if (typeof entry.isDirectory === "function" && entry.isDirectory()) {
+          stack.push(fullPath);
+          continue;
+        }
+        if (typeof entry.isFile !== "function" || !entry.isFile()) continue;
+        const lower = entry.name.toLowerCase();
+        if (!lower.endsWith(".strm") || lower.endsWith(".tmp")) continue;
+        diskPaths.add(fullPath);
+        let st = null;
+        try { st = fs.statSync(fullPath); } catch { st = null; }
+        const previous = snapshot[fullPath];
+        const record = recordsByPath.get(fullPath);
+        let coords = null;
+        let mappingId = defaultMappingId;
+        if (record) {
+          mappingId = String(record.mapping_id || defaultMappingId);
+          coords = {
+            pickcode: String(record.pickcode || ""),
+            name: String(record.name || ""),
+            cloud_dir: String(record.cloud_dir || ""),
+            cloud_path: String(record.cloud_path || ""),
+            source_cid: String(record.source_cid || ""),
+          };
+        }
+        if (!coords || (!coords.pickcode && !coords.name)) {
+          let text = "";
+          try { text = fs.readFileSync(fullPath, "utf8"); } catch { text = ""; }
+          const parsed = parseStrmCoordinates(text);
+          if (parsed) {
+            const relDir = posixDirname(path.relative(root, fullPath).split(path.sep).join("/"));
+            let cloudDir = "";
+            if (sourceBase) {
+              if (!relDir) cloudDir = sourceBase;
+              else if (sourceBase === "/") cloudDir = `/${relDir}`;
+              else cloudDir = `${sourceBase}/${relDir}`;
+            }
+            coords = {
+              pickcode: parsed.pickcode,
+              name: parsed.name,
+              cloud_dir: cloudDir,
+              cloud_path: cloudDir && parsed.name
+                ? (cloudDir === "/" ? `/${parsed.name}` : `${cloudDir}/${parsed.name}`)
+                : "",
+              source_cid: sourceCid,
+            };
+          }
+        }
+        if (!coords || (!coords.pickcode && !coords.name)) {
+          snapshot[fullPath] = {
+            path: fullPath,
+            mapping_id: mappingId,
+            name: "",
+            pickcode: "",
+            cloud_dir: "",
+            cloud_path: "",
+            source_cid: String(sourceCid || ""),
+            target_dir: String((record && record.target_dir) || root),
+            unresolved: true,
+            size: st ? st.size : 0,
+            mtime: st ? st.mtimeMs : 0,
+            first_seen: previous && previous.first_seen ? previous.first_seen : Date.now(),
+          };
+          if (!this._unresolvedLogged.has(fullPath)) {
+            this._unresolvedLogged.add(fullPath);
+            console.warn(`[STRM] 反向删除：无法解析 ${fullPath} 的云端坐标（无账本且内容缺 pickcode/file_name），仅记录，不参与删除`);
+          }
+          continue;
+        }
+        this._unresolvedLogged.delete(fullPath);
+        snapshot[fullPath] = {
+          path: fullPath,
+          mapping_id: mappingId,
+          name: String(coords.name || ""),
+          pickcode: String(coords.pickcode || ""),
+          cloud_dir: String(coords.cloud_dir || ""),
+          cloud_path: String(coords.cloud_path || ""),
+          source_cid: String(coords.source_cid || sourceCid || ""),
+          target_dir: String((record && record.target_dir) || root),
+          size: st ? st.size : 0,
+          mtime: st ? st.mtimeMs : 0,
+          first_seen: previous && previous.first_seen ? previous.first_seen : Date.now(),
+        };
+      }
+    }
+  }
+
+  /** 目录是否已被本轮扫描证明「真的没有这个文件」：只有根内、且最近存在的祖先目录
+   * 在本轮成功扫描过，才允许把快照条目转成删除；目标目录未挂载/不可读时绝不误删。 */
+  _deletionCovered(filePath, roots, scannedDirs) {
+    let under = false;
+    for (const info of roots) {
+      if (pathWithinDirectory(info.dir, filePath)) { under = true; break; }
+    }
+    if (!under) return false;
+    let dir = path.dirname(filePath);
+    for (let depth = 0; depth < 64; depth += 1) {
+      let exists = false;
+      try { exists = fs.existsSync(dir); } catch { exists = false; }
+      if (exists) return scannedDirs.has(dir);
+      const up = path.dirname(dir);
+      if (up === dir) return false;
+      dir = up;
+    }
+    return false;
+  }
+
+  /** 枚举需要逐目录监听的目录（映射输出根 + 全部子目录），最多 STRM_WATCH_MAX_DIRS 个。 */
+  _listWatchDirs(roots) {
+    const dirs = [];
+    const seen = new Set();
+    const stack = [];
+    for (const root of roots) {
+      if (!root || seen.has(root)) continue;
+      seen.add(root);
+      stack.push(root);
+    }
+    while (stack.length && dirs.length < STRM_WATCH_MAX_DIRS) {
+      const dir = stack.pop();
+      dirs.push(dir);
+      let entries;
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        continue;   // 目录暂不可读：仍监听该目录本身，子目录靠轮询兜底
+      }
+      const children = [];
+      for (const entry of entries) {
+        if (!entry || !entry.name) continue;
+        if (typeof entry.isSymbolicLink === "function" && entry.isSymbolicLink()) continue;
+        if (typeof entry.isDirectory !== "function" || !entry.isDirectory()) continue;
+        children.push(path.join(dir, entry.name));
+      }
+      children.sort((a, b) => a.localeCompare(b));
+      for (let i = children.length - 1; i >= 0; i -= 1) {
+        const child = children[i];
+        if (seen.has(child)) continue;
+        seen.add(child);
+        stack.push(child);
+      }
+    }
+    if (dirs.length >= STRM_WATCH_MAX_DIRS) {
+      console.warn(`[STRM] 反向删除：监听目录超过 ${STRM_WATCH_MAX_DIRS} 个，仅监听前 ${STRM_WATCH_MAX_DIRS} 个（其余靠轮询兜底）`);
+    }
+    return dirs.slice(0, STRM_WATCH_MAX_DIRS);
+  }
+
+  /** 按当前配置对齐监听目录：多映射同一目录只建一个 watch；新增子目录补监听、消失的关闭。
+   * 逐目录 non-recursive：Node 的 recursive 监听在部分平台不覆盖监听后新建的子目录。 */
   syncWatchTargets() {
     if (!this._running) return;
     let config;
     try { config = this._server.store.getConfig(); } catch { return; }
-    const desired = new Set(
-      config.strm_reverse_delete === true ? this._enabledTargetDirs(config) : []
-    );
+    const roots = config.strm_reverse_delete === true ? this._enabledTargetDirs(config) : [];
+    let desired;
+    try {
+      desired = new Set(this._listWatchDirs(roots));
+    } catch (err) {
+      console.warn(`[STRM] 反向删除：枚举监听目录失败（保持现有监听）：${err.message}`);
+      return;
+    }
     for (const [dir, info] of Array.from(this._watchTargets.entries())) {
       if (desired.has(dir)) continue;
       this._closeWatcher(dir, info);
@@ -630,7 +876,8 @@ class StrmDeleteWatcher {
     const info = { watcher: null, ok: false, error: "" };
     this._watchTargets.set(dir, info);
     try {
-      const watcher = fs.watch(dir, { recursive: true }, (eventType, filename) => {
+      // 逐目录 non-recursive：recursive 模式在部分平台不覆盖监听后新建的子目录。
+      const watcher = fs.watch(dir, (eventType, filename) => {
         this._onWatchEvent(dir, eventType, filename);
       });
       watcher.on("error", (err) => {
@@ -809,7 +1056,9 @@ class StrmDeleteWatcher {
       const snapshot = this._ensureSnapshot();
       const tombstones = this._ensureTombstones();
       const records = this._server._getStrmRecords();
-      const now = Date.now();
+
+      // 目录监听随目录树对齐：新增子目录补监听，消失的关闭（逐目录 non-recursive）
+      this.syncWatchTargets();
 
       // 0) 本地 .strm 又出现（用户恢复）→ 撤销删除意图，不碰云端
       for (const key of Object.keys(tombstones)) {
@@ -818,25 +1067,25 @@ class StrmDeleteWatcher {
         if (exists) delete tombstones[key];
       }
 
-      // 1) 用账本刷新快照：账本里存在、磁盘上仍在的 .strm → 记录/更新云端坐标。
-      const recordPaths = new Set();
+      // 1) 以磁盘为准重建快照：遍历每个启用映射的输出目录，收集全部 .strm。
+      //    坐标优先取账本；无账本则解析 .strm 内容（pickcode/file_name + 映射源路径反推云目录）。
+      //    两者都解析不出 → unresolved，只记录、永不参与删除。
+      const recordsByPath = new Map();
       for (const record of Object.values(records)) {
         if (!record || typeof record !== "object") continue;
-        const filePath = String(record.path || "").trim();
-        if (!filePath || !fs.existsSync(filePath)) continue;
-        recordPaths.add(filePath);
-        const previous = snapshot[filePath];
-        snapshot[filePath] = {
-          mapping_id: String(record.mapping_id || ""),
-          name: String(record.name || ""),
-          pickcode: String(record.pickcode || ""),
-          cloud_dir: String(record.cloud_dir || ""),
-          cloud_path: String(record.cloud_path || ""),
-          source_cid: String(record.source_cid || ""),
-          target_dir: String(record.target_dir || ""),
-          size: parseInt(record.size, 10) || 0,
-          first_seen: previous && previous.first_seen ? previous.first_seen : now,
-        };
+        const recordPath = String(record.path || "").trim();
+        if (!recordPath) continue;
+        try { recordsByPath.set(path.resolve(recordPath), record); } catch { /* 非法路径忽略 */ }
+      }
+      const roots = this._collectScanRoots(config, records);
+      const scannedDirs = new Set();
+      const diskPaths = new Set();
+      for (const rootInfo of roots) {
+        try {
+          this._scanStrmRoot(rootInfo, recordsByPath, snapshot, diskPaths, scannedDirs);
+        } catch (err) {
+          console.warn(`[STRM] 反向删除：扫描 ${rootInfo.dir} 失败（本轮不做删除推断）：${err.message}`);
+        }
       }
 
       // 2) 先处理已有墓碑（事件刚写入的优先），再处理快照发现的删除。
@@ -844,16 +1093,29 @@ class StrmDeleteWatcher {
       const attempted = new Set();
       let total = await this._drainTombstones(STRM_DELETE_MAX_PER_TICK, false, attempted);
 
-      // 3) 快照有、磁盘已无 → 转墓碑（快照让位给墓碑）；磁盘恢复的条目移出快照。
+      // 3) 快照有、磁盘已无 → 转墓碑。只有「本轮确实扫描过」的目录才允许推断删除，
+      //    目标目录未挂载/不可读时保留快照，绝不误删云端。
       for (const filePath of Object.keys(snapshot)) {
+        const entry = snapshot[filePath] || {};
         let exists = false;
         try { exists = fs.existsSync(filePath); } catch { exists = false; }
+        let underRoots = false;
+        for (const info of roots) {
+          if (pathWithinDirectory(info.dir, filePath)) { underRoots = true; break; }
+        }
         if (exists) {
-          if (!recordPaths.has(filePath)) delete snapshot[filePath];
+          let parentScanned = false;
+          try { parentScanned = scannedDirs.has(path.dirname(filePath)); } catch { parentScanned = false; }
+          if (!underRoots || (parentScanned && !diskPaths.has(filePath))) delete snapshot[filePath];
           continue;
         }
-        const entry = snapshot[filePath] || {};
+        if (!underRoots) { delete snapshot[filePath]; continue; }
+        if (!this._deletionCovered(filePath, roots, scannedDirs)) continue;
         delete snapshot[filePath];
+        this._unresolvedLogged.delete(filePath);
+        if (entry.unresolved || (!String(entry.pickcode || "") && !String(entry.name || ""))) {
+          continue;   // 解析不出云端坐标：只记录、不删除
+        }
         this._addTombstone(filePath, entry);
       }
 
@@ -986,6 +1248,12 @@ class StrmDeleteWatcher {
     if (!mapping) {
       // 一次性任务的记录（once:<cid>）或映射已删除：没有稳定的源根可校验，放弃处理。
       console.warn(`[STRM] 反向删除跳过 ${filePath}：映射 ${mappingId || "(空)"} 不存在`);
+      this._removeRecordByPath(filePath);
+      return "skipped";
+    }
+    if (!String(entry.cloud_dir || "").trim()) {
+      // 没有云目录坐标（无账本 + 内容解析失败/源根未知）：不敢猜根目录同名文件就是它。
+      console.warn(`[STRM] 反向删除跳过 ${filePath}：缺少 cloud_dir 坐标`);
       this._removeRecordByPath(filePath);
       return "skipped";
     }
@@ -3009,7 +3277,10 @@ class Server {
   }
 
   async _runStrmMapping(client, mapping, sourceCid, targetDir, baseUrl, incremental, mediaExts, progress) {
-    const counts = { added: 0, updated: 0, removed: 0, skipped: 0, errors: 0, subtitles: 0, subtitles_skipped: 0, subtitles_errors: 0, scrapes: 0, scrapes_skipped: 0, scrapes_errors: 0 };
+    // 本轮同步开始时刻：清理时晚于它的 .strm（或晚于它记账的记录）都算「本轮新增」，
+    // 不参与失效清理——防止扫描 08:48 开始、09:32 秒传生成的新 .strm 被同一轮清理误删。
+    const syncStartedAt = Date.now();
+    const counts = { added: 0, updated: 0, removed: 0, skipped: 0, errors: 0, cleanup_skipped: 0, subtitles: 0, subtitles_skipped: 0, subtitles_errors: 0, scrapes: 0, scrapes_skipped: 0, scrapes_errors: 0 };
     const mappingId = String(mapping.id || sourceCid || "default");
     // 进度回调（可选）：只报增量，由调用方累计；回调异常绝不影响同步主流程
     const report = typeof progress === "function"
@@ -3258,6 +3529,13 @@ class Server {
       const owned = String(record.path || "").trim();
       if (owned) ownedByOthers.add(owned);
     }
+    const recordsByPath = new Map();
+    for (const record of Object.values(records)) {
+      if (!record || typeof record !== "object") continue;
+      const recordPath = String(record.path || "").trim();
+      if (!recordPath) continue;
+      try { recordsByPath.set(path.resolve(recordPath), record); } catch { /* 忽略非法路径 */ }
+    }
     if (report) report({ phase: "finalize" });
     if (incremental) {
       const walkRemove = (directory) => {
@@ -3275,6 +3553,16 @@ class Server {
           const relPart = path.relative(targetDir, fullPath).split(path.sep).join("/");
           if (expectedByRel.has(relPart)) continue;
           if (ownedByOthers.has(fullPath)) continue;   // 别的映射的地盘，不碰
+          // 本轮新增保护：本次同步开始前 5 秒内写入的 .strm，或本轮刚记账的记录，一律跳过。
+          const record = recordsByPath.get(path.resolve(fullPath));
+          const recordSyncedMs = record ? (parseInt(record.synced_at, 10) || 0) * 1000 : 0;
+          if (st.mtimeMs >= syncStartedAt - STRM_SYNC_CLEANUP_GRACE_MS ||
+              recordSyncedMs >= syncStartedAt - STRM_SYNC_CLEANUP_GRACE_MS) {
+            counts.cleanup_skipped += 1;
+            if (report) report({ phase: "finalize", cleanup_skipped: 1 });
+            console.log(`[STRM] 清理跳过（本轮新增）：${relPart}`);
+            continue;
+          }
           try {
             // 本应用自己的增量清理：标记后再删，目录监听不把它当成「用户删除」写墓碑。
             this._strmDeleteWatcher.noteSelfUnlink(fullPath);
@@ -3292,16 +3580,16 @@ class Server {
       };
       walkRemove(targetDir);
       if (this._strmCancelled()) return counts;
+      if (counts.removed > 0 || counts.cleanup_skipped > 0) {
+        console.log(`[STRM] 失效清理：删除 ${counts.removed}，跳过本轮新增 ${counts.cleanup_skipped}`);
+      }
     }
 
     // 5) 记账：每个生成出来的 .strm 一条记录，媒体账本与云端核对都读它。
     //    文件没换过（同一 pickcode）就保留上一轮的核对结果，不必重问 115。
     const nowSec = Math.floor(Date.now() / 1000);
     for (const [outName, target] of expectedByRel) {
-      const key = `${mappingId}:${outName}`;
-      const previous = records[key];
-      const sameFile = previous && String(previous.pickcode || "") === String(target.file.pickcode || "");
-      records[key] = {
+      this._upsertStrmRecord(records, {
         mapping_id: mappingId,
         mapping_name: String(mapping.name || ""),
         rel: outName,
@@ -3315,9 +3603,7 @@ class Server {
         source_cid: String(sourceCid),
         target_dir: String(targetDir),
         synced_at: nowSec,
-        verify_state: sameFile ? String(previous.verify_state || "") : "",
-        verify_at: sameFile ? (parseInt(previous.verify_at || 0, 10) || 0) : 0,
-      };
+      });
     }
     // 磁盘上已经不存在的记录顺手清掉，别让账本留着幽灵条目
     for (const key of Object.keys(records)) {
@@ -3376,6 +3662,35 @@ class Server {
   }
 
   // ── STRM 记录读写 ──
+  /** 统一写入/更新一条 .strm 账本（key=mappingId:rel）。
+   * 同一 pickcode 视为同一文件，保留上一轮核对结果；换文件则清空核对状态。 */
+  _upsertStrmRecord(records, entry) {
+    const mappingId = String(entry.mapping_id || "");
+    const rel = String(entry.rel || "");
+    const key = `${mappingId}:${rel}`;
+    const previous = records[key];
+    const sameFile = previous && String(previous.pickcode || "") === String(entry.pickcode || "");
+    const record = {
+      mapping_id: mappingId,
+      mapping_name: String(entry.mapping_name || ""),
+      rel,
+      path: String(entry.path || ""),
+      name: String(entry.name || ""),
+      size: parseInt(entry.size, 10) || 0,
+      mtime: parseInt(entry.mtime, 10) || 0,
+      pickcode: String(entry.pickcode || ""),
+      cloud_path: String(entry.cloud_path || ""),
+      cloud_dir: String(entry.cloud_dir || ""),
+      source_cid: String(entry.source_cid || ""),
+      target_dir: String(entry.target_dir || ""),
+      synced_at: parseInt(entry.synced_at, 10) || Math.floor(Date.now() / 1000),
+      verify_state: sameFile ? String(previous.verify_state || "") : "",
+      verify_at: sameFile ? (parseInt(previous.verify_at || 0, 10) || 0) : 0,
+    };
+    records[key] = record;
+    return record;
+  }
+
   _getStrmRecords() {
     try {
       return this.store.getStrmRecords();
@@ -3528,6 +3843,44 @@ class Server {
         console.log(`[STRM] 墓碑保护，跳过生成：${outName}`);
         return;
       }
+      // 写入即记账：反向删除只认账本/内容坐标；秒传即时生成的 .strm 必须立刻有记录，
+      // 否则目录监听拿不到云端坐标，用户删了也不会反应。
+      const cloudRel = String(cloudRelPath || "").replace(/\\/g, "/").replace(/^\/+/, "");
+      const cloudRelDir = posixDirname(cloudRel);
+      let sourceRaw = String(mapping.source_path || mapping.source_name || "").replace(/\\/g, "/");
+      if (sourceRaw !== "/") sourceRaw = sourceRaw.replace(/\/+$/, "");
+      let cloudDir = "";
+      if (sourceRaw) {
+        if (!cloudRelDir) cloudDir = sourceRaw;
+        else if (sourceRaw === "/") cloudDir = `/${cloudRelDir}`;
+        else cloudDir = `${sourceRaw}/${cloudRelDir}`;
+      }
+      const cloudPath = cloudDir && name
+        ? (cloudDir === "/" ? `/${name}` : `${cloudDir}/${name}`)
+        : "";
+      const accountStrm = () => {
+        try {
+          const records = this._getStrmRecords();
+          this._upsertStrmRecord(records, {
+            mapping_id: String(mapping.id || targetCid || "default"),
+            mapping_name: String(mapping.name || ""),
+            rel: outName,
+            path: outPath,
+            name,
+            size: 0,
+            mtime: 0,
+            pickcode: String(fileInfo.pickcode || ""),
+            cloud_path: cloudPath,
+            cloud_dir: cloudDir,
+            source_cid: targetCid,
+            target_dir: String(targetDir),
+            synced_at: Math.floor(Date.now() / 1000),
+          });
+          this._saveStrmRecords(records);
+        } catch (err) {
+          console.warn(`[STRM] 上传后记账失败：${err.message}`);
+        }
+      };
       const expires = this._redirectSignExpires(); // TTL（v2）
       const sign = this.buildRedirectSignature(String(fileInfo.pickcode || ""), expires);
       const qs = new URLSearchParams({ pickcode: fileInfo.pickcode, file_name: name, expires, sign });
@@ -3541,6 +3894,7 @@ class Server {
       } catch { /* 不存在 */ }
       if (current === content ||
           this._strmContentFresh(current, String(fileInfo.pickcode || ""), baseUrl)) {
+        accountStrm();
         return;
       }
       const outDir = path.dirname(outPath);
@@ -3549,6 +3903,7 @@ class Server {
       const tmp = `${outPath}.${process.pid}.tmp`;
       fs.writeFileSync(tmp, content);
       fs.renameSync(tmp, outPath);
+      accountStrm();
       this.recordLog(`上传完成，生成 STRM：${outName}`, "INFO", "STRM");
     } catch (err) {
       console.warn(`上传后生成 STRM 失败：${err.message}`);
