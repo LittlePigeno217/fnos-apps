@@ -174,6 +174,13 @@ const PUBLIC_CONFIG_FIELDS = new Set([
   "upload_delete_source",
   "strm_reverse_delete",
   "strm_delete_poll_seconds",
+  "strm_delete_intent_record",
+  "strm_intent_poll_seconds",
+  "strm_intent_retention_days",
+  "strm_intent_max_entries",
+  "strm_shadow_ledger",
+  "strm_shadow_interval_seconds",
+  "strm_shadow_max_items",
   "upload_conflict_policy",
   "upload_media_extensions",
   "upload_sidecar_extensions",
@@ -202,6 +209,13 @@ const EDITABLE_CONFIG_FIELDS = new Set([
   "upload_delete_source",
   "strm_reverse_delete",
   "strm_delete_poll_seconds",
+  "strm_delete_intent_record",
+  "strm_intent_poll_seconds",
+  "strm_intent_retention_days",
+  "strm_intent_max_entries",
+  "strm_shadow_ledger",
+  "strm_shadow_interval_seconds",
+  "strm_shadow_max_items",
   "upload_conflict_policy",
   "upload_media_extensions",
   "upload_sidecar_extensions",
@@ -783,6 +797,7 @@ class StrmDeleteWatcher {
           size: st ? st.size : 0,
           mtime: st ? st.mtimeMs : 0,
           first_seen: previous && previous.first_seen ? previous.first_seen : Date.now(),
+          seen_at: Date.now(),
         };
       }
     }
@@ -941,13 +956,28 @@ class StrmDeleteWatcher {
     if (this._consumeSelfUnlink(key)) return;  // 同步自身清理产生的删除，不写墓碑
     let config;
     try { config = this._server.store.getConfig(); } catch { return; }
-    if (config.strm_reverse_delete !== true) return;
     const entry = this._lookupTrackedEntry(key);
     if (!entry || (!entry.pickcode && !entry.name)) {
       console.warn(`[STRM] 反向删除：未找到 ${path.basename(key)} 的云端坐标，跳过`);
       return;
     }
-    this._addTombstone(key, entry);
+    // P0-4：无论开关状态，先落盘「删除意图」（绝不调用 115）。
+    // 关闭态：只记录 → 重建判定据此一票否决，用户不会看到 .strm 自己回来。
+    // 开启态：记录成功后才允许建墓碑，否则宁可这一轮不删，也不丢证据。
+    const recorded = this._server._recordDeleteIntent(key, entry, "watch");
+    if (config.strm_reverse_delete !== true) {
+      if (recorded) {
+        this._server.recordLog(
+          `已记录删除意图（反向删除开关关闭，云端未改动）：${path.basename(key)}`, "INFO", "STRM"
+        );
+      }
+      return;
+    }
+    if (!recorded) {
+      console.warn(`[STRM] 反向删除：删除意图落盘失败，本次不改动云端：${path.basename(key)}`);
+      return;
+    }
+    this._addTombstone(key, entry, { origin: "watch", armed: true });
     this._removeEntry(key);
     this._tick().catch((err) => console.warn(`[STRM] 反向删除事件处理异常：${err.message}`));
   }
@@ -1060,11 +1090,14 @@ class StrmDeleteWatcher {
       // 目录监听随目录树对齐：新增子目录补监听，消失的关闭（逐目录 non-recursive）
       this.syncWatchTargets();
 
-      // 0) 本地 .strm 又出现（用户恢复）→ 撤销删除意图，不碰云端
+      // 0) 本地 .strm 又出现（用户恢复）→ 撤销删除意图与墓碑，不碰云端
       for (const key of Object.keys(tombstones)) {
         let exists = false;
         try { exists = fs.existsSync(key); } catch { exists = false; }
-        if (exists) delete tombstones[key];
+        if (exists) {
+          delete tombstones[key];
+          this._server._reviveDeleteIntent(key);
+        }
       }
 
       // 1) 以磁盘为准重建快照：遍历每个启用映射的输出目录，收集全部 .strm。
@@ -1183,7 +1216,15 @@ class StrmDeleteWatcher {
         if (result === "deleted") {
           summary.deleted += 1;
           if (pickcode) this._deletedThisTick.add(pickcode);
+        } else if (result === "absent") {
+          summary.absent += 1;
+          summary.skipped += 1;
+        } else if (result === "restored") {
+          summary.restored += 1;
         } else {
+          // unresolved：坐标解析不出，未调用 115。单列，便于在界面上区分
+          // 「云端确实没有」（absent）与「我们根本不知道该删哪个」（unresolved）。
+          summary.unresolved += 1;
           summary.skipped += 1;
         }
       } catch (err) {
@@ -1200,20 +1241,39 @@ class StrmDeleteWatcher {
 
   async _processTombstone(key, tombstone) {
     const filePath = String(tombstone.path || key);
-    // 恢复竞态：真正处理前再确认 .strm 仍不存在；已恢复则撤销墓碑。
+    // 恢复竞态：真正处理前再确认 .strm 仍不存在；已恢复则撤销墓碑与删除意图。
     let exists = false;
     try { exists = fs.existsSync(key); } catch { exists = false; }
     if (exists) {
+      this._server._reviveDeleteIntent(filePath);
       this._deleteTombstone(key);
       this._removeEntry(filePath);
       this._removeRecordByPath(filePath);
-      return "skipped";
+      return "restored";
     }
     const config = this._server.store.getConfig();
     if (config.strm_reverse_delete !== true) return "off";
+    // P0-1：删除动作之前，意图必须已经落盘。事件/快照路径通常已写过，
+    // 这里再确认一次（写失败 → 抛错走 failure 分支，绝不清任何本地记录）。
+    if (!this._server._recordDeleteIntent(filePath, tombstone, "tombstone")) {
+      throw new Error("删除意图台账写入失败，已中止本次删除");
+    }
     const result = await this._deleteTrackedEntry(filePath, tombstone, config);
+    // P0-1：先记账（写盘成功），再清墓碑/快照/账本。任何一步失败都保留证据。
+    const stateByResult = { deleted: "deleted", absent: "absent", unresolved: "unresolved" };
+    const outcomeState = stateByResult[result] || "unresolved";
+    const persisted = this._server._markDeleteIntent(filePath, outcomeState, {
+      source: "tombstone",
+      last_error: result === "unresolved" ? "云端坐标无法解析，未执行删除" : "",
+    });
+    if (!persisted) {
+      throw new Error("删除结果未能写入意图台账，保留墓碑待重试");
+    }
     this._deleteTombstone(key);
     this._removeEntry(filePath);
+    // unresolved：保留账本记录（坐标仍不可解析，删记录等于丢证据）。
+    // deleted / absent：云端已无对应媒体，账本记录可以清掉。
+    if (result === "deleted" || result === "absent") this._removeRecordByPath(filePath);
     return result;
   }
 
@@ -1227,6 +1287,13 @@ class StrmDeleteWatcher {
     if (attempts >= STRM_DELETE_TOMBSTONE_MAX_ATTEMPTS && tombstone.state !== "failed") {
       tombstone.state = "failed";
       const detail = `已重试 ${attempts} 次仍未成功：${path.basename(filePath)}（${tombstone.last_error}）`;
+      // P0-2：失败必须同时进意图台账，界面（status.intents.by_state.failed）才看得见，
+      // 不允许「本地清干净、云端其实还在」的静默成功。
+      this._server._markDeleteIntent(filePath, "failed", {
+        attempts,
+        last_error: tombstone.last_error,
+        source: "tombstone",
+      });
       try {
         this._server.store.appendHistory({
           ts: Date.now(), type: "strm", title: "反向删除失败", detail, ok: false,
@@ -1238,7 +1305,13 @@ class StrmDeleteWatcher {
     }
   }
 
-  /** 按墓碑/快照坐标删除云端媒体与附属；成功或云端已不存在都返回结果字符串。 */
+  /** 按墓碑/快照坐标删除云端媒体与附属。
+   *  P0-2 返回四种结果（不再用含糊的 "skipped"）：
+   *    "deleted"    删除成功（含字幕/刮削与空目录清理）
+   *    "absent"     能确定云端没有（目录链不存在 / 目录里没有该媒体）—— 可清账本
+   *    "unresolved" 坐标解析不出（映射缺失 / 缺 cloud_dir / 不在映射源内）—— 保留账本
+   *    抛错          调用失败（网络/接口异常）—— 由 _drainTombstones 记 failed
+   *  本方法**不清理任何本地记录**：P0-1 要求调用方先写台账再清理。 */
   async _deleteTrackedEntry(filePath, entry, config) {
     const mappingId = String(entry.mapping_id || "");
     const mappings = Array.isArray(config.strm_mappings) ? config.strm_mappings : [];
@@ -1247,22 +1320,20 @@ class StrmDeleteWatcher {
     );
     if (!mapping) {
       // 一次性任务的记录（once:<cid>）或映射已删除：没有稳定的源根可校验，放弃处理。
+      // P0-2：这是「不知道删哪个」，不是「云端没有」→ unresolved（保留账本记录）。
       console.warn(`[STRM] 反向删除跳过 ${filePath}：映射 ${mappingId || "(空)"} 不存在`);
-      this._removeRecordByPath(filePath);
-      return "skipped";
+      return "unresolved";
     }
     if (!String(entry.cloud_dir || "").trim()) {
       // 没有云目录坐标（无账本 + 内容解析失败/源根未知）：不敢猜根目录同名文件就是它。
       console.warn(`[STRM] 反向删除跳过 ${filePath}：缺少 cloud_dir 坐标`);
-      this._removeRecordByPath(filePath);
-      return "skipped";
+      return "unresolved";
     }
     const sourcePath = String(mapping.source_path || mapping.source_name || "/");
     const segments = relativeCloudSegments(sourcePath, entry.cloud_dir);
     if (segments === null) {
       console.warn(`[STRM] 反向删除跳过 ${filePath}：云目录 ${entry.cloud_dir || "(空)"} 不在映射源内`);
-      this._removeRecordByPath(filePath);
-      return "skipped";
+      return "unresolved";
     }
     const client = this._server._getClient();
     const sourceCid = String(entry.source_cid || mapping.source_cid || "0");
@@ -1276,9 +1347,8 @@ class StrmDeleteWatcher {
       );
       const cid = found ? U115Client._itemId(found) : "";
       if (!cid) {
-        // 云端目录整条链已不存在 → 媒体必然不在，清理跟踪即可。
-        this._removeRecordByPath(filePath);
-        return "skipped";
+        // P0-2：云端目录整条链已不存在 → 媒体必然不在 = absent（可安全清账本）。
+        return "absent";
       }
       parentCid = String(cid);
       chain.push({ cid: parentCid, name });
@@ -1303,9 +1373,9 @@ class StrmDeleteWatcher {
       }
     }
     if (!media) {
-      // 云端媒体已不存在（或已被替换）：不报错、不重试，清理账本。
-      this._removeRecordByPath(filePath);
-      return "skipped";
+      // P0-2：云端媒体已不存在（或已被替换）= absent，不报错、不重试。
+      // 与 unresolved 的区别：这里我们能确定目标目录、也确认里面没有这个媒体。
+      return "absent";
     }
     const mediaName = U115Client._itemName(media);
     const mediaId = String(U115Client._itemId(media) || "");
@@ -1328,7 +1398,6 @@ class StrmDeleteWatcher {
     } catch (err) {
       console.warn(`[STRM] 反向删除：云端媒体已删，目录清理失败 ${filePath}：${err.message}`);
     }
-    this._removeRecordByPath(filePath);
     const detail = `删除 1 个媒体 + ${sidecars} 个附属，目录 ${dirs} 个`;
     try {
       this._server.store.appendHistory({
@@ -1743,6 +1812,46 @@ class Server {
       }
       updates.strm_delete_poll_seconds = seconds;
     }
+    // P0-4 删除意图台账：只影响「记录」与保留期，不涉及任何云端动作。
+    if (Object.prototype.hasOwnProperty.call(updates, "strm_delete_intent_record")) {
+      updates.strm_delete_intent_record = updates.strm_delete_intent_record !== false;
+    }
+    if (Object.prototype.hasOwnProperty.call(updates, "strm_intent_poll_seconds")) {
+      const raw = String(updates.strm_intent_poll_seconds === undefined ? "" : updates.strm_intent_poll_seconds).trim();
+      let seconds = 30;
+      if (raw !== "") {
+        if (!/^\d+$/.test(raw)) return error("删除意图扫描间隔必须为 10-300 秒");
+        seconds = parseInt(raw, 10);
+        if (!Number.isFinite(seconds) || seconds < 10 || seconds > 300) {
+          return error("删除意图扫描间隔必须为 10-300 秒");
+        }
+      }
+      updates.strm_intent_poll_seconds = seconds;
+    }
+    if (Object.prototype.hasOwnProperty.call(updates, "strm_intent_retention_days")) {
+      const raw = String(updates.strm_intent_retention_days === undefined ? "" : updates.strm_intent_retention_days).trim();
+      let days = 90;
+      if (raw !== "") {
+        if (!/^\d+$/.test(raw)) return error("删除意图保留天数必须为 1-3650 天");
+        days = parseInt(raw, 10);
+        if (!Number.isFinite(days) || days < 1 || days > 3650) {
+          return error("删除意图保留天数必须为 1-3650 天");
+        }
+      }
+      updates.strm_intent_retention_days = days;
+    }
+    if (Object.prototype.hasOwnProperty.call(updates, "strm_intent_max_entries")) {
+      const raw = String(updates.strm_intent_max_entries === undefined ? "" : updates.strm_intent_max_entries).trim();
+      let maxEntries = 500;
+      if (raw !== "") {
+        if (!/^\d+$/.test(raw)) return error("删除意图条数上限必须为 10-20000");
+        maxEntries = parseInt(raw, 10);
+        if (!Number.isFinite(maxEntries) || maxEntries < 10 || maxEntries > 20000) {
+          return error("删除意图条数上限必须为 10-20000");
+        }
+      }
+      updates.strm_intent_max_entries = maxEntries;
+    }
     if (!Object.keys(updates).length) {
       return error("没有可保存的配置项");
     }
@@ -1756,6 +1865,21 @@ class Server {
       if (Object.prototype.hasOwnProperty.call(updates, "strm_reverse_delete") ||
           Object.prototype.hasOwnProperty.call(updates, "strm_delete_poll_seconds")) {
         this._syncStrmDeleteWatcher();
+      }
+      // P0-4 删除意图台账：记录开关/间隔/保留期变更 → 重建台账（应用新保留期）并重排扫描。
+      if (["strm_delete_intent_record", "strm_intent_poll_seconds",
+           "strm_intent_retention_days", "strm_intent_max_entries"].some(
+        (k) => Object.prototype.hasOwnProperty.call(updates, k)
+      )) {
+        this._intentLedger = null;
+        this._syncIntentSweeper();
+      }
+      // P0 影子账本：开关/间隔/上限变更 → 立即对齐定时器（关闭必须真正停止且不再写盘）。
+      if (["strm_shadow_ledger", "strm_shadow_interval_seconds", "strm_shadow_max_items"].some(
+        (k) => Object.prototype.hasOwnProperty.call(updates, k)
+      )) {
+        this._shadowFirstRunDone = false;
+        this._syncShadowLedger();
       }
       const relayChanged = String(before.relay_port) !== String(after.relay_port);
       const linkChanged = ["strm_base_url", "relay_port"].some(
@@ -2298,6 +2422,296 @@ class Server {
       }
     } catch (err) {
       console.warn(`同步 STRM 反向删除状态失败：${err.message}`);
+    } finally {
+      // 关闭态需要独立扫描补记删除意图；开启态由 watch/轮询负责，扫描自动停。
+      this._syncIntentSweeper();
+    }
+  }
+
+  // ── 删除意图台账（P0-4 记录 / P0-1 先记后清）──────────────────────
+  // 约束：这里绝不调用 115、绝不删除任何本地文件；只读写 <data>/strm_delete_intents.json。
+
+  /** 懒建台账。配置不可读时用默认保留期（90 天 / 500 条）。 */
+  _intents() {
+    if (this._intentLedger) return this._intentLedger;
+    let retentionDays;
+    let maxEntries;
+    try {
+      const config = this.store.getConfig();
+      retentionDays = parseInt(config.strm_intent_retention_days, 10);
+      maxEntries = parseInt(config.strm_intent_max_entries, 10);
+    } catch { /* 配置暂不可读：走模块默认值 */ }
+    this._intentLedger = new DeleteIntentLedger({
+      dataDir: this.store.dir || this.store._dir || null,
+      retentionDays: Number.isFinite(retentionDays) ? retentionDays : undefined,
+      maxEntries: Number.isFinite(maxEntries) ? maxEntries : undefined,
+    });
+    return this._intentLedger;
+  }
+
+  /** 记录删除意图：先落盘，成功才返回 true。失败一律返回 false，
+   *  调用方必须据此放弃后续清理/删除（P0-1）。 */
+  _recordDeleteIntent(filePath, entry, source) {
+    const key = String(filePath || "");
+    if (!key) return false;
+    try {
+      const ledger = this._intents();
+      const before = ledger.get(key);
+      ledger.record(key, entry || {}, { source: source || "sync" });
+      if (!before) {
+        this.recordLog(`已记录删除意图：${path.basename(key)}（来源 ${source || "sync"}）`, "INFO", "STRM");
+      }
+      return true;
+    } catch (err) {
+      console.warn(`[STRM] 删除意图记录失败 ${key}：${err.message}`);
+      this.recordLog(`删除意图记录失败，已放弃本次清理：${path.basename(key)}`, "ERROR", "STRM");
+      return false;
+    }
+  }
+
+  /** 更新意图结果（deleted/absent/unresolved/failed），先落盘后返回。 */
+  _markDeleteIntent(filePath, state, extra) {
+    try {
+      const ok = this._intents().mark(String(filePath || ""), state, extra || {});
+      if (!ok) {
+        console.warn(`[STRM] 删除意图状态未能落盘：${filePath} → ${state}`);
+      }
+      return ok;
+    } catch (err) {
+      console.warn(`[STRM] 删除意图状态更新失败 ${filePath}：${err.message}`);
+      return false;
+    }
+  }
+
+  /** 用户把 .strm 放回来了 → 撤销意图，后续可正常重建。 */
+  _reviveDeleteIntent(filePath) {
+    try {
+      return this._intents().revive(String(filePath || ""));
+    } catch (err) {
+      console.warn(`[STRM] 撤销删除意图失败 ${filePath}：${err.message}`);
+      return false;
+    }
+  }
+
+  /** 重建投影是否被一票否决：墓碑（开关开启时）或删除意图（任何状态）任一命中即拦。
+   *  四条重建通道（手动同步 / 上传空闲兜底全量 / 单文件即时生成 / 改配置自动同步）共用。 */
+  _projectionBlocked(filePath) {
+    if (!filePath) return false;
+    let key;
+    try { key = path.resolve(String(filePath)); } catch { return false; }
+    try {
+      if (this._strmDeleteWatcher.tombstoneFor(key)) return true;
+    } catch { /* 墓碑不可读：继续看意图台账 */ }
+    try {
+      if (this._intents().blocking(key)) return true;
+    } catch { /* 台账不可读：按未拦处理，避免整批 STRM 静默不生成 */ }
+    return false;
+  }
+
+  _intentSweepSeconds(config) {
+    const raw = parseInt((config || this.store.getConfig()).strm_intent_poll_seconds, 10);
+    if (!Number.isFinite(raw)) return 30;
+    return Math.min(300, Math.max(10, raw));
+  }
+
+  /** 关闭态意图扫描的启停。开启态不跑（watch + 轮询已在记）。 */
+  _syncIntentSweeper() {
+    try {
+      const config = this.store.getConfig();
+      const wanted = config.strm_delete_intent_record !== false && config.strm_reverse_delete !== true;
+      const seconds = this._intentSweepSeconds(config);
+      if (!wanted) {
+        if (this._intentSweepTimer) {
+          clearTimeout(this._intentSweepTimer);
+          this._intentSweepTimer = null;
+        }
+        this._intentSweepDelay = 0;
+        return;
+      }
+      if (this._intentSweepTimer && this._intentSweepDelay === seconds) return;
+      if (this._intentSweepTimer) clearTimeout(this._intentSweepTimer);
+      this._intentSweepDelay = seconds;
+      const schedule = (delay) => {
+        this._intentSweepTimer = setTimeout(() => {
+          this._sweepIntents()
+            .catch((err) => console.warn(`[STRM] 删除意图扫描异常：${err.message}`))
+            .finally(() => {
+              if (this._intentSweepDelay === seconds) schedule(seconds * 1000);
+            });
+        }, delay);
+        if (typeof this._intentSweepTimer.unref === "function") this._intentSweepTimer.unref();
+      };
+      schedule(Math.min(10000, seconds * 1000));   // 首次 10s 内跑一次
+    } catch (err) {
+      console.warn(`[STRM] 删除意图扫描定时器同步失败：${err.message}`);
+    }
+  }
+
+  /** 关闭态扫描：账本里 path 不存在 → 记意图；path 存在且有意图 → 撤销（用户恢复）。
+   *  只读账本 + existsSync；不调 115、不删文件、不改 .strm。 */
+  async _sweepIntents() {
+    if (this._intentSweepBusy) return { scanned: 0, missing: 0, revived: 0 };
+    this._intentSweepBusy = true;
+    const summary = { scanned: 0, missing: 0, revived: 0 };
+    try {
+      const config = this.store.getConfig();
+      if (config.strm_reverse_delete === true) return summary;
+      if (config.strm_delete_intent_record === false) return summary;
+      const ledger = this._intents();
+      const records = this._getStrmRecords();
+      const limit = 5000;   // 单轮扫描上限：万级账本也按 5k/轮 轮转，避免长时间占线程
+      const list = Object.values(records || {}).filter((r) => r && typeof r === "object" && r.path);
+      for (const record of list.slice(0, limit)) {
+        const full = String(record.path || "").trim();
+        if (!full) continue;
+        let exists = false;
+        try { exists = fs.existsSync(full); } catch { continue; }  // 读不到 ≠ 不存在
+        if (exists) {
+          if (ledger.blocking(full) && this._reviveDeleteIntent(full)) summary.revived += 1;
+          continue;
+        }
+        summary.scanned += 1;
+        if (ledger.blocking(full)) continue;
+        summary.missing += 1;
+        this._recordDeleteIntent(full, record, "sweep");
+      }
+      const last = this._intentSweepLastLogged || 0;
+      if (summary.missing > 0 && Date.now() - last > 10 * 60 * 1000) {
+        this._intentSweepLastLogged = Date.now();
+        this.recordLog(
+          `删除意图扫描：新增 ${summary.missing} 条（反向删除关闭，云端未改动）`, "INFO", "STRM"
+        );
+      }
+      return summary;
+    } finally {
+      this._intentSweepBusy = false;
+    }
+  }
+
+  /** 只读状态：意图台账计数（供 /strm/delete/status 附带，不改前端结构）。 */
+  _intentStatus() {
+    try {
+      const stats = this._intents().stats();
+      return {
+        enabled: true,
+        total: stats.total,
+        by_state: stats.by_state,
+        retention_days: stats.retention_days,
+        max_entries: stats.max_entries,
+        baseline_at: stats.baseline_at,
+        load_error: stats.load_error,
+        write_error: stats.write_error,
+      };
+    } catch (err) {
+      return { enabled: false, error: String(err.message || err) };
+    }
+  }
+
+
+  // ── P0 影子账本（1.6.0）：只读观测 ─────────────────────────────────
+  // 设计约束（见 generated/115pan-refactor-design.md §5-P0）：
+  //   1) 只读：不写 config/既有账本、不调 115、不删任何文件；
+  //   2) 关闭后不执行任何逻辑、不写任何文件，行为与 1.5.0 完全一致；
+  //   3) 任何异常只记 WARN，绝不冒泡影响主流程。
+  _shadowEnabled(config) {
+    const cfg = config || this.store.getConfig();
+    return cfg.strm_shadow_ledger !== false;
+  }
+
+  _shadowIntervalMs(config) {
+    const cfg = config || this.store.getConfig();
+    const seconds = parseInt(cfg.strm_shadow_interval_seconds, 10);
+    if (!Number.isFinite(seconds)) return 3600 * 1000;
+    if (seconds <= 0) return 0;            // 0 = 仅启动跑一次
+    return Math.max(60, seconds) * 1000;   // 下限 60s，避免频繁读账本
+  }
+
+  _runShadowOnce() {
+    if (this._shadowBusy) return this._shadowLastReport;
+    this._shadowBusy = true;
+    try {
+      const config = this.store.getConfig();
+      if (!this._shadowEnabled(config)) return null;
+      const report = runShadow({
+        store: this.store,
+        config,
+        parseCoords: parseStrmCoordinates,
+      });
+      this._shadowLastReport = report;
+      this._shadowLastAt = Date.now();
+      if (report.written === false) {
+        console.warn(`[SHADOW] 影子账本报告写入失败：${report.write_error || "unknown"}`);
+      } else {
+        this.recordLog(formatReportLine(report), "INFO", "SHADOW");
+      }
+      return report;
+    } catch (err) {
+      console.warn(`[SHADOW] 影子账本观测失败（不影响主流程）：${err.message}`);
+      return null;
+    } finally {
+      this._shadowBusy = false;
+    }
+  }
+
+  /** 按配置启停影子账本定时器（启动恢复与 save_config 共用）。幂等。 */
+  _syncShadowLedger() {
+    try {
+      clearTimeout(this._shadowTimer);
+      this._shadowTimer = null;
+      const config = this.store.getConfig();
+      if (!this._shadowEnabled(config)) {
+        if (this._shadowWasRunning) {
+          this.recordLog("影子账本已关闭（只读观测停止，行为与 1.5.0 一致）", "INFO", "SHADOW");
+        }
+        this._shadowWasRunning = false;
+        return;
+      }
+      this._shadowWasRunning = true;
+      const intervalMs = this._shadowIntervalMs(config);
+      // 首次延迟 8s：避开启动高峰（映射恢复 / 监听建立 / 302 绑定）。
+      const firstDelay = this._shadowFirstRunDone ? 0 : 8000;
+      const tick = () => {
+        if (!this._shadowEnabled()) return;  // 运行中被关闭：不再继续
+        this._runShadowOnce();
+        if (intervalMs > 0) {
+          this._shadowTimer = setTimeout(tick, intervalMs);
+          if (this._shadowTimer.unref) this._shadowTimer.unref();
+        }
+      };
+      this._shadowTimer = setTimeout(() => {
+        this._shadowFirstRunDone = true;
+        tick();
+      }, firstDelay);
+      if (this._shadowTimer.unref) this._shadowTimer.unref();
+    } catch (err) {
+      console.warn(`同步影子账本状态失败：${err.message}`);
+    }
+  }
+
+  /** 只读接口：返回最近一次观测报告（无缓存时现算一次，不触云端）。 */
+  shadowReport() {
+    try {
+      const config = this.store.getConfig();
+      if (!this._shadowEnabled(config)) {
+        return ok({ enabled: false, mode: "shadow_readonly", note: "影子账本已关闭（strm_shadow_ledger=false）" });
+      }
+      const report = this._shadowLastReport || this._runShadowOnce();
+      if (!report) return error("影子账本尚无报告，请稍后重试");
+      return ok(Object.assign({ enabled: true }, report));
+    } catch (err) {
+      return error(`读取影子账本失败：${err.message}`);
+    }
+  }
+
+  /** 手动刷新一次观测（只读派生 + 写自有报告文件，无云端调用）。 */
+  shadowRebuild() {
+    try {
+      if (!this._shadowEnabled()) return error("影子账本已关闭（strm_shadow_ledger=false）");
+      const report = this._runShadowOnce();
+      if (!report) return error("影子账本观测失败，详见运行日志");
+      return ok(Object.assign({ enabled: true }, report), "影子账本已刷新（只读，不影响任何行为）");
+    } catch (err) {
+      return error(`刷新影子账本失败：${err.message}`);
     }
   }
 
@@ -3429,18 +3843,61 @@ class Server {
       expectedByRel.set(outName, { content, outputPath, sign, file });
     }
 
+    // 2.5) P0-4/P0-1：写回之前先对账。判据必须窄，否则会把「目录临时不可读」
+    //      误判成「用户删除」，从而永久阻止重建：
+    //        ① 只认本映射、本轮云端确实扫描到的输出（expectedByRel）；
+    //        ② 账本里有这条记录（首次生成不算删除）；
+    //        ③ 输出根目录本轮可读（不可读=未挂载，整段跳过）；
+    //        ④ 磁盘上确实没有这个文件。
+    //      命中即落盘删除意图；写回循环据此跳过（关闭态同样生效）。
+    //      必须在第 3 步之前做：一旦先写回，文件又「存在」了，第 5 步的
+    //      existsSync 清理就再也发现不了这次删除（现象②的成因）。
+    let intentBlocked = 0;
+    try {
+      let targetDirReadable = true;
+      try { fs.readdirSync(targetDir); } catch { targetDirReadable = false; }
+      if (targetDirReadable) {
+        const recordsBeforeWrite = this._getStrmRecords();
+        const recordByPath = new Map();
+        for (const record of Object.values(recordsBeforeWrite)) {
+          if (!record || typeof record !== "object") continue;
+          if (String(record.mapping_id || "") !== mappingId) continue;
+          const recordPath = String(record.path || "").trim();
+          if (!recordPath) continue;
+          try { recordByPath.set(path.resolve(recordPath), record); } catch { /* 忽略 */ }
+        }
+        for (const target of expectedByRel.values()) {
+          if (this._strmCancelled() || this._uploadWorker.cancelled()) break;
+          const outputPath = path.resolve(target.outputPath);
+          let exists = true;
+          try { exists = fs.existsSync(outputPath); } catch { exists = true; } // 不确定→不记
+          if (exists) continue;
+          const record = recordByPath.get(outputPath);
+          if (!record) continue;   // 首次生成，不是删除
+          if (this._projectionBlocked(outputPath)) { intentBlocked += 1; continue; }
+          if (this._recordDeleteIntent(outputPath, record, "sync")) intentBlocked += 1;
+        }
+      }
+    } catch (err) {
+      console.warn(`[STRM] 同步前删除意图对账失败（本轮按原逻辑写回）：${err.message}`);
+    }
+    if (intentBlocked > 0) {
+      console.log(`[STRM] 同步前对账：${intentBlocked} 个投影已被删除，本轮不写回`);
+    }
+
     // 3) 写文件（增量：内容一致或签名仍新鲜 → 跳过）
     const tombstoneSkipLogged = new Set();
     for (const [outName, target] of expectedByRel) {
       if (this._strmCancelled() || this._uploadWorker.cancelled()) break;
       try {
-        // 反向删除墓碑优先：用户删掉的 .strm 绝不写回（否则删除意图被同步复活）。
-        if (this._strmDeleteWatcher.tombstoneFor(target.outputPath)) {
+        // 删除意图优先（墓碑 + 台账，四条重建通道共用同一判定）：
+        // 用户删掉的 .strm 绝不写回，否则删除意图被同步复活。
+        if (this._projectionBlocked(target.outputPath)) {
           counts.skipped += 1;
           if (report) report({ phase: "write", skipped: 1 });
           if (!tombstoneSkipLogged.has(target.outputPath)) {
             tombstoneSkipLogged.add(target.outputPath);
-            console.log(`[STRM] 墓碑保护，跳过写回：${outName}`);
+            console.log(`[STRM] 删除意图保护，跳过写回：${outName}`);
           }
           continue;
         }
@@ -3605,13 +4062,25 @@ class Server {
         synced_at: nowSec,
       });
     }
-    // 磁盘上已经不存在的记录顺手清掉，别让账本留着幽灵条目
-    for (const key of Object.keys(records)) {
+    // 磁盘上已经不存在的记录：P0-1 先写删除意图（落盘成功），再清账本。
+    // 反序（先清账本再记）会在中途失败时同时丢掉「文件没了」和「该删云端」的证据。
+    // 输出目录不可读（未挂载/权限变更）时整段跳过：existsSync 为 false 不代表用户删了。
+    let outDirReadable = true;
+    try { fs.readdirSync(targetDir); } catch { outDirReadable = false; }
+    if (!outDirReadable) {
+      console.warn(`[STRM] 输出目录不可读，跳过账本清理与意图记录：${targetDir}`);
+    }
+    for (const key of outDirReadable ? Object.keys(records) : []) {
       const record = records[key];
       if (!record || typeof record !== "object") { delete records[key]; continue; }
       if (String(record.mapping_id || "") !== mappingId) continue;
       const owned = String(record.path || "");
-      if (owned && !fs.existsSync(owned)) delete records[key];
+      if (!owned) continue;
+      let exists = true;
+      try { exists = fs.existsSync(owned); } catch { exists = true; }
+      if (exists) continue;
+      if (!this._recordDeleteIntent(owned, record, "sync")) continue;   // 记账失败 → 保留记录
+      delete records[key];
     }
     this._saveStrmRecords(records);
     return counts;
@@ -3838,9 +4307,9 @@ class Server {
         console.warn(`上传后生成 STRM 失败：越界输出路径 ${outName}`);
         return;
       }
-      // 反向删除墓碑保护：用户删掉的 .strm 不因上传兜底再生成。
-      if (this._strmDeleteWatcher.tombstoneFor(outPath)) {
-        console.log(`[STRM] 墓碑保护，跳过生成：${outName}`);
+      // 删除意图保护（墓碑 + 台账）：用户删掉的 .strm 不因上传兜底再生成。
+      if (this._projectionBlocked(outPath)) {
+        console.log(`[STRM] 删除意图保护，跳过生成：${outName}`);
         return;
       }
       // 写入即记账：反向删除只认账本/内容坐标；秒传即时生成的 .strm 必须立刻有记录，
@@ -4495,4 +4964,5 @@ module.exports = {
   inCheckinWindow,
   sanitizeStrmRel,
   strmOutName,
+  parseStrmCoordinates,
 };
