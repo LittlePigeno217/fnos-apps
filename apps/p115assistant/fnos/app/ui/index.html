@@ -925,10 +925,20 @@
                 <span>启用反向删除</span>
               </label>
               <span class="muted" id="strmDeleteStatusLine" style="font-size:12px"></span>
-              <button class="btn" id="strmReverseRetryBtn" onclick="retryStrmReverseDelete()" style="font-size:12px;padding:2px 10px" disabled>立即处理</button>
+              <button class="btn" id="strmReverseRetryBtn" onclick="retryStrmReverseDelete()" style="font-size:12px;padding:2px 10px" title="重试待执行/失败的删除；扫描级待确认条目需在下方列表里单独确认" disabled>立即处理</button>
             </div>
             <p class="muted" style="margin-top:6px;font-size:12px">删除本地 .strm 后 1~2 秒内自动删除云端对应媒体、字幕/刮削；剧集目录内已无媒体时目录一并删除（115 回收站可恢复）</p>
             <p class="muted" style="margin-top:4px;font-size:12px">只处理本应用生成并记录过的 .strm；删除全部进入 115 回收站，可恢复。开关改动立即生效。</p>
+            <!-- D13：扫描级缺失 = 待确认。自动流程永不删云端，只有这里点确认才删。 -->
+            <div id="strmConfirmBox" hidden style="margin-top:10px;border-top:1px solid var(--border,#30363d);padding-top:10px">
+              <div class="field-row" style="align-items:center;gap:8px;flex-wrap:wrap">
+                <span style="font-size:12px">扫描发现本地缺失 <span class="muted" id="strmConfirmCount"></span></span>
+                <button class="btn" onclick="resolveStrmConfirm('confirm')" style="font-size:12px;padding:2px 10px">全部确认删除</button>
+                <button class="btn" onclick="resolveStrmConfirm('dismiss')" style="font-size:12px;padding:2px 10px">全部放弃并重建</button>
+              </div>
+              <ul id="strmConfirmList" style="margin:8px 0 0 0;padding-left:18px;font-size:12px;max-height:180px;overflow:auto"></ul>
+              <p class="muted" style="margin-top:6px;font-size:12px">这些条目不是实时删除事件：可能是挂载异常、同步中断或手动清理。确认才会删云端，「放弃并重建」则撤销记录、下次同步重新生成 .strm。</p>
+            </div>
           </div>
         </details>
 
@@ -3745,15 +3755,92 @@ function renderStrmDeleteStatus(d){
       const tb = d.tombstones || {};
       const pending = Number(tb.pending != null ? tb.pending : d.pending) || 0;
       const failed = Number(tb.failed) || 0;
+      // D13：扫描级缺失单独计数，它不会自动执行
+      const pendingConfirm = Number(tb.pending_confirm) || 0;
       if (pending > 0 || failed > 0){
         parts.push(`待处理 ${pending}${failed > 0 ? `（失败 ${failed}）` : ""}`);
       }
+      if (pendingConfirm > 0) parts.push(`待确认 ${pendingConfirm}`);
       line.textContent = parts.join(" · ");
-      // 有失败墓碑时状态行标红，提示需要人工介入
-      line.style.color = failed > 0 ? "var(--danger,#e5534b)" : "";
+      // 有失败墓碑时状态行标红，提示需要人工介入；有扫描级待确认时用警告色
+      line.style.color = failed > 0
+        ? "var(--danger,#e5534b)"
+        : (pendingConfirm > 0 ? "var(--warn,#d29922)" : "");
     }
   }
   if (btn) btn.disabled = !d || d.enabled !== true || !d.running;
+  renderStrmDeleteConfirm(d);
+}
+// D13：待确认队列（扫描发现本地缺失）。只在用户点按钮时才操作云端。
+let strmConfirmPaths = [];
+function renderStrmDeleteConfirm(d){
+  const box = el("strmConfirmBox");
+  const list = el("strmConfirmList");
+  const count = el("strmConfirmCount");
+  if (!box || !list) return;
+  const queue = (d && d.confirm_queue) || {};
+  const items = Array.isArray(queue.items) ? queue.items : [];
+  const total = Number(queue.total) || items.length;
+  strmConfirmPaths = items.map((item) => String(item.path || "")).filter(Boolean);
+  if (!d || d.enabled !== true || !items.length){
+    box.hidden = true;
+    list.innerHTML = "";
+    if (count) count.textContent = "";
+    return;
+  }
+  box.hidden = false;
+  if (count) count.textContent = total > items.length ? `（显示 ${items.length} / 共 ${total}）` : `（${total}）`;
+  list.innerHTML = "";
+  for (const item of items){
+    const li = document.createElement("li");
+    li.style.marginBottom = "4px";
+    li.style.wordBreak = "break-all";
+    const name = document.createElement("span");
+    name.textContent = String(item.name || item.path || "");
+    li.appendChild(name);
+    const where = String(item.cloud_path || item.cloud_dir || "");
+    if (where){
+      const hint = document.createElement("span");
+      hint.className = "muted";
+      hint.style.marginLeft = "6px";
+      hint.textContent = `云端 ${where}`;
+      li.appendChild(hint);
+    }
+    const mkBtn = (label, action) => {
+      const b = document.createElement("button");
+      b.className = "btn";
+      b.style.cssText = "font-size:11px;padding:1px 8px;margin-left:8px";
+      b.textContent = label;
+      b.onclick = () => resolveStrmConfirm(action, [item.path]);
+      return b;
+    };
+    li.appendChild(mkBtn("确认删除", "confirm"));
+    li.appendChild(mkBtn("放弃并重建", "dismiss"));
+    list.appendChild(li);
+  }
+}
+async function resolveStrmConfirm(action, paths){
+  const targets = Array.isArray(paths) && paths.length ? paths : strmConfirmPaths.slice();
+  if (!targets.length) return;
+  if (action === "confirm"){
+    const okGo = window.confirm(`确认删除云端 ${targets.length} 个条目？文件会进 115 回收站。`);
+    if (!okGo) return;
+  } else if (!window.confirm(`放弃 ${targets.length} 个条目并重建本地 .strm？云端文件不会被动。`)){
+    return;
+  }
+  const r = await call("strm_delete_resolve", "POST", { action, paths: targets });
+  if (!r.success){
+    alert("处理失败：" + (r.message || ""));
+    await refreshStrmDeleteStatus();
+    return;
+  }
+  const d = r.data || {};
+  if (action === "confirm"){
+    alert(`处理完成：删除 ${Number(d.deleted) || 0}，跳过 ${Number(d.skipped) || 0}，失败 ${Number(d.failed) || 0}`);
+  } else {
+    alert(`已放弃 ${Number(d.dismissed) || 0} 条，下次同步会重建`);
+  }
+  await refreshStrmDeleteStatus();
 }
 async function retryStrmReverseDelete(){
   const btn = el("strmReverseRetryBtn");

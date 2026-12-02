@@ -716,16 +716,37 @@ class StrmDeleteWatcher {
       Object.assign(existing, this._pickEntry(entry));
       existing.path = key;
       if (!existing.ts) existing.ts = Date.now();
+      if (!existing.origin) existing.origin = (options && options.origin) || "watch";
+      if (!existing.baseline_at) existing.baseline_at = this._loadBaseline() || Date.now();
       return existing;
     }
     const tombstone = this._pickEntry(entry);
     tombstone.path = key;
     tombstone.ts = Date.now();
-    tombstone.state = (options && options.state) || "pending";
+    // D13：扫描级缺失（E2，origin="snapshot"）**不自动删**，进待确认列表；
+    // 事件级（E1，origin="watch"）才是用户要的"删了 strm 就删网盘"。
+    const origin = (options && options.origin) || "watch";
+    tombstone.state = (options && options.state) || (origin === "snapshot" ? "pending_confirm" : "pending");
     tombstone.attempts = parseInt(options && options.attempts, 10) || 0;
+    // P0-0：来源决定重置基准时是否冻结。watch=实时用户删除（意图明确）；
+    // snapshot=轮询推断（可能是关闭期间的差异，重启时必须冻结）。
+    tombstone.origin = origin;
+    tombstone.armed = origin === "snapshot"
+      ? false                                     // E2 永不自动执行，只能人工确认
+      : !(options && options.armed === false);
+    tombstone.baseline_at = this._loadBaseline() || Date.now();
     tombstones[key] = tombstone;
     this._saveTombstones();
     return tombstone;
+  }
+
+  /** D13：是否为「待确认」条目（扫描级 E2，或历史遗留的 snapshot 型）。
+   *  这类条目绝不自动调用 deleteFile，只能由用户显式确认后执行。 */
+  _isPendingConfirm(tombstone) {
+    if (!tombstone || typeof tombstone !== "object") return false;
+    if (tombstone.state === "pending_confirm") return true;
+    // 兼容上一版落盘的墓碑：origin=snapshot 且未失败的一律降级为待确认。
+    return tombstone.origin === "snapshot" && tombstone.state !== "failed";
   }
 
   _deleteTombstone(key) {
@@ -1175,10 +1196,15 @@ class StrmDeleteWatcher {
     const tombstones = this._ensureTombstones();
     let pending = 0;
     let failed = 0;
+    let frozen = 0;
+    let pendingConfirm = 0;
     for (const tombstone of Object.values(tombstones)) {
       if (!tombstone || typeof tombstone !== "object") continue;
       if (tombstone.state === "failed") failed += 1;
+      // D13：扫描级（E2）待确认单独计数，绝不混进「待执行」。
+      else if (this._isPendingConfirm(tombstone)) pendingConfirm += 1;
       else pending += 1;
+      if (tombstone.armed === false && tombstone.state !== "failed") frozen += 1;
     }
     const watching = Array.from(this._watchTargets.entries()).map(([dir, info]) => ({
       dir,
@@ -1190,9 +1216,18 @@ class StrmDeleteWatcher {
       running: this._running,
       interval_s: Math.round(this._intervalMs / 1000),
       snapshot_count: Object.keys(snapshot).length,
-      // 兼容旧字段：pending 只算待处理墓碑（failed 另列）
+      // 兼容旧字段：pending 只算「会自动执行」的待处理墓碑（failed / 待确认另列）
       pending,
-      tombstones: { pending, failed },
+      // frozen：重置基准时冻结的历史意图（armed=false），只能手动「立即处理」。
+      // pending_confirm：D13 扫描级（E2）缺失，自动流程永不执行，等用户确认或放弃。
+      tombstones: { pending, failed, frozen, pending_confirm: pendingConfirm },
+      baseline_at: this._baselineAt || 0,
+      // 最近一次基准重置（"已重置基准，忽略 N 条关闭期间的删除"的数据来源）
+      baseline_reset: this._lastBaselineReset || null,
+      // P0-4：删除意图台账（只读）。关闭态删除也会记在这里，用于一票否决重建。
+      intents: this._server._intentStatus(),
+      // D13：待确认队列（只读，界面直接渲染；处理走 strm_delete_resolve）
+      confirm_queue: this.pendingConfirmList(50),
       watching,
       last_tick_at: this._lastTickAt,
       last_result: this._lastResult,
@@ -1265,16 +1300,44 @@ class StrmDeleteWatcher {
           let parentScanned = false;
           try { parentScanned = scannedDirs.has(path.dirname(filePath)); } catch { parentScanned = false; }
           if (!underRoots || (parentScanned && !diskPaths.has(filePath))) delete snapshot[filePath];
+          // D13：文件还在 → 清掉「缺失」累计。否则间歇缺失会累加到 2 轮，
+          // 把正常文件误判成待确认删除（"连续 2 轮"必须是连续语义）。
+          else if (entry.miss_count) {
+            delete entry.miss_count;
+            delete entry.last_miss_at;
+          }
           continue;
         }
         if (!underRoots) { delete snapshot[filePath]; continue; }
         if (!this._deletionCovered(filePath, roots, scannedDirs)) continue;
-        delete snapshot[filePath];
         this._unresolvedLogged.delete(filePath);
         if (entry.unresolved || (!String(entry.pickcode || "") && !String(entry.name || ""))) {
+          delete snapshot[filePath];
           continue;   // 解析不出云端坐标：只记录、不删除
         }
-        this._addTombstone(filePath, entry);
+        // P0-0：只认「基准之后仍在磁盘上出现过」的条目。关闭期间（或进程停机期间）
+        // 被删掉的 .strm 其 seen_at 停在关闭前，这里直接不追认。
+        const seenAt = parseInt(entry.seen_at, 10) || parseInt(entry.first_seen, 10) || 0;
+        if (this._baselineAt > 0 && seenAt < this._baselineAt) {
+          delete snapshot[filePath];
+          continue;
+        }
+        // D13 防抖：单轮缺失可能只是挂载/网络瞬时不可见。连续 2 轮都确认缺失
+        // 才进待确认列表，避免抖动把列表刷屏（E1 事件级不受影响）。
+        const prevMiss = parseInt(entry.miss_count, 10) || 0;
+        if (prevMiss + 1 < 2) {
+          snapshot[filePath] = Object.assign({}, entry, {
+            miss_count: prevMiss + 1,
+            last_miss_at: Date.now(),
+          });
+          continue;
+        }
+        // P0-1/P0-4：先把删除意图写进台账（落盘成功才继续）。
+        // 台账失败 → 不建墓碑、**也不删快照条目**，下一轮重新推断；绝不「先清证据再补记录」。
+        if (!this._server._recordDeleteIntent(filePath, entry, "scan")) continue;
+        delete snapshot[filePath];
+        // D13：扫描级缺失 = E2 → 待确认，不自动删除。
+        this._addTombstone(filePath, entry, { origin: "snapshot", state: "pending_confirm" });
       }
 
       // 4) 本轮剩余额度内处理刚转出来的墓碑
@@ -1298,14 +1361,55 @@ class StrmDeleteWatcher {
     }
   }
 
-  /** 手动重试：处理全部 pending + failed 墓碑，立即返回四项计数。 */
-  async retryPending() {
-    let summary = { processed: 0, deleted: 0, skipped: 0, failed: 0 };
+  /** 用户显式确认执行。
+   *  onlyPaths 有值 = 用户在待确认列表里指名确认（含 E2 扫描级），这才允许动云端。
+   *  onlyPaths 为空 = 「立即处理」按钮：只处理待执行/失败条目，**不**顺带把
+   *  扫描级待确认一起删掉（D13：E2 必须逐个/显式确认，不能被一个按钮扫走）。 */
+  async retryPending(onlyPaths) {
+    let summary = { processed: 0, deleted: 0, skipped: 0, failed: 0, confirmed: 0 };
     try {
       const config = this._server.store.getConfig();
       if (config.strm_reverse_delete !== true) return summary;
-      this._ensureTombstones();
-      summary = await this._drainTombstones(Number.MAX_SAFE_INTEGER, true);
+      const tombstones = this._ensureTombstones();
+      const wanted = Array.isArray(onlyPaths) && onlyPaths.length
+        ? new Set(onlyPaths.map((item) => {
+          try { return path.resolve(String(item)); } catch { return String(item); }
+        }))
+        : null;
+      // 手动「立即处理」= 用户显式意图：解冻历史意图。但「待确认（E2）转正」
+      // 只在用户指名到具体路径时发生，否则一个按钮就能把扫描级条目全删掉。
+      let unfrozen = 0;
+      let confirmed = 0;
+      for (const [key, tombstone] of Object.entries(tombstones)) {
+        if (!tombstone || typeof tombstone !== "object") continue;
+        if (wanted && !wanted.has(key)) continue;
+        if (wanted && this._isPendingConfirm(tombstone)) {
+          tombstone.state = "pending";
+          tombstone.confirmed_at = Date.now();
+          confirmed += 1;
+        }
+        // 冻结的历史意图（armed=false）在「立即处理」时解冻；但扫描级待确认
+        // 不动它，等用户在列表里指名确认（否则等于绕过 D13 的显式授权）。
+        if (tombstone.armed === false && (wanted || !this._isPendingConfirm(tombstone))) {
+          tombstone.armed = true;
+          tombstone.armed_at = Date.now();
+          unfrozen += 1;
+        }
+      }
+      if (unfrozen > 0 || confirmed > 0) {
+        this._saveTombstones();
+        this._server.recordLog(
+          `手动处理：确认 ${confirmed} 条扫描级删除，解冻 ${unfrozen} 条历史意图`, "WARN", "STRM"
+        );
+      }
+      // onlyPaths 模式下只处理被确认的条目：把其余 key 预填进 attempted，
+      // 避免「只确认一条却连带执行整个队列」。
+      const attempted = wanted
+        ? new Set(Object.keys(tombstones).filter((key) => !wanted.has(key)))
+        : undefined;
+      // includeConfirmed 只在指名确认时打开：自动/「立即处理」都不碰 E2。
+      summary = await this._drainTombstones(Number.MAX_SAFE_INTEGER, true, attempted, Boolean(wanted));
+      summary.confirmed = confirmed;
       this._lastTickAt = Date.now();
       this._lastResult = `手动处理：删除 ${summary.deleted}，跳过 ${summary.skipped}，失败 ${summary.failed}`;
     } catch (err) {
@@ -1314,14 +1418,73 @@ class StrmDeleteWatcher {
     return summary;
   }
 
-  async _drainTombstones(limit, includeFailed, attempted) {
-    const summary = { processed: 0, deleted: 0, skipped: 0, failed: 0 };
+  /** D13「放弃并重建」：撤销待确认条目 → 下次同步正常重建 .strm，云端不动。
+   *  只处理待确认（E2）条目；E1 待执行条目要用「立即处理」，不能误放弃。 */
+  dismissPending(onlyPaths) {
+    const tombstones = this._ensureTombstones();
+    const wanted = Array.isArray(onlyPaths) && onlyPaths.length
+      ? new Set(onlyPaths.map((item) => {
+        try { return path.resolve(String(item)); } catch { return String(item); }
+      }))
+      : null;
+    let dismissed = 0;
+    for (const [key, tombstone] of Object.entries(tombstones)) {
+      if (!tombstone || typeof tombstone !== "object") continue;
+      if (wanted && !wanted.has(key)) continue;
+      if (!this._isPendingConfirm(tombstone)) continue;
+      delete tombstones[key];
+      // 撤销意图：否则 _projectionBlocked 会继续拦着，文件永远不回来。
+      this._server._reviveDeleteIntent(key);
+      this._removeRecordByPath(key);
+      dismissed += 1;
+    }
+    if (dismissed > 0) {
+      this._saveTombstones();
+      this._server.recordLog(`已放弃 ${dismissed} 条待确认删除，下次同步会重建投影`, "INFO", "STRM");
+    }
+    return { dismissed };
+  }
+
+  /** 待确认列表（只读，供界面展示）：只列 E2，按发现时间倒序，最多 limit 条。 */
+  pendingConfirmList(limit) {
+    const tombstones = this._ensureTombstones();
+    const max = Math.min(500, Math.max(1, parseInt(limit, 10) || 50));
+    const items = [];
+    for (const [key, tombstone] of Object.entries(tombstones)) {
+      if (!this._isPendingConfirm(tombstone)) continue;
+      items.push({
+        path: key,
+        name: String(tombstone.name || ""),
+        pickcode: String(tombstone.pickcode || ""),
+        cloud_dir: String(tombstone.cloud_dir || ""),
+        origin: String(tombstone.origin || "snapshot"),
+        state: String(tombstone.state || ""),
+        detected_at: parseInt(tombstone.ts, 10) || 0,
+        miss_count: parseInt(tombstone.miss_count, 10) || 0,
+        reason: "扫描发现本地 .strm 缺失（非事件级）",
+      });
+    }
+    items.sort((a, b) => b.detected_at - a.detected_at);
+    return { total: items.length, items: items.slice(0, max) };
+  }
+
+  async _drainTombstones(limit, includeFailed, attempted, includeConfirmed) {
+    const summary = {
+      processed: 0, deleted: 0, skipped: 0, failed: 0,
+      absent: 0, unresolved: 0, restored: 0, frozen: 0, confirmed: 0,
+    };
     const tombstones = this._ensureTombstones();
     const keys = Object.keys(tombstones)
       .filter((key) => {
         if (attempted && attempted.has(key)) return false;
         const tombstone = tombstones[key];
         if (!tombstone || typeof tombstone !== "object") return false;
+        // D13：扫描级（E2）待确认条目绝不自动执行，只有用户显式确认
+        // （retryPending / strm_delete_resolve apply）才放行。
+        if (!includeConfirmed && this._isPendingConfirm(tombstone)) return false;
+        // P0-0：被冻结的墓碑（重置基准时写入的历史意图）不自动执行，
+        // 只能由用户显式「立即处理」（retryPending 会先解冻）。
+        if (tombstone.armed === false) return false;
         return includeFailed === true ? true : tombstone.state !== "failed";
       })
       .slice(0, Math.max(0, limit));
@@ -3557,6 +3720,36 @@ class Server {
       return ok(summary, `处理完成：删除 ${summary.deleted}，跳过 ${summary.skipped}，失败 ${summary.failed}`);
     } catch (err) {
       return error(`反向删除处理失败：${err.message}`);
+    }
+  }
+
+  // POST STRM 反向删除「待确认」处理：D13 扫描级（E2）缺失的唯一出口。
+  // payload: { action: "confirm" | "dismiss", paths: [...] }
+  //   confirm = 确认删除云端（用户显式授权，才允许 deleteFile）
+  //   dismiss = 放弃删除，撤销意图，下次同步重建 .strm（云端不动）
+  async strmDeleteResolve(payload) {
+    try {
+      const data = payload || {};
+      const action = String(data.action || "").trim();
+      if (action !== "confirm" && action !== "dismiss") {
+        return error("未知的处理方式");
+      }
+      const paths = (Array.isArray(data.paths) ? data.paths : [])
+        .map((value) => String(value || "").trim())
+        .filter(Boolean);
+      if (!paths.length) return error("没有选择要处理的条目");
+      if (action === "dismiss") {
+        const summary = this._strmDeleteWatcher.dismissPending(paths);
+        return ok(summary, `已放弃 ${summary.dismissed} 条，下次同步会重建`);
+      }
+      const config = this.store.getConfig();
+      if (config.strm_reverse_delete !== true) {
+        return error("反向删除未开启，请先打开开关");
+      }
+      const summary = await this._strmDeleteWatcher.retryPending(paths);
+      return ok(summary, `处理完成：删除 ${summary.deleted}，跳过 ${summary.skipped}，失败 ${summary.failed}`);
+    } catch (err) {
+      return error(`处理待确认删除失败：${err.message}`);
     }
   }
 
