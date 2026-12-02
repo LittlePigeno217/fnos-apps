@@ -82,7 +82,10 @@ const ACTIONS = new Map([
   ["upload_conflicts", ["GET", "uploadConflicts"]],
   ["upload_conflicts_resolve", ["POST", "resolveUploadConflicts"]],
   ["strm_delete_status", ["GET", "strmDeleteStatus"]],
+  ["shadow_report", ["GET", "shadowReport"]],
+  ["shadow_rebuild", ["POST", "shadowRebuild"]],
   ["strm_reverse_retry", ["POST", "strmReverseRetry"]],
+  ["strm_delete_resolve", ["POST", "strmDeleteResolve"]],
   ["task_cancel", ["POST", "taskCancel"]],
   ["checkin_now", ["POST", "checkinNow"]],
   ["fnos_login", ["POST", "fnosLogin"]],
@@ -796,6 +799,13 @@ async function main(argv) {
     api._syncStrmDeleteWatcher();
   } catch (err) {
     console.warn(`恢复 STRM 反向删除失败：${err.message}`);
+  }
+
+  // P0 影子账本（1.6.0，只读观测）：默认开启，仅读账本 + 写自有报告；关闭后不产生任何副作用。
+  try {
+    api._syncShadowLedger();
+  } catch (err) {
+    console.warn(`启动影子账本失败（不影响主流程）：${err.message}`);
   }
 
   // 周期调度：每分钟推动一次 Server.schedulerTick。

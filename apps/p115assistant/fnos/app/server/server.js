@@ -23,6 +23,12 @@ const https = require("node:https");
 const { U115Client, U115AccessLimitError, U115AuthError, sleep } = require("./client");
 const { Notifier } = require("./notify");
 const { Store } = require("./store");
+const { runShadow, formatReportLine } = require("./shadow");
+// P0-4：删除意图台账（只读记录，绝不调用 115）。关闭态删除也留证据，
+// 供重建判定一票否决「删了又回来」；同时承担 P0-1「先记账后清理」的落盘顺序。
+const {
+  DeleteIntentLedger, STATE_DELETED, STATE_ABSENT, STATE_UNRESOLVED, STATE_FAILED,
+} = require("./intent-ledger");
 // 媒体账本子系统已于 2026-09-21 下线（FP-2）：ledger/ledger_verify/library_drop 三个 action、
 // server/ledger.js 与正文字段删除；仅保留 posixDirname 供 STRM 记录生成云目录使用。
 // 删除前已 grep 全仓库确认无其他引用（含 server.js 内 store/history 联动，无读点）。
@@ -1877,6 +1883,20 @@ class Server {
     this._strmJobClearTimers = new Map(); // jobId -> 10 分钟清理定时器（独立存放，避免被 JSON 序列化）
     this._uploadStrmSyncTimer = null; // 「上传后生成 STRM」防抖定时器（上传空闲回调触发）
     this._strmDeleteWatcher = new StrmDeleteWatcher(this); // STRM 反向删除（本地 .strm 消失 → 云端进回收站）
+    // P0-4：删除意图台账（关闭态也记录）。只读写自有 JSON，绝不调用 115。
+    // 懒加载：首次用到才创建，避免纯读配置路径产生 IO。
+    this._intentLedger = null;
+    this._intentSweepTimer = null;   // 关闭态意图扫描定时器
+    this._intentSweepBusy = false;
+    this._intentSweepCursor = 0;
+    this._strmReverseDeleteLast = null;  // 上一次已知的开关状态（null=未知，进程刚启动）
+    // P0 影子账本（1.6.0，只读观测）：不改变任何判定与行为，只在自有文件落盘报告。
+    this._shadowTimer = null;
+    this._shadowBusy = false;
+    this._shadowLastReport = null;
+    this._shadowLastAt = 0;
+    this._shadowFirstRunDone = false;
+    this._shadowWasRunning = false;
     this._redirectUrlCache = new Map();   // 匿名 302 取链 URL 缓存（pickcode|ua → {url, expireAt}）
     this._redirectInflight = new Map();   // 匿名 302 singleflight 并发去重（同 key 共享一次取链）
     this._redirectCacheMax = 2048;        // 缓存容量上限（超限裁剪最旧）
