@@ -497,6 +497,9 @@ class StrmDeleteWatcher {
     this._watchTimers = new Map();    // 绝对路径 -> 300ms 防抖定时器
     this._selfUnlinks = new Map();    // 绝对路径 -> 自清理标记过期定时器
     this._unresolvedLogged = new Set(); // 解析不出云端坐标的路径（每个只告警一次）
+    this._baselineAt = 0;             // P0-0 删除判定基准（epoch ms），0=尚未建立
+    this._lastResetReason = "";       // 最近一次基准重置原因（enable / start）
+    this._lastBaselineReset = null;   // 最近一次基准重置结果（status 只读展示用）
   }
 
   _dataFile(name) {
@@ -511,6 +514,120 @@ class StrmDeleteWatcher {
 
   _tombstonePath() {
     return this._dataFile("strm_delete_tombstones.json");
+  }
+
+  _baselineFilePath() {
+    return this._dataFile("strm_delete_baseline.json");
+  }
+
+  /** P0-0：生效基准（epoch ms）。只有「基准之后仍在磁盘上出现过」的快照条目
+   *  才允许推断成删除；基准之前就已经消失的差异一律不追认。 */
+  _loadBaseline() {
+    if (this._baselineAt > 0) return this._baselineAt;
+    const file = this._baselineFilePath();
+    if (!file) return this._baselineAt;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+      const at = parseInt(parsed && parsed.baseline_at, 10);
+      if (Number.isFinite(at) && at > 0) this._baselineAt = at;
+      // 重启后仍能展示上一次重置的规模（status().baseline_reset）。
+      if (!this._lastBaselineReset && parsed && parsed.baseline_at) {
+        this._lastBaselineReset = {
+          at,
+          reason: String(parsed.reason || ""),
+          dropped_snapshot: parseInt(parsed.dropped_snapshot, 10) || 0,
+          disarmed_tombstones: parseInt(parsed.disarmed_tombstones, 10) || 0,
+          kept_watch_tombstones: parseInt(parsed.kept_watch_tombstones, 10) || 0,
+        };
+      }
+    } catch { /* 首次运行或损坏：保持 0，由 start() 重建 */ }
+    return this._baselineAt;
+  }
+
+  _saveBaseline(payload) {
+    const file = this._baselineFilePath();
+    if (!file) return;
+    try {
+      const tmp = `${file}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(payload));
+      fs.renameSync(tmp, file);
+    } catch (err) {
+      console.warn(`[STRM] 反向删除基准保存失败：${err.message}`);
+    }
+  }
+
+  /** P0-0：重置删除判定基准，绝不追认历史删除。
+   *
+   *  reason="enable"（用户把开关从关拨到开）：全量 disarm —— 关闭期间删掉的 .strm
+   *    在快照里留下的差异，以及关闭前就排队未执行的墓碑，一律不执行，等人工确认。
+   *  reason="start"（进程启动）：只 disarm 无来源标记 / 快照推断型墓碑；保留
+   *    origin="watch"（上一次运行期间用户实时删除、意图明确）的墓碑继续自动执行，
+   *    避免每次重启把待办全变成人工确认。
+   *
+   *  同时清掉「快照里有、磁盘上已不存在」的旧条目：这些差异发生在基准之前，
+   *  记录下来就会在下一轮被推断成删除，正是追溯删除的入口。
+   */
+  resetBaseline(reason) {
+    const why = String(reason || "start");
+    const now = Date.now();
+    const snapshot = this._ensureSnapshot();
+    let droppedSnapshot = 0;
+    for (const filePath of Object.keys(snapshot)) {
+      let exists = false;
+      try { exists = fs.existsSync(filePath); } catch { exists = false; }
+      if (!exists) {
+        delete snapshot[filePath];
+        droppedSnapshot += 1;
+      }
+    }
+    this._saveSnapshot();
+    const tombstones = this._ensureTombstones();
+    let disarmed = 0;
+    let kept = 0;
+    for (const [key, tombstone] of Object.entries(tombstones)) {
+      if (!tombstone || typeof tombstone !== "object") continue;
+      const fromWatch = tombstone.origin === "watch";
+      if (why === "enable" || !fromWatch) {
+        if (tombstone.armed !== false) {
+          tombstone.armed = false;
+          tombstone.disarmed_at = now;
+          tombstone.disarmed_reason = why;
+          disarmed += 1;
+        }
+      } else if (tombstone.armed !== false) {
+        kept += 1;
+      }
+      // 基准之前产生的墓碑即使继续执行，也必须晚于基准才允许动云端
+      if (!tombstone.baseline_at) tombstone.baseline_at = now;
+      void key;
+    }
+    this._saveTombstones();
+    this._baselineAt = now;
+    this._lastResetReason = why;
+    this._saveBaseline({
+      baseline_at: now,
+      reason: why,
+      dropped_snapshot: droppedSnapshot,
+      disarmed_tombstones: disarmed,
+      kept_watch_tombstones: kept,
+      updated_at: now,
+    });
+    if (droppedSnapshot || disarmed) {
+      console.warn(
+        `[STRM] 反向删除基准已重置（${why}）：丢弃 ${droppedSnapshot} 条历史差异快照，` +
+        `冻结 ${disarmed} 条历史删除意图（不执行，需手动确认）`
+      );
+    } else {
+      console.log(`[STRM] 反向删除基准已重置（${why}），无历史差异需要冻结`);
+    }
+    this._lastBaselineReset = {
+      at: now,
+      reason: why,
+      dropped_snapshot: droppedSnapshot,
+      disarmed_tombstones: disarmed,
+      kept_watch_tombstones: kept,
+    };
+    return { baseline_at: now, dropped_snapshot: droppedSnapshot, disarmed };
   }
 
   _ensureSnapshot() {
@@ -777,6 +894,9 @@ class StrmDeleteWatcher {
             size: st ? st.size : 0,
             mtime: st ? st.mtimeMs : 0,
             first_seen: previous && previous.first_seen ? previous.first_seen : Date.now(),
+            // seen_at：最近一次「确实在磁盘上看到」的时间。P0-0 只允许
+            // seen_at >= 基准 的条目推断删除 —— 关闭期间消失的文件 seen_at 会停在关闭前。
+            seen_at: Date.now(),
           };
           if (!this._unresolvedLogged.has(fullPath)) {
             this._unresolvedLogged.add(fullPath);
@@ -1015,6 +1135,11 @@ class StrmDeleteWatcher {
     if (this._timer) return;
     this._ensureSnapshot();
     this._ensureTombstones();
+    // P0-0：本次运行内必须有一个「现在」的基准。进程启动时一律重建（停机期间的
+    // 删除同样不追认）；若刚被 Server 以 "enable" 语义重置过，则不重复覆盖。
+    this._loadBaseline();
+    const justReset = this._lastResetReason !== "" && (Date.now() - this._baselineAt) < 10000;
+    if (!justReset) this.resetBaseline("start");
     this._intervalMs = this._intervalSeconds() * 1000;
     this._running = true;
     this._timer = setInterval(() => {
@@ -2406,10 +2531,25 @@ class Server {
       const shouldRun = config.strm_reverse_delete === true;
       const status = this._strmDeleteWatcher.status();
       const desiredSeconds = this._strmDeleteWatcher._intervalSeconds(config);
+      // P0-0：区分「进程启动」与「用户显式关→开」。后者必须重置基准，
+      // 否则关闭期间删掉的 .strm 会在重新开启时被一次性追溯删除。
+      const previousFlag = this._strmReverseDeleteLast;
+      this._strmReverseDeleteLast = shouldRun;
       if (shouldRun && !status.running) {
+        const reason = previousFlag === false ? "enable" : "start";
+        // 先重置意图台账（内存状态 + 落盘）；失败则不开启，绝不在旧意图上执行删除。
+        try {
+          this._intents().resetBaseline(reason);
+        } catch (err) {
+          console.warn(`[STRM] 删除意图基准重置失败，本次不开启反向删除：${err.message}`);
+          this.recordLog("删除意图台账写入失败，反向删除未开启（保护云端）", "ERROR", "STRM");
+          return;
+        }
+        this._strmDeleteWatcher.resetBaseline(reason);
         this._strmDeleteWatcher.start();
         this.recordLog("STRM 反向删除监听已开启", "INFO", "STRM");
       } else if (shouldRun && status.interval_s !== desiredSeconds) {
+        // 调整间隔不影响基准：不重置，避免把已排队意图误冻结。
         this._strmDeleteWatcher.stop();
         this._strmDeleteWatcher.start();
         this.recordLog(`STRM 反向删除检查间隔已调整为 ${desiredSeconds}s`, "INFO", "STRM");
