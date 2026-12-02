@@ -927,7 +927,10 @@ class StrmDeleteWatcher {
           };
           if (!this._unresolvedLogged.has(fullPath)) {
             this._unresolvedLogged.add(fullPath);
-            console.warn(`[STRM] 反向删除：无法解析 ${fullPath} 的云端坐标（无账本且内容缺 pickcode/file_name），仅记录，不参与删除`);
+            // P0-5：扫描阶段的解析失败也进观测台账（每路径只记一次日志）。
+            this._server._noteResolveFailure(
+              fullPath, "scan_no_coords", { detail: "无账本且内容缺 pickcode/file_name" }, "scan"
+            );
           }
           continue;
         }
@@ -1105,7 +1108,20 @@ class StrmDeleteWatcher {
     try { config = this._server.store.getConfig(); } catch { return; }
     const entry = this._lookupTrackedEntry(key);
     if (!entry || (!entry.pickcode && !entry.name)) {
-      console.warn(`[STRM] 反向删除：未找到 ${path.basename(key)} 的云端坐标，跳过`);
+      // P0-5：这里原来是静默跳过（一条 WARN 之后 return），是「删了又回来」的成因之二：
+      // 不落意图 → _projectionBlocked 不拦 → 下一次同步把 .strm 原样建回来，且无从查询。
+      // 现在：① 记解析失败（结构化日志 + 计数 + 状态可查）；② 仍然落一条「解析失败」意图，
+      // 让重建判定一票否决。证据弱（本地无记录）但方向安全：宁可先不重建，也不能让用户
+      // 看到文件自己回来；用户把文件放回即撤销意图（_tick 的存在性检查 / 关闭态扫描）。
+      const reason = entry ? "missing_coords" : "no_local_record";
+      this._server._noteResolveFailure(key, reason, entry, "watch");
+      const recorded = this._server._recordDeleteIntent(key, entry || {}, "watch-unresolved");
+      if (recorded) {
+        this._server._markDeleteIntent(key, "unresolved", {
+          source: "watch-unresolved",
+          last_error: `云端坐标解析失败：${reason}`,
+        });
+      }
       return;
     }
     // P0-4：无论开关状态，先落盘「删除意图」（绝不调用 115）。
@@ -1266,6 +1282,9 @@ class StrmDeleteWatcher {
         }
       }
 
+      // 0.5) P0-5：解析失败留下的意图，只要文件重新出现在磁盘上就撤销（避免永久否决重建）。
+      this._server._reviveResolveFailedIfRestored();
+
       // 1) 以磁盘为准重建快照：遍历每个启用映射的输出目录，收集全部 .strm。
       //    坐标优先取账本；无账本则解析 .strm 内容（pickcode/file_name + 映射源路径反推云目录）。
       //    两者都解析不出 → unresolved，只记录、永不参与删除。
@@ -1318,6 +1337,15 @@ class StrmDeleteWatcher {
         if (!this._deletionCovered(filePath, roots, scannedDirs)) continue;
         this._unresolvedLogged.delete(filePath);
         if (entry.unresolved || (!String(entry.pickcode || "") && !String(entry.name || ""))) {
+          // P0-5：扫描级解析失败同样不许静默 —— 记解析失败 + 落「解析失败」意图 → 阻止重建。
+          const reason = entry.unresolved ? "scan_unresolved" : "missing_coords";
+          this._server._noteResolveFailure(filePath, reason, entry, "scan");
+          if (this._server._recordDeleteIntent(filePath, entry, "scan-unresolved")) {
+            this._server._markDeleteIntent(filePath, "unresolved", {
+              source: "scan-unresolved",
+              last_error: `云端坐标解析失败：${reason}`,
+            });
+          }
           delete snapshot[filePath];
           continue;   // 解析不出云端坐标：只记录、不删除
         }
@@ -1616,17 +1644,20 @@ class StrmDeleteWatcher {
       // 一次性任务的记录（once:<cid>）或映射已删除：没有稳定的源根可校验，放弃处理。
       // P0-2：这是「不知道删哪个」，不是「云端没有」→ unresolved（保留账本记录）。
       console.warn(`[STRM] 反向删除跳过 ${filePath}：映射 ${mappingId || "(空)"} 不存在`);
+      this._server._noteResolveFailure(filePath, "mapping_missing", entry, "delete");
       return "unresolved";
     }
     if (!String(entry.cloud_dir || "").trim()) {
       // 没有云目录坐标（无账本 + 内容解析失败/源根未知）：不敢猜根目录同名文件就是它。
       console.warn(`[STRM] 反向删除跳过 ${filePath}：缺少 cloud_dir 坐标`);
+      this._server._noteResolveFailure(filePath, "cloud_dir_missing", entry, "delete");
       return "unresolved";
     }
     const sourcePath = String(mapping.source_path || mapping.source_name || "/");
     const segments = relativeCloudSegments(sourcePath, entry.cloud_dir);
     if (segments === null) {
       console.warn(`[STRM] 反向删除跳过 ${filePath}：云目录 ${entry.cloud_dir || "(空)"} 不在映射源内`);
+      this._server._noteResolveFailure(filePath, "outside_mapping_source", entry, "delete");
       return "unresolved";
     }
     const client = this._server._getClient();
@@ -1889,6 +1920,9 @@ class Server {
     this._intentSweepTimer = null;   // 关闭态意图扫描定时器
     this._intentSweepBusy = false;
     this._intentSweepCursor = 0;
+    // P0-5：云端坐标解析失败的可观测台账（内存计数，不落盘；落盘由意图台账承担）。
+    // 结构：total=去重后的路径数，by_reason=按原因分组，recent=最近 20 条（含 occurrences）。
+    this._resolveFailures = { total: 0, by_reason: {}, recent: [], seen: new Map(), last_at: 0 };
     this._strmReverseDeleteLast = null;  // 上一次已知的开关状态（null=未知，进程刚启动）
     // P0 影子账本（1.6.0，只读观测）：不改变任何判定与行为，只在自有文件落盘报告。
     this._shadowTimer = null;
@@ -2911,6 +2945,31 @@ class Server {
     }
   }
 
+  /** P0-5：把「解析失败（unresolved）」的意图与磁盘对齐。
+   *  文件又出现 → 撤销意图（用户把 .strm 放回来了，不该继续拦着重建）。
+   *  只处理 state=unresolved 且最多 50 条：正常删除意图（pending/deleted/absent/failed）
+   *  不受影响，避免把用户的真实删除意图误撤销。 */
+  _reviveResolveFailedIfRestored() {
+    let entries;
+    try {
+      entries = this._intents().list({ state: "unresolved", limit: 50 });
+    } catch { return 0; }
+    if (!Array.isArray(entries) || !entries.length) return 0;
+    let revived = 0;
+    for (const entry of entries) {
+      const filePath = String((entry && entry.path) || "").trim();
+      if (!filePath) continue;
+      let exists = false;
+      try { exists = fs.existsSync(filePath); } catch { exists = false; }
+      if (!exists) continue;
+      if (this._reviveDeleteIntent(filePath)) revived += 1;
+    }
+    if (revived > 0) {
+      this.recordLog(`解析失败的投影已恢复，撤销删除意图 ${revived} 条`, "INFO", "STRM");
+    }
+    return revived;
+  }
+
   /** 只读状态：意图台账计数（供 /strm/delete/status 附带，不改前端结构）。 */
   _intentStatus() {
     try {
@@ -2924,10 +2983,80 @@ class Server {
         baseline_at: stats.baseline_at,
         load_error: stats.load_error,
         write_error: stats.write_error,
+        // P0-5：解析失败单独可见（不进 by_state，避免把「不知道删哪个」混进执行态计数）
+        resolve_failures: this._resolveFailureStatus(),
       };
     } catch (err) {
       return { enabled: false, error: String(err.message || err) };
     }
+  }
+
+  /** P0-5：记录一次「云端坐标解析失败」。
+   *  这是 1.5.0 的静默点：解析不出坐标只打一条 WARN 就跳过，导致
+   *  「墓碑空 + 云端没删 + .strm 又被同步建回来」三现象同时出现且无从查询。
+   *  现在：① 结构化日志（进日志页签，scope=STRM）；② 去重计数（同路径同原因只记一次，
+   *  occurrences 累加，避免每 10 秒一轮把日志刷满）；③ 状态可查（strm_delete_status.intents.resolve_failures）。
+   *  注意：本方法只观测，不改任何判定；「阻止重建」由调用方同时写删除意图实现。 */
+  _noteResolveFailure(filePath, reason, detail, source) {
+    try {
+      const key = String(filePath || "").trim() || "(空路径)";
+      const byReason = String(reason || "unknown");
+      const bucket = this._resolveFailures;
+      const now = Date.now();
+      const existing = bucket.seen.get(key);
+      if (existing && existing.reason === byReason) {
+        existing.occurrences += 1;
+        existing.last_at = now;
+        bucket.last_at = now;
+        return existing;
+      }
+      const item = {
+        path: key,
+        name: path.basename(key),
+        reason: byReason,
+        source: String(source || "unknown"),
+        detail: String((detail && (detail.last_error || detail.detail || detail.message)) || "").slice(0, 200),
+        first_at: now,
+        last_at: now,
+        occurrences: 1,
+      };
+      bucket.seen.set(key, item);
+      bucket.total += 1;
+      bucket.by_reason[byReason] = (bucket.by_reason[byReason] || 0) + 1;
+      bucket.last_at = now;
+      bucket.recent.unshift(item);
+      if (bucket.recent.length > 20) bucket.recent.length = 20;
+      this.recordLog(
+        `云端坐标解析失败（${byReason}）：${item.name}，已阻止 .strm 重建` +
+          `${item.detail ? `；${item.detail}` : ""}`,
+        "WARN",
+        "STRM"
+      );
+      return item;
+    } catch (err) {
+      console.warn(`[STRM] 解析失败观测记录异常（不影响主流程）：${err.message}`);
+      return null;
+    }
+  }
+
+  /** P0-5：解析失败的只读快照（供状态接口与测试断言）。 */
+  _resolveFailureStatus() {
+    const bucket = this._resolveFailures;
+    return {
+      total: bucket.total,
+      by_reason: Object.assign({}, bucket.by_reason),
+      last_at: bucket.last_at,
+      recent: bucket.recent.map((item) => ({
+        path: item.path,
+        name: item.name,
+        reason: item.reason,
+        source: item.source,
+        detail: item.detail,
+        first_at: item.first_at,
+        last_at: item.last_at,
+        occurrences: item.occurrences,
+      })),
+    };
   }
 
 
