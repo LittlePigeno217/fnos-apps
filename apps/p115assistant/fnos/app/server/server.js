@@ -6928,6 +6928,82 @@ class Server {
     return this.store.appendHistory(item);
   }
 
+  /**
+   * 批 3 主线第 1 步：统一记录读接口（GET /action/records）。
+   * scope=task|log 为互补两集（isTaskEvent 划分，任何记录必落且只落一区）。
+   * 参数：scope(必填) / limit / offset / cursor / event / level / source / taskId / since。
+   * 响应：{ items, total?(仅 task), has_more, next_cursor }。
+   * 每条 item 同时带新字段、toLegacy 平铺兼容字段与 legacy 对象（legacy.ts 与顶层 ISO ts 冲突，
+   * 平铺兼容值另置 legacy_ts）。任何异常都收敛为 success:false，绝不抛到主流程。
+   */
+  records(payload) {
+    try {
+      const params = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : {};
+      const scope = String(params.scope || "").trim().toLowerCase();
+      if (scope !== "task" && scope !== "log") {
+        return error("scope 必填，且只能是 task 或 log");
+      }
+
+      const defaultLimit = scope === "task" ? 50 : 300;
+      let limit = parseInt(params.limit, 10);
+      if (!Number.isFinite(limit) || limit <= 0) limit = defaultLimit;
+      if (limit > 2000) limit = 2000;
+
+      let offset = parseInt(params.offset, 10);
+      if (!Number.isFinite(offset) || offset < 0) offset = 0;
+      const cursor = params.cursor == null ? "" : String(params.cursor).trim();
+
+      const sinceRaw = params.since == null ? "" : String(params.since).trim();
+      let sinceMs = null;
+      if (sinceRaw) {
+        const ms = /^\d+$/.test(sinceRaw) ? Number(sinceRaw) : Date.parse(sinceRaw);
+        if (!Number.isFinite(ms)) return error("since 不是合法时间");
+        sinceMs = ms;
+      }
+
+      // 与旧 action 共用同一条迁移/读取路径；关闭开关时迁移为 no-op，读取空表。
+      this._ensureRecordsMigrated();
+      let list = scope === "task" ? this._taskRecords() : this._logRecords();
+
+      const event = params.event == null ? "" : String(params.event).trim().toUpperCase();
+      const level = params.level == null ? "" : String(params.level).trim().toUpperCase();
+      const source = params.source == null ? "" : String(params.source).trim().toUpperCase();
+      const taskId = params.taskId == null ? "" : String(params.taskId).trim();
+      if (event || level || source || taskId || sinceMs !== null) {
+        list = list.filter((rec) => {
+          if (!rec || typeof rec !== "object") return false;
+          if (event && String(rec.event || "").toUpperCase() !== event) return false;
+          if (level && String(rec.level || "").toUpperCase() !== level) return false;
+          if (source && String(rec.source || "").toUpperCase() !== source) return false;
+          if (taskId && String(rec.taskId == null ? "" : rec.taskId) !== taskId) return false;
+          if (sinceMs !== null && (Date.parse(rec.ts) || 0) < sinceMs) return false;
+          return true;
+        });
+      }
+
+      // cursor 优先于 offset：cursor 为上页最后一条的 id（设计 §6.2），offset 为兼容别名。
+      if (cursor) {
+        const idx = list.findIndex((rec) => String((rec && rec.id) || "") === cursor);
+        if (idx < 0) return error("cursor 无效或已过期");
+        offset = idx + 1;
+      }
+
+      const page = list.slice(offset, offset + limit);
+      const hasMore = offset + page.length < list.length;
+      const nextCursor = hasMore && page.length ? String(page[page.length - 1].id || "") : null;
+      const items = page.map((rec) => {
+        const legacy = recordModel.toLegacy(rec);
+        // 顶层保留新字段（ts=ISO）；toLegacy 的 epoch ts 平铺为 legacy_ts，其余别名平铺 + 嵌套。
+        return Object.assign({}, legacy, rec, { legacy_ts: legacy.ts, legacy });
+      });
+      const data = { items, has_more: hasMore, next_cursor: nextCursor };
+      if (scope === "task") data.total = list.length;
+      return ok(data);
+    } catch (err) {
+      return error(`读取记录失败: ${(err && err.message) || err}`);
+    }
+  }
+
   // ── 日志 ──
   // 结构化日志：每条 {t:时间, l:等级, y:类型, x:文本}。前端按等级/类型筛选着色。
   // 等级: INFO | WARN | ERROR；类型: UPLOAD | STRM | WATCH | CHECKIN | RISK | CONFIG | LINK | SYSTEM

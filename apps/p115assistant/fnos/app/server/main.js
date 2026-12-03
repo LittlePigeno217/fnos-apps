@@ -98,6 +98,7 @@ const ACTIONS = new Map([
   ["history_clear", ["POST", "clearHistory"]],
   ["browse_local", ["GET", "browseLocal"]],
   ["log_tail", ["GET", "logTail"]],
+  ["records", ["GET", "records"]],
   ["test_notify", ["POST", "testNotify"]],
 ]);
 
