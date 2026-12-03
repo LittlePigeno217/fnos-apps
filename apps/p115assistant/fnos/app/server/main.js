@@ -75,6 +75,7 @@ const ACTIONS = new Map([
   ["delete_strm_mapping", ["POST", "deleteStrmMapping"]],
   ["strm_status", ["GET", "strmStatus"]],
   ["strm_sync", ["POST", "strmSync"]],
+  ["strm_cleanup_force", ["POST", "strmCleanupForce"]],   // 1.6.8：强制放行清理安全阀
   ["strm_job", ["GET", "strmJob"]],
   ["strm_cancel", ["POST", "strmCancel"]],
   ["strm_once", ["POST", "strmOnce"]],
@@ -125,8 +126,8 @@ const WRITE_DENY_CSRF = "拒绝跨站请求：来源校验未通过";
 const TRUSTED_TUNNEL_DOMAINS = ["fnconnect.net", "5ddd.com"];
 
 /** Origin/Referer 与请求 Host 同源校验。无来源头（curl/本地 socket）返回 true，交由网关头把关。
- * trustedOrigins：用户显式配置的可信来源列表，命中则放行（不自动学习，仅显式配置生效）。 */
-function sameOriginOk(headers, host, trustedOrigins) {
+ * 放行条件只有三种：官方远程隧道域、与请求 host 同源、无来源头（交网关头）。无用户白名单。 */
+function sameOriginOk(headers, host) {
   const src = String(headers["origin"] || "").trim() || String(headers["referer"] || "").trim();
   if (!src) return true; // 非浏览器/本地直连无 Origin → 不在此拦，由 X-Trim-Userid 把关
   let srcHostname;
@@ -141,10 +142,6 @@ function sameOriginOk(headers, host, trustedOrigins) {
   if (TRUSTED_TUNNEL_DOMAINS.some((dom) => srcHostname === dom || srcHostname.endsWith("." + dom))) {
     return true;
   }
-  // 用户显式配置的可信来源：元素以 `.` 开头表示通配子域（hostname.endsWith），否则精确相等。
-  if (matchTrustedOrigin(srcHostname, trustedOrigins)) {
-    return true;
-  }
   if (!host) return false; // 有来源头却无从比对自身 host → 保守拒绝
   let selfHostname;
   try {
@@ -157,24 +154,7 @@ function sameOriginOk(headers, host, trustedOrigins) {
   return srcHostname === selfHostname;
 }
 
-/** 主机名是否命中用户配置的可信来源列表。元素以 `.` 开头=通配子域（endsWith），否则精确相等。
- * 元素统一小写、去空白；空/非数组一律不命中。恶意 evil-example.com 不会命中 .example.com。 */
-function matchTrustedOrigin(hostname, trustedOrigins) {
-  hostname = String(hostname || "").trim().toLowerCase();
-  if (!hostname || !Array.isArray(trustedOrigins)) return false;
-  for (const raw of trustedOrigins) {
-    const item = String(raw || "").trim().toLowerCase();
-    if (!item) continue;
-    if (item.startsWith(".")) {
-      if (hostname.endsWith(item)) return true; // 通配子域
-    } else if (hostname === item) {
-      return true; // 精确
-    }
-  }
-  return false;
-}
-
-/** 来源校验失败时的响应文案：带上检测到的真实 origin host，指引用户配置可信来源。
+/** 来源校验失败时的响应文案：带上检测到的真实 origin host（排查用），并给出同源部署下的可行指引。
  * 无来源头 / 畸形来源头无法取出 host 时保持原文案。 */
 function csrfDenyMessage(headers) {
   const src = String(headers["origin"] || "").trim() || String(headers["referer"] || "").trim();
@@ -186,7 +166,7 @@ function csrfDenyMessage(headers) {
     return WRITE_DENY_CSRF;
   }
   if (!originHost) return WRITE_DENY_CSRF;
-  return `${WRITE_DENY_CSRF}（检测到来源 ${originHost}，如确需放行请在设置中添加可信来源）`;
+  return `${WRITE_DENY_CSRF}（检测到来源 ${originHost}；请从 fnOS 桌面打开本应用访问。若经自建反向代理，请确认已透传 Host / X-Forwarded-Host）`;
 }
 
 class TrimHandler {
@@ -312,14 +292,7 @@ class TrimHandler {
         this._respond(403, _error(WRITE_DENY_GATEWAY));
         return Promise.resolve();
       }
-      let trustedOrigins = [];
-      try {
-        const cfg = this.server.api.store.getConfig();
-        if (cfg && Array.isArray(cfg.trusted_origins)) trustedOrigins = cfg.trusted_origins;
-      } catch {
-        /* 读取配置失败 → 视为无可信来源，走严格同源 */
-      }
-      if (!sameOriginOk(headers, this._reqMeta && this._reqMeta.host, trustedOrigins)) {
+      if (!sameOriginOk(headers, this._reqMeta && this._reqMeta.host)) {
         this._respond(403, _error(csrfDenyMessage(headers)));
         return Promise.resolve();
       }
@@ -854,4 +827,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { main, TrimHandler, ACTIONS, maskValue, configureLogging, startServer, startRedirectPort, hostnameFromRelayHost, createRedirectServer, sameOriginOk, matchTrustedOrigin, csrfDenyMessage };
+module.exports = { main, TrimHandler, ACTIONS, maskValue, configureLogging, startServer, startRedirectPort, hostnameFromRelayHost, createRedirectServer, sameOriginOk, csrfDenyMessage };

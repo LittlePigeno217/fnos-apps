@@ -258,6 +258,9 @@ class DeleteIntentLedger {
     if (patch.last_error != null) entry.last_error = str(patch.last_error).slice(0, 300);
     if (patch.attempts != null) entry.attempts = intOr(patch.attempts, entry.attempts || 0);
     if (patch.source) entry.source = str(patch.source);
+    // 1.6.12：过期降级时保留原始信息（审计时要能看出"这条是被降级的，不是云端真的不存在"）
+    if (patch.expired_from_state != null) entry.expired_from_state = str(patch.expired_from_state);
+    if (patch.expired_from_attempts != null) entry.expired_from_attempts = intOr(patch.expired_from_attempts, 0);
     if (TERMINAL_STATES.has(entry.state)) {
       entry.outcome_at = intOr(patch.outcome_at, this._now());
       entry.armed = false;

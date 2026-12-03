@@ -23,6 +23,19 @@ const { RequestPacer, getRateLimitProfile } = require("./limiter");
 
 class U115AuthError extends Error {}
 class U115ApiError extends Error {}
+/**
+ * 目录分页「证明不完整」时抛出（1.6.3 W1）。
+ *
+ * 场景：115 的 /open/ufile/files 在 offset 越界、风控截断、或中途返回空 batch 时，
+ * 会用一页短数据结束循环。原实现直接返回已收集的部分列表，调用方（STRM 清理、
+ * 反向删除）会把「没扫到」当成「云端已不存在」，删掉仍然有效的 .strm / 媒体。
+ *
+ * 这里改为**显式抛错**，让调用方整体放弃本轮判定；不用「返回 incomplete 标记」，
+ * 是因为列表散落在 5 处调用点（浏览、STRM 扫描、反向删除、目录清理、云端校验），
+ * 标记只要漏判一处就退化成本次要修的缺陷；抛错则是「默认安全」，漏写 catch
+ * 只会让这一轮失败，不会产生删除动作。
+ */
+class U115IncompleteListingError extends U115ApiError {}
 class U115AccessLimitError extends U115ApiError {}
 class _U115OpenAuthError extends U115ApiError {}
 
@@ -752,6 +765,10 @@ class U115Client {
     const items = [];
     let offset = 0;
     const pageSize = 1150;
+    // 绝对页数上限（1.6.3 W1）：115 若一直返回满页而不给有效 count，旧实现会无限循环。
+    // 2000 页 ≈ 230 万条，远超任何真实目录；超限按「无法证明完整」处理。
+    const maxPages = 2000;
+    let pages = 0;
     while (true) {
       const payload = await this._request(
         "GET",
@@ -772,14 +789,32 @@ class U115Client {
       if (!Array.isArray(data)) throw new U115ApiError("115 Open 目录分页返回了无效响应");
       const batch = data.slice();
       items.push(...batch);
+      pages += 1;
       const nextOffset = offset + batch.length;
       let total = -1;
       if (payload.count !== undefined && payload.count !== null) {
         const t = parseInt(payload.count, 10);
         if (!Number.isNaN(t)) total = t;
       }
-      if (!batch.length || (total >= 0 && nextOffset >= total)) return items;
-      if (total < 0 && batch.length < pageSize) return items;
+      // 1.6.3 W1：能拿到 count 时，任何「比预期短」的页都意味着结果不完整。
+      // 只有 nextOffset >= total 才算拉完；短页（含空 batch）而 total 还没到 → 抛错。
+      if (total >= 0) {
+        if (nextOffset >= total) return items;
+        if (batch.length < pageSize) {
+          throw new U115IncompleteListingError(
+            `115 目录分页不完整（cid ${cid || "0"}）：第 ${pages} 页 offset=${offset} 只返回 ` +
+            `${batch.length}/${pageSize} 条，已取 ${nextOffset}/${total} 条，结果不完整`
+          );
+        }
+      } else if (!batch.length || batch.length < pageSize) {
+        // 没有 count 时无法证明完整性，只能按 115 的分页契约（短页=末页）收尾。
+        return items;
+      }
+      if (pages >= maxPages) {
+        throw new U115IncompleteListingError(
+          `115 目录分页超过 ${maxPages} 页仍未收敛（cid ${cid || "0"}），结果不完整`
+        );
+      }
       offset = nextOffset;
       await this._pacer.acquireDirectoryPage(() => this._requestCancelled());
       this._raiseIfSharedAccessLimited();
@@ -2344,6 +2379,7 @@ module.exports = {
   PlaybackCopy,
   U115AuthError,
   U115ApiError,
+  U115IncompleteListingError,
   U115AccessLimitError,
   httpRequest,
   httpDownloadToFile,

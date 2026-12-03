@@ -20,7 +20,7 @@ const TRIM_PKGVAR = process.env.TRIM_PKGVAR || "/tmp/p115assistant_data";
 // 与插件同源的默认配置骨架；更新时只接受 DEFAULT_CONFIG 里已存在的键。
 const DEFAULT_CONFIG = {
   enabled: false,
-  version: "1.6.1",
+  version: "1.6.3",
   rate_limit_profile: "balanced",
   cookie: "",
   tokens: {},
@@ -38,6 +38,8 @@ const DEFAULT_CONFIG = {
   strm_mappings: [],
   strm_incremental: true,
   strm_copy_sidecar: true,
+  // 1.6.9：清理失效 .strm 时连带删除「只属于该媒体」的侧车（默认关，破坏性能力）
+  strm_cleanup_sidecars: false,
   // STRM 反向删除（高风险，默认关闭）：本地 .strm 被删 → 云端对应媒体/字幕/刮削进 115 回收站。
   // 仅认 strm_records 账本，与上传源目录无关；删除全部走 115 回收站可恢复。
   strm_reverse_delete: false,
@@ -73,9 +75,6 @@ const DEFAULT_CONFIG = {
   feishu_enabled: false,
   watch_enabled: false,
   upload_risk_profile: "conservative",
-  // 用户显式配置的可信来源（主机名或点开头通配子域，如 nas.example.com / .mydomain.net）。
-  // 来源同源校验失败时，命中此列表的 Origin 予以放行；默认空数组=沿用严格同源+官方隧道豁免。
-  trusted_origins: [],
 };
 
 const ENCRYPTION_SALT = "p115liteassistant_v1";
@@ -305,15 +304,41 @@ class Store {
   _encryptConfig(config) {
     const key = this._encryptionKey();
     const result = Object.assign({}, config);
+    const stuck = this._undecryptable instanceof Map ? this._undecryptable : new Map();
+    const frozen = [];
     for (const field of ENCRYPTED_FIELDS) {
       const value = result[field];
       if (field === "tokens") {
+        const kept = stuck.get(field);
+        const isEmpty = !value || (typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0);
+        // 解不开 + 本次没换成新的 token 对象 → 原样写回原密文（绝不二次加密）
+        if (kept && isEmpty) {
+          result[field] = kept;
+          frozen.push(field);
+          continue;
+        }
+        // 已经是密文字符串（例如外部写入）→ 绝不加密
+        if (typeof value === "string") {
+          if (/^gAAAAA/.test(value)) { result[field] = value; frozen.push(field); }
+          continue;
+        }
         if (value && typeof value === "object" && !Array.isArray(value)) {
           result[field] = encryptTokens(value, key);
         }
       } else if (typeof value === "string" && value) {
+        // 解不开的同名字段：内存里就是原密文 → 原样写回
+        if (stuck.has(field) && /^gAAAAA/.test(value)) {
+          frozen.push(field);
+          continue;
+        }
         result[field] = fernetEncrypt(value, key);
       }
+    }
+    if (frozen.length) {
+      console.warn(
+        `[config] 写回时保留原密文（不再加密）：${frozen.join(", ")}；` +
+        "这些字段当前不可用，请重新登录/重新填写"
+      );
     }
     return result;
   }
@@ -321,16 +346,33 @@ class Store {
   _decryptConfig(config) {
     const key = this._encryptionKey();
     const result = Object.assign({}, config);
+    // 1.6.11（#16）：解密失败的字段**保留原密文**，绝不清成空值。
+    // 记进 _undecryptable（field → 原密文），供 _encryptConfig 判断"这是解不开的密文，别再包一层"。
+    // 语义变化：从"数据不可逆损坏"降级为"需要重新登录 + 一条明确告警"。
+    const undecryptable = new Map();
     for (const field of ENCRYPTED_FIELDS) {
       const value = result[field];
       if (typeof value !== "string" || !value) continue;
       if (field === "tokens") {
         const parsed = decryptTokens(value, key);
-        result[field] = parsed !== null ? parsed : {};
+        if (parsed !== null) {
+          result[field] = parsed;
+        } else {
+          undecryptable.set(field, value);
+          result[field] = {};   // 形状保持对象；真值留在 _undecryptable 里，写回时原样还原
+        }
       } else {
         const plaintext = fernetDecrypt(value, key);
         if (plaintext !== null) result[field] = plaintext;
+        else undecryptable.set(field, value);
       }
+    }
+    this._undecryptable = undecryptable;
+    if (undecryptable.size) {
+      console.warn(
+        `[config] 以下字段无法解密（密钥可能已漂移）：${Array.from(undecryptable.keys()).join(", ")}；` +
+        "已保留原密文，本次不会二次加密。请重新登录/重新填写这些项。"
+      );
     }
     return result;
   }
