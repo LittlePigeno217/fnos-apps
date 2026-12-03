@@ -4956,7 +4956,7 @@ async function hotfixMiniApply(){
 let lastLogOffset=0, lastLogText="";
 /* 增量渲染：记录已渲染行的指纹，下一轮只追加新增、移除滚出窗口的旧行，避免每 4s 重建 300 行 DOM */
 let logKeys = [];
-const LOG_MAX_ROWS = 300;   // 与 log_tail?limit=300 对齐
+const LOG_MAX_ROWS = 300;   // 与 records?scope=log&limit=300 对齐
 let logFilter = { level: "ALL", type: "ALL" };
 const TYPE_LABELS = { UPLOAD:"上传", STRM:"STRM", WATCH:"监听", CHECKIN:"签到", RISK:"风控", CONFIG:"配置", LINK:"取链", SYSTEM:"系统" };
 /* 记录行统一渲染器：variant="history"（历史）/ "log"（日志）。
@@ -5013,9 +5013,13 @@ function logOverlap(prev, cur){
   return 0;
 }
 async function pollLog(){
-  const r=await call("log_tail?limit=300");
+  const r=await call("records?scope=log&limit=2000");
   if(!r.success) return;
-  const items = Array.isArray(r.data.lines) ? r.data.lines.filter(it => it && typeof it === "object") : [];
+  // records 返回合并 item；渲染统一取 toLegacy 兼容对象（t/l/y/x），字段口径与旧日志接口一致。
+  const raw = Array.isArray(r.data.items) ? r.data.items : [];
+  const items = raw.map(it => (it && it.legacy && typeof it.legacy === "object") ? it.legacy : it)
+    .filter(it => it && typeof it === "object")
+    .slice(-LOG_MAX_ROWS); // records 的 log 为升序，取末尾 300 条才是最新窗口
   const shown = items.filter(it => (logFilter.level==="ALL" || String(it.l||"INFO")===logFilter.level) && (logFilter.type==="ALL" || String(it.y||"SYSTEM")===logFilter.type));
   const box = el("logBox");
   if (!box) return;
@@ -5126,7 +5130,7 @@ async function resolveConflict(p, action){
   refreshConflicts();
 }
 async function refreshHistory(){
-  const r = await call("history");
+  const r = await call("records?scope=task&limit=50");
   const empty = el("historyEmpty");
   const more = el("historyMoreBtn");
   const body = el("historyBody");
@@ -5137,7 +5141,10 @@ async function refreshHistory(){
     historyAll = [];
     return;
   }
-  const items = (r.data && Array.isArray(r.data.items)) ? r.data.items : [];
+  // records 的 item 顶层 ts 是 ISO；历史渲染/分组仍按旧 toLegacy（ts=epoch 毫秒）取值。
+  const raw = (r.data && Array.isArray(r.data.items)) ? r.data.items : [];
+  const items = raw.map(it => (it && it.legacy && typeof it.legacy === "object") ? it.legacy : it)
+    .filter(x => x && typeof x === "object");
   historyAll = items;
   historyIdx = 0;
   empty.hidden = items.length > 0;
@@ -5275,9 +5282,10 @@ function toggleHistGroup(btn){
 
 async function clearHistory(){
   if(!confirm("确定清空全部历史记录？\n（今日签到状态会保留，避免重复签到）")) return;
-  const r = await call("history_clear", "POST", {});
+  const r = await call("records_clear", "POST", { scope: "task" });
   if (r.success) {
-    const n = r.data && r.data.removed != null ? " " + r.data.removed + " 条" : "";
+    const num = r.data && r.data.cleared != null ? r.data.cleared : (r.data ? r.data.removed : null);
+    const n = num != null ? " " + num + " 条" : "";
     alert("已清空" + n + "记录");
   } else {
     alert("清空失败：" + (r.message || ""));

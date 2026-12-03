@@ -6973,6 +6973,31 @@ class Server {
   }
 
   /**
+   * 开关关闭/无新表时的清空兜底：task 清 history JSON（保留当日签到），log 清内存环与 run-log。
+   * 与 recordsClear 一样返回 {cleared, kept, scope}，保证关闭态「读旧源也清旧源」。
+   */
+  _clearLegacyRecords(scope) {
+    const range = this._recordsLocalDayRange(new Date());
+    let cleared = 0;
+    let kept = 0;
+    if (scope === "task" || scope === "all") {
+      const items = this.store.getHistory();
+      for (const it of items) {
+        if (!it || it.type !== "checkin" || it.ok !== true) continue;
+        const ms = Number(it.ts) || 0;
+        if (ms >= range.start && ms < range.end) kept += 1;
+      }
+      cleared += this.store.clearHistory();
+    }
+    if (scope === "log" || scope === "all") {
+      cleared += this._logTail.length;
+      this._logTail = [];
+      this._compactLog();
+    }
+    return ok({ cleared, kept, scope });
+  }
+
+  /**
    * 批 3 主线第 1 步：统一记录读接口（GET /action/records）。
    * scope=task|log 为互补两集（isTaskEvent 划分，任何记录必落且只落一区）。
    * 参数：scope(必填) / limit / offset / cursor / event / level / source / taskId / since。
@@ -7080,6 +7105,8 @@ class Server {
       }
 
       this._ensureRecordsMigrated();
+      // 与 records/history 同一源判定：关闭态或无新表时清旧源，绝不凭空改写 records.ndjson。
+      if (!this._recordsTableActive()) return this._clearLegacyRecords(scope);
       const all = recordModel.readRecords({ dir: this.store.dir });
       const range = this._recordsLocalDayRange(new Date());
       const kept = [];
