@@ -483,6 +483,10 @@
     overscroll-behavior: contain; padding-right: 2px;
   }
   #records-log { flex: 1 1 auto; min-height: 320px; min-width: 0; }
+  @media (max-height: 820px) {
+    #records-history { max-height: 32vh; }
+    #records-log { min-height: 240px; }
+  }
 
   /* ---------- 历史 ---------- */
   .stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
@@ -514,6 +518,7 @@
   }
   .hist-item:last-child { border-bottom: 0; }
   .hist-item:hover { background: var(--surface); }
+  .hist-item.clickable { cursor: pointer; }
   .hist-item-main { flex: 1; min-width: 0; }
   .hist-item-title { font-size: 13px; line-height: 1.45; }
   .hist-item-title b { font-weight: 600; }
@@ -1288,7 +1293,7 @@
               <div id="historyBody"></div>
               <p class="empty" id="historyEmpty">暂无执行记录</p>
               <div style="text-align:center;margin-top:12px">
-                <button class="btn" id="historyMoreBtn" onclick="renderHistoryPage()" hidden>加载更多</button>
+                <button class="btn" id="historyMoreBtn" onclick="loadMoreHistory()" hidden>加载更多</button>
               </div>
               <div class="hist-foot">
                 <span class="muted">清空会删除全部执行记录（今日签到状态保留），需再次确认。</span>
@@ -1318,6 +1323,8 @@
                 <button class="btn btn-mini logf" data-type="LINK">取链</button>
                 <button class="btn btn-mini logf" data-type="SYSTEM">系统</button>
                 <span class="grow"></span>
+                <button class="btn btn-mini" id="logEarlierBtn" onclick="loadEarlierLogs()" hidden>加载更早</button>
+                <button class="btn btn-mini" id="logAllBtn" onclick="clearLogTaskFilter()" hidden>返回全部日志</button>
                 <span class="muted" id="logCount" style="font-size:12px"></span>
               </div>
             </div>
@@ -4953,10 +4960,13 @@ async function hotfixMiniApply(){
   if (btn){ btn.disabled = false; }
 }
 /* ---- 日志 ---- */
-let lastLogOffset=0, lastLogText="";
-/* 增量渲染：记录已渲染行的指纹，下一轮只追加新增、移除滚出窗口的旧行，避免每 4s 重建 300 行 DOM */
 let logKeys = [];
-const LOG_MAX_ROWS = 300;   // 与 records?scope=log&limit=300 对齐
+let logLoaded = [];         // 当前已加载日志（升序，含 id/_ts，便于「加载更早」）
+let logHasEarlier = false;
+let logTaskId = "";         // 非空 = 仅看该任务日志
+let logWindowStart = 0;     // 当前 DOM 窗口在过滤后列表中的起点
+let logWindowEnd = null;    // null = 跟随最新
+const LOG_MAX_ROWS = 300;   // 与 records?scope=log&limit=2000 + 末尾 300 窗口对齐
 let logFilter = { level: "ALL", type: "ALL" };
 const TYPE_LABELS = { UPLOAD:"上传", STRM:"STRM", WATCH:"监听", CHECKIN:"签到", RISK:"风控", CONFIG:"配置", LINK:"取链", SYSTEM:"系统" };
 /* 记录行统一渲染器：variant="history"（历史）/ "log"（日志）。
@@ -4981,7 +4991,8 @@ function recordLineHtml(rec, variant, inEarlier){
     const detailLine = detail
       ? '<div class="hist-item-detail' + (ok ? "" : " fail") + (isStrm ? " multiline" : "") + '" title="' + escAttr(detail) + '">' + esc(detail) + '</div>'
       : "";
-    return '<div class="hist-item">' +
+    const taskAttr = rec.taskId ? ' data-taskid="' + escAttr(String(rec.taskId)) + '"' : "";
+    return '<div class="hist-item' + (rec.taskId ? " clickable" : "") + '"' + taskAttr + '>' +
       histTypeTag(rec.type) +
       '<div class="hist-item-main">' +
         '<div class="hist-item-title"><b>' + esc(typeName) + '</b> · ' + title + '</div>' +
@@ -5000,68 +5011,107 @@ function escapeHtml(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt
 function logLineKey(it){
   return `${it.t || ""}\u0001${it.l || "INFO"}\u0001${it.y || "SYSTEM"}\u0001${it.x || ""}`;
 }
-/* prev 的后缀与 cur 的前缀的最大重叠长度：>0 说明只是追加/窗口滚动，可增量更新 */
-function logOverlap(prev, cur){
-  if (!prev.length || !cur.length) return 0;
-  for (let i = 0; i < prev.length; i++){
-    const k = Math.min(prev.length - i, cur.length);
-    if (prev[i] !== cur[0]) continue;
-    let same = true;
-    for (let j = 1; j < k; j++){ if (prev[i+j] !== cur[j]){ same = false; break; } }
-    if (same) return k;   // i 递增、k 递减，首个命中即最大重叠
-  }
-  return 0;
+/* records item → legacy 行 + id/_ts（渲染仍用 t/l/y/x，额外字段只服务分页去重）。 */
+function logItemsFromResponse(r){
+  const raw = (r && r.data && Array.isArray(r.data.items)) ? r.data.items : [];
+  return raw.map(it => {
+    if (!it || typeof it !== "object") return null;
+    const legacy = (it.legacy && typeof it.legacy === "object") ? it.legacy : it;
+    return Object.assign({}, legacy, { id: it.id, _ts: Date.parse(it.ts) || 0 });
+  }).filter(Boolean);
 }
-async function pollLog(){
-  const r=await call("records?scope=log&limit=2000");
-  if(!r.success) return;
-  // records 返回合并 item；渲染统一取 toLegacy 兼容对象（t/l/y/x），字段口径与旧日志接口一致。
-  const raw = Array.isArray(r.data.items) ? r.data.items : [];
-  const items = raw.map(it => (it && it.legacy && typeof it.legacy === "object") ? it.legacy : it)
-    .filter(it => it && typeof it === "object")
-    .slice(-LOG_MAX_ROWS); // records 的 log 为升序，取末尾 300 条才是最新窗口
-  const shown = items.filter(it => (logFilter.level==="ALL" || String(it.l||"INFO")===logFilter.level) && (logFilter.type==="ALL" || String(it.y||"SYSTEM")===logFilter.type));
+function mergeLogItems(a, b){
+  const map = new Map();
+  for (const it of (a || []).concat(b || [])) if (it && it.id) map.set(it.id, it);
+  return Array.from(map.values()).sort((x, y) => (x._ts || 0) - (y._ts || 0)).slice(-2000);
+}
+function updateLogEarlierBtn(){
+  const btn = el("logEarlierBtn");
+  if (btn) btn.hidden = !logHasEarlier;
+}
+/* 全量重建当前窗口：历史/日志共用 recordLineHtml，筛选与计数口径保持旧行为。 */
+function renderLogWindow(){
   const box = el("logBox");
   if (!box) return;
-  const keys = shown.map(logLineKey);
+  const shown = logLoaded.filter(it => (logFilter.level==="ALL" || String(it.l||"INFO")===logFilter.level) && (logFilter.type==="ALL" || String(it.y||"SYSTEM")===logFilter.type));
+  const atBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 40;
+  if (atBottom) logWindowEnd = null;
+  const total = shown.length;
+  let end = logWindowEnd == null ? total : Math.min(logWindowEnd, total);
+  end = Math.max(end, Math.min(LOG_MAX_ROWS, total));
+  const start = Math.max(0, end - LOG_MAX_ROWS);
+  const visible = shown.slice(start, end);
+  const keys = visible.map(logLineKey);
   const countEl = el("logCount");
-  const countTxt = `显示 ${shown.length}/${items.length} 条`;
+  const countTxt = `显示 ${visible.length}/${total} 条`;
   let same = keys.length === logKeys.length;
   if (same) for (let i = 0; i < keys.length; i++){ if (keys[i] !== logKeys[i]){ same = false; break; } }
-  if (same){ if (countEl) countEl.textContent = countTxt; return; }   // 内容未变：只刷新计数
-  const overlap = logOverlap(logKeys, keys);
-  const canAppend = overlap > 0 && box.childElementCount === logKeys.length;
-  if (canAppend){
-    // 只追加新行 + 移除已滚出 300 行窗口的旧行
-    const frag = document.createDocumentFragment();
-    for (let i = overlap; i < shown.length; i++){
-      const line = document.createElement("span");
-      line.className = "log-line";
-      line.innerHTML = recordLineHtml(shown[i], "log");
-      frag.appendChild(line);
-    }
-    box.appendChild(frag);
-    const drop = logKeys.length - overlap;
-    for (let i = 0; i < drop && box.firstElementChild; i++) box.removeChild(box.firstElementChild);
-    while (box.childElementCount > LOG_MAX_ROWS && box.firstElementChild) box.removeChild(box.firstElementChild);
-  } else {
-    // 首屏、筛选变化、日志被截断等：整块重建（与原行为一致）
-    box.innerHTML = "";
-    const frag = document.createDocumentFragment();
-    for (const it of shown){
-      const line = document.createElement("span");
-      line.className = "log-line";
-      line.innerHTML = recordLineHtml(it, "log");
-      frag.appendChild(line);
-    }
-    box.appendChild(frag);
+  if (same){
+    if (countEl) countEl.textContent = countTxt;
+    logWindowStart = start;
+    logWindowEnd = end;
+    logHasEarlier = start > 0;
+    updateLogEarlierBtn();
+    return;
   }
+  const prevH = box.scrollHeight;
+  const prevT = box.scrollTop;
+  box.innerHTML = "";
+  const frag = document.createDocumentFragment();
+  for (const it of visible){
+    const line = document.createElement("span");
+    line.className = "log-line";
+    line.innerHTML = recordLineHtml(it, "log");
+    frag.appendChild(line);
+  }
+  box.appendChild(frag);
   logKeys = keys;
+  logWindowStart = start;
+  logWindowEnd = end;
+  logHasEarlier = start > 0;
+  updateLogEarlierBtn();
+  box.scrollTop = atBottom ? box.scrollHeight : prevT + (box.scrollHeight - prevH);
   if (countEl) countEl.textContent = countTxt;
+}
+async function pollLog(){
+  const r=await call("records?scope=log&limit=2000" + (logTaskId ? "&taskId=" + encodeURIComponent(logTaskId) : ""));
+  if(!r.success) return;
+  const all = logItemsFromResponse(r);
+  const latest = all.slice(-LOG_MAX_ROWS);
+  logLoaded = mergeLogItems(logLoaded, latest);
+  renderLogWindow();
+}
+/* 加载更早：before=当前最早 id；数据层 prepend，滚动位置保持不变。 */
+async function loadEarlierLogs(){
+  const box = el("logBox");
+  const first = logLoaded[0];
+  if (!first || !first.id) return;
+  const q = "records?scope=log&limit=2000&before=" + encodeURIComponent(first.id)
+    + (logTaskId ? "&taskId=" + encodeURIComponent(logTaskId) : "");
+  const r = await call(q);
+  if (!r.success) return;
+  const all = logItemsFromResponse(r);
+  const idx = all.findIndex(it => it.id === first.id);
+  const older = idx > 0
+    ? all.slice(Math.max(0, idx - LOG_MAX_ROWS), idx)
+    : all.filter(it => (it._ts || 0) < (first._ts || 0)).slice(-LOG_MAX_ROWS);
+  if (!older.length){
+    logHasEarlier = false;
+    updateLogEarlierBtn();
+    return;
+  }
+  const prevH = box ? box.scrollHeight : 0;
+  const prevT = box ? box.scrollTop : 0;
+  logLoaded = mergeLogItems(older, logLoaded);
+  logWindowEnd = logWindowStart + older.length;
+  logKeys = [];
+  renderLogWindow();
+  if (box) box.scrollTop = prevT + (box.scrollHeight - prevH);
 }
 function setLogFilter(kind, val){
   logFilter[kind] = val;
   logKeys = [];   // 哨兵：筛选变化后强制整块重建（空结果也要更新计数）
+  logWindowEnd = null;
   const lbox = el("logBox"); if (lbox) lbox.innerHTML = "";   // 旧行立即清掉，避免过滤为空时残留上一筛选结果
   document.querySelectorAll(".logf").forEach(b=>{
     const active = (kind==="level" && b.dataset.level===val) || (kind==="type" && b.dataset.type===val);
@@ -5081,6 +5131,8 @@ document.addEventListener("click", (e)=>{
 const HISTORY_TYPES = { upload:"上传", checkin:"签到", link:"取链", strm:"STRM", other:"其他" };
 let historyAll = [];
 let historyIdx = 0;
+let historyCursor = null;
+let historyHasMore = false;
 const HISTORY_PAGE = 50;
 async function refreshConflicts(){
   const tb = el("conflictTable").querySelector("tbody");
@@ -5143,11 +5195,32 @@ async function refreshHistory(){
   }
   // records 的 item 顶层 ts 是 ISO；历史渲染/分组仍按旧 toLegacy（ts=epoch 毫秒）取值。
   const raw = (r.data && Array.isArray(r.data.items)) ? r.data.items : [];
-  const items = raw.map(it => (it && it.legacy && typeof it.legacy === "object") ? it.legacy : it)
+  const items = raw.map(it => (it && it.legacy && typeof it.legacy === "object")
+      ? Object.assign({}, it.legacy, { taskId: it.taskId, id: it.id })
+      : it)
     .filter(x => x && typeof x === "object");
   historyAll = items;
-  historyIdx = 0;
+  historyCursor = (r.data && r.data.next_cursor) || null;
+  historyHasMore = !!(r.data && r.data.has_more);
+  historyIdx = items.length;
   empty.hidden = items.length > 0;
+  renderHistoryPage();
+}
+
+/* 加载更多：cursor 续页，结果 append 到 historyAll；has_more=false 时按钮隐藏。 */
+async function loadMoreHistory(){
+  if (!historyHasMore || !historyCursor) return;
+  const r = await call("records?scope=task&limit=50&cursor=" + encodeURIComponent(historyCursor));
+  if (!(r && r.success)) return;
+  const raw = (r.data && Array.isArray(r.data.items)) ? r.data.items : [];
+  const more = raw.map(it => (it && it.legacy && typeof it.legacy === "object")
+      ? Object.assign({}, it.legacy, { taskId: it.taskId, id: it.id })
+      : it)
+    .filter(x => x && typeof x === "object");
+  historyAll = historyAll.concat(more);
+  historyCursor = (r.data && r.data.next_cursor) || null;
+  historyHasMore = !!(r.data && r.data.has_more);
+  historyIdx = historyAll.length;
   renderHistoryPage();
 }
 
@@ -5235,8 +5308,8 @@ function renderHistoryPage(){
     return;
   }
   empty.hidden = true;
-  historyIdx = Math.min(historyIdx + HISTORY_PAGE, historyAll.length);
-  const shown = historyAll.slice(0, historyIdx).filter(x => x && typeof x === "object");
+  historyIdx = historyAll.length;
+  const shown = historyAll.filter(x => x && typeof x === "object");
 
   const todayK = offsetDateKey(0), yestK = offsetDateKey(-1);
   const today = [], yest = [], earlier = [];
@@ -5270,7 +5343,36 @@ function renderHistoryPage(){
   }
   html += '</div>';
   body.innerHTML = any ? html : renderHistStats(historyAll) + '<div class="hist-empty"><b>还没有执行记录</b><br><span class="muted">上传 / 签到 / 取链 / STRM 的结果会按日期出现在这里。</span></div>';
-  if (more) more.hidden = historyIdx >= historyAll.length;
+  bindHistoryRowClicks();
+  if (more) more.hidden = !historyHasMore;
+}
+
+/* 历史行点击：仅带 data-taskid 的行响应；无 taskId 的行不绑定、不报错。 */
+function bindHistoryRowClicks(){
+  const body = el("historyBody");
+  if (!body) return;
+  body.querySelectorAll(".hist-item[data-taskid]").forEach(row => {
+    row.addEventListener("click", () => filterLogsByTask(row.getAttribute("data-taskid")));
+  });
+}
+function filterLogsByTask(taskId){
+  const id = String(taskId || "").trim();
+  if (!id) return;
+  logTaskId = id;
+  logLoaded = [];
+  logKeys = [];
+  const allBtn = el("logAllBtn");
+  if (allBtn) allBtn.hidden = false;
+  pollLog();
+}
+function clearLogTaskFilter(){
+  if (!logTaskId) return;
+  logTaskId = "";
+  logLoaded = [];
+  logKeys = [];
+  const allBtn = el("logAllBtn");
+  if (allBtn) allBtn.hidden = true;
+  pollLog();
 }
 
 function toggleHistGroup(btn){

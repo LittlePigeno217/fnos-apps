@@ -2416,6 +2416,7 @@ class Server {
     this._strmWorkerActive = false;  // 队列消费者是否在跑（避免并发消费）
     this._strmCancelFlag = false;    // 协作式取消标记（扫描/写入循环逐次检查）
     this._strmJobSeq = 0;            // 任务 id 自增序号
+    this._currentTaskId = null;      // 当前执行任务的记录关联 id（历史/日志共用）
     this._strmJobCtx = new Map();    // jobId -> 任务上下文（映射快照/基础地址等，不进 job 对象）
     this._strmJobClearTimers = new Map(); // jobId -> 10 分钟清理定时器（独立存放，避免被 JSON 序列化）
     this._uploadStrmSyncTimer = null; // 「上传后生成 STRM」防抖定时器（上传空闲回调触发）
@@ -4870,6 +4871,7 @@ class Server {
         job.finishedAt = null;
         this._strmCancelFlag = false;   // 每个任务独立取消语义
         this._strmBusy = true;
+        this._currentTaskId = job.id ? String(job.id) : null;
         try {
           // P1 方案 A：整批共用一份访问上限状态，首个 429 即中止本批，
           // 不再让每个请求各自重试。作用域结束由 runWithAccessLimitState 的 finally 还原。
@@ -4885,6 +4887,7 @@ class Server {
         } finally {
           this._strmBusy = false;
           this._strmCancelFlag = false;
+          this._currentTaskId = null;
           if (!job.finishedAt) job.finishedAt = Date.now();
           this._strmScheduleJobClear(job);
         }
@@ -4903,6 +4906,7 @@ class Server {
   }
 
   async _strmExecuteJob(job, ctx) {
+    this._currentTaskId = job && job.id ? String(job.id) : this._currentTaskId;
     const totals = { added: 0, updated: 0, removed: 0, skipped: 0, errors: 0, subtitles: 0, subtitles_skipped: 0, subtitles_errors: 0, scrapes: 0, scrapes_skipped: 0, scrapes_errors: 0 };
     // 已完成映射的精确累计：进度回调负责实时展示，映射返回后再按返回值对账
     const settled = { added: 0, updated: 0, removed: 0, skipped: 0, errors: 0, subtitles: 0, subtitles_skipped: 0, subtitles_errors: 0, scrapes: 0, scrapes_skipped: 0, scrapes_errors: 0 };
@@ -4980,6 +4984,7 @@ class Server {
     this._appendHistory({ ts: Date.now(), type: "strm", title: "STRM 生成", detail, ok: okFlag });
     const stateWord = cancelled ? "已取消" : (riskMessage ? "中止（未完成）" : "完成");
     this.recordLog(`STRM 同步${stateWord}：${detail}`, okFlag ? "INFO" : "WARN", "STRM");
+    this._currentTaskId = null;
     return totals;
   }
 
@@ -6271,22 +6276,28 @@ class Server {
 
   /** 后台队列的任务分发：字符串＝配置映射的 id；对象＝一次性任务。 */
   async _runWorkerJob(job) {
-    if (typeof job === "string") {
-      // P1 方案 A：一次上传扫描共用一份访问上限状态，首个 429 即中止本批。
-      const limitClient = this._getClient();
-      return limitClient.runWithAccessLimitState(
-        limitClient.newAccessLimitState(),
-        () => this._runUploadScanOnce(job)
-      );
+    const taskId = `upload-${Date.now()}-${hashString(typeof job === "string" ? job : JSON.stringify(job || {}))}`;
+    this._currentTaskId = taskId;
+    try {
+      if (typeof job === "string") {
+        // P1 方案 A：一次上传扫描共用一份访问上限状态，首个 429 即中止本批。
+        const limitClient = this._getClient();
+        return await limitClient.runWithAccessLimitState(
+          limitClient.newAccessLimitState(),
+          () => this._runUploadScanOnce(job)
+        );
+      }
+      if (job && typeof job === "object" && job.kind === "upload-once") {
+        const limitClient = this._getClient();
+        return await limitClient.runWithAccessLimitState(
+          limitClient.newAccessLimitState(),
+          () => this._runUploadMapping(job.mapping)
+        );
+      }
+      return `未知任务: ${JSON.stringify(job)}`;
+    } finally {
+      this._currentTaskId = null;
     }
-    if (job && typeof job === "object" && job.kind === "upload-once") {
-      const limitClient = this._getClient();
-      return limitClient.runWithAccessLimitState(
-        limitClient.newAccessLimitState(),
-        () => this._runUploadMapping(job.mapping)
-      );
-    }
-    return `未知任务: ${JSON.stringify(job)}`;
   }
 
   /** 单文件 STRM 生成（1.1.5）：媒体文件上传成功后立即生成对应 .strm，
@@ -6916,20 +6927,23 @@ class Server {
    * 批 3：旧表冻结后的历史写入通道。
    * 已迁移 → 只写新表（旧 p115assistant_history.json 不再增长）；未迁移 → 原样走 store.appendHistory。
    */
-  _appendHistory(item) {
+  _appendHistory(item, taskId) {
+    const tid = String(taskId || (item && item.taskId) || this._currentTaskId || "").trim() || null;
+    const entry = tid ? Object.assign({}, item, { taskId: tid }) : item;
     this._ensureRecordsMigrated();
     if (this._recordsFrozenFlag && this._recordsSink) {
       try {
         this._recordsSeq += 1;
-        const rec = recordModel.fromLegacyHistory(item, {
+        const rec = recordModel.fromLegacyHistory(entry, {
           id: `${this._recordsProcStart}-${this._recordsSeq}`,
         });
+        rec.taskId = tid;
         const res = this._recordsSink.record(rec);
         // S1-②：record() 失败时返回 {written:false}（不抛错）；必须回退旧表，否则该条历史静默丢失。
         if (res && res.written === false) {
           this._recordsWriteFallback += 1;
-          console.warn(`写记录（新表）未成功（${(res && res.reason) || "unknown"}），回退旧表：${item && item.title}`);
-          return this.store.appendHistory(item);
+          console.warn(`写记录（新表）未成功（${(res && res.reason) || "unknown"}），回退旧表：${entry && entry.title}`);
+          return this.store.appendHistory(entry);
         }
         return;
       } catch (err) {
@@ -6937,7 +6951,7 @@ class Server {
         console.warn(`写记录（新表）失败，回退旧路径：${err.message}`);
       }
     }
-    return this.store.appendHistory(item);
+    return this.store.appendHistory(entry);
   }
 
   /**
@@ -6961,6 +6975,7 @@ class Server {
       const items = this.store.getHistory();
       for (let i = 0; i < items.length; i += 1) {
         const rec = recordModel.fromLegacyHistory(items[i], { id: `legacy-h-${i}` });
+        rec.taskId = (items[i] && items[i].taskId) ? String(items[i].taskId) : null;
         if (recordModel.isTaskEvent(rec.event)) out.push(rec);
       }
       return out;
@@ -7223,7 +7238,7 @@ class Server {
   //   event ：仅传给新 sink；缺省时新记录为 SYSTEM_CONSOLE + legacy:true（设计 §2.3，不做关键词猜测）。
   // 旧 UI 字段 t/l/y/x 结构不变：l 仍为旧可识别级别；y 在缺省 source 时沿用 _inferType 兜底，
   // 保证旧日志页 8 个分类筛选不退化（设计 §8「旧 UI 不变」）。
-  recordLog(text, level = "INFO", source = "", event = "") {
+  recordLog(text, level = "INFO", source = "", event = "", taskId = null) {
     const now = new Date();
     const pad = (n) => String(n).padStart(2, "0");
     const lvl = recordModel.LEVELS.includes(level) ? level : "INFO";
@@ -7246,7 +7261,7 @@ class Server {
     this._persistLog(entry);
     // 统一记录模型旁路：只在开关打开时写 records.ndjson，不影响上面旧路径的任何行为。
     // 设计 §2.1：DEBUG 默认不落盘（仅内存环保留），因此不进 sink；其余级别照常。
-    if (this._recordsSink && lvl !== "DEBUG") this._recordSinkWrite(text, level, source, event, now);
+    if (this._recordsSink && lvl !== "DEBUG") this._recordSinkWrite(text, level, source, event, now, taskId);
   }
 
   // 旧 type / 新 source → 新 source；无法解析返回 null（旧面板落 SYSTEM，sink 侧归一为 SYSTEM 后写入）。
@@ -7262,7 +7277,7 @@ class Server {
   // 归一后仍非法（如 level）才拒写并计数（_recordsSinkInvalid/_recordsSinkLastError）。
   // 写盘异常计数（_recordsSinkWriteErrors）并置 _recordsSinkErr，均不影响主日志与服务。
   // 反馈通道：recordsSinkStatus()，并随 logTail 响应的 records_sink 字段暴露（批 2 待办）。
-  _recordSinkWrite(text, level, source, event, now) {
+  _recordSinkWrite(text, level, source, event, now, taskId) {
     try {
       const rawLevel = String(level == null ? "" : level);
       const resolved = this._resolveSource(source);
@@ -7280,7 +7295,7 @@ class Server {
         source: resolved || rawSource || "SYSTEM",
         event: rawEvent || "SYSTEM_CONSOLE",
         status: "unknown",
-        taskId: null,
+        taskId: String(taskId || this._currentTaskId || "").trim() || null,
         mappingId: null,
         counts: recordModel.zeroCounts(),
         durationMs: null,

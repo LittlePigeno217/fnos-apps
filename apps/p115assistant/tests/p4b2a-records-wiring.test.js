@@ -191,7 +191,8 @@ test("W3 界面三处取数已切到 records / records_clear", () => {
   assert.equal(html.includes("log_tail"), false, "不得再出现 log_tail");
   assert.equal(html.includes('call("history_clear"'), false, "不得再调用 history_clear");
   assert.ok(html.includes('call("records?scope=task&limit=50")'), "历史应调 records task");
-  assert.ok(html.includes('call("records?scope=log&limit=2000")'), "日志应调 records log 全量上限");
+  assert.match(html, /call\("records\?scope=log&limit=2000"\s*\+\s*\(logTaskId\s*\?/,
+    "日志应调 records log 全量上限（含 taskId 拼接）");
   assert.ok(html.includes('call("records_clear", "POST", { scope: "task" })'), "清空应调 records_clear");
 });
 
@@ -203,9 +204,11 @@ test("W4 records 响应经 item.legacy 适配后喂给 recordLineHtml", () => {
   assert.match(render, /recordLineHtml\(it, "history"/);
 
   const poll = sliceFunction(html, "pollLog");
-  assert.match(poll, /r\.data\.items/);
-  assert.match(poll, /it\.legacy/);
-  assert.match(poll, /recordLineHtml\([^)]*"log"/);
+  assert.match(poll, /logItemsFromResponse\(r\)/);
+  const adapter = sliceFunction(html, "logItemsFromResponse");
+  assert.match(adapter, /it\.legacy/);
+  const logRender = sliceFunction(html, "renderLogWindow");
+  assert.match(logRender, /recordLineHtml\([^)]*"log"/);
 
   // 适配后的对象必须保留历史/日志渲染所需的旧字段。
   assert.match(html, /function recordLineHtml\(rec, variant, inEarlier\)/);
@@ -241,7 +244,7 @@ test("W6 400 条日志：界面窗口取最新 300 条（line 100…399）", () 
     assert.deepEqual(win.map((x) => x.x), server.logTail(0, 300).data.lines.map((x) => x.x));
 
     // 结构护栏：请求上限与窗口截断必须同时在源码里。
-    assert.ok(html.includes('call("records?scope=log&limit=2000")'));
+    assert.match(html, /call\("records\?scope=log&limit=2000"\s*\+\s*\(logTaskId\s*\?/);
     assert.ok(html.includes(".slice(-LOG_MAX_ROWS)"));
   });
 });
