@@ -29,6 +29,9 @@ const { runShadow, formatReportLine } = require("./shadow");
 const {
   DeleteIntentLedger, STATE_DELETED, STATE_ABSENT, STATE_UNRESOLVED, STATE_FAILED,
 } = require("./intent-ledger");
+// 统一记录模型（批 1，灰度）：schema/校验/文案/旧字段映射 + records.ndjson 旁路 sink。
+// 默认关闭（P115_RECORDS_SINK），关闭时本模块不产生任何 IO、不建任何文件。
+const recordModel = require("./record-model");
 // 媒体账本子系统已于 2026-09-21 下线（FP-2）：ledger/ledger_verify/library_drop 三个 action、
 // server/ledger.js 与正文字段删除；仅保留 posixDirname 供 STRM 记录生成云目录使用。
 // 删除前已 grep 全仓库确认无其他引用（含 server.js 内 store/history 联动，无读点）。
@@ -227,6 +230,7 @@ const PUBLIC_CONFIG_FIELDS = new Set([
   "strm_mappings",
   "strm_incremental",
   "strm_copy_sidecar",
+  "strm_timing",
   "strm_cleanup_sidecars",
   "strm_play_mode",
   "strm_base_url",
@@ -267,6 +271,7 @@ const EDITABLE_CONFIG_FIELDS = new Set([
   "strm_mappings",
   "strm_incremental",
   "strm_copy_sidecar",
+  "strm_timing",
   "strm_cleanup_sidecars",
   "strm_play_mode",
   "strm_base_url",
@@ -285,6 +290,37 @@ const STRM_DELETE_TOMBSTONE_MAX_ATTEMPTS = 5;
 const STRM_WATCH_DEBOUNCE_MS = 300;
 // .strm 内 expires 距现在超过 3 天视为内容仍新鲜，同步不重写（避免每日全量重写）。
 const STRM_FRESHNESS_MIN_SECONDS = 3 * 86400;
+
+/** 1.6.14：把"其他"拆开的全局计数器。只在分段计时开关打开时累加（PERF.on）。
+ *  为什么用全局而不是逐个函数传参：像快照读写、日志落盘发生在**别的对象/定时器**里
+ *  （_strmDeleteWatcher 的 tick），它们同步阻塞事件循环、直接抬高整轮同步的墙钟时间，
+ *  但并不在任何一段的调用栈里 —— 只能在发生处计数，再在映射结束时取差值。 */
+const PERF = {
+  on: false,
+  recordsReadMs: 0, recordsReadN: 0,   // 账本读（records.json parse）
+  recordsWriteMs: 0, recordsWriteN: 0, // 账本写（stringify + 落盘）
+  snapReadMs: 0, snapReadN: 0,         // 快照读（strm_watch_snapshot.json parse）
+  snapWriteMs: 0, snapWriteN: 0,       // 快照写（stringify + 落盘）
+  logMs: 0, logN: 0,                   // run-log 追加
+  parseMs: 0, parseN: 0,               // .strm 内容解析（⊂ 写段）
+  matchMs: 0, matchN: 0,               // 侧车匹配（mediaBaseByDir + isScrapeSidecar）
+};
+function perfAdd(msKey, nKey, t0) {
+  if (!PERF.on) return;
+  PERF[msKey] += Date.now() - t0;
+  PERF[nKey] += 1;
+}
+function perfSnapshot() {
+  return {
+    recordsReadMs: PERF.recordsReadMs, recordsReadN: PERF.recordsReadN,
+    recordsWriteMs: PERF.recordsWriteMs, recordsWriteN: PERF.recordsWriteN,
+    snapReadMs: PERF.snapReadMs, snapReadN: PERF.snapReadN,
+    snapWriteMs: PERF.snapWriteMs, snapWriteN: PERF.snapWriteN,
+    logMs: PERF.logMs, logN: PERF.logN,
+    parseMs: PERF.parseMs, parseN: PERF.parseN,
+    matchMs: PERF.matchMs, matchN: PERF.matchN,
+  };
+}
 // 逐目录监听上限：Node 的 recursive 监听不可靠，改为枚举子目录逐个 watch；超过上限只监听前 2000 个。
 const STRM_WATCH_MAX_DIRS = 2000;
 // 增量清理宽限：本轮同步开始前 5 秒内写入/记账的 .strm 一律不当作失效（防秒传新文件被旧清单误删）。
@@ -718,6 +754,7 @@ class StrmDeleteWatcher {
 
   _ensureSnapshot() {
     if (this._snapshot !== null) return this._snapshot;
+    const tPerf = PERF.on ? Date.now() : 0;
     this._snapshot = {};
     const file = this._snapshotPath();
     if (!file) return this._snapshot;
@@ -725,18 +762,22 @@ class StrmDeleteWatcher {
       const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) this._snapshot = parsed;
     } catch { /* 首次运行或快照损坏：从空快照开始 */ }
+    if (tPerf) perfAdd("snapReadMs", "snapReadN", tPerf);
     return this._snapshot;
   }
 
   _saveSnapshot() {
     const file = this._snapshotPath();
     if (!file) return;
+    const tPerf = PERF.on ? Date.now() : 0;
     try {
       const tmp = `${file}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(this._snapshot || {}));
       fs.renameSync(tmp, file);
     } catch (err) {
       console.warn(`[STRM] 反向删除快照保存失败：${err.message}`);
+    } finally {
+      if (tPerf) perfAdd("snapWriteMs", "snapWriteN", tPerf);
     }
   }
 
@@ -2349,6 +2390,17 @@ class Server {
     this._logFile = path.join(store.dir, "run-log.ndjson");
     this._logAppendCount = 0;   // 自上次压实以来的追加条数（达 _logMax 触发压实）
     this._logPersistErr = false; // 落盘失败仅静默记一次标记，绝不经 console 输出（会递归回 recordLog）
+    // 统一记录模型旁路 sink（批 1，灰度）：开关关闭时 _recordsSink 为 null，recordLog 走原路径零新增 IO。
+    this._recordsSinkEnabled = recordModel.isSinkEnabled(process.env);
+    this._recordsSink = this._recordsSinkEnabled
+      ? new recordModel.RecordsSink({ dir: store.dir, max: this._logMax })
+      : null;
+    this._recordsSeq = 0;            // 进程内序号（写入新记录的 seq）
+    this._recordsProcStart = Date.now(); // 进程启动基准，用于拼接记录 id
+    this._recordsSinkInvalid = 0;    // 被校验拒绝的记录数（显式计数，不静默改写）
+    this._recordsSinkLastError = null; // 最近一次校验拒绝详情
+    this._recordsSinkErr = false;    // sink 运行时异常标记（静默降级）
+    this._recordsSinkWriteErrors = 0; // sink 写盘失败次数（io_error，不影响主流程）
     this._strmBusy = false;          // STRM 生成的并发闸（同步与一次性任务共用）
     this._strmJob = null;            // 当前/最近一次后台 STRM 任务（保留供前端轮询）
     this._strmQueue = [];            // 等待执行的 STRM 任务（严格串行）
@@ -2358,6 +2410,8 @@ class Server {
     this._strmJobCtx = new Map();    // jobId -> 任务上下文（映射快照/基础地址等，不进 job 对象）
     this._strmJobClearTimers = new Map(); // jobId -> 10 分钟清理定时器（独立存放，避免被 JSON 序列化）
     this._uploadStrmSyncTimer = null; // 「上传后生成 STRM」防抖定时器（上传空闲回调触发）
+    this._uploadStrmRiskRetryTimer = null; // 冷却期兜底同步的「延后补跑」定时器（每轮冷却最多 1 次）
+    this._strmRiskRetryUsed = false;       // 当前冷却周期是否已用掉那次延后补跑
     this._strmDeleteWatcher = new StrmDeleteWatcher(this); // STRM 反向删除（本地 .strm 消失 → 云端进回收站）
     // P0-4：删除意图台账（关闭态也记录）。只读写自有 JSON，绝不调用 115。
     // 懒加载：首次用到才创建，避免纯读配置路径产生 IO。
@@ -2383,14 +2437,23 @@ class Server {
     this._streamCacheMax = 512;           // stream 缓存上限（超限裁剪最旧）
     // 统一日志管道：console 输出（上传/STRM/监听/风控/签到等执行日志）同步写入
     // 内存日志环（前端「日志」面板读取），2026-09-18。只包装一次。
-    // 级别映射：log→INFO、warn→WARN、error→ERROR；类型由文本关键字推断（_inferType）。
+    // 级别映射（设计 §4）：debug→DEBUG、log/info→INFO、warn→WARN、error→ERROR。
+    // 批 2 起停用 _inferType：无显式 source 的 console 输出一律落 SYSTEM。
     if (!this._consoleHooked) {
       this._consoleHooked = true;
       const self = this;
-      const originals = { log: console.log.bind(console), warn: console.warn.bind(console), error: console.error.bind(console) };
-      console.log = (...args) => { self.recordLog(args.map(String).join(" "), "INFO"); originals.log(...args); };
-      console.warn = (...args) => { self.recordLog(`⚠ ${args.map(String).join(" ")}`, "WARN"); originals.warn(...args); };
-      console.error = (...args) => { self.recordLog(`✗ ${args.map(String).join(" ")}`, "ERROR"); originals.error(...args); };
+      const originals = {
+        log: console.log.bind(console),
+        info: console.info.bind(console),
+        debug: console.debug.bind(console),
+        warn: console.warn.bind(console),
+        error: console.error.bind(console),
+      };
+      console.log = (...args) =>{  self.recordLog(args.map(String).join(" "), "INFO"); originals.log(...args); };
+      console.info = (...args) =>{  self.recordLog(args.map(String).join(" "), "INFO"); originals.info(...args); };
+      console.debug = (...args) =>{  self.recordLog(args.map(String).join(" "), "DEBUG"); originals.debug(...args); };
+      console.warn = (...args) =>{  self.recordLog("⚠ " + args.map(String).join(" "), "WARN"); originals.warn(...args); };
+      console.error = (...args) =>{  self.recordLog("✗ " + args.map(String).join(" "), "ERROR"); originals.error(...args); };
     }
     // 启动读回：把上次运行的持久化日志载入内存环（须在 console hook 之后，读回本身不产生日志）。
     this._loadPersistedLog();
@@ -2428,6 +2491,9 @@ class Server {
   _riskPause(message) {
     const profile = this._riskProfileConfig();
     const state = this._riskState;
+    // P0-1 C：仅当进入「新一轮冷却」时重置延后补跑额度；冷却被续期不算新周期。
+    const wasLimited = state.limited && Date.now() < state.limitedUntil;
+    if (!wasLimited) this._strmRiskRetryUsed = false;
     state.limited = true;
     state.limitedAt = Date.now();
     state.limitedUntil = Date.now() + profile.cooldownMs;
@@ -2671,6 +2737,10 @@ class Server {
       updates.strm_delete_poll_seconds = seconds;
     }
     // P0-4 删除意图台账：只影响「记录」与保留期，不涉及任何云端动作。
+    // 1.6.13：分段计时是纯观测开关，默认开；只有明确 false 才关闭。
+    if (Object.prototype.hasOwnProperty.call(updates, "strm_timing")) {
+      updates.strm_timing = updates.strm_timing !== false;
+    }
     if (Object.prototype.hasOwnProperty.call(updates, "strm_delete_intent_record")) {
       updates.strm_delete_intent_record = updates.strm_delete_intent_record !== false;
     }
@@ -3730,7 +3800,7 @@ class Server {
       if (report.written === false) {
         console.warn(`[SHADOW] 影子账本报告写入失败：${report.write_error || "unknown"}`);
       } else {
-        this.recordLog(formatReportLine(report), "INFO", "SHADOW");
+        this.recordLog(formatReportLine(report), "INFO", "SYSTEM", "SHADOW_REPORT");
       }
       return report;
     } catch (err) {
@@ -3749,7 +3819,8 @@ class Server {
       const config = this.store.getConfig();
       if (!this._shadowEnabled(config)) {
         if (this._shadowWasRunning) {
-          this.recordLog("影子账本已关闭（只读观测停止，行为与 1.5.0 一致）", "INFO", "SHADOW");
+          // SHADOW 已并入 SYSTEM（设计 §2.2）；SHADOW_DISABLED 不在 29 个 event 内，按 SYSTEM_CONSOLE 记录。
+          this.recordLog("影子账本已关闭（只读观测停止，行为与 1.5.0 一致）", "INFO", "SYSTEM");
         }
         this._shadowWasRunning = false;
         return;
@@ -3983,9 +4054,14 @@ class Server {
 
       const profile = this._riskProfileConfig();
       let batchCount = 0;
+      let abortedByRisk = false; // P0-1：本轮是否被「风控冷却」中止（区别于正常扫完）
       for (const filePath of filesToUpload) {
         if (this._uploadWorker.cancelled()) break;
-        if (this._riskLimited()) { console.log("【风控】风控冷却中，中止本次上传扫描"); break; }
+        if (this._riskLimited()) {
+          abortedByRisk = true;
+          console.log("【风控】风控冷却中，中止本次上传扫描（本轮未完成，历史记为失败）");
+          break;
+        }
         if (!records.hasChanged(filePath, targetCid)) {
           // 增量未变化：仍要校验记录与云端身份是否一致（参考插件同款语义）。
           // 记录里没有 pickcode 就无从校验，直接跳过。
@@ -4100,16 +4176,17 @@ class Server {
         }
       }
       this.store.saveUploadRecords(records);
-      const summary = this._uploadWorker.cancelled()
-        ? `已按请求停止：新增 ${uploaded}，秒传 ${reused}，失败 ${failed}，冲突 ${conflicts}，未变更 ${unchanged}`
-        : `新增 ${uploaded}，秒传 ${reused}，失败 ${failed}，冲突 ${conflicts}，未变更 ${unchanged}`;
-      console.log(`映射 ${mapping.name} 扫描完成：${summary}`);
+      const counts = `新增 ${uploaded}，秒传 ${reused}，失败 ${failed}，冲突 ${conflicts}，未变更 ${unchanged}`;
+      const summary = abortedByRisk
+        ? `因风控冷却中止（本轮未完成）：${counts}`
+        : (this._uploadWorker.cancelled() ? `已按请求停止：${counts}` : counts);
+      console.log(`映射 ${mapping.name} 扫描${abortedByRisk ? "中止" : "完成"}：${summary}`);
       this.store.appendHistory({
         ts: Date.now(),
         type: "upload",
         title: `上传扫描：${mapping.name}`,
         detail: summary,
-        ok: failed === 0,
+        ok: abortedByRisk ? false : failed === 0,
       });
       return summary;
     } catch (err) {
@@ -4785,7 +4862,13 @@ class Server {
         this._strmCancelFlag = false;   // 每个任务独立取消语义
         this._strmBusy = true;
         try {
-          await this._strmExecuteJob(job, ctx);
+          // P1 方案 A：整批共用一份访问上限状态，首个 429 即中止本批，
+          // 不再让每个请求各自重试。作用域结束由 runWithAccessLimitState 的 finally 还原。
+          const limitClient = this._getClient();
+          await limitClient.runWithAccessLimitState(
+            limitClient.newAccessLimitState(),
+            () => this._strmExecuteJob(job, ctx)
+          );
         } catch (err) {
           job.state = "error";
           job.message = `STRM 生成异常：${err.message}`;
@@ -4848,6 +4931,23 @@ class Server {
       } catch (err) {
         if (err instanceof U115AccessLimitError) {
           riskMessage = err.message;
+          // 限流上抛时 _runStrmMapping 已把「本映射已完成部分」附在 err.partialCounts：
+          // 先并回 totals/settled，再统一计 1 次限流错误，避免 totals 丢掉 added/errors 等部分计数。
+          const partial = err.partialCounts && typeof err.partialCounts === "object" ? err.partialCounts : null;
+          if (partial) {
+            for (const key of STRM_COUNT_KEYS) {
+              totals[key] += Number(partial[key] || 0);
+              settled[key] += Number(partial[key] || 0);
+            }
+          }
+          // P0-1：限流是「没做完」，不是「做完了」——必须计入错误，否则 job/历史都说 0 错误
+          totals.errors += 1;
+          job.errors += 1;
+          settled.errors += 1;
+          if (partial) {
+            // 以本映射权威计数对账 job，保证 job 与 totals/历史口径一致（errors 仍为 N+1）。
+            for (const key of STRM_COUNT_KEYS) job[key] = settled[key];
+          }
           this._riskPause(err.message);
           break;
         }
@@ -4860,16 +4960,17 @@ class Server {
     }
     job.phase = "finalize";
     const cancelled = this._strmCancelled();
-    job.state = cancelled ? "cancelled" : "done";
+    job.state = cancelled ? "cancelled" : (riskMessage ? "error" : "done");
     job.message = cancelled ? "STRM 生成已取消" : riskMessage;
     job.finishedAt = Date.now();
     const sideSummary =
       `字幕 ${totals.subtitles}/${totals.subtitles_skipped}/${totals.subtitles_errors}，` +
       `刮削 ${totals.scrapes}/${totals.scrapes_skipped}/${totals.scrapes_errors}`;
-    const detail = `${cancelled ? "已取消，" : ""}新增 ${totals.added}，更新 ${totals.updated}，删除 ${totals.removed}，跳过 ${totals.skipped}，错误 ${totals.errors}；${sideSummary}`;
+    const detail = `${cancelled ? "已取消，" : (riskMessage ? "限流中止（未完成），" : "")}新增 ${totals.added}，更新 ${totals.updated}，删除 ${totals.removed}，跳过 ${totals.skipped}，错误 ${totals.errors}；${sideSummary}`;
     const okFlag = !cancelled && totals.errors === 0;
     this.store.appendHistory({ ts: Date.now(), type: "strm", title: "STRM 生成", detail, ok: okFlag });
-    this.recordLog(`STRM 同步${cancelled ? "已取消" : "完成"}：${detail}`, okFlag ? "INFO" : "WARN", "STRM");
+    const stateWord = cancelled ? "已取消" : (riskMessage ? "中止（未完成）" : "完成");
+    this.recordLog(`STRM 同步${stateWord}：${detail}`, okFlag ? "INFO" : "WARN", "STRM");
     return totals;
   }
 
@@ -4917,10 +5018,95 @@ class Server {
     return ok({ cancelling: false }, "当前没有正在执行的 STRM 任务");
   }
 
+  /** 1.6.13：分段计时的容器。关闭时返回 null，所有记账点都被 `if (timing)` 跳过（零行为变化）。
+   *  开销：每文件 2 次 Date.now()（9819 文件 ≈ 2 万次 ≈ 1–2 ms），可忽略。 */
+  _strmTiming() {
+    try {
+      if (this.store.getConfig().strm_timing === false) {
+        PERF.on = false;   // 1.6.14：关掉时连明细计数器一起停（零开销）
+        return null;
+      }
+    } catch { /* 配置读不到 → 按开启处理 */ }
+    PERF.on = true;   // 1.6.14：开启全局明细计数器（关闭时所有 perfAdd 直接 return）
+    return {
+      t0: Date.now(),
+      perf0: perfSnapshot(),   // "其他"明细的基线（差值 = 本轮期间发生的明细耗时）
+      scanMs: 0, scanN: 0,     // 扫描：getDirList
+      writeMs: 0, writeN: 0,   // 写：stat + read + 比较 + 写入
+      sideMs: 0, sideN: 0,     // 侧车：本地 stat 比对
+      dlMs: 0, dlN: 0,         // 侧车：下载
+      cleanMs: 0, cleanN: 0,   // 清理：walkRemove + 安全阀 + 删除 + 固定名
+    };
+  }
+
+  /** 毫秒 → 人类可读（保留 1 位小数，够判断量级） */
+  _fmtMs(ms) {
+    const v = Math.max(0, Number(ms) || 0);
+    if (v < 1000) return `${Math.round(v)}ms`;
+    if (v < 60000) return `${(v / 1000).toFixed(1)}s`;
+    return `${Math.floor(v / 60000)}m${Math.round((v % 60000) / 1000)}s`;
+  }
+
+  /** 输出一条汇总行（耗时 / 次数 / 单次均值），并原样返回 counts（便于替换 `return counts`）。 */
+  _strmTimingDone(mapping, timing, counts) {
+    if (!timing) return counts;
+    try {
+      const total = Date.now() - timing.t0;
+      const avg = (ms, n) => (n > 0 ? Math.round(ms / n) : 0);
+      const parts = [];
+      parts.push(`总计 ${this._fmtMs(total)}`);
+      parts.push(`扫描 ${this._fmtMs(timing.scanMs)}/${timing.scanN}次/${avg(timing.scanMs, timing.scanN)}ms`);
+      parts.push(`写 ${this._fmtMs(timing.writeMs)}/${timing.writeN}个/${avg(timing.writeMs, timing.writeN)}ms`);
+      parts.push(`侧车stat ${this._fmtMs(timing.sideMs)}/${timing.sideN}次/${avg(timing.sideMs, timing.sideN)}ms`);
+      parts.push(`侧车下载 ${this._fmtMs(timing.dlMs)}/${timing.dlN}次/${avg(timing.dlMs, timing.dlN)}ms`);
+      parts.push(`清理 ${this._fmtMs(timing.cleanMs)}/${timing.cleanN}轮/${avg(timing.cleanMs, timing.cleanN)}ms`);
+      const known = timing.scanMs + timing.writeMs + timing.sideMs + timing.dlMs + timing.cleanMs;
+      parts.push(`其他 ${this._fmtMs(total - known)}`);
+      const line = `[STRM][timing] 映射 ${String((mapping && mapping.name) || "")} | ${parts.join(" | ")}`;
+      console.log(line);
+
+      // 1.6.14：把"其他"拆开。"账本/快照"是同步阻塞工作（可能来自定时器），会直接抬高墙钟时间；
+      // "内容解析"⊂ 写段、"日志"可能与其它段重叠 —— 这两项只用于定位，不参与下面的求差。
+      const p0 = timing.perf0 || {};
+      const d = (k) => Math.max(0, (PERF[k] || 0) - (p0[k] || 0));
+      const dn = (k) => Math.max(0, (PERF[k] || 0) - (p0[k] || 0));
+      const books = d("recordsReadMs") + d("recordsWriteMs");
+      const snaps = d("snapReadMs") + d("snapWriteMs");
+      const matches = d("matchMs");
+      const detail = [
+        `账本读 ${this._fmtMs(d("recordsReadMs"))}/${dn("recordsReadN")}次`,
+        `账本写 ${this._fmtMs(d("recordsWriteMs"))}/${dn("recordsWriteN")}次`,
+        `快照读 ${this._fmtMs(d("snapReadMs"))}/${dn("snapReadN")}次`,
+        `快照写 ${this._fmtMs(d("snapWriteMs"))}/${dn("snapWriteN")}次`,
+        `侧车匹配 ${this._fmtMs(matches)}/${dn("matchN")}次`,
+        `日志 ${this._fmtMs(d("logMs"))}/${dn("logN")}次`,
+        `内容解析 ${this._fmtMs(d("parseMs"))}/${dn("parseN")}次(⊂写)`,
+      ];
+      const residual = Math.max(0, (total - known) - (books + snaps + matches));
+      const detailLine =
+        `[STRM][timing] 明细 映射 ${String((mapping && mapping.name) || "")} | ` +
+        detail.join(" | ") + ` | 其他未归类 ${this._fmtMs(residual)}`;
+      console.log(detailLine);
+      this.recordLog(
+        `其他明细：${detail.join("；")}；其他未归类 ${this._fmtMs(residual)}` +
+        `（映射 ${String((mapping && mapping.name) || "")}）`,
+        "INFO", "STRM"
+      );
+      this.recordLog(
+        `分段计时：${parts.join("；")}（映射 ${String((mapping && mapping.name) || "")}）`,
+        "INFO", "STRM"
+      );
+    } catch (err) {
+      console.warn(`[STRM] 分段计时输出失败（不影响同步）：${err.message}`);
+    }
+    return counts;
+  }
+
   async _runStrmMapping(client, mapping, sourceCid, targetDir, baseUrl, incremental, mediaExts, progress, options) {
     // 本轮同步开始时刻：清理时晚于它的 .strm（或晚于它记账的记录）都算「本轮新增」，
     // 不参与失效清理——防止扫描 08:48 开始、09:32 秒传生成的新 .strm 被同一轮清理误删。
     const syncStartedAt = Date.now();
+    const timing = this._strmTiming();   // 1.6.13：null = 关闭，后续全部 if (timing) 跳过
     const counts = { added: 0, updated: 0, removed: 0, skipped: 0, errors: 0, cleanup_skipped: 0, sidecars_removed: 0, sidecars_errors: 0, fixed_scrapes_removed: 0, fixed_scrapes_errors: 0, subtitles: 0, subtitles_skipped: 0, subtitles_errors: 0, scrapes: 0, scrapes_skipped: 0, scrapes_errors: 0 };
     const mappingId = String(mapping.id || sourceCid || "default");
     // 进度回调（可选）：只报增量，由调用方累计；回调异常绝不影响同步主流程
@@ -4942,9 +5128,11 @@ class Server {
     // 因为清理判定是「云端没扫到 = 已失效」，拿部分列表当全集就是删有效 .strm 的入口。
     try {
     while (stack.length) {
-      if (this._strmCancelled() || this._uploadWorker.cancelled()) break;
+      if (this._strmCancelled()) break;
       const current = stack.pop();
+      const tScan = timing ? Date.now() : 0;
       const items = await client.getDirList(current.cid);
+      if (timing) { timing.scanMs += Date.now() - tScan; timing.scanN += 1; }
       if (report) report({ phase: "scan", dirsScanned: 1, filesFound: items.length });
       for (const raw of items) {
         if (!raw || typeof raw !== "object") continue;
@@ -5012,15 +5200,18 @@ class Server {
           "WARN", "STRM"
         );
         counts.errors += 1;
-        return counts;
+        return this._strmTimingDone(mapping, timing, counts);
       }
+      // 限流上抛时把本阶段已完成的计数带给上层合并，避免 totals 丢掉整个映射的部分成果。
+      if (err instanceof U115AccessLimitError) err.partialCounts = Object.assign({}, counts);
       throw err;
     }
     // 扫描阶段被取消：不进入写入/清理，避免取消后仍产生新文件
-    if (this._strmCancelled()) return counts;
+    if (this._strmCancelled()) return this._strmTimingDone(mapping, timing, counts);
 
     // 刮削候选统一过滤：cloudFiles 已收集完毕，按同目录媒体 base 匹配（isScrapeSidecar），
     // 任一媒体命中即保留，全不匹配则移除。dirKey 语义：空字符串 = 根目录。
+    const tMatch = PERF.on ? Date.now() : 0;
     const mediaBaseByDir = new Map();
     for (const f of cloudFiles) {
       const d = f.relPath.includes("/") ? f.relPath.slice(0, f.relPath.lastIndexOf("/")) : "";
@@ -5036,6 +5227,7 @@ class Server {
       });
       if (kept.length !== candidates.length) sidecarMap.set(dirKey, kept);
     }
+    if (tMatch) perfAdd("matchMs", "matchN", tMatch);
 
     // 2) 生成 STRM 内容并写入目标目录（保持相对路径、.iso 特例对齐插件）
     // TOP4：文件名先 sanitize（防路径穿越）；同名不同扩展（a.mp4 / a.mkv → a.strm）
@@ -5112,7 +5304,7 @@ class Server {
           try { recordByPath.set(path.resolve(recordPath), record); } catch { /* 忽略 */ }
         }
         for (const target of expectedByRel.values()) {
-          if (this._strmCancelled() || this._uploadWorker.cancelled()) break;
+          if (this._strmCancelled()) break;
           const outputPath = path.resolve(target.outputPath);
           let exists = true;
           try { exists = fs.existsSync(outputPath); } catch { exists = true; } // 不确定→不记
@@ -5142,7 +5334,7 @@ class Server {
     // 1.6.4 性能：失败负缓存（作用域＝本次同步，Set 随函数返回即失效，不落盘、不跨会话）。
     const sidecarFailed = new Set();
     for (const [outName, target] of expectedByRel) {
-      if (this._strmCancelled() || this._uploadWorker.cancelled()) break;
+      if (this._strmCancelled()) break;
       try {
         // 删除意图优先（墓碑 + 台账，四条重建通道共用同一判定）：
         // 用户删掉的 .strm 绝不写回，否则删除意图被同步复活。
@@ -5155,6 +5347,7 @@ class Server {
           }
           continue;
         }
+        const tWrite = timing ? Date.now() : 0;
         fs.mkdirSync(path.dirname(target.outputPath), { recursive: true });
         let current = "";
         try {
@@ -5163,7 +5356,10 @@ class Server {
         } catch { /* 不存在 */ }
         // 1.4.9：pickcode/基址一致且 expires 仍 >3 天 → 视为未变化。
         // 每日 expires 漂移不再触发全量重写，避免同步期间把用户删除的 .strm 复活。
-        if (current === target.content || this._strmContentFresh(current, target.file.pickcode, baseUrl)) {
+        const writeSkip = current === target.content ||
+          this._strmContentFresh(current, target.file.pickcode, baseUrl);
+        if (timing) { timing.writeMs += Date.now() - tWrite; timing.writeN += 1; }
+        if (writeSkip) {
           counts.skipped += 1;
           if (report) report({ phase: "write", skipped: 1 });
         } else {
@@ -5203,14 +5399,14 @@ class Server {
             for (const sidecar of sidecars) {
               if (sidecar.kind === "subtitle") {
                 if (path.basename(sidecar.name).replace(/\.[^.]+$/, "").toLowerCase() !== base) continue;
-                counts.subtitles_skipped += await this._copySidecarFile(client, sidecar, outDir, counts, "字幕", sidecarFailed);
+                counts.subtitles_skipped += await this._copySidecarFile(client, sidecar, outDir, counts, "字幕", sidecarFailed, timing);
               } else {
                 // 同一目录下所有媒体文件的 outDir 相同，刮削件的落盘路径也相同 → 每轮只处理一次。
                 // 判据不影响"哪些文件会被复制"：原来命中过的，改完仍由该目录的第一个媒体文件复制。
                 const scrapeKey = `${dirKey}\u0000${sidecar.pickcode || sidecar.name}`;
                 if (sidecarScrapeDone.has(scrapeKey)) continue;
                 sidecarScrapeDone.add(scrapeKey);
-                counts.scrapes_skipped += await this._copySidecarFile(client, sidecar, outDir, counts, "刮削", sidecarFailed);
+                counts.scrapes_skipped += await this._copySidecarFile(client, sidecar, outDir, counts, "刮削", sidecarFailed, timing);
               }
             }
             const delta = {
@@ -5229,11 +5425,21 @@ class Server {
       } catch (err) {
         counts.errors += 1;
         if (report) report({ phase: "write", errors: 1 });
+        // P0-2 B1：上游限流不是「单个文件写入失败」。上面刚按普通失败记的 1 个错误
+        // 必须先回退（净增 0），再上抛；否则 _strmExecuteJob 的限流分支会再 +1 → 双计。
+        // 回退后由上层统一计一次：job.errors / totals.errors 各 +1，任务终态落 error。
+        if (err instanceof U115AccessLimitError) {
+          counts.errors -= 1;
+          if (report) report({ phase: "write", errors: -1 });
+          // 回退后再快照：本映射已完成的计数（含普通写失败）由上层并回 totals。
+          err.partialCounts = Object.assign({}, counts);
+          throw err;
+        }
         console.warn(`[STRM] 写入失败 ${target.outputPath}：${err.message}`);
       }
     }
     // 写入阶段被取消：跳过失效清理与记账，已写文件由下次同步修正
-    if (this._strmCancelled()) return counts;
+    if (this._strmCancelled()) return this._strmTimingDone(mapping, timing, counts);
 
     // 4) 增量清理：删除目标目录中本映射产生的、云端已不存在的 .strm。
     //    只碰「本映射拥有」的文件（记录里没有，或记录就属于本映射）：多条映射共用一个输出
@@ -5254,6 +5460,7 @@ class Server {
       try { recordsByPath.set(path.resolve(recordPath), record); } catch { /* 忽略非法路径 */ }
     }
     if (report) report({ phase: "finalize" });
+    const tClean = timing ? Date.now() : 0;
     if (incremental) {
       // 1.6.8：把"边扫边删"改成"先收集候选 → 过三道安全阀 → 再统一删除"。
       // 未触发阀门时，下面的删除循环与 1.6.7 **逐条等价**（同一遍历顺序、同一计数、
@@ -5390,7 +5597,7 @@ class Server {
             console.warn(`[STRM] 取消后清理账本失败（下次同步会补清）：${err.message}`);
           }
         }
-        return counts;
+        return this._strmTimingDone(mapping, timing, counts);
       }
       // 1.6.10：固定名刮削件（poster.jpg / fanart.jpg / movie.nfo / season*）
       // **只在「该目录（含子树）已经一个媒体都不剩」时才删**。放在这里是因为
@@ -5441,6 +5648,8 @@ class Server {
       }
     }
 
+    if (timing) { timing.cleanMs += Date.now() - tClean; timing.cleanN += 1; }
+
     // 5) 记账：每个生成出来的 .strm 一条记录，媒体账本与云端核对都读它。
     //    文件没换过（同一 pickcode）就保留上一轮的核对结果，不必重问 115。
     const nowSec = Math.floor(Date.now() / 1000);
@@ -5484,7 +5693,7 @@ class Server {
       delete records[key];
     }
     this._saveStrmRecords(records);
-    return counts;
+    return this._strmTimingDone(mapping, timing, counts);
   }
 
   /**
@@ -5737,27 +5946,34 @@ class Server {
     return removed;
   }
 
-  async _copySidecarFile(client, sidecar, outDir, counts, label, failed) {
+  async _copySidecarFile(client, sidecar, outDir, counts, label, failed, timing) {
     // 1.6.4：失败负缓存（`failed` 由调用方按「单次同步」持有，同步结束即丢弃，绝不跨会话）。
     // 键取 pickcode + 期望大小，而不是路径：云端同名文件被替换后（pickcode / size 变）必须重试。
     // 命中说明这次同步里同一个侧车已经失败过，直接放弃，不再占 download_link 的 1 QPS 额度。
     const failKey = `${sidecar.pickcode || ""}\u0000${sidecar.size || 0}`;
     const outPath = path.join(outDir, sidecar.name);
     let skip = false;
+    const tSide = timing ? Date.now() : 0;
     try {
       const st = fs.statSync(outPath);
       if (st.isFile() && st.size === sidecar.size) skip = true;
     } catch { /* 不存在则下载 */ }
+    if (timing) { timing.sideMs += Date.now() - tSide; timing.sideN += 1; }
     if (skip) return 1;
     // 本地已一致 → 照常计「跳过」（上面的分支先返回），不受失败缓存影响；
     // 只有"这次同步已经下载失败过"才跳过重试，避免占住 download_link 的 1 QPS。
     if (failed && failed.has(failKey)) return 0;
+    const tDl = timing ? Date.now() : 0;
     try {
       await client.downloadFile(sidecar.pickcode, outPath, true, sidecar.size);
+      if (timing) { timing.dlMs += Date.now() - tDl; timing.dlN += 1; }
       if (sidecar.kind === "subtitle") counts.subtitles += 1;
       else counts.scrapes += 1;
       return 0;
     } catch (err) {
+      // P0-2 B1：上游限流不是「单个附件下载失败」。这里吞掉会让整轮限流伪装成
+      // 普通失败（任务 done），必须原样上抛给写回阶段与任务终态统一处理。
+      if (err instanceof U115AccessLimitError) throw err;
       if (failed) failed.add(failKey);
       if (sidecar.kind === "subtitle") counts.subtitles_errors += 1;
       else counts.scrapes_errors += 1;
@@ -5815,19 +6031,25 @@ class Server {
   }
 
   _getStrmRecords() {
+    const tPerf = PERF.on ? Date.now() : 0;
     try {
       return this.store.getStrmRecords();
     } catch (err) {
       console.warn(`[STRM] 读取记录失败：${err.message}`);
       return {};
+    } finally {
+      if (tPerf) perfAdd("recordsReadMs", "recordsReadN", tPerf);
     }
   }
 
   _saveStrmRecords(records) {
+    const tPerf = PERF.on ? Date.now() : 0;
     try {
       this.store.saveStrmRecords(records);
     } catch (err) {
       console.warn(`[STRM] 保存记录失败：${err.message}`);
+    } finally {
+      if (tPerf) perfAdd("recordsWriteMs", "recordsWriteN", tPerf);
     }
   }
 
@@ -5990,7 +6212,10 @@ class Server {
         ts: Date.now(), type: "strm", title: `STRM 一次性生成：${label}`,
         detail: summary, ok: counts.errors === 0,
       });
-      return ok(counts, summary);
+      // 有错误就不宣称成功：success 必须与「本轮零错误」一致（UI 与日志共用此口径）。
+      const resp = ok(counts, summary);
+      if (counts.errors > 0) resp.success = false;
+      return resp;
     } catch (err) {
       if (err instanceof U115AccessLimitError) this._riskPause(err.message);
       console.error(`一次性 STRM 生成失败：${err.message}`);
@@ -6037,9 +6262,20 @@ class Server {
 
   /** 后台队列的任务分发：字符串＝配置映射的 id；对象＝一次性任务。 */
   async _runWorkerJob(job) {
-    if (typeof job === "string") return this._runUploadScanOnce(job);
+    if (typeof job === "string") {
+      // P1 方案 A：一次上传扫描共用一份访问上限状态，首个 429 即中止本批。
+      const limitClient = this._getClient();
+      return limitClient.runWithAccessLimitState(
+        limitClient.newAccessLimitState(),
+        () => this._runUploadScanOnce(job)
+      );
+    }
     if (job && typeof job === "object" && job.kind === "upload-once") {
-      return this._runUploadMapping(job.mapping);
+      const limitClient = this._getClient();
+      return limitClient.runWithAccessLimitState(
+        limitClient.newAccessLimitState(),
+        () => this._runUploadMapping(job.mapping)
+      );
     }
     return `未知任务: ${JSON.stringify(job)}`;
   }
@@ -6049,6 +6285,8 @@ class Server {
    *  输出到映射 target_dir（多映射=多目录）。秒传/上传均触发；非媒体扩展名、
    *  未开开关、无匹配映射、输出目录无效 → 静默跳过。 */
   _maybeAutoStrmForFile(uploadMapping, cloudRelPath, fileInfo) {
+    // outName 提到 try 外：catch 里写可见性日志要用它，块级 const 在 catch 中不可见。
+    let outName = "";
     try {
       if (this.store.getConfig().upload_generate_strm !== true) return;
       const config = this.store.getConfig();
@@ -6077,7 +6315,7 @@ class Server {
       }
       const rel = sanitizeStrmRel(cloudRelPath); // TOP4：sanitize 防路径穿越
       if (!rel) return;
-      const outName = strmOutName(rel, false);
+      outName = strmOutName(rel, false);
       const outPath = path.join(dirOK, outName);
       // 防路径穿越兜底：输出必须落在授权目录内
       const resolvedOut = path.resolve(outPath);
@@ -6153,7 +6391,10 @@ class Server {
       accountStrm();
       this.recordLog(`上传完成，生成 STRM：${outName}`, "INFO", "STRM");
     } catch (err) {
-      console.warn(`上传后生成 STRM 失败：${err.message}`);
+      // B2：失败不能只留在控制台。此处原本只有 console.warn，但 Server 构造时已把
+      // console.warn 挂到 recordLog（server.js:2432），二者并存会在界面重复记一条；
+      // 因此改为单条显式 WARN，既保留文件名+原因，又不双写。
+      this.recordLog(`上传后自动生成 STRM 失败：${outName}（${err.message}）`, "WARN", "STRM");
     }
   }
 
@@ -6175,7 +6416,35 @@ class Server {
       this._uploadStrmSyncTimer = setTimeout(() => {
         this._uploadStrmSyncTimer = null;
         if (this._strmBusy) return;      // 已有同步在跑：其结果已覆盖本轮，不重复发起
-        if (this._riskLimited()) return; // 风控冷却期不发起，等下一轮上传空闲再触发
+        if (this._riskLimited()) {
+          // P0-1：冷却期不能「静默蒸发」本轮兜底同步——记 WARN，并在冷却结束后延后补跑一次。
+          // 每轮冷却最多补跑 1 次：已用过则只告警放弃，等下一个冷却周期或下一次正常触发。
+          if (this._strmRiskRetryUsed) {
+            this.recordLog(
+              "风控冷却中：延后补跑已用尽（每轮冷却最多补跑一次），本次不再发起",
+              "WARN", "STRM"
+            );
+            return;
+          }
+          this._strmRiskRetryUsed = true;
+          const remaining = this._riskCooldownRemaining();
+          const delayMs = Math.max(1, remaining);
+          this.recordLog(
+            `风控冷却中：本轮上传后自动 STRM 同步未发起，将在 ${Math.ceil(delayMs / 1000)} 秒后延后补跑一次`,
+            "WARN", "STRM"
+          );
+          // 复用同一调度入口（防抖 / _strmBusy / 开关校验均不变）；若到点仍在冷却，
+          // 上面的「已用尽」分支会兜住，不会再次延后，避免紧循环。
+          if (this._uploadStrmRiskRetryTimer) clearTimeout(this._uploadStrmRiskRetryTimer);
+          this._uploadStrmRiskRetryTimer = setTimeout(() => {
+            this._uploadStrmRiskRetryTimer = null;
+            this._scheduleUploadStrmSync();
+          }, delayMs);
+          if (typeof this._uploadStrmRiskRetryTimer.unref === "function") {
+            this._uploadStrmRiskRetryTimer.unref();
+          }
+          return;
+        }
         this.strmSync({}).catch((err) => console.warn(`上传后自动 STRM 同步失败：${err.message}`));
       }, 5000);
       if (this._uploadStrmSyncTimer && typeof this._uploadStrmSyncTimer.unref === "function") {
@@ -6237,6 +6506,15 @@ class Server {
    * 既耗时又把用户删除的 .strm 复活；这里允许签名不同但仍在有效期内。
    */
   _strmContentFresh(current, pickcode, baseUrl) {
+    const tPerf = PERF.on ? Date.now() : 0;
+    try {
+      return this._strmContentFreshInner(current, pickcode, baseUrl);
+    } finally {
+      if (tPerf) perfAdd("parseMs", "parseN", tPerf);
+    }
+  }
+
+  _strmContentFreshInner(current, pickcode, baseUrl) {
     const text = String(current || "").trim();
     if (!text) return false;
     const marker = "/api/v1/plugin/P115LiteAssistant/redirect?";
@@ -6473,10 +6751,23 @@ class Server {
     offset = parseInt(offset || 0, 10) || 0;
     let lines = this._logTail.slice();
     if (offset) lines = lines.slice(offset);
-    return ok({ lines: lines.slice(-limit) });
+    // records_sink 为附加只读状态（不含历史数据）：旧调用方只读 lines 即可，字段新增向后兼容。
+    return ok({ lines: lines.slice(-limit), records_sink: this.recordsSinkStatus() });
   }
 
-  // 按文本关键字推断日志类型（console hook 兜底用；显式 _log 调用不依赖它）
+  // 记录模型 sink 的可观测状态（只读）。sink 未启用时也返回零值，便于统一读取。
+  recordsSinkStatus() {
+    return {
+      enabled: !!this._recordsSink,
+      invalidCount: this._recordsSinkInvalid,
+      lastInvalid: this._recordsSinkLastError,
+      writeErrors: this._recordsSinkWriteErrors,
+      persistErr: this._recordsSink ? !!this._recordsSink.persistErr : false,
+      error: this._recordsSinkErr,
+    };
+  }
+
+  // _inferType 已于批 2 停用（设计 §8）：仅保留定义待批 5 删除，任何新代码不得再调用。
   _inferType(text) {
     const s = String(text || "");
     if (/\[STRM\]|STRM/.test(s)) return "STRM";
@@ -6489,17 +6780,25 @@ class Server {
     return "SYSTEM";
   }
 
-  recordLog(text, level = "INFO", type = "") {
+  // 签名（批 2 起）：recordLog(text, level, source, event)。
+  //   source：新枚举（UPLOAD/SYNC/...）或旧 type 别名（STRM→SYNC）；显式传入时旧面板 y 按它映射。
+  //   event ：仅传给新 sink；缺省时新记录为 SYSTEM_CONSOLE + legacy:true（设计 §2.3，不做关键词猜测）。
+  // 旧 UI 字段 t/l/y/x 结构不变：l 仍为旧可识别级别；y 在缺省 source 时沿用 _inferType 兜底，
+  // 保证旧日志页 8 个分类筛选不退化（设计 §8「旧 UI 不变」）。
+  recordLog(text, level = "INFO", source = "", event = "") {
     const now = new Date();
     const pad = (n) => String(n).padStart(2, "0");
-    const lvl = /^(INFO|WARN|ERROR)$/.test(level) ? level : "INFO";
-    const typ = /^(UPLOAD|STRM|WATCH|CHECKIN|RISK|CONFIG|LINK|SYSTEM)$/.test(type)
-      ? type
+    const lvl = recordModel.LEVELS.includes(level) ? level : "INFO";
+    const hasExplicitSource = String(source == null ? "" : source).trim() !== "";
+    const src = this._resolveSource(source);
+    // 显式 source 一律信任；缺省时仅在旧面板显示层用旧规则推断（新 sink 仍不猜关键词）。
+    const y = hasExplicitSource
+      ? (recordModel.SOURCE_TO_LEGACY_TYPE[src] || "SYSTEM")
       : this._inferType(text);
     const entry = {
       t: `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`,
       l: lvl,
-      y: typ,
+      y,
       x: String(text),
     };
     this._logTail.push(entry);
@@ -6507,6 +6806,86 @@ class Server {
       this._logTail = this._logTail.slice(-this._logMax);
     }
     this._persistLog(entry);
+    // 统一记录模型旁路：只在开关打开时写 records.ndjson，不影响上面旧路径的任何行为。
+    // 设计 §2.1：DEBUG 默认不落盘（仅内存环保留），因此不进 sink；其余级别照常。
+    if (this._recordsSink && lvl !== "DEBUG") this._recordSinkWrite(text, level, source, event, now);
+  }
+
+  // 旧 type / 新 source → 新 source；无法解析返回 null（旧面板落 SYSTEM，sink 侧归一为 SYSTEM 后写入）。
+  _resolveSource(source) {
+    const raw = String(source == null ? "" : source).trim();
+    if (!raw) return null;
+    if (recordModel.SOURCES.includes(raw)) return raw;
+    return recordModel.legacySourceFromType(raw);
+  }
+
+  // 旁路写统一记录 sink：把 recordLog 的一次调用映射成结构化记录。
+  // 非法 source/event 归一为 SYSTEM/SYSTEM_CONSOLE，原值进 error.message 后重写（不吞信息）；
+  // 归一后仍非法（如 level）才拒写并计数（_recordsSinkInvalid/_recordsSinkLastError）。
+  // 写盘异常计数（_recordsSinkWriteErrors）并置 _recordsSinkErr，均不影响主日志与服务。
+  // 反馈通道：recordsSinkStatus()，并随 logTail 响应的 records_sink 字段暴露（批 2 待办）。
+  _recordSinkWrite(text, level, source, event, now) {
+    try {
+      const rawLevel = String(level == null ? "" : level);
+      const resolved = this._resolveSource(source);
+      const rawSource = String(source == null ? "" : source).trim();
+      const rawEvent = String(event == null ? "" : event).trim();
+      const seq = ++this._recordsSeq;
+      const rec = {
+        id: this._recordsProcStart + "-" + seq,
+        seq,
+        ver: recordModel.SCHEMA_VERSION,
+        ts: now.toISOString(),
+        tz: recordModel.localTzOffset(now),
+        level: rawLevel,
+        // 无法解析的 source 先保留原文，交给 validateRecord 判 INVALID_SOURCE，再归一为 SYSTEM（原值进 error.message）。
+        source: resolved || rawSource || "SYSTEM",
+        event: rawEvent || "SYSTEM_CONSOLE",
+        status: "unknown",
+        taskId: null,
+        mappingId: null,
+        counts: recordModel.zeroCounts(),
+        durationMs: null,
+        error: null,
+        paths: [],
+        // 设计 §3.2-7：message 去掉 ⚠/✗ 装饰前缀；带前缀的原文仍保留在旧面板的 x 字段。
+        message: String(text).replace(/^[⚠✗]\s*/, ""),
+        originId: null,
+        legacy: !rawEvent,
+      };
+      let res = this._recordsSink.record(rec);
+      // 审查建议「归一而非拒写」：非法 source/event 改写为 SYSTEM/SYSTEM_CONSOLE，
+      // 原值放进 error.message 后重写一次，保证记录系统不吞信息；其它非法（如 level）仍拒写并计数。
+      if (!res.written && res.reason === "invalid") {
+        const badFields = new Set((res.errors || []).map((e) => e.field));
+        if (badFields.has("source") || badFields.has("event")) {
+          const parts = [];
+          if (badFields.has("source")) {
+            parts.push("source=" + rec.source);
+            rec.source = "SYSTEM";
+          }
+          if (badFields.has("event")) {
+            parts.push("event=" + rec.event);
+            rec.event = "SYSTEM_CONSOLE";
+            rec.legacy = true;
+          }
+          rec.error ={  name: "NORMALIZED", message: "非法字段已归一：" + parts.join("，") };
+          res = this._recordsSink.record(rec);
+        }
+      }
+      if (!res.written && res.reason === "invalid") {
+        this._recordsSinkInvalid += 1;
+        this._recordsSinkLastError = (res.errors && res.errors[0]) ||{  code: "INVALID_RECORD" };
+      } else if (!res.written && res.reason === "io_error") {
+        this._recordsSinkWriteErrors += 1;
+        this._recordsSinkErr = true;
+      }
+      return res;
+    } catch {
+      this._recordsSinkWriteErrors += 1;
+      this._recordsSinkErr = true;
+      return{  written: false, reason: "error" };
+    }
   }
 
   // ── 运行日志持久化（1.3.7）──────────────────────────────
@@ -6515,18 +6894,23 @@ class Server {
   // 失败一律静默（绝不经 console 输出，否则递归回 recordLog）；持久化异常不影响内存日志与服务。
   _persistLog(entry) {
     if (!this._logFile) return;
+    // 设计 §2.1：DEBUG 默认不落盘（内存环保留、文件不追加）。
+    if (entry && entry.l === "DEBUG") return;
+    const tPerf = PERF.on ? Date.now() : 0;
     try {
       fs.appendFileSync(this._logFile, JSON.stringify(entry) + "\n");
       if (++this._logAppendCount >= this._logMax) this._compactLog();
     } catch {
       this._logPersistErr = true; // 仅记标记，静默降级为纯内存日志
+    } finally {
+      if (tPerf) perfAdd("logMs", "logN", tPerf);
     }
   }
 
   _compactLog() {
     if (!this._logFile) return;
     try {
-      const body = this._logTail.map((e) => JSON.stringify(e)).join("\n");
+      const body = this._logTail.filter((e) => e.l !== "DEBUG").map((e) => JSON.stringify(e)).join("\n");
       const tmp = this._logFile + ".tmp";
       fs.writeFileSync(tmp, body ? body + "\n" : "");
       fs.renameSync(tmp, this._logFile);
@@ -6550,7 +6934,7 @@ class Server {
           if (e && typeof e === "object" && typeof e.x === "string") {
             out.push({
               t: String(e.t || ""),
-              l: /^(INFO|WARN|ERROR)$/.test(e.l) ? e.l : "INFO",
+              l: /^(DEBUG|INFO|WARN|ERROR)$/.test(e.l) ? e.l : "INFO",
               y: /^(UPLOAD|STRM|WATCH|CHECKIN|RISK|CONFIG|LINK|SYSTEM)$/.test(e.y) ? e.y : "SYSTEM",
               x: String(e.x),
             });
@@ -6615,12 +6999,12 @@ class Server {
     // 持久化判据优先：history 已有今日成功记录则跳过（重启不重复签到）。
     if (this._checkinDoneToday()) {
       this._checkinToday = true;
-      this.recordLog("每日签到：今日已签到，跳过");
+      this.recordLog("每日签到：今日已签到，跳过", "INFO", "CHECKIN");
       return;
     }
     const result = await this.checkinNow();
     this._checkinToday = Boolean(result.success);
-    this.recordLog(`每日签到：${result.message || "完成"}`);
+    this.recordLog(`每日签到：${result.message || "完成"}`, "INFO", "CHECKIN");
   }
 }
 

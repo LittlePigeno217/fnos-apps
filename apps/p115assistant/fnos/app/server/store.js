@@ -20,7 +20,7 @@ const TRIM_PKGVAR = process.env.TRIM_PKGVAR || "/tmp/p115assistant_data";
 // 与插件同源的默认配置骨架；更新时只接受 DEFAULT_CONFIG 里已存在的键。
 const DEFAULT_CONFIG = {
   enabled: false,
-  version: "1.6.3",
+  version: "1.7.0",
   rate_limit_profile: "balanced",
   cookie: "",
   tokens: {},
@@ -38,6 +38,8 @@ const DEFAULT_CONFIG = {
   strm_mappings: [],
   strm_incremental: true,
   strm_copy_sidecar: true,
+  // 1.6.13：同步分段计时（纯观测，只写 run-log，不改任何行为）
+  strm_timing: true,
   // 1.6.9：清理失效 .strm 时连带删除「只属于该媒体」的侧车（默认关，破坏性能力）
   strm_cleanup_sidecars: false,
   // STRM 反向删除（高风险，默认关闭）：本地 .strm 被删 → 云端对应媒体/字幕/刮削进 115 回收站。
