@@ -7004,6 +7004,73 @@ class Server {
     }
   }
 
+  /** 本地时区当日区间（与 store.clearHistory / _checkinDoneToday 同口径，不用 UTC 切日）。 */
+  _recordsLocalDayRange(now) {
+    const d = now instanceof Date ? now : new Date();
+    const start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    return { start, end: start + 24 * 60 * 60 * 1000 };
+  }
+
+  /** 当日签到成功记录：清空时唯一豁免项（source=CHECKIN && status=ok && 本地当天）。 */
+  _isTodayCheckinRecord(rec, range) {
+    if (!rec || rec.source !== "CHECKIN" || rec.status !== "ok") return false;
+    const ms = Date.parse(rec.ts) || 0;
+    return ms >= range.start && ms < range.end;
+  }
+
+  /**
+   * 批 3 主线第 2 步：统一记录清空接口（POST /action/records_clear）。
+   * scope=task|log|all；task/log 为 isTaskEvent 互补两集，all 为并集。
+   * 三种 scope 都保留「本地当天 source=CHECKIN && status=ok」的记录（清空后重启不重复签到）。
+   * 经 RecordsSink.replaceAll 原子重写并同步内存环；无 sink 时直接重写 records.ndjson。
+   * 返回 {cleared, kept, scope}：cleared 为删除条数，kept 为从目标集里豁免的当日签到条数。
+   */
+  recordsClear(payload) {
+    try {
+      const params = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : {};
+      const scope = String(params.scope || "").trim().toLowerCase();
+      if (scope !== "task" && scope !== "log" && scope !== "all") {
+        return error("scope 必填，且只能是 task、log 或 all");
+      }
+
+      this._ensureRecordsMigrated();
+      const all = recordModel.readRecords({ dir: this.store.dir });
+      const range = this._recordsLocalDayRange(new Date());
+      const kept = [];
+      let cleared = 0;
+      let keptCheckin = 0;
+      for (const rec of all) {
+        const isTask = recordModel.isTaskEvent(rec && rec.event);
+        const targeted = scope === "all" || (scope === "task" ? isTask : !isTask);
+        const keepCheckin = this._isTodayCheckinRecord(rec, range);
+        if (targeted && !keepCheckin) {
+          cleared += 1;
+          continue;
+        }
+        if (targeted && keepCheckin) keptCheckin += 1;
+        kept.push(rec);
+      }
+
+      // 必须同步 sink 内存环：只写文件会让 ring 仍持有已删记录，下次压实时复活（S1 审查同类问题）。
+      if (this._recordsSink && typeof this._recordsSink.replaceAll === "function") {
+        const res = this._recordsSink.replaceAll(kept);
+        if (res && res.written === false) {
+          this._recordsSinkErr = true;
+          return error(`清空记录写盘失败: ${res.reason || "io_error"}`);
+        }
+      } else {
+        const body = kept.map((rec) => JSON.stringify(rec)).join("\n");
+        const file = path.join(this.store.dir, "records.ndjson");
+        const tmp = file + ".tmp";
+        fs.writeFileSync(tmp, body ? body + "\n" : "");
+        fs.renameSync(tmp, file);
+      }
+      return ok({ cleared, kept: keptCheckin, scope });
+    } catch (err) {
+      return error(`清空记录失败: ${(err && err.message) || err}`);
+    }
+  }
+
   // ── 日志 ──
   // 结构化日志：每条 {t:时间, l:等级, y:类型, x:文本}。前端按等级/类型筛选着色。
   // 等级: INFO | WARN | ERROR；类型: UPLOAD | STRM | WATCH | CHECKIN | RISK | CONFIG | LINK | SYSTEM
