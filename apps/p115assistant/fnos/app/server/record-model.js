@@ -18,6 +18,9 @@ const path = require("node:path");
 
 const SCHEMA_VERSION = 1;
 const DEFAULT_MAX_RECORDS = 2000;
+// 批 3 迁移窗口（设计 §8）：旧 history 取最新 50 条，旧 run-log 取末尾 500 行。
+const MIGRATE_HISTORY_LIMIT = 50;
+const MIGRATE_LOG_LIMIT = 500;
 
 // schema §1：18 字段（顺序即设计文档编号）。
 const FIELDS = Object.freeze([
@@ -129,7 +132,10 @@ function zeroCounts() {
 }
 
 function legacySourceFromType(type) {
-  return LEGACY_TYPE_TO_SOURCE[String(type || "")] || null;
+  // S1-③：旧 history 的 type 是小写（upload/strm/checkin/link），recordLog 的 type 是大写；
+  // 统一按大写查表，否则迁移后 source 全落 SYSTEM → 签到保留语义失效（ClearHistory 会误删当日签到）。
+  const key = String(type == null ? "" : type).trim().toUpperCase();
+  return LEGACY_TYPE_TO_SOURCE[key] || null;
 }
 
 function legacyTypeForEvent(event) {
@@ -298,6 +304,246 @@ function isSinkEnabled(env) {
   return value === "1" || value === "true" || value === "on";
 }
 
+// ───── 批 3：迁移器 + 新表读取 + 旧记录映射 ─────
+/**
+ * 设计 §6.2：任务/结果型事件 → 历史区（scope=task）；其余 → 日志区（scope=log）。
+ * 两集互补，任何记录必落在且只落在一个区。
+ */
+const TASK_EVENTS = Object.freeze([
+  "UPLOAD_SCAN_STARTED", "UPLOAD_SCAN_DONE", "UPLOAD_SCAN_ABORTED", "UPLOAD_SCAN_CANCELLED",
+  "UPLOAD_FILE_DONE", "UPLOAD_FILE_FAILED",
+  "SYNC_STARTED", "SYNC_DONE", "SYNC_ABORTED", "SYNC_CANCELLED",
+  "SYNC_CLEANUP_TRIPPED", "SYNC_CLEANUP_DONE",
+  "DELETE_INTENT_RECORDED", "DELETE_REVERSE_DONE",
+  "RISK_TRIGGERED", "RISK_COOLDOWN_ENDED", "RISK_RETRY_SCHEDULED", "RISK_RETRY_EXHAUSTED",
+  "CHECKIN_DONE", "CONFIG_SAVED", "WATCH_STARTED", "WATCH_STOPPED",
+]);
+const TASK_EVENT_SET = new Set(TASK_EVENTS);
+
+function isTaskEvent(event) {
+  return TASK_EVENT_SET.has(String(event || ""));
+}
+
+/** 幂等去重用的短哈希（FNV-1a 32bit；不引入 crypto，纯确定性）。 */
+function legacyHash(text) {
+  let h = 0x811c9dc5;
+  const s = String(text || "");
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+
+/** 旧 history 条目 → 新记录。缺省视为 legacy（originId 供迁移幂等去重）。 */
+function fromLegacyHistory(item, options) {
+  const o = options || {};
+  const it = item && typeof item === "object" ? item : {};
+  const tsMs = Number(it.ts) || 0;
+  const date = new Date(tsMs > 0 ? tsMs : Date.now());
+  const title = String(it.title || "");
+  const detail = String(it.detail || "");
+  const ok = it.ok;
+  const event = legacyEventForHistory(it);
+  const status = ok === true ? "ok" : (ok === false ? "failed" : "unknown");
+  return {
+    id: String(o.id || ""),
+    ver: SCHEMA_VERSION,
+    ts: date.toISOString(),
+    tz: localTzOffset(date),
+    level: status === "failed" ? "WARN" : "INFO",
+    source: legacySourceFromType(it.type) || "SYSTEM",
+    event,
+    status,
+    taskId: null,
+    mappingId: null,
+    counts: zeroCounts(),
+    durationMs: null,
+    error: null,
+    paths: [],
+    message: detail || title,
+    originId: `history:${tsMs}:${String(it.type || "")}:${legacyHash(detail + "|" + title)}`,
+    legacy: true,
+  };
+}
+
+/** 旧 history 的 {type, ok, title} → 新 event（未知一律 SYSTEM_CONSOLE，不猜关键词）。 */
+function legacyEventForHistory(item) {
+  const it = item && typeof item === "object" ? item : {};
+  const type = String(it.type || "");
+  const title = String(it.title || "");
+  const ok = it.ok;
+  if (type === "upload") return ok === false ? "UPLOAD_SCAN_ABORTED" : "UPLOAD_SCAN_DONE";
+  if (type === "strm" || type === "sync") {
+    if (ok === false) return /安全阀/.test(title) ? "SYNC_CLEANUP_TRIPPED" : "SYNC_ABORTED";
+    return /清理/.test(title) ? "SYNC_CLEANUP_DONE" : "SYNC_DONE";
+  }
+  if (type === "checkin") return "CHECKIN_DONE";
+  if (type === "link") return "LINK_FETCH_FAILED";
+  return "SYSTEM_CONSOLE";
+}
+
+/** 旧 run-log 行（{t,l,y,x}，t 只有时分秒）→ 新记录。日期取 options.date（默认今天）。 */
+function fromLegacyLog(line, options) {
+  const o = options || {};
+  const it = line && typeof line === "object" ? line : {};
+  const base = o.date instanceof Date ? new Date(o.date.getTime()) : new Date();
+  const parts = String(it.t || "").split(":");
+  if (parts.length === 3) {
+    base.setHours(parseInt(parts[0], 10) || 0, parseInt(parts[1], 10) || 0, parseInt(parts[2], 10) || 0, 0);
+  }
+  const level = LEVELS.includes(String(it.l || "")) ? String(it.l) : "INFO";
+  const y = String(it.y || "SYSTEM");
+  const x = String(it.x || "");
+  return {
+    id: String(o.id || ""),
+    ver: SCHEMA_VERSION,
+    ts: base.toISOString(),
+    tz: localTzOffset(base),
+    level,
+    source: legacySourceFromType(y) || "SYSTEM",
+    event: "SYSTEM_CONSOLE",
+    status: "unknown",
+    taskId: null,
+    mappingId: null,
+    counts: zeroCounts(),
+    durationMs: null,
+    error: null,
+    paths: [],
+    message: x,
+    originId: `log:${base.getTime()}:${legacyHash(level + "|" + y + "|" + x)}`,
+    legacy: true,
+  };
+}
+
+/** 读新表（坏行跳过，读失败按空表）。纯读，不创建文件。 */
+function readRecords(options) {
+  const o = options || {};
+  const fsx = o.fs || fs;
+  const out = [];
+  if (!o.dir) return out;
+  const file = o.file || path.join(o.dir, "records.ndjson");
+  try {
+    if (!fsx.existsSync(file)) return out;
+    const raw = fsx.readFileSync(file, "utf8");
+    for (const line of raw.split("\n")) {
+      const text = line.trim();
+      if (!text) continue;
+      try {
+        const item = JSON.parse(text);
+        if (item && typeof item === "object" && !Array.isArray(item)) out.push(item);
+      } catch {
+        /* 坏行跳过 */
+      }
+    }
+  } catch {
+    /* 读失败按空表 */
+  }
+  return out;
+}
+
+function recordsMarkerPath(dir) {
+  return path.join(dir, "records.migrated.json");
+}
+
+/**
+ * 批 3 迁移器：history.json + run-log.ndjson → records.ndjson。
+ * 幂等：marker 存在即整段跳过（跑两次条数不变）；已有记录按 originId 去重，不覆盖不重复。
+ * 任何异常都不抛（返回 {ok:false}），由调用方决定是否只记标记。
+ */
+function migrateLegacy(options) {
+  const o = options || {};
+  const fsx = o.fs || fs;
+  const dir = o.dir;
+  const result = { ok: true, skipped: false, fromHistory: 0, fromLog: 0, written: 0, total: 0 };
+  if (!dir) return Object.assign(result, { ok: false, reason: "no_dir" });
+  const file = o.file || path.join(dir, "records.ndjson");
+  const marker = o.marker || recordsMarkerPath(dir);
+  const max = Number.isInteger(o.max) && o.max > 0 ? o.max : DEFAULT_MAX_RECORDS;
+  // 设计 §8 批 3：「history 50 + run-log 500 → 新表」。
+  const historyMax = Number.isInteger(o.historyMax) && o.historyMax > 0 ? o.historyMax : MIGRATE_HISTORY_LIMIT;
+  const logMax = Number.isInteger(o.logMax) && o.logMax > 0 ? o.logMax : MIGRATE_LOG_LIMIT;
+  const now = o.now instanceof Date ? o.now : new Date();
+
+  try {
+    if (fsx.existsSync(marker)) return Object.assign(result, { skipped: true });
+  } catch {
+    /* 忽略 */
+  }
+
+  const existing = readRecords({ dir, file, fs: fsx });
+  const seen = new Set(existing.map((r) => (r && r.originId) || "").filter(Boolean));
+  const merged = existing.slice();
+
+  let history = [];
+  if (o.historyPath) {
+    try {
+      const arr = JSON.parse(fsx.readFileSync(o.historyPath, "utf8"));
+      if (Array.isArray(arr)) history = arr;
+    } catch {
+      /* 缺文件/坏 JSON → 跳过该来源 */
+    }
+  }
+  let logs = [];
+  if (o.runLogPath) {
+    try {
+      const raw = fsx.readFileSync(o.runLogPath, "utf8");
+      for (const line of raw.split("\n")) {
+        const text = line.trim();
+        if (!text) continue;
+        try {
+          const item = JSON.parse(text);
+          if (item && typeof item === "object" && !Array.isArray(item)) logs.push(item);
+        } catch {
+          /* 坏行跳过 */
+        }
+      }
+    } catch {
+      /* 缺文件 → 跳过该来源 */
+    }
+  }
+
+  // 文件顺序即迁移顺序：history 为最新在前，取前 50；run-log 为追加顺序，取末尾 500。
+  history = history.slice(0, historyMax);
+  logs = logs.slice(-logMax);
+  let seq = 0;
+  const push = (rec) => {
+    if (!rec.originId || seen.has(rec.originId)) return false;
+    seen.add(rec.originId);
+    seq += 1;
+    rec.id = `${now.getTime()}-m${seq}`;
+    merged.push(rec);
+    return true;
+  };
+  for (const item of history) if (push(fromLegacyHistory(item))) result.fromHistory += 1;
+  for (const item of logs) if (push(fromLegacyLog(item, { date: now }))) result.fromLog += 1;
+
+  merged.sort((a, b) => (Date.parse(a && a.ts) || 0) - (Date.parse(b && b.ts) || 0));
+  const kept = merged.slice(-max);
+  result.written = result.fromHistory + result.fromLog;
+  result.total = kept.length;
+
+  try {
+    const body = kept.map((r) => JSON.stringify(r)).join("\n");
+    const tmp = file + ".tmp";
+    fsx.writeFileSync(tmp, body ? body + "\n" : "");
+    fsx.renameSync(tmp, file);
+    fsx.writeFileSync(
+      marker,
+      JSON.stringify({
+        ver: SCHEMA_VERSION,
+        migrated_at: now.toISOString(),
+        from_history: result.fromHistory,
+        from_log: result.fromLog,
+        total: result.total,
+      }) + "\n"
+    );
+  } catch (err) {
+    return Object.assign(result, { ok: false, reason: "io_error", error: String((err && err.message) || err) });
+  }
+  return result;
+}
+
 /**
  * $DATA/records.ndjson 追加式 sink。
  * 写入/压实/坏行容错沿用 run-log 的既有语义；构造时不触达文件系统。
@@ -374,6 +620,33 @@ class RecordsSink {
       return { written: false, reason: "io_error" };
     }
   }
+
+  /**
+   * 用给定记录替换整张新表（清空任务型记录后调用）：同步内存环并原子重写文件。
+   * 失败时保留内存环现状并置 persistErr，不影响主流程。
+   */
+  replaceAll(records) {
+    try {
+      this._ensureLoaded();
+    } catch {
+      this.loaded = true;
+    }
+    const next = Array.isArray(records)
+      ? records.filter((r) => r && typeof r === "object" && !Array.isArray(r)).slice(-this.max)
+      : [];
+    try {
+      const body = next.map((item) => JSON.stringify(item)).join("\n");
+      const tmp = this.file + ".tmp";
+      this.fs.writeFileSync(tmp, body ? body + "\n" : "");
+      this.fs.renameSync(tmp, this.file);
+      this.ring = next;
+      this.appendCount = 0;
+      return { written: true, count: next.length };
+    } catch {
+      this.persistErr = true;
+      return { written: false, reason: "io_error" };
+    }
+  }
 }
 
 module.exports = {
@@ -399,5 +672,14 @@ module.exports = {
   renderMessage,
   toLegacy,
   isSinkEnabled,
+  TASK_EVENTS,
+  isTaskEvent,
+  fromLegacyHistory,
+  fromLegacyLog,
+  legacyEventForHistory,
+  legacyHash,
+  readRecords,
+  recordsMarkerPath,
+  migrateLegacy,
   RecordsSink,
 };

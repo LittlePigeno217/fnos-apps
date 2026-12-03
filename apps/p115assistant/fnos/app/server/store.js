@@ -179,6 +179,11 @@ class Store {
     return this._dir;
   }
 
+  /** 旧 history JSON 的绝对路径：供批 3 迁移器只读旧表（旧表冻结后不再写入）。 */
+  historyFilePath() {
+    return path.join(this._dir, `${HISTORY_KEY}.json`);
+  }
+
   // ---- 通用 JSON 读写 ----
   _readJson(name) {
     const filePath = path.join(this._dir, `${name}.json`);

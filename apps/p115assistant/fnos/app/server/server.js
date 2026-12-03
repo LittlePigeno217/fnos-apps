@@ -2103,7 +2103,7 @@ class StrmDeleteWatcher {
         source: "tombstone",
       });
       try {
-        this._server.store.appendHistory({
+        this._server._appendHistory({
           ts: Date.now(), type: "strm", title: "反向删除失败", detail, ok: false,
         });
       } catch (historyErr) {
@@ -2211,7 +2211,7 @@ class StrmDeleteWatcher {
     }
     const detail = `删除 1 个媒体 + ${sidecars} 个附属，目录 ${dirs} 个`;
     try {
-      this._server.store.appendHistory({
+      this._server._appendHistory({
         ts: Date.now(),
         type: "strm",
         title: "反向删除",
@@ -2401,6 +2401,15 @@ class Server {
     this._recordsSinkLastError = null; // 最近一次校验拒绝详情
     this._recordsSinkErr = false;    // sink 运行时异常标记（静默降级）
     this._recordsSinkWriteErrors = 0; // sink 写盘失败次数（io_error，不影响主流程）
+    // 批 3：迁移器。marker 存在 = 已迁移 → 读路径切新表、写路径冻结旧表（设计 §8 批 3）。
+    // 惰性：不在构造期跑（构造期只算路径，零 IO）；由首个读 action / 首次历史写入触发一次。
+    // 开关关闭 = 完全旧行为、零新增 IO；迁移异常只记标记，绝不影响主流程。
+    this._recordsMarker = recordModel.recordsMarkerPath(store.dir);
+    this._recordsMigrate = { ok: false, skipped: false, reason: "pending" };
+    this._recordsMigrateDone = false;
+    this._recordsFrozenFlag = false;
+    this._recordsWriteFallback = 0;  // 新表写入未成功、回退旧表的次数（S1-②，可观测）
+    this._recordsMigrateMs = 0;      // 首次迁移耗时（records_migration.ms）
     this._strmBusy = false;          // STRM 生成的并发闸（同步与一次性任务共用）
     this._strmJob = null;            // 当前/最近一次后台 STRM 任务（保留供前端轮询）
     this._strmQueue = [];            // 等待执行的 STRM 任务（严格串行）
@@ -2479,7 +2488,7 @@ class Server {
       state.limited = false;
       state.limitedMessage = "";
       console.log("【风控】冷却期结束，恢复上传");
-      this.store.appendHistory({
+      this._appendHistory({
         ts: Date.now(), type: "upload", title: "风控冷却结束",
         detail: "已恢复上传能力", ok: true,
       });
@@ -2500,7 +2509,7 @@ class Server {
     state.limitedMessage = String(message || "115 触发风控/访问上限");
     state.consecutiveFailures = 0;
     console.log(`【风控】${state.limitedMessage}，暂停上传 ${Math.round(profile.cooldownMs / 1000)} 秒`);
-    this.store.appendHistory({
+    this._appendHistory({
       ts: Date.now(), type: "upload", title: "风控触发",
       detail: `${state.limitedMessage}；已暂停上传 ${Math.round(profile.cooldownMs / 1000)} 秒`, ok: false,
     });
@@ -4150,7 +4159,7 @@ class Server {
             this.store.saveUploadRecords(records);
             const summary = `因风控中止：新增 ${uploaded}，秒传 ${reused}，失败 ${failed + 1}，冲突 ${conflicts}，未变更 ${unchanged}`;
             console.log(`映射 ${mapping.name} 扫描中止：${err.message}`);
-            this.store.appendHistory({
+            this._appendHistory({
               ts: Date.now(), type: "upload", title: `上传扫描中止：${mapping.name}`,
               detail: summary, ok: false,
             });
@@ -4161,7 +4170,7 @@ class Server {
             console.error(`上传授权失效 ${path.basename(filePath)}：${err.message}`);
             this.store.saveUploadRecords(records);
             const summary = `因授权失效中止：新增 ${uploaded}，秒传 ${reused}，失败 ${failed}，冲突 ${conflicts}，未变更 ${unchanged}`;
-            this.store.appendHistory({
+            this._appendHistory({
               ts: Date.now(), type: "upload", title: `上传扫描中止：${mapping.name}`,
               detail: summary, ok: false,
             });
@@ -4181,7 +4190,7 @@ class Server {
         ? `因风控冷却中止（本轮未完成）：${counts}`
         : (this._uploadWorker.cancelled() ? `已按请求停止：${counts}` : counts);
       console.log(`映射 ${mapping.name} 扫描${abortedByRisk ? "中止" : "完成"}：${summary}`);
-      this.store.appendHistory({
+      this._appendHistory({
         ts: Date.now(),
         type: "upload",
         title: `上传扫描：${mapping.name}`,
@@ -4191,7 +4200,7 @@ class Server {
       return summary;
     } catch (err) {
       console.error(`上传扫描异常：${err.message}`);
-      this.store.appendHistory({
+      this._appendHistory({
         ts: Date.now(),
         type: "upload",
         title: `上传扫描：${mapping.name}`,
@@ -4451,7 +4460,7 @@ class Server {
       if (result.already) {
         const detail = `今日已签到（跳过），连续 ${result.continuous_day || 0} 天，已获 ${result.points_num || 0} 点`;
         console.log(`签到完成：${detail}`);
-        this.store.appendHistory({
+        this._appendHistory({
           ts: Date.now(),
           type: "checkin",
           title: "每日签到",
@@ -4466,7 +4475,7 @@ class Server {
       if (this.store.getConfig().checkin_notify === true) {
         await this._notifier.notify("每日签到", detail);
       }
-      this.store.appendHistory({
+      this._appendHistory({
         ts: Date.now(),
         type: "checkin",
         title: "每日签到",
@@ -4476,7 +4485,7 @@ class Server {
       return ok(result, result.message || "签到完成");
     } catch (err) {
       console.error(`签到失败：${err.message}`);
-      this.store.appendHistory({
+      this._appendHistory({
         ts: Date.now(),
         type: "checkin",
         title: "每日签到",
@@ -4968,7 +4977,7 @@ class Server {
       `刮削 ${totals.scrapes}/${totals.scrapes_skipped}/${totals.scrapes_errors}`;
     const detail = `${cancelled ? "已取消，" : (riskMessage ? "限流中止（未完成），" : "")}新增 ${totals.added}，更新 ${totals.updated}，删除 ${totals.removed}，跳过 ${totals.skipped}，错误 ${totals.errors}；${sideSummary}`;
     const okFlag = !cancelled && totals.errors === 0;
-    this.store.appendHistory({ ts: Date.now(), type: "strm", title: "STRM 生成", detail, ok: okFlag });
+    this._appendHistory({ ts: Date.now(), type: "strm", title: "STRM 生成", detail, ok: okFlag });
     const stateWord = cancelled ? "已取消" : (riskMessage ? "中止（未完成）" : "完成");
     this.recordLog(`STRM 同步${stateWord}：${detail}`, okFlag ? "INFO" : "WARN", "STRM");
     return totals;
@@ -5523,7 +5532,7 @@ class Server {
           "WARN", "STRM"
         );
         try {
-          this.store.appendHistory({
+          this._appendHistory({
             ts: Date.now(), type: "strm", title: "清理被安全阀拦下",
             detail: `映射 ${mapping.name}：候选 ${guard.removed} 个（${pct}%），原因 ${guard.reason}（未删除任何文件）`,
             ok: false,
@@ -6208,7 +6217,7 @@ class Server {
       );
       const summary = `一次性 STRM：新增 ${counts.added}，更新 ${counts.updated}，删除 ${counts.removed}，跳过 ${counts.skipped}，错误 ${counts.errors}`;
       console.log(`[STRM] ${summary}`);
-      this.store.appendHistory({
+      this._appendHistory({
         ts: Date.now(), type: "strm", title: `STRM 一次性生成：${label}`,
         detail: summary, ok: counts.errors === 0,
       });
@@ -6219,7 +6228,7 @@ class Server {
     } catch (err) {
       if (err instanceof U115AccessLimitError) this._riskPause(err.message);
       console.error(`一次性 STRM 生成失败：${err.message}`);
-      this.store.appendHistory({
+      this._appendHistory({
         ts: Date.now(), type: "strm", title: "STRM 一次性生成",
         detail: err.message, ok: false,
       });
@@ -6722,8 +6731,16 @@ class Server {
   }
 
   // ── 执行历史 ──
+  // 批 3：marker 存在（已迁移）时改读新表 records.ndjson，并按 toLegacy 补齐旧字段
+  // （ok/detail/title/ts/type 一个不少，另加 t/l/y/x，出参向后兼容）；未迁移时原样读旧表。
   history() {
     try {
+      this._ensureRecordsMigrated();
+      if (this._recordsFrozenFlag) {
+        // 设计 §6.4：history → records?scope=task&limit=50；与旧 TaskHistory(limit=50) 对齐。
+        const items = this._taskRecords().slice(0, 50).map((rec) => recordModel.toLegacy(rec));
+        return ok({ items, source: "records" });
+      }
       const items = this.store.getHistory();
       return ok({ items });
     } catch (err) {
@@ -6732,9 +6749,104 @@ class Server {
     }
   }
 
+  /**
+   * 批 3：惰性迁移（只跑一次，幂等）。
+   * 开关关闭 → 不触达文件系统，返回 false（读路径继续走旧表）。
+   * marker 存在 → 迁移器内部直接 skipped，读路径照样切新表；回滚 = 删 records.ndjson + marker。
+   */
+  _ensureRecordsMigrated() {
+    if (this._recordsMigrateDone) return this._recordsFrozenFlag;
+    this._recordsMigrateDone = true;
+    if (!this._recordsSink) return false;
+    try {
+      // S1-①：旧历史文件名以 store 常量为准（store.js:86 HISTORY_KEY），不得硬编码。
+      const historyPath = typeof this.store.historyFilePath === "function"
+        ? this.store.historyFilePath()
+        : path.join(this.store.dir, "p115assistant_history.json");
+      const tMigrate = Date.now();
+      const runMigrate = () => recordModel.migrateLegacy({
+        dir: this.store.dir,
+        historyPath,
+        runLogPath: this._logFile,
+        max: this._logMax,
+      });
+      // M1：非空判据改为「解析后判断」——旧文件可能是 `[ ]`/`[\n]` 这类字节非空但数组为空的形态，
+      // 用 size>2 会让守卫每次启动都命中、永不冻结。解析失败（坏 JSON）按"非空"保守处理，不冻结。
+      let legacyNonEmpty = false;
+      try {
+        const parsed = JSON.parse(fs.readFileSync(historyPath, "utf8"));
+        legacyNonEmpty = Array.isArray(parsed) && parsed.length > 0;
+      } catch {
+        try {
+          legacyNonEmpty = fs.existsSync(historyPath) && fs.statSync(historyPath).size > 2;
+        } catch { /* 读不到按"未知"处理：保守不拦 */ }
+      }
+
+      let res = runMigrate();
+      // 中毒 marker 自愈：marker 记着「迁出 0 条历史」但旧历史文件非空 → 上次是按错路径跑的，删 marker 重试一次。
+      if (res.skipped && legacyNonEmpty) {
+        let poisoned = false;
+        try {
+          const mk = JSON.parse(fs.readFileSync(this._recordsMarker, "utf8"));
+          poisoned = Number((mk && mk.from_history) || 0) === 0;
+        } catch { /* marker 读不了就保持 skipped */ }
+        if (poisoned) {
+          try { fs.unlinkSync(this._recordsMarker); } catch { /* 删不掉就保持 skipped */ }
+          res = runMigrate();
+        }
+      }
+      this._recordsMigrate = res;
+      this._recordsFrozenFlag = res.ok !== false;
+      // S1-①守卫：旧历史文件确实存在且非空，却一条都没迁过来 → 不切读路径（避免历史/日志面板白屏）。
+      // 同时删掉本次写下的 marker，让下次启动用正确路径重试（否则第二次启动会因 skipped 直接白屏）。
+      if (this._recordsFrozenFlag && !res.skipped && legacyNonEmpty &&
+          Number(res.fromHistory || 0) === 0) {
+        this._recordsFrozenFlag = false;
+        this._recordsMigrate = Object.assign({}, res, { ok: false, reason: "history_not_found" });
+        try { fs.unlinkSync(this._recordsMarker); } catch { /* 忽略 */ }
+        console.warn(`记录迁移：旧历史文件非空但未迁出任何条目（${historyPath}），本次不切换读路径`);
+      }
+      this._recordsMigrateMs = Date.now() - tMigrate;
+      // 建议 3：首次真实迁移后留一条可 grep 的耗时痕迹。
+      // 直接写 stdout：绝不走 console（console 已被 hook 成 recordLog，会写进新表），
+      // 也绝不写旧表/新表——迁移明细以 recordsMigrationStatus() 结构化暴露。
+      if (!res.skipped && Number(res.fromHistory || 0) > 0) {
+        try {
+          process.stdout.write(
+            `[records] 迁移完成：历史 ${Number(res.fromHistory || 0)} 条、日志 ${Number(res.fromLog || 0)} 条，` +
+            `新表 ${Number(res.total || 0)} 条，冻结=${this._recordsFrozenFlag}，耗时 ${this._recordsMigrateMs} ms\n`
+          );
+        } catch { /* 输出失败不影响迁移结果 */ }
+      }
+    } catch (err) {
+      this._recordsMigrate = { ok: false, reason: "exception", error: String((err && err.message) || err) };
+      this._recordsSinkErr = true;
+      this._recordsFrozenFlag = false;
+    }
+    return this._recordsFrozenFlag;
+  }
+
+  /** 任务/结果型记录，按时间降序（与旧 TaskHistory.unshift 的顺序一致）。 */
+  _taskRecords() {
+    return recordModel
+      .readRecords({ dir: this.store.dir })
+      .filter((rec) => recordModel.isTaskEvent(rec && rec.event))
+      .sort((a, b) => (Date.parse(b && b.ts) || 0) - (Date.parse(a && a.ts) || 0));
+  }
+
+  /** 过程/诊断型记录（TASK_EVENTS 的互补集），按时间升序（与旧 _logTail 的追加顺序一致）。 */
+  _logRecords() {
+    return recordModel
+      .readRecords({ dir: this.store.dir })
+      .filter((rec) => !recordModel.isTaskEvent(rec && rec.event))
+      .sort((a, b) => (Date.parse(a && a.ts) || 0) - (Date.parse(b && b.ts) || 0));
+  }
+
   // ── 清空执行历史（保留今日签到成功记录，防止重启后签到窗口内重复签到）──
   clearHistory() {
     try {
+      this._ensureRecordsMigrated();
+      if (this._recordsFrozenFlag) return ok({ removed: this._clearTaskRecords(), source: "records" });
       const removed = this.store.clearHistory();
       return ok({ removed });
     } catch (err) {
@@ -6743,16 +6855,98 @@ class Server {
     }
   }
 
+  /**
+   * 批 3：清任务型记录但保住签到语义（设计 §6.3 硬约束）。
+   * 判定从旧的 type/ok 换成新的 source/status，谓词等价：仅保留 source=CHECKIN && status=ok && 本地当天。
+   * 日志型记录一条不动。写盘失败只记标记（不影响主流程）。
+   */
+  _clearTaskRecords() {
+    try {
+      const now = new Date();
+      const dayKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+      const all = recordModel.readRecords({ dir: this.store.dir });
+      const kept = [];
+      let removed = 0;
+      for (const rec of all) {
+        if (!recordModel.isTaskEvent(rec && rec.event)) { kept.push(rec); continue; }
+        const d = new Date(Date.parse(rec && rec.ts) || 0);
+        const recDay = Number.isNaN(d.getTime())
+          ? ""
+          : `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+        const keepCheckin = rec.source === "CHECKIN" && rec.status === "ok" && recDay === dayKey;
+        if (keepCheckin) kept.push(rec);
+        else removed += 1;
+      }
+      // 必须经 sink 原子重写并**同步内存环**：只直接写文件会让 sink.ring 仍持有已删记录，
+      // 下次 record() 触发压实时把它们重新写回（删除被「复活」）。
+      if (this._recordsSink && typeof this._recordsSink.replaceAll === "function") {
+        const res = this._recordsSink.replaceAll(kept);
+        if (res && res.written === false) {
+          this._recordsSinkErr = true;
+          console.warn(`清空记录（新表）写盘失败：${res.reason || "io_error"}`);
+        }
+      } else {
+        const body = kept.map((rec) => JSON.stringify(rec)).join("\n");
+        const file = path.join(this.store.dir, "records.ndjson");
+        const tmp = file + ".tmp";
+        fs.writeFileSync(tmp, body ? body + "\n" : "");
+        fs.renameSync(tmp, file);
+      }
+      return removed;
+    } catch (err) {
+      this._recordsSinkErr = true;
+      console.warn(`清空记录（新表）失败：${err.message}`);
+      return 0;
+    }
+  }
+
+  /**
+   * 批 3：旧表冻结后的历史写入通道。
+   * 已迁移 → 只写新表（旧 p115assistant_history.json 不再增长）；未迁移 → 原样走 store.appendHistory。
+   */
+  _appendHistory(item) {
+    this._ensureRecordsMigrated();
+    if (this._recordsFrozenFlag && this._recordsSink) {
+      try {
+        this._recordsSeq += 1;
+        const rec = recordModel.fromLegacyHistory(item, {
+          id: `${this._recordsProcStart}-${this._recordsSeq}`,
+        });
+        const res = this._recordsSink.record(rec);
+        // S1-②：record() 失败时返回 {written:false}（不抛错）；必须回退旧表，否则该条历史静默丢失。
+        if (res && res.written === false) {
+          this._recordsWriteFallback += 1;
+          console.warn(`写记录（新表）未成功（${(res && res.reason) || "unknown"}），回退旧表：${item && item.title}`);
+          return this.store.appendHistory(item);
+        }
+        return;
+      } catch (err) {
+        this._recordsSinkErr = true;
+        console.warn(`写记录（新表）失败，回退旧路径：${err.message}`);
+      }
+    }
+    return this.store.appendHistory(item);
+  }
+
   // ── 日志 ──
   // 结构化日志：每条 {t:时间, l:等级, y:类型, x:文本}。前端按等级/类型筛选着色。
   // 等级: INFO | WARN | ERROR；类型: UPLOAD | STRM | WATCH | CHECKIN | RISK | CONFIG | LINK | SYSTEM
   logTail(offset, limit) {
     limit = Math.min(parseInt(limit || 300, 10) || 300, 500);
     offset = parseInt(offset || 0, 10) || 0;
-    let lines = this._logTail.slice();
+    // 批 3：已迁移 → 读新表的日志型记录并 toLegacy 回填 {t,l,y,x}；未迁移 → 原样读内存环。
+    this._ensureRecordsMigrated();
+    let lines = this._recordsFrozenFlag
+      ? this._logRecords().map((rec) => recordModel.toLegacy(rec))
+      : this._logTail.slice();
     if (offset) lines = lines.slice(offset);
     // records_sink 为附加只读状态（不含历史数据）：旧调用方只读 lines 即可，字段新增向后兼容。
-    return ok({ lines: lines.slice(-limit), records_sink: this.recordsSinkStatus() });
+    // M2：迁移状态放**顶层** records_migration（不塞进 records_sink，避免破坏既有 deep-equal 断言）。
+    return ok({
+      lines: lines.slice(-limit),
+      records_sink: this.recordsSinkStatus(),
+      records_migration: this.recordsMigrationStatus(),
+    });
   }
 
   // 记录模型 sink 的可观测状态（只读）。sink 未启用时也返回零值，便于统一读取。
@@ -6764,6 +6958,24 @@ class Server {
       writeErrors: this._recordsSinkWriteErrors,
       persistErr: this._recordsSink ? !!this._recordsSink.persistErr : false,
       error: this._recordsSinkErr,
+    };
+  }
+
+  /** 批 3：迁移结果与旧表冻结状态（独立方法，避免改变 recordsSinkStatus 的既有形状）。 */
+  recordsMigrationStatus() {
+    const m = this._recordsMigrate || {};
+    return {
+      frozen: !!this._recordsFrozenFlag,
+      writeFallback: this._recordsWriteFallback,
+      // M2：本次迁移迁入条数（历史 + 日志），无迁移时为 0。
+      migratedCount: Number(m.fromHistory || 0) + Number(m.fromLog || 0),
+      fromHistory: Number(m.fromHistory || 0),
+      fromLog: Number(m.fromLog || 0),
+      total: Number(m.total || 0),
+      skipped: !!m.skipped,
+      reason: String(m.reason || ""),
+      ms: Number(this._recordsMigrateMs || 0),
+      migration: m,
     };
   }
 
@@ -6896,6 +7108,8 @@ class Server {
     if (!this._logFile) return;
     // 设计 §2.1：DEBUG 默认不落盘（内存环保留、文件不追加）。
     if (entry && entry.l === "DEBUG") return;
+    // 批 3 旧表冻结：已迁移后 run-log.ndjson 不再追加（新表 records.ndjson 是唯一事实源）。
+    if (this._recordsFrozenFlag) return;
     const tPerf = PERF.on ? Date.now() : 0;
     try {
       fs.appendFileSync(this._logFile, JSON.stringify(entry) + "\n");
@@ -6968,6 +7182,16 @@ class Server {
     const today = new Date();
     const startOfDay = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
     const endOfDay = startOfDay + 24 * 60 * 60 * 1000;
+    // 批 3：已迁移 → 新表才是权威来源。若仍只读旧 history，迁移后写入新表的当日签到
+    // 会看不见 → 进程重启后再进签到窗口会重复签到（违反「重启不重复签到」硬约束）。
+    this._ensureRecordsMigrated();
+    if (this._recordsFrozenFlag) {
+      return this._taskRecords().some((rec) => {
+        if (!rec || rec.source !== "CHECKIN" || rec.status !== "ok") return false;
+        const ms = Date.parse(rec.ts) || 0;
+        return ms >= startOfDay && ms < endOfDay;
+      });
+    }
     const items = this.store.getHistory();
     if (!Array.isArray(items)) return false;
     return items.some(
