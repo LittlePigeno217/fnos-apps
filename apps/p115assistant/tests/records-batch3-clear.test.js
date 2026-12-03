@@ -141,7 +141,7 @@ function mixed() {
 
 // ── C1：task 清任务、留日志与今日签到 ───────────────────────────
 test("C1 scope=task 清空任务记录，日志与当日签到保留", () => {
-  const server = makeServer("c1", mixed(), false);
+  const server = makeServer("c1", mixed(), true);
   const res = server.recordsClear({ scope: "task" });
   assert.equal(res.success, true);
   assert.equal(res.data.scope, "task");
@@ -153,7 +153,7 @@ test("C1 scope=task 清空任务记录，日志与当日签到保留", () => {
 
 // ── C2：log 清日志、任务全保留 ──────────────────────────────────
 test("C2 scope=log 清空日志记录，任务记录全部保留", () => {
-  const server = makeServer("c2", mixed(), false);
+  const server = makeServer("c2", mixed(), true);
   const res = server.recordsClear({ scope: "log" });
   assert.equal(res.success, true);
   assert.equal(res.data.cleared, 2);
@@ -164,7 +164,7 @@ test("C2 scope=log 清空日志记录，任务记录全部保留", () => {
 
 // ── C3：all 两区都清，今日签到保留 ──────────────────────────────
 test("C3 scope=all 两区都清，但当日签到成功记录保留", () => {
-  const server = makeServer("c3", mixed(), false);
+  const server = makeServer("c3", mixed(), true);
   const res = server.recordsClear({ scope: "all" });
   assert.equal(res.success, true);
   assert.equal(res.data.cleared, 5);
@@ -175,7 +175,7 @@ test("C3 scope=all 两区都清，但当日签到成功记录保留", () => {
 
 // ── C4：scope 校验不抛 ─────────────────────────────────────────
 test("C4 scope 缺失/非法返回错误且不抛异常", () => {
-  const server = makeServer("c4", mixed(), false);
+  const server = makeServer("c4", mixed(), true);
   for (const params of [undefined, null, {}, { scope: "" }, { scope: "history" }, ["task"]]) {
     let res;
     assert.doesNotThrow(() => { res = server.recordsClear(params); });
@@ -210,7 +210,7 @@ test("C5 清空后 RecordsSink 内存环同步，后续压实不复活已删记�
 test("C6 判日按本地时区：今天 00:05 保留、昨天 23:59 清掉", () => {
   const today = checkin("boundary-today", localToday005(), "ok");
   const yesterday = checkin("boundary-yesterday", localYesterday2359(), "ok");
-  const server = makeServer("c6", [today, yesterday], false);
+  const server = makeServer("c6", [today, yesterday], true);
 
   const res = server.recordsClear({ scope: "all" });
   assert.equal(res.success, true);

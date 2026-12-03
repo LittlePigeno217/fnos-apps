@@ -11,7 +11,7 @@
  *   R6 item 同时含新字段与 toLegacy 兼容字段
  *
  * 运行：node --test tests/records-batch3-main.test.js
- * 约束：不联网、不连 NAS；直接构造 records.ndjson，不依赖迁移与开关。
+ * 约束：不联网、不连 NAS；直接构造 records.ndjson；新表读取需开关开启（关 = 旧源）。
  */
 
 const test = require("node:test");
@@ -114,7 +114,16 @@ function seed(dir) {
 function makeServer(tag) {
   const dir = tempDir(tag);
   seed(dir);
-  const server = new Server(new Store(dir));
+  // M1：开关关闭时读写统一回落旧源，因此新表读取用例必须显式开启 sink。
+  const old = process.env.P115_RECORDS_SINK;
+  process.env.P115_RECORDS_SINK = "1";
+  let server;
+  try {
+    server = new Server(new Store(dir));
+  } finally {
+    if (old === undefined) delete process.env.P115_RECORDS_SINK;
+    else process.env.P115_RECORDS_SINK = old;
+  }
   LIVE.push(server);
   return server;
 }

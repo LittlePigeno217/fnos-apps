@@ -6731,15 +6731,20 @@ class Server {
   }
 
   // ── 执行历史 ──
-  // 批 3：marker 存在（已迁移）时改读新表 records.ndjson，并按 toLegacy 补齐旧字段
-  // （ok/detail/title/ts/type 一个不少，另加 t/l/y/x，出参向后兼容）；未迁移时原样读旧表。
-  history() {
+  // 批 3 第 3 步：薄包装 → records({scope:"task"})；新表不存在时统一回落旧表。
+  // 出参保持旧契约：{items:[{ok,detail,title,ts,type,...}]}（ts 为 epoch 毫秒）。
+  history(payload) {
     try {
+      const params = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : {};
+      let limit = parseInt(params.limit, 10);
+      if (!Number.isFinite(limit) || limit <= 0) limit = 50;
+      if (limit > 2000) limit = 2000;
       this._ensureRecordsMigrated();
-      if (this._recordsFrozenFlag) {
-        // 设计 §6.4：history → records?scope=task&limit=50；与旧 TaskHistory(limit=50) 对齐。
-        const items = this._taskRecords().slice(0, 50).map((rec) => recordModel.toLegacy(rec));
-        return ok({ items, source: "records" });
+      if (this._recordsTableActive()) {
+        const res = this.records({ scope: "task", limit });
+        if (!res.success) return error(res.message);
+        // records 的 item 已含 legacy 对象；这里只取 toLegacy 字段，保持旧出参逐字段不变。
+        return ok({ items: res.data.items.map((it) => it.legacy), source: "records" });
       }
       const items = this.store.getHistory();
       return ok({ items });
@@ -6843,10 +6848,16 @@ class Server {
   }
 
   // ── 清空执行历史（保留今日签到成功记录，防止重启后签到窗口内重复签到）──
-  clearHistory() {
+  // 批 3 第 3 步：薄包装 → recordsClear({scope:"task"})；新表不存在时走旧 store.clearHistory。
+  clearHistory(payload) {
     try {
       this._ensureRecordsMigrated();
-      if (this._recordsFrozenFlag) return ok({ removed: this._clearTaskRecords(), source: "records" });
+      if (this._recordsTableActive()) {
+        const res = this.recordsClear({ scope: "task" });
+        // 不再吞掉 _clearTaskRecords 的写盘失败：recordsClear 失败即 success:false。
+        if (!res.success) return error(res.message);
+        return ok({ removed: res.data.cleared, kept: res.data.kept, source: "records" });
+      }
       const removed = this.store.clearHistory();
       return ok({ removed });
     } catch (err) {
@@ -6883,7 +6894,8 @@ class Server {
         const res = this._recordsSink.replaceAll(kept);
         if (res && res.written === false) {
           this._recordsSinkErr = true;
-          console.warn(`清空记录（新表）写盘失败：${res.reason || "io_error"}`);
+          // 旧实现这里只打日志并返回 removed，action 会误报 success:true；改为抛出由上层转 error。
+          throw new Error(`清空记录（新表）写盘失败：${res.reason || "io_error"}`);
         }
       } else {
         const body = kept.map((rec) => JSON.stringify(rec)).join("\n");
@@ -6896,7 +6908,7 @@ class Server {
     } catch (err) {
       this._recordsSinkErr = true;
       console.warn(`清空记录（新表）失败：${err.message}`);
-      return 0;
+      throw err;
     }
   }
 
@@ -6926,6 +6938,38 @@ class Server {
       }
     }
     return this.store.appendHistory(item);
+  }
+
+  /**
+   * 双源统一选择器：新表「存在或已迁移」就一律读新表，否则一律读旧表。
+   * 开关只决定是否写新表，不再让 history 与 records 各自选源。
+   */
+  _recordsTableActive() {
+    if (!this._recordsSink) return false; // 开关关闭 = 完全旧行为；读写同源，避免「写旧读新」。
+    if (this._recordsFrozenFlag) return true;
+    try {
+      return fs.existsSync(path.join(this.store.dir, "records.ndjson"));
+    } catch {
+      return false;
+    }
+  }
+
+  /** 新表不存在时的旧源兜底：history/run-log → 统一记录对象（不写盘、不建新文件）。 */
+  _legacyRecords(scope) {
+    const out = [];
+    if (scope === "task") {
+      const items = this.store.getHistory();
+      for (let i = 0; i < items.length; i += 1) {
+        const rec = recordModel.fromLegacyHistory(items[i], { id: `legacy-h-${i}` });
+        if (recordModel.isTaskEvent(rec.event)) out.push(rec);
+      }
+      return out;
+    }
+    const lines = this._logTail.slice();
+    for (let i = 0; i < lines.length; i += 1) {
+      out.push(recordModel.fromLegacyLog(lines[i], { id: `legacy-l-${i}`, date: new Date() }));
+    }
+    return out;
   }
 
   /**
@@ -6961,9 +7005,11 @@ class Server {
         sinceMs = ms;
       }
 
-      // 与旧 action 共用同一条迁移/读取路径；关闭开关时迁移为 no-op，读取空表。
+      // 与旧 action 共用同一条迁移/选源逻辑；新表不存在时统一回落旧数据源。
       this._ensureRecordsMigrated();
-      let list = scope === "task" ? this._taskRecords() : this._logRecords();
+      let list = this._recordsTableActive()
+        ? (scope === "task" ? this._taskRecords() : this._logRecords())
+        : this._legacyRecords(scope);
 
       const event = params.event == null ? "" : String(params.event).trim().toUpperCase();
       const level = params.level == null ? "" : String(params.level).trim().toUpperCase();
@@ -7077,19 +7123,29 @@ class Server {
   logTail(offset, limit) {
     limit = Math.min(parseInt(limit || 300, 10) || 300, 500);
     offset = parseInt(offset || 0, 10) || 0;
-    // 批 3：已迁移 → 读新表的日志型记录并 toLegacy 回填 {t,l,y,x}；未迁移 → 原样读内存环。
-    this._ensureRecordsMigrated();
-    let lines = this._recordsFrozenFlag
-      ? this._logRecords().map((rec) => recordModel.toLegacy(rec))
-      : this._logTail.slice();
-    if (offset) lines = lines.slice(offset);
-    // records_sink 为附加只读状态（不含历史数据）：旧调用方只读 lines 即可，字段新增向后兼容。
-    // M2：迁移状态放**顶层** records_migration（不塞进 records_sink，避免破坏既有 deep-equal 断言）。
-    return ok({
-      lines: lines.slice(-limit),
-      records_sink: this.recordsSinkStatus(),
-      records_migration: this.recordsMigrationStatus(),
-    });
+    try {
+      // 批 3 第 3 步：薄包装 → records({scope:"log"})；新表不存在时统一回落内存环。
+      this._ensureRecordsMigrated();
+      let lines;
+      if (this._recordsTableActive()) {
+        // 取全量（上限 2000）后再按旧规则切片：offset 后取末尾 limit，保持旧 log_tail 的窗口语义。
+        const res = this.records({ scope: "log", limit: 2000 });
+        if (!res.success) return error(res.message);
+        lines = res.data.items.map((it) => it.legacy);
+      } else {
+        lines = this._logTail.slice();
+      }
+      if (offset) lines = lines.slice(offset);
+      // records_sink 为附加只读状态（不含历史数据）：旧调用方只读 lines 即可，字段新增向后兼容。
+      // M2：迁移状态放**顶层** records_migration（不塞进 records_sink，避免破坏既有 deep-equal 断言）。
+      return ok({
+        lines: lines.slice(-limit),
+        records_sink: this.recordsSinkStatus(),
+        records_migration: this.recordsMigrationStatus(),
+      });
+    } catch (err) {
+      return error(`读取运行日志失败: ${(err && err.message) || err}`);
+    }
   }
 
   // 记录模型 sink 的可观测状态（只读）。sink 未启用时也返回零值，便于统一读取。
