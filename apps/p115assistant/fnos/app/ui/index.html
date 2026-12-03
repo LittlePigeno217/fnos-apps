@@ -463,7 +463,7 @@
   .logf { color: var(--muted); }
   .logf:hover { color: var(--ink); }
 
-  /* ---------- 记录页：页内子页签（运行日志 / 上传历史） ---------- */
+  /* ---------- 记录页：页内子页签（布局已移除，保留配色规则以锁定令牌接线） ---------- */
   .subtabs { display: flex; gap: 6px; flex-wrap: wrap; }
   .subtab {
     display: inline-flex; align-items: center; height: 28px; padding: 0 12px;
@@ -474,8 +474,15 @@
   .subtab:hover { background: var(--hover); color: var(--ink); }
   .subtab.active { background: var(--accent-soft); border-color: transparent; color: var(--accent-text); font-weight: 600; }
   .subtab:focus-visible { outline: none; box-shadow: var(--focus); }
+
+  /* ---------- 记录页：上下分区单页（历史在上、日志在下，两区常驻） ---------- */
   .subpane { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-  .subpane[hidden] { display: none; }
+  .records-stack { min-height: 0; }
+  #records-history {
+    flex: 0 1 auto; max-height: 42vh; overflow-y: auto;
+    overscroll-behavior: contain; padding-right: 2px;
+  }
+  #records-log { flex: 1 1 auto; min-height: 320px; min-width: 0; }
 
   /* ---------- 历史 ---------- */
   .stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
@@ -1248,53 +1255,11 @@
         </div>
       </section>
 
-      <!-- 记录：运行日志 / 上传历史。两页合用一个 section，页内子页签切换；
-           外层 .content 仍是唯一页面滚动，终端保留自己的 44vh 数据视口。 -->
+      <!-- 记录：上下分区单页。历史在上、日志在下，两区同时可见、各自滚动。 -->
       <section id="tab-records" class="pane" hidden>
-        <div class="tab-stack">
-          <div class="seg seg-tight" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-            <div class="subtabs" role="tablist" aria-label="记录分类">
-              <button class="subtab active" type="button" role="tab" data-subtab="log" aria-selected="true" onclick="selectRecordsTab('log')">运行日志</button>
-              <button class="subtab" type="button" role="tab" data-subtab="history" aria-selected="false" onclick="selectRecordsTab('history')">上传历史</button>
-            </div>
-            <span class="grow"></span>
-            <span class="muted" id="recordsHint" style="font-size:12px">日志轮询不受子页签影响</span>
-          </div>
-          <div class="subpane" id="records-log">
-            <div class="seg seg-tight">
-              <div class="log-filters">
-                <span class="muted" style="font-size:12px">等级</span>
-                <button class="btn btn-mini logf" data-level="ALL">全部</button>
-                <button class="btn btn-mini logf" data-level="INFO">INFO</button>
-                <button class="btn btn-mini logf" data-level="WARN">WARN</button>
-                <button class="btn btn-mini logf" data-level="ERROR">ERROR</button>
-                <span class="muted" style="font-size:12px;margin-left:10px">类型</span>
-                <button class="btn btn-mini logf" data-type="ALL">全部</button>
-                <button class="btn btn-mini logf" data-type="UPLOAD">上传</button>
-                <button class="btn btn-mini logf" data-type="STRM">STRM</button>
-                <button class="btn btn-mini logf" data-type="WATCH">监听</button>
-                <button class="btn btn-mini logf" data-type="CHECKIN">签到</button>
-                <button class="btn btn-mini logf" data-type="RISK">风控</button>
-                <button class="btn btn-mini logf" data-type="CONFIG">配置</button>
-                <button class="btn btn-mini logf" data-type="LINK">取链</button>
-                <button class="btn btn-mini logf" data-type="SYSTEM">系统</button>
-                <span class="grow"></span>
-                <span class="muted" id="logCount" style="font-size:12px"></span>
-              </div>
-            </div>
-            <div class="seg seg-flat">
-              <div class="term">
-                <div class="term-head" aria-hidden="true">
-                  <span class="term-dot"></span><span class="term-dot"></span><span class="term-dot"></span>
-                  <span class="term-title">p115assistant — 运行日志</span>
-                </div>
-                <pre class="term-body" id="logBox"></pre>
-              </div>
-            </div>
-          </div>
-
+        <div class="tab-stack records-stack">
           <!-- 上传历史：操作 → 冲突告警 → 明细 → 清空（破坏性按钮留在列表最底部） -->
-          <div class="subpane" id="records-history" hidden>
+          <div class="subpane" id="records-history">
             <div class="seg seg-actions">
               <div class="toolbar">
                 <span class="muted">执行记录 · 本地时间</span>
@@ -1329,6 +1294,40 @@
                 <span class="muted">清空会删除全部执行记录（今日签到状态保留），需再次确认。</span>
                 <span class="grow"></span>
                 <button class="btn danger" onclick="clearHistory()" title="清空历史执行记录（保留今日签到状态）">清空历史</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 运行日志（下方）：过滤条 + 终端视口，终端保留自己的滚动区 -->
+          <div class="subpane" id="records-log">
+            <div class="seg seg-tight">
+              <div class="log-filters">
+                <span class="muted" style="font-size:12px">等级</span>
+                <button class="btn btn-mini logf" data-level="ALL">全部</button>
+                <button class="btn btn-mini logf" data-level="INFO">INFO</button>
+                <button class="btn btn-mini logf" data-level="WARN">WARN</button>
+                <button class="btn btn-mini logf" data-level="ERROR">ERROR</button>
+                <span class="muted" style="font-size:12px;margin-left:10px">类型</span>
+                <button class="btn btn-mini logf" data-type="ALL">全部</button>
+                <button class="btn btn-mini logf" data-type="UPLOAD">上传</button>
+                <button class="btn btn-mini logf" data-type="STRM">STRM</button>
+                <button class="btn btn-mini logf" data-type="WATCH">监听</button>
+                <button class="btn btn-mini logf" data-type="CHECKIN">签到</button>
+                <button class="btn btn-mini logf" data-type="RISK">风控</button>
+                <button class="btn btn-mini logf" data-type="CONFIG">配置</button>
+                <button class="btn btn-mini logf" data-type="LINK">取链</button>
+                <button class="btn btn-mini logf" data-type="SYSTEM">系统</button>
+                <span class="grow"></span>
+                <span class="muted" id="logCount" style="font-size:12px"></span>
+              </div>
+            </div>
+            <div class="seg seg-flat">
+              <div class="term">
+                <div class="term-head" aria-hidden="true">
+                  <span class="term-dot"></span><span class="term-dot"></span><span class="term-dot"></span>
+                  <span class="term-title">p115assistant — 运行日志</span>
+                </div>
+                <pre class="term-body" id="logBox"></pre>
               </div>
             </div>
           </div>
@@ -3765,33 +3764,14 @@ document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{
   if (firstInput && !firstInput.disabled) firstInput.focus({ preventScroll: true });
 });
 
-/* ---- 记录页：子页签（运行日志 / 上传历史）----
-   默认子页签 = 运行日志。日志轮询是 boot() 里的无条件 4s，与子页签无关；
-   这里只决定「进页/切子页时顺带拉哪一份数据」，不启停任何定时器。 */
-let recordsTab = "log";
-function selectRecordsTab(name){
-  recordsTab = (name === "history") ? "history" : "log";
-  document.querySelectorAll("#tab-records .subtab").forEach(btn=>{
-    const on = btn.dataset.subtab === recordsTab;
-    btn.classList.toggle("active", on);
-    btn.setAttribute("aria-selected", on ? "true" : "false");
-  });
-  const lp = el("records-log"), hp = el("records-history");
-  if (lp) lp.hidden = recordsTab !== "log";
-  if (hp) hp.hidden = recordsTab !== "history";
-  const hint = el("recordsHint");
-  if (hint) hint.textContent = recordsTab === "log"
-    ? "日志轮询不受子页签影响"
-    : "清空历史在列表最底部，需二次确认";
-  loadRecordsTab();
-}
-function loadRecordsTab(){
-  if (recordsTab === "history"){ refreshHistory(); refreshConflicts(); return; }
+/* ---- 记录页：上下分区单页（历史在上、日志在下），两区同时加载 ----
+   日志轮询仍是 boot() 里的无条件 4s；这里只在进页时补拉一次历史与冲突。
+   两区不再互斥隐藏，渲染/请求函数保持不变。 */
+function enterRecords(){
+  refreshHistory();
+  refreshConflicts();
   pollLog();
-  const lb = el("logBox");
-  if (lb) lb.scrollTop = lb.scrollHeight;
 }
-function enterRecords(){ selectRecordsTab(recordsTab); }
 
 /* ---- 网盘 ---- */
 // stack 记录从根到当前目录的 id 链（不含根 0）；nameStack 同步记录目录名用于路径显示；cid 是当前目录 id。
