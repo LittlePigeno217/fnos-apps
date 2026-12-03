@@ -3767,10 +3767,13 @@ document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{
 /* ---- 记录页：上下分区单页（历史在上、日志在下），两区同时加载 ----
    日志轮询仍是 boot() 里的无条件 4s；这里只在进页时补拉一次历史与冲突。
    两区不再互斥隐藏，渲染/请求函数保持不变。 */
-function enterRecords(){
+async function enterRecords(){
   refreshHistory();
   refreshConflicts();
-  pollLog();
+  await pollLog();
+  // 仅进入记录页时滚底一次；轮询不再强制滚底，避免打断用户上滚查看。
+  const lb = el("logBox");
+  if (lb) lb.scrollTop = lb.scrollHeight;
 }
 
 /* ---- 网盘 ---- */
@@ -4956,14 +4959,41 @@ let logKeys = [];
 const LOG_MAX_ROWS = 300;   // 与 log_tail?limit=300 对齐
 let logFilter = { level: "ALL", type: "ALL" };
 const TYPE_LABELS = { UPLOAD:"上传", STRM:"STRM", WATCH:"监听", CHECKIN:"签到", RISK:"风控", CONFIG:"配置", LINK:"取链", SYSTEM:"系统" };
-function logLineHtml(item){
-  if (!item || typeof item !== "object") return "";
-  const lv = String(item.l || "INFO");
-  const color = lv === "ERROR" ? "var(--log-error)" : lv === "WARN" ? "var(--log-warn)" : "var(--log-info)";
-  const typ = TYPE_LABELS[String(item.y || "SYSTEM")] || String(item.y || "SYSTEM");
-  const time = String(item.t || "");
-  // level/type 也来自后端日志数据，统一转义，避免构造的日志行注入 HTML
-  return `<span style="color:var(--log-time)">[${escapeHtml(time)}]</span> <span style="color:${color};font-weight:600">[${escapeHtml(lv)}]</span> <span style="color:var(--log-type)">[${escapeHtml(typ)}]</span> ${escapeHtml(item.x || "")}`;
+/* 记录行统一渲染器：variant="history"（历史）/ "log"（日志）。
+   两区共用同一函数，仅按 variant 分支样式；底色、字号、徽标位置沿用原实现。 */
+function recordLineHtml(rec, variant, inEarlier){
+  if (!rec || typeof rec !== "object") return "";
+  if (variant === "log"){
+    const lv = String(rec.l || "INFO");
+    const color = lv === "ERROR" ? "var(--log-error)" : lv === "WARN" ? "var(--log-warn)" : "var(--log-info)";
+    const typ = TYPE_LABELS[String(rec.y || "SYSTEM")] || String(rec.y || "SYSTEM");
+    const time = String(rec.t || "");
+    // level/type 也来自后端日志数据，统一转义，避免构造的日志行注入 HTML
+    return `<span style="color:var(--log-time)">[${escapeHtml(time)}]</span> <span style="color:${color};font-weight:600">[${escapeHtml(lv)}]</span> <span style="color:var(--log-type)">[${escapeHtml(typ)}]</span> ${escapeHtml(rec.x || "")}`;
+  }
+  if (variant === "history"){
+    const ok = rec.ok === true;
+    const typeName = HISTORY_TYPES[rec.type] || rec.type || "其他";
+    const title = esc(rec.title || typeName);
+    const detail = String(rec.detail || "");
+    const timeTxt = inEarlier ? histMdHm(rec.ts) : histHm(rec.ts);
+    const isStrm = rec.type === "strm";
+    const detailLine = detail
+      ? '<div class="hist-item-detail' + (ok ? "" : " fail") + (isStrm ? " multiline" : "") + '" title="' + escAttr(detail) + '">' + esc(detail) + '</div>'
+      : "";
+    return '<div class="hist-item">' +
+      histTypeTag(rec.type) +
+      '<div class="hist-item-main">' +
+        '<div class="hist-item-title"><b>' + esc(typeName) + '</b> · ' + title + '</div>' +
+        detailLine +
+      '</div>' +
+      histBadge(ok) +
+      '<div class="hist-item-side">' +
+        (timeTxt ? '<span class="hist-item-time">' + esc(timeTxt) + '</span>' : "") +
+      '</div>' +
+    '</div>';
+  }
+  return "";
 }
 function escapeHtml(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
 /* 单行指纹：t/l/y/x 四项即可区分相邻日志；重复行也能靠逐项比较正确对齐 */
@@ -5003,7 +5033,7 @@ async function pollLog(){
     for (let i = overlap; i < shown.length; i++){
       const line = document.createElement("span");
       line.className = "log-line";
-      line.innerHTML = logLineHtml(shown[i]);
+      line.innerHTML = recordLineHtml(shown[i], "log");
       frag.appendChild(line);
     }
     box.appendChild(frag);
@@ -5017,13 +5047,12 @@ async function pollLog(){
     for (const it of shown){
       const line = document.createElement("span");
       line.className = "log-line";
-      line.innerHTML = logLineHtml(it);
+      line.innerHTML = recordLineHtml(it, "log");
       frag.appendChild(line);
     }
     box.appendChild(frag);
   }
   logKeys = keys;
-  box.scrollTop = box.scrollHeight;
   if (countEl) countEl.textContent = countTxt;
 }
 function setLogFilter(kind, val){
@@ -5177,29 +5206,12 @@ function histBadge(ok){
     : '<span class="row-badge b-err"><span class="dot"></span>失败</span>';
 }
 
-/* 单条明细行：类型色块 · 标题/详情 → 状态徽标 · 本地时间 */
+/* 历史单行兼容薄包装：渲染统一由 recordLineHtml 完成；
+   缺 ok 字段不计成功，只有 it.ok === true 才走成功样式。 */
 function histItemHtml(it, inEarlier){
-  // 缺 ok 字段视为未知，不能当成功；只有 ok === true 才走成功样式。
-  const ok = it.ok === true;
-  const typeName = HISTORY_TYPES[it.type] || it.type || "其他";
-  const title = esc(it.title || typeName);
-  const detail = String(it.detail || "");
-  const timeTxt = inEarlier ? histMdHm(it.ts) : histHm(it.ts);
-  const isStrm = it.type === "strm";
-  const detailLine = detail
-    ? '<div class="hist-item-detail' + (ok ? "" : " fail") + (isStrm ? " multiline" : "") + '" title="' + escAttr(detail) + '">' + esc(detail) + '</div>'
-    : "";
-  return '<div class="hist-item">' +
-    histTypeTag(it.type) +
-    '<div class="hist-item-main">' +
-      '<div class="hist-item-title"><b>' + esc(typeName) + '</b> · ' + title + '</div>' +
-      detailLine +
-    '</div>' +
-    histBadge(ok) +
-    '<div class="hist-item-side">' +
-      (timeTxt ? '<span class="hist-item-time">' + esc(timeTxt) + '</span>' : "") +
-    '</div>' +
-  '</div>';
+  // 缺 ok 字段不计成功：只有 it.ok === true 才走成功样式，其余显式归一为 false 再渲染。
+  const rec = (it && it.ok === true) ? it : Object.assign({}, it, { ok: false });
+  return recordLineHtml(rec, "history", inEarlier);
 }
 
 /* 渲染：概览统计（全量）+ 按日期分组（今天/昨天/更早）的可见切片；「加载更多」逐页扩展可见量后整体重绘 */
@@ -5239,7 +5251,7 @@ function renderHistoryPage(){
     if (!g.items.length) continue;
     any = true;
     const dateHtml = g.date ? ' <em>' + (g.date.getMonth()+1) + '月' + g.date.getDate() + '日 ' + weekdayName(g.date) + '</em>' : "";
-    const bodyHtml = g.items.map(it => histItemHtml(it, g.label === "更早")).join("");
+    const bodyHtml = g.items.map(it => recordLineHtml(it, "history", g.label === "更早")).join("");
     html += '<div class="hist-group' + (g.open ? "" : " closed") + '">' +
       '<button type="button" class="hist-group-head" aria-expanded="' + (g.open ? "true" : "false") + '" onclick="toggleHistGroup(this)">' +
         '<span class="hg-date">' + g.label + dateHtml + '</span>' +
