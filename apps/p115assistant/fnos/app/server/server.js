@@ -207,6 +207,7 @@ function gatewayError(message) {
 const PUBLIC_CONFIG_FIELDS = new Set([
   "enabled",
   "records_sink_enabled",
+  "dup_enabled",
   "version",
   "rate_limit_profile",
   "login_client_type",
@@ -247,6 +248,7 @@ const PUBLIC_CONFIG_FIELDS = new Set([
 const EDITABLE_CONFIG_FIELDS = new Set([
   "enabled",
   "records_sink_enabled",
+  "dup_enabled",
   "rate_limit_profile",
   "upload_mappings",
   "upload_include_sidecars",
@@ -6056,6 +6058,201 @@ class Server {
     };
     records[key] = record;
     return record;
+  }
+
+  // ── 查重（只读）：D1 同路径 / D2 同内容 / D3 同源 / D4 同媒体 ──
+  _dupNormalizePath(p) {
+    return path.normalize(String(p || "")).replace(/\\/g, "/").toLowerCase();
+  }
+  _dupMediaKey(p) {
+    const dir = path.dirname(String(p || "")).replace(/\\/g, "/").toLowerCase();
+    let base = path.basename(String(p || ""), path.extname(String(p || ""))).toLowerCase();
+    base = base.replace(/\[[^\]]*\]|\([^)]*\)/g, " ")
+      .replace(/\b(2160p|1080p|720p|480p|4k|uhd|hdr10?|dv|dolby|web[- ]?dl|webrip|bluray|bdrip|remux|hevc|h264|x264|x265|aac|dts|atmos|truehd|10bit|8bit)\b/g, " ")
+      .replace(/[-_.]+/g, " ").replace(/\s+/g, " ").trim();
+    return base ? dir + "/" + base : "";
+  }
+  _dupNormalizeStrm(text) {
+    return String(text || "").replace(/\r\n/g, "\n")
+      .replace(/([?&])(sign|signature|expires|expire|expire_at|time|t|auth|token|uid|userid)=([^&\s"'<>]+)/gi,
+        (m, sep, key) => sep + key + "=*")
+      .replace(/"(sign|signature|expires|expire|expire_at|time|t|auth|token|uid|userid)"\s*:\s*"[^"]*"/gi,
+        (m, key) => '"' + key + '":"*"')
+      .replace(/\?([^#\s]+)/g, (m, q) => "?" + q.split("&").sort().join("&"))
+      .trim();
+  }
+  _dupPickKeep(members) {
+    return members.slice().sort((a, b) =>
+      (Number(b.mtime) || 0) - (Number(a.mtime) || 0) ||
+      String(a.path || "").length - String(b.path || "").length)[0];
+  }
+  _dupGroup(mode, members, note) {
+    const keep = this._dupPickKeep(members);
+    const reclaimBytes = mode === "D4"
+      ? 0
+      : members.reduce((sum, m) => sum + (Number(m.size) || 0), 0) - (Number(keep && keep.size) || 0);
+    return {
+      groupId: `${mode}-${hashString(members.map((m) => m.path).join("|"))}`,
+      mode,
+      note,
+      semantic: mode === "D4",
+      deletable: false,
+      keepSuggestion: keep && keep.path || "",
+      reclaimBytes,
+      members: members.map((m) => ({
+        path: m.path, size: Number(m.size) || 0, mtime: Number(m.mtime) || 0,
+        pickcode: String(m.pickcode || ""), inLedger: true, exists: !!m.exists,
+      })),
+    };
+  }
+  _dupReportPath() {
+    return path.join(this.store.dir, "dup_report.json");
+  }
+  async dupScan(payload) {
+    try {
+      const params = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : {};
+      if (this.store.getConfig().dup_enabled === false) return error("查重功能未启用");
+      const modes = Array.isArray(params.modes) && params.modes.length
+        ? params.modes.map((m) => String(m).toUpperCase()).filter((m) => ["D1", "D2", "D3", "D4"].includes(m))
+        : ["D1", "D2", "D3", "D4"];
+      const started = Date.now();
+      const ledgerPath = typeof this.store.strmRecordsFilePath === "function"
+        ? this.store.strmRecordsFilePath() : path.join(this.store.dir, "strm_records.json");
+      let ledgerMtime = 0;
+      try { ledgerMtime = fs.statSync(ledgerPath).mtimeMs; } catch { /* 无账本 */ }
+      if (!params.force){
+        try {
+          const old = JSON.parse(fs.readFileSync(this._dupReportPath(), "utf8"));
+          const fresh = Date.now() - Date.parse(old.scannedAt || 0) < 24 * 3600 * 1000;
+          const sameModes = JSON.stringify(old.modes || []) === JSON.stringify(modes);
+          if (fresh && sameModes && Number(old.ledgerMtime) === Number(ledgerMtime)){
+            return ok(Object.assign({ cached: true }, old));
+          }
+        } catch { /* 无缓存 */ }
+      }
+
+      const raw = this._getStrmRecords();
+      const entries = [];
+      let scanned = 0;
+      for (const key of Object.keys(raw || {})){
+        const r = raw[key] || {};
+        const p = String(r.path || "");
+        if (!p) continue;
+        let stat = null;
+        try { stat = await fs.promises.stat(p); } catch { /* 文件不存在 */ }
+        entries.push({
+          key, path: p, pickcode: String(r.pickcode || r.pick_code || ""),
+          size: stat ? stat.size : (Number(r.size) || 0),
+          mtime: stat ? stat.mtimeMs : (Number(r.mtime) || 0),
+          exists: !!stat,
+        });
+        scanned += 1;
+        if (scanned % 200 === 0) await new Promise((resolve) => setImmediate(resolve));
+      }
+
+      const groups = [];
+      const pushGroups = (mode, buckets, note, accept) => {
+        for (const members of buckets.values()){
+          if (accept && !accept(members)) continue;
+          if (members.length > 1) groups.push(this._dupGroup(mode, members, note));
+        }
+      };
+      const d1 = new Map();
+      for (const e of entries){
+        const k = this._dupNormalizePath(e.path);
+        if (!d1.has(k)) d1.set(k, []);
+        d1.get(k).push(e);
+      }
+      if (modes.includes("D1")) pushGroups("D1", d1, "同一个路径出现了多份记录");
+
+      const d3 = new Map();
+      for (const e of entries){
+        if (!e.pickcode) continue;
+        if (!d3.has(e.pickcode)) d3.set(e.pickcode, []);
+        d3.get(e.pickcode).push(e);
+      }
+      if (modes.includes("D3")) pushGroups("D3", d3, "同一个云端文件被多个 .strm 指向", (list) => {
+        const paths = new Set(list.map((m) => this._dupNormalizePath(m.path)));
+        return paths.size > 1;
+      });
+
+      const d4 = new Map();
+      for (const e of entries){
+        const k = this._dupMediaKey(e.path);
+        if (!k) continue;
+        if (!d4.has(k)) d4.set(k, []);
+        d4.get(k).push(e);
+      }
+      if (modes.includes("D4")) pushGroups("D4", d4, "仅供参考，可能不是真重复");
+
+      if (modes.includes("D2")){
+        const bySig = new Map();
+        let read = 0;
+        for (const e of entries){
+          if (!e.exists || !/\.strm$/i.test(e.path)) continue;
+          try {
+            const body = this._dupNormalizeStrm(await fs.promises.readFile(e.path, "utf8"));
+            const sig = crypto.createHash("sha1").update(body).digest("hex");
+            if (!bySig.has(sig)) bySig.set(sig, []);
+            bySig.get(sig).push(e);
+          } catch { /* 跳过不可读 */ }
+          read += 1;
+          if (read % 200 === 0) await new Promise((resolve) => setImmediate(resolve));
+        }
+        // pickcode 守卫：同组必须同一 pickcode 或全部缺失，否则拆组。
+        for (const list of bySig.values()){
+          if (list.length < 2) continue;
+          const parts = new Map();
+          for (const m of list){
+            const k = m.pickcode ? "p:" + m.pickcode : "none";
+            if (!parts.has(k)) parts.set(k, []);
+            parts.get(k).push(m);
+          }
+          for (const part of parts.values()){
+            if (part.length > 1) groups.push(this._dupGroup("D2", part, "归一化后内容完全相同"));
+          }
+        }
+      }
+
+      const byMode = {};
+      for (const mode of ["D1", "D2", "D3", "D4"]){
+        const list = groups.filter((g) => g.mode === mode);
+        byMode[mode] = {
+          groups: list.length,
+          files: list.reduce((n, g) => n + g.members.length, 0),
+          reclaimBytes: list.reduce((n, g) => n + g.reclaimBytes, 0),
+        };
+      }
+      const report = {
+        reportId: "dup-" + Date.now(),
+        scannedAt: new Date().toISOString(),
+        ledgerMtime,
+        modes,
+        elapsedMs: Date.now() - started,
+        counts: {
+          groups: groups.length,
+          files: groups.reduce((n, g) => n + g.members.length, 0),
+          reclaimBytes: groups.reduce((n, g) => n + g.reclaimBytes, 0),
+          byMode,
+        },
+        groups,
+      };
+      try { fs.writeFileSync(this._dupReportPath(), JSON.stringify(report) + "\n"); } catch { /* 缓存失败不影响结果 */ }
+      this.recordLog(`查重扫描完成：${groups.length} 组，${report.counts.files} 个文件（只读）`, "INFO", "SYSTEM");
+      return ok(report);
+    } catch (err) {
+      return error(`查重扫描失败: ${err.message}`);
+    }
+  }
+  dupReport(payload) {
+    try {
+      if (this.store.getConfig().dup_enabled === false) return error("查重功能未启用");
+      const report = JSON.parse(fs.readFileSync(this._dupReportPath(), "utf8"));
+      if (!report || !Array.isArray(report.groups)) return error("尚未查重，请先扫描");
+      return ok(report);
+    } catch {
+      return error("尚未查重，请先扫描");
+    }
   }
 
   _getStrmRecords() {

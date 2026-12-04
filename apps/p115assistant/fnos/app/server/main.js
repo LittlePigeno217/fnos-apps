@@ -100,6 +100,8 @@ const ACTIONS = new Map([
   ["log_tail", ["GET", "logTail"]],
   ["records", ["GET", "records"]],
   ["records_clear", ["POST", "recordsClear"]],
+  ["dup_scan", ["POST", "dupScan"]],
+  ["dup_report", ["GET", "dupReport"]],
   ["test_notify", ["POST", "testNotify"]],
 ]);
 

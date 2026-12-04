@@ -21,6 +21,7 @@ const TRIM_PKGVAR = process.env.TRIM_PKGVAR || "/tmp/p115assistant_data";
 const DEFAULT_CONFIG = {
   enabled: false,
   records_sink_enabled: false,
+  dup_enabled: true,
   version: "1.7.0",
   rate_limit_profile: "balanced",
   cookie: "",
@@ -426,6 +427,10 @@ class Store {
   getStrmRecords() {
     const records = this._readJson(STRM_RECORDS_KEY);
     return records && typeof records === "object" && !Array.isArray(records) ? records : {};
+  }
+
+  strmRecordsFilePath() {
+    return path.join(this._dir, `${STRM_RECORDS_KEY}.json`);
   }
 
   saveStrmRecords(records) {
