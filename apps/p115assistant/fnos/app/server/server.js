@@ -6852,8 +6852,20 @@ class Server {
 
   /** 过程/诊断型记录（TASK_EVENTS 的互补集），按时间升序（与旧 _logTail 的追加顺序一致）。 */
   _logRecords() {
-    return recordModel
-      .readRecords({ dir: this.store.dir })
+    let source = null;
+    // 新表 active 时优先读 RecordsSink 内存环，避免每 4s 全表 readFileSync + JSON.parse。
+    if (this._recordsSink && this._recordsTableActive()) {
+      try {
+        if (typeof this._recordsSink._ensureLoaded === "function") this._recordsSink._ensureLoaded();
+        if (Array.isArray(this._recordsSink.ring) && this._recordsSink.ring.length) {
+          source = this._recordsSink.ring;
+        }
+      } catch {
+        /* 环读取失败回落文件 */
+      }
+    }
+    if (!source) source = recordModel.readRecords({ dir: this.store.dir });
+    return source
       .filter((rec) => !recordModel.isTaskEvent(rec && rec.event))
       .sort((a, b) => (Date.parse(a && a.ts) || 0) - (Date.parse(b && b.ts) || 0));
   }
@@ -7036,6 +7048,7 @@ class Server {
       let offset = parseInt(params.offset, 10);
       if (!Number.isFinite(offset) || offset < 0) offset = 0;
       const cursor = params.cursor == null ? "" : String(params.cursor).trim();
+      const before = params.before == null ? "" : String(params.before).trim();
 
       const sinceRaw = params.since == null ? "" : String(params.since).trim();
       let sinceMs = null;
@@ -7067,6 +7080,25 @@ class Server {
         });
       }
 
+      // cursor（向后）优先于 before（向前）：并存时忽略 before，不改变既有 cursor 契约。
+      let beforeIdx = -1;
+      if (!cursor && before) {
+        if (scope !== "log") return error("before 仅支持 scope=log");
+        beforeIdx = list.findIndex((rec) => String((rec && rec.id) || "") === before);
+        if (beforeIdx < 0) {
+          let beforeMs = null;
+          if (/^\d+$/.test(before)) beforeMs = Number(before);
+          else {
+            const ms = Date.parse(before);
+            if (Number.isFinite(ms)) beforeMs = ms;
+          }
+          if (beforeMs === null) return error("before 无效或已过期");
+          // 严格早于 before：找到第一条 ts >= beforeMs 的记录作为右边界。
+          beforeIdx = list.findIndex((rec) => (Date.parse(rec && rec.ts) || 0) >= beforeMs);
+          if (beforeIdx < 0) beforeIdx = list.length;
+        }
+      }
+
       // cursor 优先于 offset：cursor 为上页最后一条的 id（设计 §6.2），offset 为兼容别名。
       if (cursor) {
         const idx = list.findIndex((rec) => String((rec && rec.id) || "") === cursor);
@@ -7074,15 +7106,27 @@ class Server {
         offset = idx + 1;
       }
 
-      const page = list.slice(offset, offset + limit);
-      const hasMore = offset + page.length < list.length;
+      let start;
+      let end;
+      if (beforeIdx >= 0) {
+        end = beforeIdx;
+        start = Math.max(0, end - limit);
+      } else {
+        start = offset;
+        end = Math.min(list.length, start + limit);
+      }
+      const page = list.slice(start, end);
+      // before 模式向更早翻页：has_more 表示「本页之前是否还有更早数据」；正向模式仍看右边界。
+      const hasMore = beforeIdx >= 0 ? start > 0 : end < list.length;
       const nextCursor = hasMore && page.length ? String(page[page.length - 1].id || "") : null;
+      const prevCursor = start > 0 && page.length ? String(page[0].id || "") : null;
       const items = page.map((rec) => {
         const legacy = recordModel.toLegacy(rec);
         // 顶层保留新字段（ts=ISO）；toLegacy 的 epoch ts 平铺为 legacy_ts，其余别名平铺 + 嵌套。
         return Object.assign({}, legacy, rec, { legacy_ts: legacy.ts, legacy });
       });
       const data = { items, has_more: hasMore, next_cursor: nextCursor };
+      if (scope === "log") data.prev_cursor = prevCursor; // task 不支持 before，不返回不可用游标
       if (scope === "task") data.total = list.length;
       return ok(data);
     } catch (err) {
