@@ -215,13 +215,13 @@ test("T3 角标只计 D1+D2+D3，不含 D4", () => {
   assert.equal(badge.hidden, true);
 });
 
-test("T4 页面零删除/移动调用，批量区为禁用占位", () => {
+test("T4 页面提供确认处理与回收区，且无直接删除/移动调用", () => {
   const start = html.indexOf('id="tab-dup"');
   const end = html.indexOf("</section>", start);
   const page = html.slice(start, end);
-  assert.ok(page.includes("批量处理（下一版开放）"));
+  assert.ok(page.includes('id="dupConfirmBtn"'));
+  assert.ok(page.includes('id="dupTrashBox"'));
   assert.equal(/unlink|rmSync|renameSync|fs\.rm|deleteFile|truncate/.test(page), false);
-  assert.equal(/批量处理[^<]*<button/.test(page), false, "不得有批量操作按钮");
 });
 
 // 把临时目录加入可访问白名单，保证 Q1/Q6 的 ok>=1 判定不受运行环境变量影响。

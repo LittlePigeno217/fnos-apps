@@ -1356,10 +1356,22 @@
             <span class="err" id="dupLimitNote" hidden></span>
             <span class="grow"></span>
             <button class="btn primary" id="dupDryRunBtn" disabled onclick="runDupDryRun()">预览处理</button>
+            <button class="btn primary" id="dupConfirmBtn" disabled onclick="runDupExecute()">确认处理</button>
           </div>
           <div class="seg seg-flat" id="dupPreview" hidden></div>
+          <div class="seg seg-flat" id="dupResult" hidden></div>
+          <div class="seg seg-flat" id="dupTrashBox" hidden>
+            <div class="dup-actions">
+              <b>回收区</b>
+              <span class="muted">最近 50 条处理/还原记录</span>
+              <span class="grow"></span>
+              <button class="btn btn-mini" onclick="loadDupAudit()">刷新</button>
+              <button class="btn btn-mini" onclick="runDupPurge()">清理超 14 天</button>
+            </div>
+            <div id="dupTrashList"><p class="empty">暂无记录。</p></div>
+          </div>
           <div class="seg seg-tight">
-            <span class="muted">批量处理（下一版开放）</span>
+            <span class="muted">处理会移入回收区，可还原</span>
           </div>
         </div>
       </section>
@@ -3785,7 +3797,7 @@ document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{
   el("tab-"+b.dataset.tab).hidden=false;
   // 记录页：进入时只拉当前子页签需要的数据（日志=多拉一次；历史=2 个请求），另一子页切过去时再拉
   if (b.dataset.tab === "records"){ enterRecords(); }
-  if (b.dataset.tab === "dup"){ loadDupPage(); }
+  if (b.dataset.tab === "dup"){ loadDupPage(); loadDupAudit(); }
   if (b.dataset.tab === "upload"){ loadMappings(); loadExtensions(); startWatchPolling(); }
   if (b.dataset.tab === "link"){ loadStrmMappings(); startStrmDeletePoll(); }
   if (b.dataset.tab === "signin"){ refreshSigninRange(); }
@@ -5492,7 +5504,7 @@ function toggleDupSelectAll(){
 }
 function dupSelectionLimit(){
   const total = Number(dupCurrentReport && dupCurrentReport.totalFiles) || 0;
-  return Math.min(50, Math.max(1, Math.ceil(total * 0.02)));
+  return Math.min(50, Math.max(1, Math.floor(total * 0.02)));
 }
 function updateDupSelectionSummary(){
   const summary = el("dupSummary");
@@ -5509,6 +5521,8 @@ function updateDupSelectionSummary(){
     note.textContent = over ? "单次最多 50 个，请分批处理" : "";
   }
   if (btn) btn.disabled = n <= 0 || over;
+  const confirmBtn = el("dupConfirmBtn");
+  if (confirmBtn) confirmBtn.disabled = n <= 0 || over;
 }
 function updateDupBadge(report){
   const badge = el("dupBadge");
@@ -5566,12 +5580,117 @@ async function runDupDryRun(){
         (reason ? '<span class="err">' + esc(reason) + '</span>' : '<span class="muted">可处理</span>') +
       '</div>';
     }
-    html += '<div style="margin-top:8px"><button class="btn" disabled>确认处理（下一版开放）</button></div>';
     if (preview) preview.innerHTML = html;
   } catch (e) {
     if (preview) preview.innerHTML = '<p class="err">预览失败：' + esc(e && e.message ? e.message : "网络错误") + '</p>';
   } finally {
     updateDupSelectionSummary();
+  }
+}
+async function runDupExecute(){
+  const btn = el("dupConfirmBtn");
+  const box = el("dupResult");
+  const items = Array.from(dupSelection.values());
+  if (!items.length) return;
+  const n = items.length;
+  const answer = prompt('将把 ' + n + ' 个 .strm 移入回收区并从账本移除。请输入「处理' + n + '」确认：', "");
+  if (answer === null) return;
+  if (String(answer) !== "处理" + n){ showToast("确认口令不正确，未执行", false); return; }
+  if (btn) btn.disabled = true;
+  if (box){ box.hidden = false; box.innerHTML = '<p class="empty">处理中…</p>'; }
+  try {
+    const r = await call("dup_execute", "POST", { dryRun: false, confirm: "处理" + n, items });
+    if (!(r && r.success)){
+      if (box) box.innerHTML = '<p class="err">处理失败：' + esc((r && r.message) || "未知错误") + '</p>';
+      return;
+    }
+    const rejected = new Map((r.data.rejected || []).map((x) => [x.path, x.reason]));
+    let html = '<div class="dup-note">处理结果：成功 ' + (r.data.ok || 0) + ' 个' + (r.data.trashPath ? '，回收目录 ' + esc(r.data.trashPath) : '') + '</div>';
+    for (const item of items){
+      const reason = rejected.get(item.path);
+      html += '<div class="dup-member">' +
+        '<span>' + (reason ? "✗" : "✓") + '</span>' +
+        '<span class="dup-path" title="' + escAttr(item.path) + '">' + esc(item.path) + '</span>' +
+        (reason ? '<span class="err">' + esc(reason) + '</span>' : '<span class="muted">已移入回收区</span>') +
+      '</div>';
+    }
+    if (box) box.innerHTML = html;
+    dupSelection.clear();
+    const preview = el("dupPreview");
+    if (preview){ preview.hidden = true; preview.innerHTML = ""; }
+    await loadDupAudit();
+  } catch (e) {
+    if (box) box.innerHTML = '<p class="err">处理失败：' + esc(e && e.message ? e.message : "网络错误") + '</p>';
+  } finally {
+    updateDupSelectionSummary();
+  }
+}
+async function loadDupAudit(){
+  const box = el("dupTrashBox");
+  const list = el("dupTrashList");
+  if (!list) return;
+  try {
+    const r = await call("dup_audit");
+    if (!(r && r.success)) return;
+    const items = (r.data && r.data.items) || [];
+    if (box) box.hidden = false;
+    if (!items.length){ list.innerHTML = '<p class="empty">回收区暂无记录。</p>'; return; }
+    let html = "";
+    for (const it of items){
+      const when = it.at ? new Date(it.at).toLocaleString() : "—";
+      const act = it.action === "restore" ? "还原" : "处理";
+      html += '<div class="dup-member">' +
+        '<span>' + (it.ok ? "✓" : "✗") + '</span>' +
+        '<span class="muted">' + esc(act) + '</span>' +
+        '<span class="dup-path" title="' + escAttr(it.path || "") + '">' + esc(it.path || "") + '</span>' +
+        '<span class="muted">' + esc(when) + '</span>' +
+        (it.ok && it.action !== "restore" && it.trashPath
+          ? '<button class="btn btn-mini" data-trash="' + escAttr(it.trashPath) + '" onclick="restoreDupItem(this.dataset.trash)">还原</button>'
+          : '<span class="muted">' + esc(it.error || "") + '</span>') +
+      '</div>';
+    }
+    list.innerHTML = html;
+  } catch { /* 忽略读取失败 */ }
+}
+async function restoreDupItem(trashPath){
+  if (!trashPath) return;
+  try {
+    const r = await call("dup_restore", "POST", { trashPath });
+    if (!(r && r.success)){ showToast("还原失败：" + ((r && r.message) || "未知错误"), false); return; }
+    showToast("已还原：" + (r.data && r.data.path ? r.data.path : trashPath), true);
+    await loadDupAudit();
+  } catch (e) {
+    showToast("还原失败：" + (e && e.message ? e.message : "网络错误"), false);
+  }
+}
+async function runDupPurge(){
+  try {
+    const preview = await call("dup_purge", "POST", { dryRun: true });
+    if (!preview || !preview.success){
+      showToast("清理失败：" + ((preview && preview.message) || "未知错误"), false);
+      return;
+    }
+    const count = Number((preview.data && preview.data.count) || 0);
+    if (!count){
+      showToast("回收区没有超过 14 天的批次", true);
+      return;
+    }
+    if (!confirm("将彻底删除 " + count + " 个超过 14 天的回收批次，删除后无法还原。继续？")) return;
+    const typed = prompt("请输入「彻底删除" + count + "」确认：");
+    if (typed === null) return;
+    if (String(typed).trim() !== "彻底删除" + count){
+      showToast("确认串不匹配，已取消", false);
+      return;
+    }
+    const r = await call("dup_purge", "POST", { confirm: "彻底删除" + count });
+    if (r && r.success){
+      showToast("已清理 " + (((r.data && r.data.purged) || []).length) + " 个回收目录", true);
+      await loadDupAudit();
+    } else {
+      showToast("清理失败：" + ((r && r.message) || "未知错误"), false);
+    }
+  } catch (e) {
+    showToast("清理失败：" + (e && e.message ? e.message : "网络错误"), false);
   }
 }
 async function loadDupPage(){

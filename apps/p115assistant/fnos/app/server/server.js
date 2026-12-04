@@ -2417,7 +2417,8 @@ class Server {
     this._recordsWriteFallback = 0;  // 新表写入未成功、回退旧表的次数（S1-②，可观测）
     this._recordsMigrateMs = 0;      // 首次迁移耗时（records_migration.ms）
     this._strmBusy = false;          // STRM 生成的并发闸（同步与一次性任务共用）
-    this._dupBusy = false;           // 查重扫描/预览互斥闸（只读）
+    this._dupBusy = false;           // 查重扫描/处理互斥闸
+    this._dupSuppressCache = null;   // 投影抑制清单内存缓存（mtime+size 失效）
     this._strmJob = null;            // 当前/最近一次后台 STRM 任务（保留供前端轮询）
     this._strmQueue = [];            // 等待执行的 STRM 任务（严格串行）
     this._strmWorkerActive = false;  // 队列消费者是否在跑（避免并发消费）
@@ -3483,6 +3484,9 @@ class Server {
     try {
       if (this._strmDeleteWatcher.tombstoneFor(key)) return true;
     } catch { /* 墓碑不可读：继续看意图台账 */ }
+    try {
+      if (this._dupSuppressCheck(key)) return true;
+    } catch { /* 抑制清单不可读：不拦 */ }
     try {
       if (this._intents().blocking(key)) return true;
     } catch { /* 台账不可读：按未拦处理，避免整批 STRM 静默不生成 */ }
@@ -6253,48 +6257,83 @@ class Server {
   async dupExecute(payload) {
     if (this._dupBusy) return error("查重任务正在执行，请稍候");
     const params = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : {};
-    if (params.dryRun !== true) return error("本版仅支持预览（dryRun:true）");
     if (this.store.getConfig().dup_enabled === false) return error("查重功能未启用");
+    const preview = params.dryRun === true;
+    if (!preview && params.dryRun !== false) {
+      return error("请显式传入 dryRun:true（预览）或 dryRun:false（执行）");
+    }
     const items = Array.isArray(params.items) ? params.items : [];
     const total = Object.keys(this._getStrmRecords() || {}).length;
-    const limit = Math.min(50, Math.max(1, Math.ceil(total * 0.02)));
+    const limit = Math.min(50, Math.max(1, Math.floor(total * 0.02)));
     if (items.length > limit) return error("单次最多 " + limit + " 个，请分批处理");
+    if (!preview) {
+      if (!items.length) return error("没有可处理的条目");
+      const want = "处理" + items.length;
+      if (String(params.confirm || "") !== want) {
+        return error('confirm 必须精确等于 "' + want + '"（dryRun:false 执行前确认）');
+      }
+    }
+    const groupKey = String(params.groupKey || "");
+    const stamp = preview ? "" : this._dupStamp();
     this._dupBusy = true;
     try {
       const rejected = [];
+      const accepted = [];
       let okCount = 0;
       let totalBytes = 0;
-      for (const item of items){
-        const p = String((item && item.path) || "");
+      for (const item of items) {
+        const raw = String((item && item.path) || "");
         const kind = String((item && item.kind) || "").toLowerCase();
-        if ((kind !== "strm" && kind !== ".strm") || !/\.strm$/i.test(p)){
-          rejected.push({ path: p, reason: "本版只处理 .strm" });
+        if ((kind !== "strm" && kind !== ".strm") || !/\.strm$/i.test(raw)) {
+          rejected.push({ path: raw, reason: "本版只处理 .strm" });
+          continue;
+        }
+        let resolved;
+        try { resolved = path.resolve(raw); } catch {
+          rejected.push({ path: raw, reason: "路径无效" });
           continue;
         }
         let stat;
-        try { stat = await fs.promises.lstat(p); } catch {
-          rejected.push({ path: p, reason: "文件不存在" });
+        try { stat = await fs.promises.lstat(resolved); } catch {
+          rejected.push({ path: raw, reason: "文件不存在" });
           continue;
         }
-        if (stat.isSymbolicLink()){ rejected.push({ path: p, reason: "是符号链接" }); continue; }
-        if (!stat.isFile()){ rejected.push({ path: p, reason: "不是普通文件" }); continue; }
-        if (Number(stat.nlink) > 1){ rejected.push({ path: p, reason: "是硬链接" }); continue; }
-        const allowed = this._authorizedLocalPath(path.dirname(p));
-        if (allowed[0] === null){ rejected.push({ path: p, reason: "路径不在白名单" }); continue; }
-        if (this._strmBusy || (this._uploadWorker && this._uploadWorker.active())){
-          rejected.push({ path: p, reason: "在同步中" });
+        if (stat.isSymbolicLink()) { rejected.push({ path: raw, reason: "是符号链接" }); continue; }
+        if (!stat.isFile()) { rejected.push({ path: raw, reason: "不是普通文件" }); continue; }
+        if (Number(stat.nlink) > 1) { rejected.push({ path: raw, reason: "是硬链接" }); continue; }
+        const allowed = this._authorizedLocalPath(path.dirname(resolved));
+        if (allowed[0] === null) { rejected.push({ path: raw, reason: "路径不在白名单" }); continue; }
+        if (this._strmBusy || (this._uploadWorker && this._uploadWorker.active())) {
+          rejected.push({ path: raw, reason: "在同步中" });
           continue;
         }
-        if (typeof this._projectionBlocked === "function" && this._projectionBlocked(p)){
-          rejected.push({ path: p, reason: "路径受删除意图保护" });
+        if (typeof this._projectionBlocked === "function" && this._projectionBlocked(resolved)) {
+          rejected.push({ path: raw, reason: "路径受删除意图/抑制清单保护" });
           continue;
+        }
+        if (!preview) {
+          let target = "";
+          try { target = this._dupTrashTarget(resolved, stamp); } catch (err) {
+            rejected.push({ path: raw, reason: err.message });
+            continue;
+          }
+          if (this._dupPathExists(target)) { rejected.push({ path: raw, reason: "回收区已有同名文件" }); continue; }
+          accepted.push({ path: resolved, size: Number(stat.size) || 0, target, rel: this._dupTrashRel(resolved) });
         }
         okCount += 1;
         totalBytes += Number(stat.size) || 0;
       }
-      return ok({ dryRun: true, ok: okCount, rejected, totalBytes });
+      if (preview) return ok({ dryRun: true, ok: okCount, rejected, totalBytes });
+      const result = await this._dupExecuteApply(accepted, groupKey, stamp);
+      return ok({
+        dryRun: false,
+        ok: result.ok,
+        rejected: rejected.concat(result.rejected),
+        totalBytes: result.totalBytes,
+        trashPath: result.trashPath,
+      });
     } catch (err) {
-      return error("查重预览失败: " + err.message);
+      return error((preview ? "查重预览失败: " : "查重处理失败: ") + err.message);
     } finally {
       this._dupBusy = false;
     }
@@ -6330,6 +6369,313 @@ class Server {
       console.warn(`[STRM] 保存记录失败：${err.message}`);
     } finally {
       if (tPerf) perfAdd("recordsWriteMs", "recordsWriteN", tPerf);
+    }
+  }
+
+  // ── 查重第 3 批：处理（回收区）、还原、审计 ──
+  _dupPathExists(filePath) {
+    try { fs.lstatSync(filePath); return true; } catch { return false; }
+  }
+  _dupStamp(date) {
+    const d = date || new Date();
+    const p2 = (n) => String(n).padStart(2, "0");
+    return String(d.getFullYear()) + p2(d.getMonth() + 1) + p2(d.getDate()) + "-" + p2(d.getHours()) + p2(d.getMinutes()) + p2(d.getSeconds());
+  }
+  _dupTrashRoot() {
+    const dir = this.store.dir || this.store._dir || "";
+    return dir ? path.join(dir, "trash") : "";
+  }
+  _dupTrashRel(filePath) {
+    const p = path.resolve(String(filePath));
+    const roots = this._accessibleRoots().slice().sort((a, b) => b.length - a.length);
+    for (const root of roots) {
+      if (p === root || p.startsWith(root + path.sep)) return path.relative(root, p);
+    }
+    return path.basename(p);
+  }
+  _dupTrashTarget(filePath, stamp) {
+    const root = this._dupTrashRoot();
+    if (!root) throw new Error("数据目录不可用");
+    return path.join(root, "dup-" + (stamp || this._dupStamp()), this._dupTrashRel(filePath));
+  }
+  async _dupSha1(filePath) {
+    return await new Promise((resolve, reject) => {
+      const hash = crypto.createHash("sha1");
+      const stream = fs.createReadStream(filePath);
+      stream.on("error", reject);
+      stream.on("data", (chunk) => hash.update(chunk));
+      stream.on("end", () => resolve(hash.digest("hex")));
+    });
+  }
+  /** 第 3 步：移入回收区。同盘 rename；跨盘 copy + sha1 校验后删源。 */
+  async _dupMoveToTrash(source, target) {
+    await fs.promises.mkdir(path.dirname(target), { recursive: true });
+    try {
+      await fs.promises.rename(source, target);
+      return "rename";
+    } catch (err) {
+      if (!err || err.code !== "EXDEV") throw err;
+    }
+    await fs.promises.copyFile(source, target);
+    const [srcHash, dstHash] = await Promise.all([this._dupSha1(source), this._dupSha1(target)]);
+    if (srcHash !== dstHash) {
+      try { await fs.promises.unlink(target); } catch { /* 清理残片失败不覆盖主错误 */ }
+      throw new Error("跨盘复制校验失败（sha1 不一致）");
+    }
+    await fs.promises.unlink(source);
+    return "copy";
+  }
+  _dupSuppressFile() {
+    const dir = this.store.dir || this.store._dir || "";
+    return dir ? path.join(dir, "strm_projection_suppress.json") : "";
+  }
+  _dupSuppressRead() {
+    const file = this._dupSuppressFile();
+    if (!file) return { entries: [] };
+    let stat;
+    try { stat = fs.statSync(file); } catch { return { entries: [] }; }
+    const cache = this._dupSuppressCache;
+    if (cache && cache.file === file && cache.mtimeMs === stat.mtimeMs && cache.size === stat.size) return cache.data;
+    let data = { entries: [] };
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (parsed && Array.isArray(parsed.entries)) {
+        data = { entries: parsed.entries.filter((e) => e && typeof e.path === "string") };
+      }
+    } catch { /* 坏文件按空处理 */ }
+    this._dupSuppressCache = { file, mtimeMs: stat.mtimeMs, size: stat.size, data };
+    return data;
+  }
+  _dupSuppressWrite(data) {
+    const file = this._dupSuppressFile();
+    if (!file) return false;
+    const payload = { entries: data.entries, updatedAt: new Date().toISOString() };
+    const tmp = file + ".tmp-" + process.pid;
+    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2) + "\n");
+    fs.renameSync(tmp, file);
+    this._dupSuppressCache = null;
+    return true;
+  }
+  /** 第 1 步：写抑制清单（投影侧据此不再重建）。 */
+  _dupSuppressAdd(filePath, groupKey) {
+    const key = path.resolve(String(filePath));
+    const data = this._dupSuppressRead();
+    const entries = data.entries.filter((e) => path.resolve(e.path) !== key);
+    entries.push({ path: key, reason: "dup_execute_trash", at: new Date().toISOString(), groupKey: String(groupKey || "") });
+    if (!this._dupSuppressWrite({ entries })) throw new Error("抑制清单不可写");
+  }
+  _dupSuppressRemove(filePath) {
+    const key = path.resolve(String(filePath));
+    const data = this._dupSuppressRead();
+    const entries = data.entries.filter((e) => path.resolve(e.path) !== key);
+    if (entries.length !== data.entries.length) this._dupSuppressWrite({ entries });
+  }
+  _dupSuppressCheck(filePath) {
+    const key = path.resolve(String(filePath));
+    return this._dupSuppressRead().entries.some((e) => path.resolve(e.path) === key);
+  }
+  _dupLedgerSnapshot(filePath) {
+    const records = this._getStrmRecords() || {};
+    const pairs = [];
+    for (const key of Object.keys(records)) {
+      const record = records[key];
+      if (record && typeof record === "object" && String(record.path || "") === filePath) {
+        pairs.push([key, JSON.parse(JSON.stringify(record))]);
+      }
+    }
+    return pairs;
+  }
+  _dupLedgerRestore(pairs) {
+    if (!Array.isArray(pairs) || !pairs.length) return;
+    try {
+      const records = this._getStrmRecords() || {};
+      let changed = false;
+      for (const pair of pairs) {
+        const key = String(pair[0]);
+        if (Object.prototype.hasOwnProperty.call(records, key)) continue;
+        records[key] = pair[1];
+        changed = true;
+      }
+      if (changed) this._saveStrmRecords(records);
+    } catch (err) {
+      console.warn("[DUP] 账本还原失败：" + err.message);
+    }
+  }
+  _dupAuditFile() {
+    const dir = this.store.dir || this.store._dir || "";
+    return dir ? path.join(dir, "dup_audit.ndjson") : "";
+  }
+  _dupAuditAppend(entry) {
+    const file = this._dupAuditFile();
+    if (!file) return;
+    try { fs.appendFileSync(file, JSON.stringify(entry) + "\n"); } catch (err) { console.warn("[DUP] 审计写入失败：" + err.message); }
+  }
+  dupAudit() {
+    try {
+      const file = this._dupAuditFile();
+      if (!file || !fs.existsSync(file)) return ok({ items: [] });
+      const lines = fs.readFileSync(file, "utf8").split("\n").filter((line) => line.trim());
+      const items = [];
+      for (const line of lines.slice(-50)) {
+        try { items.push(JSON.parse(line)); } catch { /* 坏行跳过 */ }
+      }
+      return ok({ items });
+    } catch (err) {
+      return error("读取查重审计失败: " + err.message);
+    }
+  }
+  /** 逐条执行：固定顺序 ①抑制清单 ②账本删除 ③移入回收区。 */
+  async _dupExecuteApply(accepted, groupKey, stamp) {
+    const results = { ok: 0, rejected: [], totalBytes: 0, trashPath: "" };
+    const manifest = {};
+    let batchDir = "";
+    for (const item of accepted) {
+      const p = item.path;
+      const target = item.target;
+      const rel = item.rel;
+      if (!target || this._dupPathExists(target)) {
+        results.rejected.push({ path: p, reason: "回收区已有同名文件" });
+        continue;
+      }
+      const ledger = this._dupLedgerSnapshot(p);
+      try {
+        this._strmDeleteWatcher.noteSelfUnlink(p); // M1：登记自身移动，避免 watcher 误判为用户删除
+        this._dupSuppressAdd(p, groupKey); // ①
+      } catch (err) {
+        this._strmDeleteWatcher.clearSelfUnlink(p);
+        results.rejected.push({ path: p, reason: "抑制清单写入失败" });
+        this._dupAuditAppend({ at: new Date().toISOString(), action: "execute", path: p, trashPath: target, groupKey: String(groupKey || ""), ok: false, error: err.message });
+        continue;
+      }
+      try {
+        this._strmDeleteWatcher._removeRecordByPath(p); // ②
+        const stillThere = Object.values(this._getStrmRecords() || {}).some(
+          (record) => record && String(record.path || "") === p
+        );
+        if (stillThere) throw new Error("账本条目删除失败");
+        await this._dupMoveToTrash(p, target); // ③
+      } catch (err) {
+        this._dupLedgerRestore(ledger);
+        try { this._dupSuppressRemove(p); } catch { /* 回滚失败不覆盖主错误 */ }
+        this._strmDeleteWatcher.clearSelfUnlink(p);
+        results.rejected.push({ path: p, reason: "处理失败: " + err.message });
+        this._dupAuditAppend({ at: new Date().toISOString(), action: "execute", path: p, trashPath: target, groupKey: String(groupKey || ""), ok: false, error: err.message });
+        continue;
+      }
+      results.ok += 1;
+      results.totalBytes += Number(item.size) || 0;
+      if (!batchDir) batchDir = path.dirname(target);
+      manifest[rel] = { original: p, groupKey: String(groupKey || ""), at: new Date().toISOString(), ledger };
+      this._dupAuditAppend({ at: new Date().toISOString(), action: "execute", path: p, trashPath: target, groupKey: String(groupKey || ""), ok: true, error: "" });
+    }
+    if (batchDir) {
+      results.trashPath = batchDir;
+      try {
+        fs.writeFileSync(path.join(batchDir, "manifest.json"), JSON.stringify({ items: manifest }, null, 2) + "\n");
+      } catch (err) {
+        console.warn("[DUP] 回收清单写入失败：" + err.message);
+      }
+    }
+    return results;
+  }
+  async dupRestore(payload) {
+    if (this._dupBusy) return error("查重任务正在执行，请稍候");
+    const params = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : {};
+    const trashPath = String(params.trashPath || "");
+    if (!trashPath) return error("缺少 trashPath");
+    const root = this._dupTrashRoot();
+    if (!root) return error("数据目录不可用");
+    const resolved = path.resolve(trashPath);
+    if (resolved !== root && !resolved.startsWith(root + path.sep)) return error("回收路径不合法");
+    if (!this._dupPathExists(resolved)) return error("回收文件不存在");
+    const rel = path.relative(root, resolved);
+    const parts = rel.split(path.sep);
+    if (parts.length < 2) return error("回收路径不合法");
+    const batchDir = path.join(root, parts[0]);
+    const itemRel = parts.slice(1).join(path.sep);
+    let entry = null;
+    try {
+      const manifest = JSON.parse(fs.readFileSync(path.join(batchDir, "manifest.json"), "utf8"));
+      entry = manifest && manifest.items ? manifest.items[itemRel] : null;
+    } catch { /* 清单缺失按错误处理 */ }
+    if (!entry || !entry.original) return error("回收清单缺少原路径，无法还原");
+    const original = path.resolve(String(entry.original));
+    const allowed = this._authorizedLocalPath(path.dirname(original));
+    if (allowed[0] === null) return error(allowed[1]);
+    if (this._dupPathExists(original)) return error("原位置已有同名文件，拒绝覆盖");
+    this._dupBusy = true;
+    try {
+      await fs.promises.mkdir(path.dirname(original), { recursive: true });
+      await this._dupMoveToTrash(resolved, original); // ① 移回原位置
+      this._dupSuppressRemove(original); // ② 移除抑制清单条目
+      this._dupLedgerRestore(entry.ledger); // ③ 恢复账本条目
+      this._dupAuditAppend({ at: new Date().toISOString(), action: "restore", path: original, trashPath: resolved, groupKey: String(entry.groupKey || ""), ok: true, error: "" });
+      try {
+        const manifestFile = path.join(batchDir, "manifest.json");
+        const manifest = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
+        if (manifest && manifest.items) {
+          delete manifest.items[itemRel];
+          if (Object.keys(manifest.items).length) fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + "\n");
+          else { fs.unlinkSync(manifestFile); try { fs.rmdirSync(batchDir); } catch { /* 目录非空则保留 */ } }
+        }
+      } catch { /* 清单更新失败不影响还原结果 */ }
+      return ok({ restored: true, path: original, trashPath: resolved });
+    } catch (err) {
+      this._dupAuditAppend({ at: new Date().toISOString(), action: "restore", path: original, trashPath: resolved, groupKey: String(entry.groupKey || ""), ok: false, error: err.message });
+      return error("还原失败: " + err.message);
+    } finally {
+      this._dupBusy = false;
+    }
+  }
+  async _dupPurgeCandidates(root) {
+    const cutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
+    const dirs = [];
+    for (const ent of await fs.promises.readdir(root, { withFileTypes: true })) {
+      if (!ent.isDirectory() || !/^dup-\d{8}-\d{6}$/.test(ent.name)) continue;
+      const dir = path.join(root, ent.name);
+      let at = 0;
+      const m = /^dup-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})$/.exec(ent.name);
+      if (m) at = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6])).getTime();
+      if (!at) { try { at = (await fs.promises.stat(dir)).mtimeMs; } catch { continue; } }
+      if (at >= cutoff) continue;
+      dirs.push(dir);
+    }
+    return dirs;
+  }
+
+  async dupPurge(payload) {
+    const params = payload && typeof payload === "object" ? payload : {};
+    const root = this._dupTrashRoot();
+    if (!root || !this._dupPathExists(root)) {
+      return params.dryRun === true ? ok({ dryRun: true, count: 0, dirs: [] }) : ok({ purged: [] });
+    }
+    let candidates;
+    try {
+      candidates = await this._dupPurgeCandidates(root);
+    } catch (err) {
+      return error("清理回收区失败: " + err.message);
+    }
+    if (params.dryRun === true) {
+      return ok({ dryRun: true, count: candidates.length, dirs: candidates });
+    }
+    if (candidates.length === 0) return ok({ purged: [] }, "回收区没有超过 14 天的批次");
+    const expect = "彻底删除" + candidates.length;
+    if (String(params.confirm || "") !== expect) {
+      return error('confirm 必须精确等于 "' + expect + '"（彻底删除不可还原）');
+    }
+    if (this._dupBusy) return error("查重任务正在执行，请稍候");
+    this._dupBusy = true;
+    try {
+      const purged = [];
+      for (const dir of candidates) {
+        await fs.promises.rm(dir, { recursive: true, force: true });
+        purged.push(dir);
+      }
+      return ok({ purged });
+    } catch (err) {
+      return error("清理回收区失败: " + err.message);
+    } finally {
+      this._dupBusy = false;
     }
   }
 
