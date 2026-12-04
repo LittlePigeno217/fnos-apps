@@ -1350,6 +1350,14 @@
               <p class="empty">点击「开始扫描」列出重复项；本页只读，不会删除或移动任何文件。</p>
             </div>
           </div>
+          <div class="dup-actions">
+            <button class="btn btn-mini" id="dupSelectAllBtn" onclick="toggleDupSelectAll()">全选可处理项</button>
+            <span class="muted" id="dupSummary">本次将处理 0 个文件 / 约 0 B</span>
+            <span class="err" id="dupLimitNote" hidden></span>
+            <span class="grow"></span>
+            <button class="btn primary" id="dupDryRunBtn" disabled onclick="runDupDryRun()">预览处理</button>
+          </div>
+          <div class="seg seg-flat" id="dupPreview" hidden></div>
           <div class="seg seg-tight">
             <span class="muted">批量处理（下一版开放）</span>
           </div>
@@ -5384,6 +5392,8 @@ function fmtDupTime(ms){
   const d = new Date(n);
   return histDateKey(n) + " " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
 }
+let dupCurrentReport = null;
+let dupSelection = new Map();
 function renderDupReport(report){
   const box = el("dupGroups");
   const status = el("dupStatus");
@@ -5391,11 +5401,16 @@ function renderDupReport(report){
   if (!box) return;
   updateDupBadge(report);
   if (!report || !Array.isArray(report.groups)){
+    dupCurrentReport = null;
+    dupSelection.clear();
     box.innerHTML = '<p class="empty">尚未扫描。点击「开始扫描」列出重复项；本页只读。</p>';
     if (status) status.textContent = "";
     if (counts) counts.textContent = "";
+    updateDupSelectionSummary();
     return;
   }
+  dupCurrentReport = report;
+  dupSelection.clear();
   if (status) status.textContent = "扫描于 " + (report.scannedAt ? new Date(report.scannedAt).toLocaleString() : "—");
   const m = (report.counts && report.counts.byMode) || {};
   if (counts){
@@ -5403,6 +5418,7 @@ function renderDupReport(report){
   }
   if (!report.groups.length){
     box.innerHTML = '<p class="empty">未发现重复项。</p>';
+    updateDupSelectionSummary();
     return;
   }
   let html = "";
@@ -5411,9 +5427,11 @@ function renderDupReport(report){
     const metric = g.semantic ? "仅供参考" : "可回收 " + fmtDupSize(g.reclaimBytes);
     html += '<details class="dup-group"><summary>' + esc(g.mode) + ' · ' + members.length + ' 项 · ' + esc(metric) + '</summary>';
     if (g.note) html += '<p class="dup-note">' + esc(g.note) + '</p>';
+    if (!g.semantic) html += '<p class="dup-note">每组至少保留 1 个</p>';
     for (const item of members){
       const keep = item.path === g.keepSuggestion;
       html += '<div class="dup-member">' +
+        (g.semantic ? '' : '<input type="checkbox" data-path="' + escAttr(item.path) + '"' + (keep ? ' disabled' : '') + ' onchange="toggleDupSelection(this.dataset.path, this.checked)">') +
         '<span class="dup-path" title="' + escAttr(item.path) + '">' + esc(item.path) + '</span>' +
         '<span class="muted">' + esc(fmtDupSize(item.size)) + '</span>' +
         '<span class="muted">' + esc(fmtDupTime(item.mtime)) + '</span>' +
@@ -5425,6 +5443,72 @@ function renderDupReport(report){
     html += '</details>';
   }
   box.innerHTML = html;
+  updateDupSelectionSummary();
+}
+function dupSelectablePaths(){
+  if (!dupCurrentReport) return [];
+  const out = [];
+  for (const g of dupCurrentReport.groups || []){
+    if (g.semantic) continue;
+    for (const m of g.members || []) if (m.path !== g.keepSuggestion) out.push(m.path);
+  }
+  return out;
+}
+function toggleDupSelection(path, checked){
+  if (!dupCurrentReport) return;
+  if (checked){
+    for (const g of dupCurrentReport.groups || []){
+      if (g.semantic) continue;
+      const item = (g.members || []).find((m) => m.path === path);
+      if (item && path !== g.keepSuggestion){
+        dupSelection.set(path,{  path, size: Number(item.size) || 0, kind: "strm", groupKey: g.groupId });
+        break;
+      }
+    }
+  } else {
+    dupSelection.delete(path);
+  }
+  updateDupSelectionSummary();
+}
+function toggleDupSelectAll(){
+  const paths = dupSelectablePaths();
+  const all = paths.length > 0 && paths.every((p) => dupSelection.has(p));
+  dupSelection.clear();
+  if (!all){
+    for (const p of paths){
+      for (const g of dupCurrentReport.groups || []){
+        const item = (g.members || []).find((m) => m.path === p);
+        if (item && !g.semantic && p !== g.keepSuggestion){
+          dupSelection.set(p,{  path: p, size: Number(item.size) || 0, kind: "strm", groupKey: g.groupId });
+          break;
+        }
+      }
+    }
+  }
+  document.querySelectorAll('#dupGroups input[type="checkbox"]').forEach((cb) => {
+    if (!cb.disabled) cb.checked = dupSelection.has(cb.dataset.path);
+  });
+  updateDupSelectionSummary();
+}
+function dupSelectionLimit(){
+  const total = Number(dupCurrentReport && dupCurrentReport.totalFiles) || 0;
+  return Math.min(50, Math.max(1, Math.ceil(total * 0.02)));
+}
+function updateDupSelectionSummary(){
+  const summary = el("dupSummary");
+  const note = el("dupLimitNote");
+  const btn = el("dupDryRunBtn");
+  let bytes = 0;
+  for (const v of dupSelection.values()) bytes += Number(v.size) || 0;
+  const n = dupSelection.size;
+  const limit = dupSelectionLimit();
+  if (summary) summary.textContent = "本次将处理 " + n + " 个文件 / 约 " + fmtDupSize(bytes);
+  const over = n > 50 || n > limit;
+  if (note){
+    note.hidden = !over;
+    note.textContent = over ? "单次最多 50 个，请分批处理" : "";
+  }
+  if (btn) btn.disabled = n <= 0 || over;
 }
 function updateDupBadge(report){
   const badge = el("dupBadge");
@@ -5443,6 +5527,8 @@ async function runDupScan(){
   const btn = el("dupScanBtn");
   if (btn) btn.disabled = true;
   if (status) status.textContent = "扫描中…";
+  const preview = el("dupPreview");
+  if (preview{) preview.hidden = true; preview.innerHTML = ""; }
   try {
     const r = await call("dup_scan", "POST", { modes: ["D1", "D2", "D3", "D4"] });
     if (!(r && r.success)){
@@ -5454,6 +5540,38 @@ async function runDupScan(){
     if (status) status.textContent = "扫描失败：" + (e && e.message ? e.message : "网络错误");
   } finally {
     if (btn) btn.disabled = false;
+  }
+}
+async function runDupDryRun(){
+  const btn = el("dupDryRunBtn");
+  if (!btn || btn.disabled) return;
+  const preview = el("dupPreview");
+  const items = Array.from(dupSelection.values());
+  if (!items.length) return;
+  btn.disabled = true;
+  if (preview{) preview.hidden = false; preview.innerHTML = '<p class="empty">预览中…</p>'; }
+  try {
+    const r = await call("dup_execute", "POST",{  dryRun: true, items });
+    if (!(r && r.success)){
+      if (preview) preview.innerHTML = '<p class="err">预览失败：' + esc((r && r.message) || "未知错误") + '</p>';
+      return;
+    }
+    const rejected = new Map((r.data.rejected || []).map((x) => [x.path, x.reason]));
+    let html = '<div class="dup-note">预览结果（不会移动或删除任何文件）</div>';
+    for (const item of items){
+      const reason = rejected.get(item.path);
+      html += '<div class="dup-member">' +
+        '<span>' + (reason ? "✗" : "✓") + '</span>' +
+        '<span class="dup-path" title="' + escAttr(item.path) + '">' + esc(item.path) + '</span>' +
+        (reason ? '<span class="err">' + esc(reason) + '</span>' : '<span class="muted">可处理</span>') +
+      '</div>';
+    }
+    html += '<div style="margin-top:8px"><button class="btn" disabled>确认处理（下一版开放）</button></div>';
+    if (preview) preview.innerHTML = html;
+  } catch (e) {
+    if (preview) preview.innerHTML = '<p class="err">预览失败：' + esc(e && e.message ? e.message : "网络错误") + '</p>';
+  } finally {
+    updateDupSelectionSummary();
   }
 }
 async function loadDupPage(){

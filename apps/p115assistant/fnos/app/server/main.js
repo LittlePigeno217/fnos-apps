@@ -102,6 +102,7 @@ const ACTIONS = new Map([
   ["records_clear", ["POST", "recordsClear"]],
   ["dup_scan", ["POST", "dupScan"]],
   ["dup_report", ["GET", "dupReport"]],
+  ["dup_execute", ["POST", "dupExecute"]],
   ["test_notify", ["POST", "testNotify"]],
 ]);
 

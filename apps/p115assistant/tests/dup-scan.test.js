@@ -222,3 +222,142 @@ test("T4 页面零删除/移动调用，批量区为禁用占位", () => {
   assert.equal(/unlink|rmSync|renameSync|fs\.rm|deleteFile|truncate/.test(page), false);
   assert.equal(/批量处理[^<]*<button/.test(page), false, "不得有批量操作按钮");
 });
+
+// 把临时目录加入可访问白名单，保证 Q1/Q6 的 ok>=1 判定不受运行环境变量影响。
+function allowDir(dir) {
+  const prev = process.env.TRIM_DATA_ACCESSIBLE_PATHS;
+  process.env.TRIM_DATA_ACCESSIBLE_PATHS = prev ? prev + ":" + dir : dir;
+  return () => {
+    if (prev === undefined) delete process.env.TRIM_DATA_ACCESSIBLE_PATHS;
+    else process.env.TRIM_DATA_ACCESSIBLE_PATHS = prev;
+  };
+}
+
+test("Q1 dryRun=true：普通 .strm 通过，rejected 为空", async () => {
+  const { dir, server } = setup();
+  const restore = allowDir(path.join(dir, "media"));
+  try {
+    const p = path.join(dir, "media", "copy1.strm");
+    const res = await server.dupExecute({ dryRun: true, items: [{ path: p, kind: "strm" }] });
+    assert.equal(res.success, true);
+    assert.equal(res.data.dryRun, true);
+    assert.equal(res.data.ok, 1);
+    assert.equal(res.data.rejected.length, 0);
+    assert.equal(res.data.totalBytes, fs.statSync(p).size);
+  } finally {
+    restore();
+  }
+});
+
+test("Q2 符号链接被拒绝", async () => {
+  const { dir, server } = setup();
+  const target = path.join(dir, "media", "copy1.strm");
+  const link = path.join(dir, "media", "link.strm");
+  fs.symlinkSync(target, link);
+  const res = await server.dupExecute({ dryRun: true, items: [{ path: link, kind: "strm" }] });
+  assert.equal(res.success, true);
+  assert.equal(res.data.ok, 0);
+  assert.equal(res.data.rejected.length, 1);
+  assert.match(res.data.rejected[0].reason, /符号链接/);
+});
+
+test("Q3 硬链接（nlink>1）被拒绝", async () => {
+  const { dir, server } = setup();
+  const target = path.join(dir, "media", "copy1.strm");
+  const hard = path.join(dir, "media", "hard.strm");
+  fs.linkSync(target, hard);
+  assert.ok(fs.statSync(hard).nlink > 1, "前置：确实是硬链接");
+  const res = await server.dupExecute({ dryRun: true, items: [{ path: hard, kind: "strm" }] });
+  assert.equal(res.success, true);
+  assert.equal(res.data.ok, 0);
+  assert.equal(res.data.rejected.length, 1);
+  assert.match(res.data.rejected[0].reason, /硬链接/);
+});
+
+test("Q4 非 .strm 被拒绝，理由明确", async () => {
+  const { dir, server } = setup();
+  const p = path.join(dir, "media", "note.txt");
+  fs.writeFileSync(p, "hello");
+  const res = await server.dupExecute({ dryRun: true, items: [{ path: p, kind: "txt" }] });
+  assert.equal(res.success, true);
+  assert.equal(res.data.ok, 0);
+  assert.equal(res.data.rejected.length, 1);
+  assert.match(res.data.rejected[0].reason, /本版只处理 \.strm/);
+});
+
+test("Q5 dryRun 缺失或为 false：明确拒绝且不写文件", async () => {
+  const { dir, server } = setup();
+  const media = path.join(dir, "media");
+  const p = path.join(media, "copy1.strm");
+  const before = fs.statSync(p);
+  const entriesBefore = fs.readdirSync(media).sort();
+  const noFlag = await server.dupExecute({ items: [{ path: p, kind: "strm" }] });
+  assert.equal(noFlag.success, false);
+  assert.match(noFlag.message, /仅支持预览|dryRun/);
+  const falseFlag = await server.dupExecute({ dryRun: false, items: [{ path: p, kind: "strm" }] });
+  assert.equal(falseFlag.success, false);
+  assert.match(falseFlag.message, /仅支持预览|dryRun/);
+  const after = fs.statSync(p);
+  assert.equal(after.size, before.size, "大小不变");
+  assert.equal(after.mtimeMs, before.mtimeMs, "mtime 不变");
+  assert.equal(after.ino, before.ino, "inode 不变");
+  assert.deepEqual(fs.readdirSync(media).sort(), entriesBefore, "目录无新增/删除");
+});
+
+test("Q6 预览前后目标文件 stat 完全不变（只读）", async () => {
+  const { dir, server } = setup();
+  const restore = allowDir(path.join(dir, "media"));
+  try {
+    const p = path.join(dir, "media", "copy1.strm");
+    const before = fs.statSync(p);
+    const res = await server.dupExecute({ dryRun: true, items: [{ path: p, kind: "strm" }] });
+    assert.equal(res.success, true);
+    assert.equal(res.data.ok, 1);
+    const after = fs.statSync(p);
+    assert.equal(after.ino, before.ino, "inode 不变");
+    assert.equal(after.size, before.size, "大小不变");
+    assert.equal(after.mtimeMs, before.mtimeMs, "mtime 不变");
+    assert.equal(after.nlink, before.nlink, "链接数不变");
+  } finally {
+    restore();
+  }
+});
+
+test("F1 前端交互：保留项禁用、全选排除 D4、超限禁用执行", () => {
+  // 1) 渲染成员时保留项 checkbox 置 disabled
+  assert.match(fnSourceFor(html, "renderDupReport"), /keep \? ' disabled' : ''/);
+  // 2) 全选候选路径跳过 semantic（D4）组与保留项
+  const selectable = new Function(
+    "dupCurrentReport",
+    fnSourceFor(html, "dupSelectablePaths") + "\nreturn dupSelectablePaths;"
+  )({
+    groups: [
+      { mode: "D1", semantic: false, keepSuggestion: "/m/a.strm", members: [{ path: "/m/a.strm" }, { path: "/m/b.strm" }] },
+      { mode: "D4", semantic: true, keepSuggestion: "/m/x.strm", members: [{ path: "/m/x.strm" }, { path: "/m/y.strm" }] },
+    ],
+  })();
+  assert.deepEqual(selectable, ["/m/b.strm"]);
+  // 3) N>50 时执行按钮禁用并提示
+  const els = {
+    dupSummary: { textContent: "" },
+    dupLimitNote: { hidden: true, textContent: "" },
+    dupDryRunBtn: { disabled: false },
+  };
+  const fmtDupSize = new Function(fnSourceFor(html, "fmtDupSize") + "\nreturn fmtDupSize;")();
+  const sel = new Map();
+  const update = new Function(
+    "dupCurrentReport", "dupSelection", "el", "fmtDupSize",
+    fnSourceFor(html, "dupSelectionLimit") + "\n" + fnSourceFor(html, "updateDupSelectionSummary") +
+    "\nreturn updateDupSelectionSummary;"
+  )({ totalFiles: 100000 }, sel, (id) => els[id], fmtDupSize);
+  for (let i = 0; i < 51; i += 1) sel.set("p" + i, { path: "p" + i, size: 0 });
+  update();
+  assert.equal(els.dupDryRunBtn.disabled, true);
+  assert.equal(els.dupLimitNote.hidden, false);
+  assert.match(els.dupLimitNote.textContent, /50/);
+  sel.clear();
+  sel.set("p0", { path: "p0", size: 0 });
+  update();
+  assert.equal(els.dupDryRunBtn.disabled, false);
+  assert.equal(els.dupLimitNote.hidden, true);
+});

@@ -2417,6 +2417,7 @@ class Server {
     this._recordsWriteFallback = 0;  // 新表写入未成功、回退旧表的次数（S1-②，可观测）
     this._recordsMigrateMs = 0;      // 首次迁移耗时（records_migration.ms）
     this._strmBusy = false;          // STRM 生成的并发闸（同步与一次性任务共用）
+    this._dupBusy = false;           // 查重扫描/预览互斥闸（只读）
     this._strmJob = null;            // 当前/最近一次后台 STRM 任务（保留供前端轮询）
     this._strmQueue = [];            // 等待执行的 STRM 任务（严格串行）
     this._strmWorkerActive = false;  // 队列消费者是否在跑（避免并发消费）
@@ -6109,6 +6110,8 @@ class Server {
     return path.join(this.store.dir, "dup_report.json");
   }
   async dupScan(payload) {
+    if (this._dupBusy) return error("查重任务正在执行，请稍候");
+    this._dupBusy = true;
     try {
       const params = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : {};
       if (this.store.getConfig().dup_enabled === false) return error("查重功能未启用");
@@ -6228,6 +6231,7 @@ class Server {
         scannedAt: new Date().toISOString(),
         ledgerMtime,
         modes,
+        totalFiles: entries.length,
         elapsedMs: Date.now() - started,
         counts: {
           groups: groups.length,
@@ -6242,6 +6246,57 @@ class Server {
       return ok(report);
     } catch (err) {
       return error(`查重扫描失败: ${err.message}`);
+    } finally {
+      this._dupBusy = false;
+    }
+  }
+  async dupExecute(payload) {
+    if (this._dupBusy) return error("查重任务正在执行，请稍候");
+    const params = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : {};
+    if (params.dryRun !== true) return error("本版仅支持预览（dryRun:true）");
+    if (this.store.getConfig().dup_enabled === false) return error("查重功能未启用");
+    const items = Array.isArray(params.items) ? params.items : [];
+    const total = Object.keys(this._getStrmRecords() || {}).length;
+    const limit = Math.min(50, Math.max(1, Math.ceil(total * 0.02)));
+    if (items.length > limit) return error("单次最多 " + limit + " 个，请分批处理");
+    this._dupBusy = true;
+    try {
+      const rejected = [];
+      let okCount = 0;
+      let totalBytes = 0;
+      for (const item of items){
+        const p = String((item && item.path) || "");
+        const kind = String((item && item.kind) || "").toLowerCase();
+        if ((kind !== "strm" && kind !== ".strm") || !/\.strm$/i.test(p)){
+          rejected.push({ path: p, reason: "本版只处理 .strm" });
+          continue;
+        }
+        let stat;
+        try { stat = await fs.promises.lstat(p); } catch {
+          rejected.push({ path: p, reason: "文件不存在" });
+          continue;
+        }
+        if (stat.isSymbolicLink()){ rejected.push({ path: p, reason: "是符号链接" }); continue; }
+        if (!stat.isFile()){ rejected.push({ path: p, reason: "不是普通文件" }); continue; }
+        if (Number(stat.nlink) > 1){ rejected.push({ path: p, reason: "是硬链接" }); continue; }
+        const allowed = this._authorizedLocalPath(path.dirname(p));
+        if (allowed[0] === null){ rejected.push({ path: p, reason: "路径不在白名单" }); continue; }
+        if (this._strmBusy || (this._uploadWorker && this._uploadWorker.active())){
+          rejected.push({ path: p, reason: "在同步中" });
+          continue;
+        }
+        if (typeof this._projectionBlocked === "function" && this._projectionBlocked(p)){
+          rejected.push({ path: p, reason: "路径受删除意图保护" });
+          continue;
+        }
+        okCount += 1;
+        totalBytes += Number(stat.size) || 0;
+      }
+      return ok({ dryRun: true, ok: okCount, rejected, totalBytes });
+    } catch (err) {
+      return error("查重预览失败: " + err.message);
+    } finally {
+      this._dupBusy = false;
     }
   }
   dupReport(payload) {
