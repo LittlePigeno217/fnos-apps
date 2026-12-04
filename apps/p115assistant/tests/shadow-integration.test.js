@@ -237,5 +237,8 @@ test("开启态：_runShadowOnce 生成报告并缓存（只记一行日志）",
   assert.ok(report && report.items_total === 8);
   assert.equal(fake._shadowLastReport, report, "报告应被缓存");
   assert.equal(logs.length, 1, "每次观测只记一行日志");
-  assert.match(logs[0], /影子账本/);
+  assert.match(logs[0], /文件同步情况检查完成/);
+  assert.match(logs[0], /云端和本地都有/);
+  assert.match(logs[0], /云端有但本地缺/);
+  assert.equal(/SYNCED|CLOUD_ONLY|弱锚|shadow|pickcode|anchor/.test(logs[0]), false);
 });

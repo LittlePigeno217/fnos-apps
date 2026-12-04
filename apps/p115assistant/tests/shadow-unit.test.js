@@ -22,6 +22,7 @@ const {
   probeRecoverable,
   deriveShadowItems,
   aggregate,
+  formatReportLine,
 } = require("../fnos/app/server/shadow");
 
 // ───────────────────────── itemId 三级锚（§1.2）─────────────────────────
@@ -33,6 +34,30 @@ test("itemId：pickcode 优先，跨 cloud_path/rel 变化不变", () => {
   assert.equal(a.item_id, "m1:pickcode:pc001");
   assert.equal(a.anchor_kind, "pickcode");
   assert.deepEqual(b, a, "有 pickcode 时路径变化不得改 itemId");
+});
+
+test("日志文案：中文大白话，不出现内部术语", () => {
+  const text = formatReportLine({
+    items_total: 10,
+    by_state: { SYNCED: 6, CLOUD_ONLY: 3, DELETE_INTENT: 1, DELETE_FAILED: 0, UNRESOLVED: 0 },
+    weak_anchor: { count: 2, ratio: 0.2 },
+  });
+  assert.match(text, /共 10 个文件/);
+  assert.match(text, /云端和本地都有 6 个/);
+  assert.match(text, /云端有但本地缺 3 个/);
+  assert.match(text, /其中 2 个文件没能准确对上/);
+  assert.match(text, /删除待处理 1 个/);
+  for (const word of ["SYNCED", "CLOUD_ONLY", "弱锚", "shadow", "pickcode", "anchor"]) {
+    assert.equal(text.toLowerCase().includes(word.toLowerCase()), false, "不得出现 " + word);
+  }
+
+  const clean = formatReportLine({
+    items_total: 4,
+    by_state: { SYNCED: 4, CLOUD_ONLY: 0 },
+    weak_anchor: { count: 0, ratio: 0 },
+  });
+  assert.equal(clean.includes("建议留意"), false);
+  assert.equal(clean.includes("其中"), false);
 });
 
 test("itemId：无 pickcode 时退到 source（cloud_path 规范化）", () => {

@@ -539,12 +539,18 @@ function aggregate(items, stats, meta) {
 }
 
 function formatReportLine(report) {
-  if (!report) return "影子账本：无报告";
+  if (!report) return "文件同步情况检查完成：暂无报告";
   const s = report.by_state || {};
+  const weak = Number(report.weak_anchor && report.weak_anchor.count) || 0;
+  const extra = [];
+  if (Number(s.DELETE_INTENT) > 0) extra.push(`删除待处理 ${s.DELETE_INTENT} 个`);
+  if (Number(s.DELETE_FAILED) > 0) extra.push(`删除失败 ${s.DELETE_FAILED} 个`);
+  if (Number(s.UNRESOLVED) > 0) extra.push(`未能判断 ${s.UNRESOLVED} 个`);
   return (
-    `影子账本：${report.items_total} 条（SYNCED ${s.SYNCED || 0} / CLOUD_ONLY ${s.CLOUD_ONLY || 0} / ` +
-    `DELETE_INTENT ${s.DELETE_INTENT || 0} / DELETE_FAILED ${s.DELETE_FAILED || 0} / ` +
-    `UNRESOLVED ${s.UNRESOLVED || 0}），弱锚 ${report.weak_anchor.count}（${Math.round((report.weak_anchor.ratio || 0) * 100)}%）`
+    `文件同步情况检查完成：共 ${report.items_total} 个文件，` +
+    `云端和本地都有 ${s.SYNCED || 0} 个，云端有但本地缺 ${s.CLOUD_ONLY || 0} 个` +
+    (extra.length ? "；" + extra.join("，") : "") +
+    (weak > 0 ? `；其中 ${weak} 个文件没能准确对上，建议留意` : "")
   );
 }
 
