@@ -29,6 +29,22 @@ test.after(() => {
   }
 });
 
+function fnSourceFor(src, name) {
+  const re = new RegExp("(?:async\\s+)?function\\s+" + name + "\\s*\\(");
+  const m = re.exec(src);
+  assert.ok(m, "找不到函数 " + name);
+  const open = src.indexOf("{", m.index);
+  let depth = 0;
+  for (let i = open; i < src.length; i += 1) {
+    if (src[i] === "{") depth += 1;
+    else if (src[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return src.slice(m.index, i + 1);
+    }
+  }
+  throw new Error("函数不闭合：" + name);
+}
+
 function tempDir(tag) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "p115-dup-" + tag + "-"));
   DIRS.push(dir);
@@ -172,4 +188,37 @@ test("S7 扫描期间让出事件循环（setTimeout 能执行）", async () => 
   const res = await server.dupScan({ force: true, modes: ["D2"] });
   assert.equal(res.success, true);
   assert.equal(ticked, true, "扫描必须让出事件循环");
+});
+
+test("T1 独立查重 tab 与 panel", () => {
+  assert.ok(html.includes('data-tab="dup"'));
+  assert.ok(html.includes('id="tab-dup"'));
+  assert.ok(html.includes('id="dupScanBtn"'));
+  assert.ok(html.includes('id="dupGroups"'));
+});
+
+test("T2 记录页抽屉已移除，按钮改为跳转", () => {
+  assert.equal(html.includes("dupDrawer"), false);
+  assert.equal(html.includes("openDupDrawer"), false);
+  assert.ok(html.includes('onclick="gotoDupTab()"'));
+  assert.ok(html.includes("function gotoDupTab()"));
+});
+
+test("T3 角标只计 D1+D2+D3，不含 D4", () => {
+  const badge = { hidden: false, textContent: "" };
+  const fn = new Function("el", fnSourceFor(html, "updateDupBadge") + "\nreturn updateDupBadge;")(() => badge);
+  fn({ counts: { byMode: { D1: { groups: 1 }, D2: { groups: 2 }, D3: { groups: 3 }, D4: { groups: 9 } } } });
+  assert.equal(badge.hidden, false);
+  assert.match(badge.textContent, /6 组待处理/);
+  fn({ counts: { byMode: { D1: { groups: 0 }, D2: { groups: 0 }, D3: { groups: 0 }, D4: { groups: 9 } } } });
+  assert.equal(badge.hidden, true);
+});
+
+test("T4 页面零删除/移动调用，批量区为禁用占位", () => {
+  const start = html.indexOf('id="tab-dup"');
+  const end = html.indexOf("</section>", start);
+  const page = html.slice(start, end);
+  assert.ok(page.includes("批量处理（下一版开放）"));
+  assert.equal(/unlink|rmSync|renameSync|fs\.rm|deleteFile|truncate/.test(page), false);
+  assert.equal(/批量处理[^<]*<button/.test(page), false, "不得有批量操作按钮");
 });

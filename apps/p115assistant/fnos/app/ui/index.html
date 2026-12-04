@@ -125,6 +125,7 @@
   .nav button.active { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
   .nav button.active svg { color: var(--accent-text); }
   .nav button:focus-visible { outline: none; box-shadow: var(--focus); }
+  .nav-badge { margin-left: auto; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); font-size: 10.5px; white-space: nowrap; }
 
   .sidebar-foot {
     display: flex; align-items: center; gap: 8px; padding: 12px 6px 2px;
@@ -495,13 +496,6 @@
     .ls-src { display: none; }
   }
 
-  .dup-backdrop{  position: fixed; inset: 0; z-index: 120; display: flex; justify-content: flex-end; pointer-events: none; }
-  .dup-backdrop[hidden]{  display: none; }
-  .dup-panel {
-    pointer-events: auto; width: min(640px, 92vw); height: 100%; background: var(--bg);
-    border-left: 1px solid var(--border); box-shadow: var(--shadow-pop);
-    display: flex; flex-direction: column; gap: 10px; padding: 14px; overflow: hidden;
-  }
   .dup-head{  display: flex; align-items: center; }
   .dup-actions{  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .dup-body{  flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
@@ -778,6 +772,11 @@
       <button data-tab="records">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 3"/></svg>
         记录
+      </button>
+      <button data-tab="dup">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="10" height="10" rx="1.5"/><rect x="10" y="10" width="10" height="10" rx="1.5"/></svg>
+        查重
+        <span class="nav-badge" id="dupBadge" hidden></span>
       </button>
       <button data-tab="settings">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.5a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.5a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"/></svg>
@@ -1294,7 +1293,7 @@
               <button class="btn btn-mini" id="warnPlusBtn" aria-pressed="false" onclick="toggleWarnPlus()">仅 WARN+</button>
               <button class="btn btn-mini" id="clearLogsBtn" onclick="clearLogs()">清空日志</button>
               <button class="btn btn-mini" id="logEarlierBtn" onclick="loadEarlierLogs()" hidden>加载更早</button>
-              <button class="btn" onclick="openDupDrawer()">查重…</button>
+              <button class="btn" onclick="gotoDupTab()">查重…</button>
               <button class="btn" onclick="pollLog()">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 3v6h-6"/></svg>
                 刷新
@@ -1333,23 +1332,29 @@
         </div>
       </section>
 
-      <div class="dup-backdrop" id="dupDrawer" hidden>
-        <div class="dup-panel">
-          <div class="dup-head">
-            <b>查重（只读）</b>
-            <span class="grow"></span>
-            <button class="btn btn-mini" onclick="closeDupDrawer()">关闭</button>
+      <section id="tab-dup" class="pane" hidden>
+        <div class="tab-stack">
+          <div class="seg seg-actions">
+            <div class="dup-head">
+              <b>查重（只读）</b>
+              <span class="grow"></span>
+              <button class="btn primary" id="dupScanBtn" onclick="runDupScan()">开始扫描</button>
+            </div>
+            <div class="dup-actions" style="margin-top:10px">
+              <span class="muted" id="dupStatus">尚未扫描</span>
+              <span class="muted" id="dupCounts"></span>
+            </div>
           </div>
-          <div class="dup-actions">
-            <button class="btn primary" id="dupScanBtn" onclick="runDupScan()">开始扫描</button>
-            <span class="muted" id="dupStatus"></span>
-            <span class="muted" id="dupCounts"></span>
+          <div class="seg seg-flat">
+            <div class="dup-body" id="dupGroups">
+              <p class="empty">点击「开始扫描」列出重复项；本页只读，不会删除或移动任何文件。</p>
+            </div>
           </div>
-          <div class="dup-body" id="dupGroups">
-            <p class="empty">点击「开始扫描」列出重复项；本页只读，不会删除或移动任何文件。</p>
+          <div class="seg seg-tight">
+            <span class="muted">批量处理（下一版开放）</span>
           </div>
         </div>
-      </div>
+      </section>
 
     </div>
   </div>
@@ -3672,7 +3677,7 @@ function el(id){ return document.getElementById(id); }
 function refreshAuth(){ /* 授权刷新由宿主选择器提供；独立页面忽略 */ }
 
 /* ---- 通用 ---- */
-const TITLES = { drive:"网盘", upload:"上传", signin:"签到", link:"STRM", records:"记录", settings:"设置" };
+const TITLES = { drive:"网盘", upload:"上传", signin:"签到", link:"STRM", records:"记录", dup:"查重", settings:"设置" };
 
 /* ---- 顶栏账号菜单（人性化交互：右上角账号 → 信息/切换/退出/清凭据） ---- */
 function confirmDanger(msg){ return window.confirm(msg); }
@@ -3772,6 +3777,7 @@ document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{
   el("tab-"+b.dataset.tab).hidden=false;
   // 记录页：进入时只拉当前子页签需要的数据（日志=多拉一次；历史=2 个请求），另一子页切过去时再拉
   if (b.dataset.tab === "records"){ enterRecords(); }
+  if (b.dataset.tab === "dup"){ loadDupPage(); }
   if (b.dataset.tab === "upload"){ loadMappings(); loadExtensions(); startWatchPolling(); }
   if (b.dataset.tab === "link"){ loadStrmMappings(); startStrmDeletePoll(); }
   if (b.dataset.tab === "signin"){ refreshSigninRange(); }
@@ -5383,6 +5389,7 @@ function renderDupReport(report){
   const status = el("dupStatus");
   const counts = el("dupCounts");
   if (!box) return;
+  updateDupBadge(report);
   if (!report || !Array.isArray(report.groups)){
     box.innerHTML = '<p class="empty">尚未扫描。点击「开始扫描」列出重复项；本页只读。</p>';
     if (status) status.textContent = "";
@@ -5419,6 +5426,18 @@ function renderDupReport(report){
   }
   box.innerHTML = html;
 }
+function updateDupBadge(report){
+  const badge = el("dupBadge");
+  if (!badge) return;
+  if (!report || !report.counts || !report.counts.byMode){
+    badge.hidden = true;
+    return;
+  }
+  const m = report.counts.byMode;
+  const n = ["D1", "D2", "D3"].reduce((sum, k) => sum + Number((m[k] && m[k].groups) || 0), 0);
+  badge.hidden = n <= 0;
+  badge.textContent = n > 0 ? ("上次扫描：" + n + " 组待处理") : "";
+}
 async function runDupScan(){
   const status = el("dupStatus");
   const btn = el("dupScanBtn");
@@ -5437,10 +5456,7 @@ async function runDupScan(){
     if (btn) btn.disabled = false;
   }
 }
-async function openDupDrawer(){
-  const drawer = el("dupDrawer");
-  if (!drawer) return;
-  drawer.hidden = false;
+async function loadDupPage(){
   try {
     const r = await call("dup_report");
     if (r && r.success) renderDupReport(r.data);
@@ -5449,9 +5465,9 @@ async function openDupDrawer(){
     renderDupReport(null);
   }
 }
-function closeDupDrawer(){
-  const drawer = el("dupDrawer");
-  if (drawer) drawer.hidden = true;
+function gotoDupTab(){
+  const btn = document.querySelector('#tabs button[data-tab="dup"]');
+  if (btn) btn.click();
 }
 function copyDupPath(p){
   const text = String(p || "");
