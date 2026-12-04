@@ -480,8 +480,13 @@
   .ls-line.ls-warn { border-left-color: var(--warn); }
   .ls-time { display: inline-block; width: 62px; font-family: var(--font-mono); color: var(--log-time); }
   .ls-level { font-weight: 600; }
-  .ls-bucket { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); padding: 6px 10px; font-size: 12px; color: var(--muted); cursor: pointer; }
+  .ls-bucket {
+    border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface);
+    padding: 6px 10px; font-size: 12px; color: var(--muted); cursor: pointer;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
   .ls-bucket:hover { color: var(--ink); }
+  .ls-bucket-lines { display: flex; flex-direction: column; gap: 4px; }
   .ls-json { margin: 6px 0 8px; padding: 8px 10px; background: var(--term-bg); color: var(--term-ink); border-radius: var(--radius-sm); overflow-x: auto; white-space: pre-wrap; font-family: var(--font-mono); font-size: 11.5px; }
   @media (max-height: 820px) {
     .records-timeline { max-height: 56vh; min-height: 220px; }
@@ -4938,6 +4943,9 @@ let logKeywordTimer = null;
 let expandedBuckets = new Set();
 let expandedRows = new Set();
 let pendingNewCount = 0;
+let lastRenderedUnits = [];
+let lastSeenLogTs = 0;
+let lastSeenLogId = "";
 const TIMELINE_RENDER_LIMIT = 120;
 const TIMELINE_RENDER_HARD_CAP = 300;
 const LOG_MAX_ROWS = 300;   // 与 records?scope=log&limit=2000 + 末尾 300 窗口对齐
@@ -5071,37 +5079,50 @@ function logLineHtml(rec, prev){
 function logScrollAfterAppend(box, atBottom, prevT){
   return atBottom ? box.scrollHeight : prevT;
 }
-function renderLogStream(){
-  const box = el("recordsTimeline");
-  if (!box) return;
-  const all = logStreamItems();
-  const items = all.filter(r => logLevelPass(r) && logKeywordPass(r));
-  const units = buildLogUnits(items);
-  const start = timelineWindowStart(units.length, timelineRenderFrom);
-  const visible = units.slice(start);
-  const atBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 40;
-  const prevT = box.scrollTop;
-  let html = "";
-  let prevLine = null;
-  for (const u of visible){
-    if (u.type === "hour"){
-      html += '<div class="ls-hour">' + esc(u.label) + '</div>';
-    } else if (u.type === "line"){
-      html += logLineHtml(u.rec, prevLine);
-      prevLine = { lv: String(u.rec.l || "INFO").toUpperCase(), src: String(u.rec.y || "SYSTEM") };
-    } else {
-      const open = expandedBuckets.has(u.key) || !!logKeyword;
-      const first = u.items[0], last = u.items[u.items.length - 1];
-      const range = histHm(first._ts) + "–" + histHm(last._ts);
-      const sample = String(first.x || "").slice(0, 40);
-      html += '<div class="ls-bucket" data-key="' + escAttr(u.key) + '" onclick="toggleLogBucket(this.dataset.key)">' +
-        '系统输出 ×' + u.items.length + ' · ' + esc(range) +
-        (sample ? ' · ' + esc(sample) : '') + '</div>';
-      if (open) html += u.items.map(x => logLineHtml(x, null)).join("");
+function logBucketText(u){
+  const first = u.items[0], last = u.items[u.items.length - 1];
+  const range = histHm(first._ts) + "–" + histHm(last._ts);
+  const sample = String(first.x || "").slice(0, 40);
+  return "系统输出 ×" + u.items.length + " · " + range + (sample ? " · " + sample : "");
+}
+function logUnitHtml(u, prevLine){
+  if (u.type === "hour") return '<div class="ls-hour">' + esc(u.label) + '</div>';
+  if (u.type === "line") return logLineHtml(u.rec, prevLine);
+  const open = expandedBuckets.has(u.key) || !!logKeyword;
+  const lines = open
+    ? '<div class="ls-bucket-lines" data-bucket="' + escAttr(u.key) + '">' +
+        u.items.map(x => logLineHtml(x, null)).join("") + '</div>'
+    : "";
+  return '<div class="ls-bucket" data-key="' + escAttr(u.key) + '" onclick="toggleLogBucket(this.dataset.key)">' +
+    esc(logBucketText(u)) + '</div>' + lines;
+}
+function copyLogUnits(units){
+  return units.map(u => u.type === "bucket" ? Object.assign({}, u, { items: u.items.slice() }) : u);
+}
+function computeLogAppend(prev, next){
+  if (!prev.length) return { mode: "full" };
+  for (let k = 0; k < prev.length; k += 1){
+    const j = next.findIndex(u => u.type === prev[k].type && u.key === prev[k].key);
+    if (j < 0) continue;
+    const count = Math.min(prev.length - k, next.length - j);
+    if (count <= 0) continue;
+    let ok = true;
+    let bucket = null;
+    for (let i = 0; i < count; i += 1){
+      const a = prev[k + i], b = next[j + i];
+      if (a.type !== b.type || a.key !== b.key){ ok = false; break; }
+      if (a.type === "bucket" && a.items.length !== b.items.length){
+        if (i === count - 1 && b.items.length > a.items.length){
+          bucket = { key: a.key, unit: b, newItems: b.items.slice(a.items.length) };
+        } else { ok = false; break; }
+      }
     }
+    if (!ok) continue;
+    return { mode: "append", drop: k, from: j + count, bucketUpdate: bucket };
   }
-  box.innerHTML = html;
-  box.scrollTop = logScrollAfterAppend(box, atBottom, prevT);
+  return { mode: "full" };
+}
+function updateLogChrome(all, items, atBottom){
   const empty = el("timelineEmpty");
   if (empty){
     if (items.length){
@@ -5125,6 +5146,58 @@ function renderLogStream(){
   if (newBtn){ newBtn.hidden = pendingNewCount <= 0 || atBottom; newBtn.textContent = "↓ " + pendingNewCount + " 条新日志"; }
   const warnBtn = el("warnPlusBtn");
   if (warnBtn){ warnBtn.textContent = warnPlus ? "显示全部" : "仅 WARN+"; warnBtn.setAttribute("aria-pressed", warnPlus ? "true" : "false"); }
+}
+function logUnitNodeCount(u){
+  if (!u) return 1;
+  if (u.type === "bucket" && (expandedBuckets.has(u.key) || !!logKeyword)) return 2;
+  return 1;
+}
+function applyLogIncremental(nextUnits, atBottom, prevT){
+  const plan = computeLogAppend(lastRenderedUnits, nextUnits);
+  if (plan.mode === "full") return false;
+  const box = el("recordsTimeline");
+  if (!box) return false;
+  if (plan.drop){
+    let remove = 0;
+    for (let i = 0; i < plan.drop; i += 1) remove += logUnitNodeCount(lastRenderedUnits[i]);
+    for (let i = 0; i < remove && box.firstElementChild; i += 1) box.removeChild(box.firstElementChild);
+  }
+  if (plan.bucketUpdate){
+    const key = plan.bucketUpdate.key.replace(/"/g, '\\"');
+    const bucket = box.querySelector('.ls-bucket[data-key="' + key + '"]');
+    if (bucket) bucket.textContent = logBucketText(plan.bucketUpdate.unit);
+    const lines = box.querySelector('.ls-bucket-lines[data-bucket="' + key + '"]');
+    if (lines && plan.bucketUpdate.newItems.length){
+      lines.insertAdjacentHTML("beforeend", plan.bucketUpdate.newItems.map(x => logLineHtml(x, null)).join(""));
+    }
+  }
+  for (let i = plan.from; i < nextUnits.length; i += 1){
+    box.insertAdjacentHTML("beforeend", logUnitHtml(nextUnits[i], null));
+  }
+  lastRenderedUnits = copyLogUnits(nextUnits);
+  box.scrollTop = logScrollAfterAppend(box, atBottom, prevT);
+  return true;
+}
+function renderLogStream(){
+  const box = el("recordsTimeline");
+  if (!box) return;
+  const all = logStreamItems();
+  const items = all.filter(r => logLevelPass(r) && logKeywordPass(r));
+  const units = buildLogUnits(items);
+  const start = timelineWindowStart(units.length, timelineRenderFrom);
+  const visible = units.slice(start);
+  const atBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 40;
+  const prevT = box.scrollTop;
+  let html = "";
+  let prevLine = null;
+  for (const u of visible){
+    html += logUnitHtml(u, prevLine);
+    if (u.type === "line") prevLine = { lv: String(u.rec.l || "INFO").toUpperCase(), src: String(u.rec.y || "SYSTEM") };
+  }
+  box.innerHTML = html;
+  lastRenderedUnits = copyLogUnits(visible);
+  box.scrollTop = logScrollAfterAppend(box, atBottom, prevT);
+  updateLogChrome(all, items, atBottom);
 }
 function toggleLogBucket(key){
   if (!key) return;
@@ -5174,13 +5247,18 @@ function scrollLogToBottom(){
   const btn = el("logNewBtn");
   if (btn) btn.hidden = true;
 }
+function countFreshLogs(items, sinceTs, sinceId){
+  return (items || []).filter(x => (x._ts || 0) > sinceTs ||
+    ((x._ts || 0) === sinceTs && String(x.id || "") > String(sinceId || ""))).length;
+}
 
 async function pollLog(){
   if (el("tab-records") && el("tab-records").hidden) return;
   const box = el("recordsTimeline");
   const atBottom = !box || (box.scrollHeight - box.scrollTop - box.clientHeight) < 40;
   const prevT = box ? box.scrollTop : 0;
-  const oldLen = logLoaded.length;
+  const oldMaxTs = lastSeenLogTs;
+  const oldMaxId = lastSeenLogId;
   let q = "records?scope=log&limit=2000";
   const src = el("logSourceSel") ? el("logSourceSel").value : "";
   if (src) q += "&source=" + encodeURIComponent(src);
@@ -5197,10 +5275,34 @@ async function pollLog(){
   if (err) err.hidden = true;
   if (retry) retry.hidden = true;
   const all = logItemsFromResponse(r).filter(x => !isLegacyRecord(x));
+  const freshCount = countFreshLogs(
+    all.filter(r => logLevelPass(r) && logKeywordPass(r)),
+    oldMaxTs, oldMaxId
+  );
+  for (const rec of all){
+    if ((rec._ts || 0) > lastSeenLogTs || ((rec._ts || 0) === lastSeenLogTs && String(rec.id || "") > lastSeenLogId)){
+      lastSeenLogTs = rec._ts || 0;
+      lastSeenLogId = String(rec.id || "");
+    }
+  }
   logLoaded = mergeLogItems(logLoaded, all.slice(-2000));
   logHasEarlier = all.length >= 2000;
-  if (!atBottom && logLoaded.length > oldLen) pendingNewCount += logLoaded.length - oldLen;
-  renderLogStream();
+  if (!atBottom && oldMaxTs > 0 && freshCount) pendingNewCount += freshCount;
+  const levelSel = el("logLevelSel") ? el("logLevelSel").value : "ALL";
+  const canIncremental = !warnPlus && levelSel === "ALL" && !logKeyword && timelineRenderFrom == null;
+  if (canIncremental){
+    const items = logStreamItems().filter(r => logLevelPass(r) && logKeywordPass(r));
+    const units = buildLogUnits(items);
+    const visible = units.slice(timelineWindowStart(units.length, null));
+    const applied = visible.length <= TIMELINE_RENDER_LIMIT && applyLogIncremental(visible, atBottom, prevT);
+    if (applied){
+      updateLogChrome(logStreamItems(), items, atBottom);
+    } else {
+      renderLogStream();
+    }
+  } else {
+    renderLogStream();
+  }
   if (box) box.scrollTop = logScrollAfterAppend(box, atBottom, prevT);
   if (atBottom) scrollLogToBottom();
 }

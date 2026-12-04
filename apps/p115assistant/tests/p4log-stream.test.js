@@ -78,7 +78,7 @@ test("L3 同小时 3 条 INFO SYSTEM_CONSOLE 聚合成 ×3", () => {
   const buckets = units.filter((u) => u.type === "bucket");
   assert.equal(buckets.length, 1);
   assert.equal(buckets[0].items.length, 3);
-  assert.match(fnSource("renderLogStream"), /系统输出 ×/);
+  assert.match(fnSource("logBucketText"), /系统输出 ×/);
 });
 
 test("L4 WARN 与业务事件不聚合", () => {
@@ -155,7 +155,7 @@ test("L9 上滚追加不漂移，底部追加吸附", () => {
   const box = { scrollHeight: 1000 };
   assert.equal(restore(box, false, 200), 200, "中部阅读必须保持 scrollTop=200");
   assert.equal(restore(box, true, 200), 1000, "底部必须吸附");
-  assert.match(fnSource("renderLogStream"), /expandedBuckets\.has\(u\.key\) \|\| !!logKeyword/, "关键字自动展开桶");
+  assert.match(fnSource("logUnitHtml"), /expandedBuckets\.has\(u\.key\) \|\| !!logKeyword/, "关键字自动展开桶");
 });
 
 test("C1 清空日志按钮带二次确认", () => {
@@ -247,17 +247,92 @@ test("G3 分隔条含日期且 sticky", () => {
 });
 
 test("G4 折叠桶含 ×N、起止时间、样例且转义", () => {
-  const render = fnSource("renderLogStream");
-  assert.match(render, /系统输出 ×/);
-  assert.match(render, /const range = histHm\(first\._ts\) \+ "–" \+ histHm\(last\._ts\)/);
-  assert.match(render, /esc\(sample\)/);
+  const text = fnSource("logBucketText");
+  assert.match(text, /系统输出 ×/);
+  assert.match(text, /const range = histHm\(first\._ts\) \+ "–" \+ histHm\(last\._ts\)/);
+  assert.match(text, /String\(first\.x \|\| ""\)\.slice\(0, 40\)/);
+  const unit = fnSource("logUnitHtml");
+  assert.match(unit, /esc\(logBucketText\(u\)\)/);
   const esc = new Function(fnSource("escapeHtml") + "\nreturn escapeHtml;")();
   assert.equal(esc("<img onerror=x>"), "&lt;img onerror=x&gt;");
 });
 
 test("G5 摘要计数不重复", () => {
-  const render = fnSource("renderLogStream");
-  assert.match(render, /已加载 " \+ all\.length \+ " 条/);
-  assert.match(render, /仅搜索已加载日志/);
-  assert.equal(/仅搜索已加载 " \+ all\.length/.test(render), false);
+  const chrome = fnSource("updateLogChrome");
+  assert.match(chrome, /已加载 " \+ all\.length \+ " 条/);
+  assert.match(chrome, /仅搜索已加载日志/);
+  assert.equal(/仅搜索已加载 " \+ all\.length/.test(chrome), false);
+});
+
+test("H1 轮询新增只 append，不重置容器", () => {
+  const apply = fnSource("applyLogIncremental");
+  assert.match(apply, /insertAdjacentHTML\("beforeend"/);
+  assert.equal(apply.includes('innerHTML = ""'), false);
+  const compute = new Function(fnSource("computeLogAppend") + "\nreturn computeLogAppend;")();
+  const prev = JSON.parse('[{"type":"line","key":"l:1"},{"type":"bucket","key":"b:h1","items":[1]}]');
+  const next = JSON.parse('[{"type":"line","key":"l:1"},{"type":"bucket","key":"b:h1","items":[1]},{"type":"line","key":"l:2"}]');
+  const plan = compute(prev, next);
+  assert.equal(plan.mode, "append");
+  assert.equal(plan.from, 2);
+});
+
+test("H2 已展开桶在轮询后仍展开", () => {
+  const apply = fnSource("applyLogIncremental");
+  assert.match(apply, /ls-bucket-lines/);
+  assert.equal(apply.includes("expandedBuckets.delete"), false);
+  assert.equal(apply.includes("innerHTML"), false);
+});
+
+test("H3 新日志落入已有小时桶只更新计数", () => {
+  const compute = new Function(fnSource("computeLogAppend") + "\nreturn computeLogAppend;")();
+  const prev = JSON.parse('[{"type":"bucket","key":"b:h1","items":[{"id":"a"},{"id":"b"}]}]');
+  const next = JSON.parse('[{"type":"bucket","key":"b:h1","items":[{"id":"a"},{"id":"b"},{"id":"c"}]}]');
+  const plan = compute(prev, next);
+  assert.equal(plan.mode, "append");
+  assert.equal(plan.bucketUpdate.key, "b:h1");
+  assert.equal(plan.bucketUpdate.newItems.length, 1);
+  assert.equal(plan.from, 1);
+});
+
+test("H4 跨新小时会追加分隔条与新桶", () => {
+  const compute = new Function(fnSource("computeLogAppend") + "\nreturn computeLogAppend;")();
+  const prev = JSON.parse('[{"type":"hour","key":"h:h1","label":"10"},{"type":"bucket","key":"b:h1","items":[1]}]');
+  const next = prev.concat(JSON.parse('[{"type":"hour","key":"h:h2","label":"11"},{"type":"bucket","key":"b:h2","items":[2]}]'));
+  const plan = compute(prev, next);
+  assert.equal(plan.mode, "append");
+  assert.equal(plan.from, 2);
+  assert.equal(next[plan.from].type, "hour");
+  assert.equal(next[plan.from + 1].type, "bucket");
+});
+
+test("H5 满 2000 条后新日志提示仍出现", () => {
+  const count = new Function(fnSource("countFreshLogs") + "\nreturn countFreshLogs;")();
+  const items = Array.from({ length: 2000 }, function (_, i) { return { _ts: i, id: "l" + i }; });
+  const fresh = JSON.parse('[{"_ts":2000,"id":"l2000"},{"_ts":2001,"id":"l2001"},{"_ts":2002,"id":"l2002"}]');
+  assert.equal(count(items.concat(fresh), 1999, "l1999"), 3);
+  const poll = fnSource("pollLog");
+  assert.match(poll, /countFreshLogs\(/);
+  assert.match(poll, /all\.filter\(r => logLevelPass\(r\) && logKeywordPass\(r\)\)/);
+  assert.match(fnSource("scrollLogToBottom"), /pendingNewCount = 0/);
+});
+
+test("H6 窗口滑动 1 格仍走增量（锚点定位）", () => {
+  const compute = new Function(fnSource("computeLogAppend") + "\nreturn computeLogAppend;")();
+  const prev = Array.from({ length: 120 }, function (_, i) { return { type: "line", key: "u" + (30 + i) }; });
+  const next = Array.from({ length: 120 }, function (_, i) { return { type: "line", key: "u" + (31 + i) }; });
+  const plan = compute(prev, next);
+  assert.equal(plan.mode, "append");
+  assert.equal(plan.drop, 1, "只删除头部 1 个单元");
+  assert.equal(plan.from, 119, "尾部追加 1 个新单元");
+  assert.match(fnSource("applyLogIncremental"), /plan\.drop/);
+  assert.match(fnSource("applyLogIncremental"), /removeChild/);
+});
+
+test("H7 仅 WARN+ 时 freshCount 不计 INFO", () => {
+  const pass = new Function("warnPlus", "el", fnSource("logLevelPass") + "\nreturn logLevelPass;")(true, () => null);
+  const all = JSON.parse('[{"_ts":1,"id":"i","l":"INFO"},{"_ts":2,"id":"w","l":"WARN"}]');
+  const filtered = all.filter(r => pass(r));
+  const count = new Function(fnSource("countFreshLogs") + "\nreturn countFreshLogs;")();
+  assert.equal(count(filtered, 0, ""), 1);
+  assert.match(fnSource("pollLog"), /all\.filter\(r => logLevelPass\(r\) && logKeywordPass\(r\)\)/);
 });

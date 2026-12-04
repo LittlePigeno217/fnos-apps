@@ -122,7 +122,7 @@ test("X6 日志流窗口上限 + 小时聚合折叠", () => {
   const render = fnSource("renderLogStream");
   assert.match(render, /units\.slice\(start\)/);
   assert.match(fnSource("buildLogUnits"), /SYSTEM_CONSOLE/);
-  assert.match(render, /expandedBuckets\.has\(u\.key\)/);
+  assert.match(fnSource("logUnitHtml"), /expandedBuckets\.has\(u\.key\)/);
   // 加载更早后保持视口（prepend 补偿）。
   const earlier = fnSource("loadEarlierLogs");
   assert.match(earlier, /box\.scrollTop\s*=\s*prevT\s*\+\s*\(box\.scrollHeight\s*-\s*prevH\)/);
