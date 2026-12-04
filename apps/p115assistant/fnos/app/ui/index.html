@@ -463,18 +463,6 @@
   .logf { color: var(--muted); }
   .logf:hover { color: var(--ink); }
 
-  /* ---------- 记录页：页内子页签（布局已移除，保留配色规则以锁定令牌接线） ---------- */
-  .subtabs { display: flex; gap: 6px; flex-wrap: wrap; }
-  .subtab {
-    display: inline-flex; align-items: center; height: 28px; padding: 0 12px;
-    border-radius: 999px; border: 1px solid var(--border); background: var(--card);
-    color: var(--muted); font-size: 12.5px; cursor: pointer;
-    transition: background .12s ease, color .12s ease;
-  }
-  .subtab:hover { background: var(--hover); color: var(--ink); }
-  .subtab.active { background: var(--accent-soft); border-color: transparent; color: var(--accent-text); font-weight: 600; }
-  .subtab:focus-visible { outline: none; box-shadow: var(--focus); }
-
   /* ---------- 记录页：上下分区单页（历史在上、日志在下，两区常驻） ---------- */
   .subpane { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   .records-stack { min-height: 0; }

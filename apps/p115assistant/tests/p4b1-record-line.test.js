@@ -58,21 +58,67 @@ test("B3 自动滚底只在 enterRecords，不在 pollLog", () => {
 });
 
 test("B4 颜色令牌未动（ui-tokens 外部跑 6/6）", () => {
-  // 只锁定 :root 的令牌集合（不改值就不会误报）；值仍由 ui-tokens 6/6 校验。
+  // 锁定 :root 的 {name: value} 映射：值变化必须变红。
   const start = html.indexOf(":root");
   const end = html.indexOf("}", start) + 1;
   const rootBlock = html.slice(start, end);
-  const names = Array.from(new Set(Array.from(rootBlock.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)).map((m) => m[1]))).sort();
-  assert.deepEqual(names, [
-    "--accent", "--accent-active", "--accent-deep", "--accent-soft", "--accent-strong", "--accent-text",
-    "--bg", "--border", "--border-hover", "--border-strong", "--card", "--danger", "--err", "--focus",
-    "--font-mono", "--font-ui", "--hover", "--ink", "--log-error", "--log-head", "--log-info", "--log-time",
-    "--log-type", "--log-warn", "--mono", "--muted", "--ok", "--ok-border", "--ok-glow", "--ok-text",
-    "--on-accent", "--pad-x", "--placeholder", "--radius", "--radius-sm", "--scroll-thumb",
-    "--scroll-thumb-hover", "--shadow", "--shadow-inset", "--shadow-pop", "--sidebar", "--surface",
-    "--surface-active", "--term-bg", "--term-border", "--term-ink", "--term-muted", "--toast-bg",
-    "--track", "--warn", "--warn-text",
-  ]);
+  const tokens = {};
+  for (const m of rootBlock.matchAll(/(--[a-zA-Z0-9-]+)\s*:\s*([^;]+);/g)) {
+    tokens[m[1]] = m[2].replace(/\s+/g, " ").trim();
+  }
+  assert.deepEqual(tokens, {
+    "--accent": "#1677FF",
+    "--accent-active": "#0847B0",
+    "--accent-deep": "#0958D9",
+    "--accent-soft": "rgba(22, 119, 255, .10)",
+    "--accent-strong": "#1268E8",
+    "--accent-text": "#0958D9",
+    "--bg": "#F2F2F2",
+    "--border": "rgba(40, 40, 40, .08)",
+    "--border-hover": "rgba(40, 40, 40, .12)",
+    "--border-strong": "rgba(40, 40, 40, .12)",
+    "--card": "#FFFFFF",
+    "--danger": "#FF4D4F",
+    "--err": "#CF1322",
+    "--focus": "0 0 0 3px rgba(22, 119, 255, .20)",
+    "--font-mono": "ui-monospace, \"SF Mono\", \"JetBrains Mono\", \"Cascadia Mono\", Consolas, monospace",
+    "--font-ui": "system-ui, -apple-system, \"Segoe UI\", \"PingFang SC\", \"HarmonyOS Sans SC\", \"Microsoft YaHei\", \"Noto Sans CJK SC\", sans-serif",
+    "--hover": "rgba(40, 40, 40, .06)",
+    "--ink": "#1F1F1F",
+    "--log-error": "#CF1322",
+    "--log-head": "#F5F5F5",
+    "--log-info": "#595959",
+    "--log-time": "#595959",
+    "--log-type": "#0958D9",
+    "--log-warn": "#8C5A00",
+    "--mono": "var(--font-mono)",
+    "--muted": "#595959",
+    "--ok": "#52C41A",
+    "--ok-border": "rgba(82, 196, 26, .28)",
+    "--ok-glow": "rgba(82, 196, 26, .12)",
+    "--ok-text": "#237804",
+    "--on-accent": "#FFFFFF",
+    "--pad-x": "16px",
+    "--placeholder": "#767676",
+    "--radius": "12px",
+    "--radius-sm": "8px",
+    "--scroll-thumb": "rgba(40, 40, 40, .16)",
+    "--scroll-thumb-hover": "rgba(40, 40, 40, .26)",
+    "--shadow": "0 1px 2px rgba(0, 0, 0, .06)",
+    "--shadow-inset": "rgba(40, 40, 40, .12)",
+    "--shadow-pop": "0 6px 24px rgba(0, 0, 0, .12), 0 1px 2px rgba(0, 0, 0, .06)",
+    "--sidebar": "#F2F2F2",
+    "--surface": "#FAFAFA",
+    "--surface-active": "#F5F5F5",
+    "--term-bg": "#FAFAFA",
+    "--term-border": "#E5E5E5",
+    "--term-ink": "#1F1F1F",
+    "--term-muted": "#595959",
+    "--toast-bg": "#1F1F1F",
+    "--track": "rgba(40, 40, 40, .12)",
+    "--warn": "#D48806",
+    "--warn-text": "#8C5A00",
+  });
 
   // 新渲染器只复用既有日志色令牌，不引入字面色值。
   const src = fnSource("recordLineHtml");

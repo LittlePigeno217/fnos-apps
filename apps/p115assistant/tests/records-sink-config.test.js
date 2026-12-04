@@ -114,3 +114,23 @@ test("S4 非法配置值视为关闭且不抛", () => {
     }
   });
 });
+
+test("S5 getConfig 抛异常：启动不中断，sink 关闭并回落旧源", () => {
+  withEnv(undefined, () => {
+    const dir = tempDir("s5");
+    const store = new Store(dir);
+    fs.writeFileSync(store.historyFilePath(), JSON.stringify([
+      { ts: Date.now(), type: "upload", title: "旧记录", detail: "旧源", ok: true },
+    ]));
+    store.getConfig = () => { throw new Error("config boom"); };
+
+    let server;
+    assert.doesNotThrow(() => { server = new Server(store); });
+    LIVE.push(server);
+    assert.equal(server._recordsSink, null);
+    assert.equal(server._recordsSinkEnabled, false);
+    const res = server.records({ scope: "task" });
+    assert.equal(res.success, true);
+    assert.equal(res.data.items[0].id, "legacy-h-0");
+  });
+});

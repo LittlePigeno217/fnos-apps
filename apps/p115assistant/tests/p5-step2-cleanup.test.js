@@ -51,12 +51,10 @@ test("C1 历史/日志分页均有 in-flight 防重与 finally 恢复", () => {
   assert.match(log, /finally\s*\{[\s\S]*logEarlierLoading = false[\s\S]*btn\.disabled = false/);
 });
 
-test("C2 .subtab* 因 ui-tokens 依赖而保留", () => {
-  const start = html.indexOf(".subtabs {");
-  const end = html.indexOf(".subtab:focus-visible", start);
-  assert.ok(start >= 0 && end > start, ".subtab 规则应保留");
-  assert.ok(html.slice(start, end).includes(".subtab.active"), "U4 依赖的 .subtab.active 必须保留");
-  assert.ok(uiTokens.includes('.subtab.active'), "ui-tokens U4 仍引用该规则");
+test("C2 .subtab* 已删除，ui-tokens 改用真实选择器", () => {
+  assert.equal(html.includes(".subtab"), false, "UI 不得再残留 .subtab 规则");
+  assert.equal(uiTokens.includes(".subtab"), false, "ui-tokens 不得再引用 .subtab");
+  assert.ok(uiTokens.includes("账户头像"), "U4 应改用账户头像等真实选择器");
 });
 
 test("C3 histItemHtml 已删除，统一走 recordLineHtml", () => {
