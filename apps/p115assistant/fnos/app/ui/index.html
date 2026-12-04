@@ -4966,6 +4966,7 @@ let logHasEarlier = false;
 let logTaskId = "";         // 非空 = 仅看该任务日志
 let logWindowStart = 0;     // 当前 DOM 窗口在过滤后列表中的起点
 let logWindowEnd = null;    // null = 跟随最新
+let logEarlierLoading = false;
 const LOG_MAX_ROWS = 300;   // 与 records?scope=log&limit=2000 + 末尾 300 窗口对齐
 let logFilter = { level: "ALL", type: "ALL" };
 const TYPE_LABELS = { UPLOAD:"上传", STRM:"STRM", WATCH:"监听", CHECKIN:"签到", RISK:"风控", CONFIG:"配置", LINK:"取链", SYSTEM:"系统" };
@@ -5006,7 +5007,11 @@ function recordLineHtml(rec, variant, inEarlier){
   }
   return "";
 }
-function escapeHtml(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+/* 统一转义核心：文本上下文只转 &<>；属性上下文额外转双引号（单引号按旧行为不转）。 */
+function escapeHtml(s, attr){
+  const out = String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  return attr ? out.replace(/"/g,"&quot;") : out;
+}
 /* 单行指纹：t/l/y/x 四项即可区分相邻日志；重复行也能靠逐项比较正确对齐 */
 function logLineKey(it){
   return `${it.t || ""}\u0001${it.l || "INFO"}\u0001${it.y || "SYSTEM"}\u0001${it.x || ""}`;
@@ -5083,30 +5088,39 @@ async function pollLog(){
 }
 /* 加载更早：before=当前最早 id；数据层 prepend，滚动位置保持不变。 */
 async function loadEarlierLogs(){
+  if (logEarlierLoading) return;
   const box = el("logBox");
   const first = logLoaded[0];
   if (!first || !first.id) return;
-  const q = "records?scope=log&limit=2000&before=" + encodeURIComponent(first.id)
-    + (logTaskId ? "&taskId=" + encodeURIComponent(logTaskId) : "");
-  const r = await call(q);
-  if (!r.success) return;
-  const all = logItemsFromResponse(r);
-  const idx = all.findIndex(it => it.id === first.id);
-  const older = idx > 0
-    ? all.slice(Math.max(0, idx - LOG_MAX_ROWS), idx)
-    : all.filter(it => (it._ts || 0) < (first._ts || 0)).slice(-LOG_MAX_ROWS);
-  if (!older.length){
-    logHasEarlier = false;
-    updateLogEarlierBtn();
-    return;
+  logEarlierLoading = true;
+  const btn = el("logEarlierBtn");
+  if (btn) btn.disabled = true;
+  try {
+    const q = "records?scope=log&limit=2000&before=" + encodeURIComponent(first.id)
+      + (logTaskId ? "&taskId=" + encodeURIComponent(logTaskId) : "");
+    const r = await call(q);
+    if (!r.success) return;
+    const all = logItemsFromResponse(r);
+    const idx = all.findIndex(it => it.id === first.id);
+    const older = idx > 0
+      ? all.slice(Math.max(0, idx - LOG_MAX_ROWS), idx)
+      : all.filter(it => (it._ts || 0) < (first._ts || 0)).slice(-LOG_MAX_ROWS);
+    if (!older.length){
+      logHasEarlier = false;
+      updateLogEarlierBtn();
+      return;
+    }
+    const prevH = box ? box.scrollHeight : 0;
+    const prevT = box ? box.scrollTop : 0;
+    logLoaded = mergeLogItems(older, logLoaded);
+    logWindowEnd = logWindowStart + older.length;
+    logKeys = [];
+    renderLogWindow();
+    if (box) box.scrollTop = prevT + (box.scrollHeight - prevH);
+  } finally {
+    logEarlierLoading = false;
+    if (btn) btn.disabled = false;
   }
-  const prevH = box ? box.scrollHeight : 0;
-  const prevT = box ? box.scrollTop : 0;
-  logLoaded = mergeLogItems(older, logLoaded);
-  logWindowEnd = logWindowStart + older.length;
-  logKeys = [];
-  renderLogWindow();
-  if (box) box.scrollTop = prevT + (box.scrollHeight - prevH);
 }
 function setLogFilter(kind, val){
   logFilter[kind] = val;
@@ -5133,6 +5147,7 @@ let historyAll = [];
 let historyIdx = 0;
 let historyCursor = null;
 let historyHasMore = false;
+let historyLoading = false;
 const HISTORY_PAGE = 50;
 async function refreshConflicts(){
   const tb = el("conflictTable").querySelector("tbody");
@@ -5209,19 +5224,27 @@ async function refreshHistory(){
 
 /* 加载更多：cursor 续页，结果 append 到 historyAll；has_more=false 时按钮隐藏。 */
 async function loadMoreHistory(){
-  if (!historyHasMore || !historyCursor) return;
-  const r = await call("records?scope=task&limit=50&cursor=" + encodeURIComponent(historyCursor));
-  if (!(r && r.success)) return;
-  const raw = (r.data && Array.isArray(r.data.items)) ? r.data.items : [];
-  const more = raw.map(it => (it && it.legacy && typeof it.legacy === "object")
-      ? Object.assign({}, it.legacy, { taskId: it.taskId, id: it.id })
-      : it)
-    .filter(x => x && typeof x === "object");
-  historyAll = historyAll.concat(more);
-  historyCursor = (r.data && r.data.next_cursor) || null;
-  historyHasMore = !!(r.data && r.data.has_more);
-  historyIdx = historyAll.length;
-  renderHistoryPage();
+  if (historyLoading || !historyHasMore || !historyCursor) return;
+  historyLoading = true;
+  const btn = el("historyMoreBtn");
+  if (btn) btn.disabled = true;
+  try {
+    const r = await call("records?scope=task&limit=50&cursor=" + encodeURIComponent(historyCursor));
+    if (!(r && r.success)) return;
+    const raw = (r.data && Array.isArray(r.data.items)) ? r.data.items : [];
+    const more = raw.map(it => (it && it.legacy && typeof it.legacy === "object")
+        ? Object.assign({}, it.legacy, { taskId: it.taskId, id: it.id })
+        : it)
+      .filter(x => x && typeof x === "object");
+    historyAll = historyAll.concat(more);
+    historyCursor = (r.data && r.data.next_cursor) || null;
+    historyHasMore = !!(r.data && r.data.has_more);
+    historyIdx = historyAll.length;
+    renderHistoryPage();
+  } finally {
+    historyLoading = false;
+    if (btn) btn.disabled = false;
+  }
 }
 
 /* 概览四卡：由本次拉取的记录本地计算（本地时区），反映全量而非当前展示页。 */
@@ -5284,14 +5307,6 @@ function histBadge(ok){
   return ok
     ? '<span class="row-badge b-ok"><span class="dot"></span>成功</span>'
     : '<span class="row-badge b-err"><span class="dot"></span>失败</span>';
-}
-
-/* 历史单行兼容薄包装：渲染统一由 recordLineHtml 完成；
-   缺 ok 字段不计成功，只有 it.ok === true 才走成功样式。 */
-function histItemHtml(it, inEarlier){
-  // 缺 ok 字段不计成功：只有 it.ok === true 才走成功样式，其余显式归一为 false 再渲染。
-  const rec = (it && it.ok === true) ? it : Object.assign({}, it, { ok: false });
-  return recordLineHtml(rec, "history", inEarlier);
 }
 
 /* 渲染：概览统计（全量）+ 按日期分组（今天/昨天/更早）的可见切片；「加载更多」逐页扩展可见量后整体重绘 */
@@ -5442,7 +5457,7 @@ async function runStrmOnce(){
 
 /* ---- 工具 ---- */
 function fmtSize(n){ n=Number(n||0); if(n<1024)return n+"B"; const u=["KB","MB","GB","TB"]; let i=-1; do{n/=1024;i++;}while(n>=1024&&i<3); return n.toFixed(1)+u[i]; }
-function esc(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+function esc(s){ return escapeHtml(s, true); }
 function escjs(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/\\/g,"\\\\").replace(/'/g,"\\'").replace(/"/g,'\\"'); }
 
 window.addEventListener("load", boot);

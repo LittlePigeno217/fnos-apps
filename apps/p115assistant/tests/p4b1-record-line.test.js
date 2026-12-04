@@ -15,7 +15,6 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const crypto = require("node:crypto");
 
 const DIR = path.join(__dirname, "..");
 const UI = path.join(DIR, "fnos", "app", "ui", "index.html");
@@ -41,9 +40,12 @@ test("B2 历史区与日志区共用 recordLineHtml，旧独立渲染器已移�
   assert.ok(calls >= 2, "两区都必须调用同一渲染器，实际调用 " + calls);
   assert.ok(/recordLineHtml\([^)]*,\s*"log"/.test(html), "日志区必须调用 variant=log");
   assert.ok(/recordLineHtml\([^)]*,\s*"history"/.test(html), "历史区必须调用 variant=history");
-  const hist = fnSource("histItemHtml");
-  assert.ok(hist.includes("return recordLineHtml("), "histItemHtml 必须改为薄包装");
-  assert.equal(/histTypeTag\(|histBadge\(/.test(hist), false, "薄包装不得重复渲染逻辑");
+  // histItemHtml 已删除（4b-2b 清理）或仅允许薄包装，不得保留独立渲染。
+  if (html.includes("function histItemHtml")) {
+    const hist = fnSource("histItemHtml");
+    assert.ok(hist.includes("return recordLineHtml("), "histItemHtml 只能是薄包装");
+    assert.equal(/histTypeTag\(|histBadge\(/.test(hist), false, "薄包装不得重复渲染逻辑");
+  }
   assert.equal(html.includes("function logLineHtml"), false, "旧 logLineHtml 独立实现必须移除");
 });
 
@@ -56,12 +58,21 @@ test("B3 自动滚底只在 enterRecords，不在 pollLog", () => {
 });
 
 test("B4 颜色令牌未动（ui-tokens 外部跑 6/6）", () => {
-  // :root 颜色令牌块与 4a 基线逐字节一致（HEAD e5fbafe）。
+  // 只锁定 :root 的令牌集合（不改值就不会误报）；值仍由 ui-tokens 6/6 校验。
   const start = html.indexOf(":root");
   const end = html.indexOf("}", start) + 1;
   const rootBlock = html.slice(start, end);
-  const sha = crypto.createHash("sha256").update(rootBlock).digest("hex");
-  assert.equal(sha, "3dfa3699422554885f02341b7c747607e93316f656650a3a2a7edb9fb95251d3");
+  const names = Array.from(new Set(Array.from(rootBlock.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)).map((m) => m[1]))).sort();
+  assert.deepEqual(names, [
+    "--accent", "--accent-active", "--accent-deep", "--accent-soft", "--accent-strong", "--accent-text",
+    "--bg", "--border", "--border-hover", "--border-strong", "--card", "--danger", "--err", "--focus",
+    "--font-mono", "--font-ui", "--hover", "--ink", "--log-error", "--log-head", "--log-info", "--log-time",
+    "--log-type", "--log-warn", "--mono", "--muted", "--ok", "--ok-border", "--ok-glow", "--ok-text",
+    "--on-accent", "--pad-x", "--placeholder", "--radius", "--radius-sm", "--scroll-thumb",
+    "--scroll-thumb-hover", "--shadow", "--shadow-inset", "--shadow-pop", "--sidebar", "--surface",
+    "--surface-active", "--term-bg", "--term-border", "--term-ink", "--term-muted", "--toast-bg",
+    "--track", "--warn", "--warn-text",
+  ]);
 
   // 新渲染器只复用既有日志色令牌，不引入字面色值。
   const src = fnSource("recordLineHtml");
