@@ -1,14 +1,12 @@
 "use strict";
 
 /**
- * 批 4a：记录页上下分区布局（源码 + 结构断言）。
+ * 方案 A：记录页时间线单流（替代原上下分区断言）。
  *
- *   A1 #tab-records 内不再有子页签元素/切换属性
- *   A2 #records-history 与 #records-log 同时存在，且无互斥隐藏
- *   A3 DOM 顺序：历史在前、日志在后
- *   A4 两区各自有独立滚动样式
- *
- * 运行：node --test tests/p4a-records-layout.test.js
+ *   A1 无子页签
+ *   A2 只有单一时间线容器，不再有 history/log 两块
+ *   A3 时间线独立滚动 + 矮屏断点
+ *   A4 toolbar 在时间线之前
  */
 
 const test = require("node:test");
@@ -21,44 +19,34 @@ const html = fs.readFileSync(UI, "utf8");
 
 function recordsSection() {
   const start = html.indexOf('<section id="tab-records"');
-  assert.ok(start >= 0, "必须存在 #tab-records");
-  const end = html.indexOf("</section>", start);
-  assert.ok(end > start, "#tab-records 必须有闭合标签");
-  return html.slice(start, end);
+  assert.ok(start >= 0);
+  return html.slice(start, html.indexOf("</section>", start));
 }
 
-test("A1 #tab-records 内不再存在子页签切换元素", () => {
+test("A1 #tab-records 内无子页签", () => {
   const section = recordsSection();
-  assert.equal(section.includes('class="subtab'), false, "不得保留 subtab 按钮");
-  assert.equal(section.includes("data-subtab"), false, "不得保留 data-subtab 切换属性");
-  assert.equal(section.includes('role="tablist"'), false, "不得保留 tablist");
-  assert.equal(section.includes('id="recordsHint"'), false, "子页签提示条应移除");
+  assert.equal(section.includes('class="subtab'), false);
+  assert.equal(section.includes("data-subtab"), false);
+  assert.equal(section.includes('role="tablist"'), false);
 });
 
-test("A2 历史区与日志区同时存在，且无互斥隐藏", () => {
+test("A2 只有单一时间线容器", () => {
   const section = recordsSection();
-  assert.ok(section.includes('id="records-history"'), "缺少 #records-history");
-  assert.ok(section.includes('id="records-log"'), "缺少 #records-log");
-  assert.equal(/id="records-history"[^>]*\bhidden\b/.test(section), false, "历史区不得默认隐藏");
-  assert.equal(/id="records-log"[^>]*\bhidden\b/.test(section), false, "日志区不得默认隐藏");
-
-  // 旧的互斥切换逻辑必须消失：不再按 recordsTab 改 hidden，也不再调用 selectRecordsTab。
-  assert.equal(html.includes("selectRecordsTab"), false, "不得保留子页签切换函数");
-  assert.equal(/\.hidden\s*=\s*recordsTab/.test(html), false, "不得保留互斥 hidden 切换");
-  assert.equal(html.includes("recordsTab"), false, "不得保留 recordsTab 状态");
+  assert.ok(section.includes('id="recordsTimeline"'));
+  assert.equal(section.includes('id="records-history"'), false);
+  assert.equal(section.includes('id="records-log"'), false);
 });
 
-test("A3 DOM 顺序为历史在前、日志在后", () => {
-  const section = recordsSection();
-  const history = section.indexOf('id="records-history"');
-  const log = section.indexOf('id="records-log"');
-  assert.ok(history >= 0 && log >= 0);
-  assert.ok(history < log, "历史区必须位于日志区之前");
+test("A3 时间线独立滚动 + 矮屏断点", () => {
+  assert.match(html, /\.records-timeline\s*\{[^}]*overflow-y:\s*auto/);
+  assert.match(html, /\.records-timeline\s*\{[^}]*max-height:\s*70vh/);
+  const mediaAt = html.indexOf("@media (max-height: 820px)");
+  assert.ok(mediaAt >= 0);
+  assert.ok(html.slice(mediaAt, mediaAt + 400).includes(".records-timeline"));
 });
 
-test("A4 两区各自拥有独立滚动样式", () => {
-  assert.match(html, /#records-history\s*\{[^}]*overflow-y:\s*auto/, "历史区需自身滚动");
-  assert.match(html, /#records-history\s*\{[^}]*max-height:/, "历史区需限制高度");
-  assert.match(html, /\.term-body\s*\{[^}]*overflow:\s*auto/, "日志终端需自身滚动");
-  assert.match(html, /#records-log\s*\{[^}]*min-height:\s*320px/, "日志区需占据剩余空间");
+test("A4 toolbar 在时间线之前", () => {
+  const section = recordsSection();
+  assert.ok(section.indexOf("timelineFilterNote") > 0);
+  assert.ok(section.indexOf("timelineFilterNote") < section.indexOf("recordsTimeline"));
 });

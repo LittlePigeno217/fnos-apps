@@ -37,9 +37,8 @@ test("B1 recordLineHtml 存在且按 variant 分支", () => {
 
 test("B2 历史区与日志区共用 recordLineHtml，旧独立渲染器已移除", () => {
   const calls = (html.match(/recordLineHtml\(/g) || []).length - 1; // 去掉函数定义
-  assert.ok(calls >= 2, "两区都必须调用同一渲染器，实际调用 " + calls);
-  assert.ok(/recordLineHtml\([^)]*,\s*"log"/.test(html), "日志区必须调用 variant=log");
-  assert.ok(/recordLineHtml\([^)]*,\s*"history"/.test(html), "历史区必须调用 variant=history");
+  assert.ok(calls >= 1, "时间线日志必须调用同一渲染器，实际调用 " + calls);
+  assert.ok(/recordLineHtml\(x,\s*x\.kind === "task" \? "history" : "log"/.test(html), "日志/任务行必须复用同一渲染器");
   // histItemHtml 已删除（4b-2b 清理）或仅允许薄包装，不得保留独立渲染。
   if (html.includes("function histItemHtml")) {
     const hist = fnSource("histItemHtml");

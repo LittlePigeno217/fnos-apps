@@ -54,29 +54,26 @@ test("X2 历史加载更多：cursor + append + has_more 隐藏", () => {
   const src = fnSource("loadMoreHistory");
   assert.match(src, /records\?scope=task&limit=50&cursor="\s*\+\s*encodeURIComponent\(historyCursor\)/);
   assert.match(src, /historyAll\s*=\s*historyAll\.concat\(more\)/, "新页必须 append");
-  const render = fnSource("renderHistoryPage");
-  assert.match(render, /more\.hidden\s*=\s*!historyHasMore/);
+  const render = fnSource("renderTimeline");
+  assert.match(render, /historyMoreBtn"\)\) el\("historyMoreBtn"\)\.hidden\s*=\s*!historyHasMore/);
   assert.ok(html.includes('id="historyMoreBtn"'));
   assert.ok(html.includes('onclick="loadMoreHistory()"'));
 });
 
 test("X3 历史行 taskId 过滤日志 + 返回全部日志", () => {
-  const line = fnSource("recordLineHtml");
-  assert.match(line, /rec\.taskId\s*\?/);
-  assert.ok(line.includes("data-taskid"));
-
-  const bind = fnSource("bindHistoryRowClicks");
-  assert.match(bind, /\.hist-item\[data-taskid\]/);
-  assert.match(bind, /filterLogsByTask/);
+  const group = fnSource("timelineGroupHtml");
+  assert.match(group, /data-taskid/);
+  assert.match(group, /filterLogsByTask/);
 
   const filter = fnSource("filterLogsByTask");
   assert.match(filter, /logTaskId\s*=\s*id/);
+  assert.match(filter, /renderTimeline\(\)/);
   assert.match(filter, /pollLog\(\)/);
 
   const poll = fnSource("pollLog");
   assert.match(poll, /taskId="\s*\+\s*encodeURIComponent\(logTaskId\)/);
   assert.match(fnSource("clearLogTaskFilter"), /logTaskId\s*=\s*""/);
-  assert.ok(html.includes("返回全部日志"));
+  assert.ok(html.includes("返回全部记录"));
 });
 
 test("X4 矮屏断点只改高度", () => {
@@ -93,8 +90,8 @@ test("X4 矮屏断点只改高度", () => {
     }
   }
   const block = html.slice(start, end);
-  assert.match(block, /#records-history\s*\{[^}]*max-height:\s*32vh/);
-  assert.match(block, /#records-log\s*\{[^}]*min-height:\s*240px/);
+  assert.match(block, /\.records-timeline\s*\{[^}]*max-height:\s*56vh/);
+  assert.match(block, /\.records-timeline\s*\{[^}]*min-height:\s*220px/);
   assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(block), false, "断点内不得出现 hex 色值");
   assert.equal(/\b(color|background|font-size|border-color)\s*:/.test(block), false, "断点内只允许高度类属性");
 });
@@ -148,26 +145,15 @@ test("X5 真实 STRM job：历史/日志带同一 taskId 且可过滤", async ()
   }
 });
 
-test("X6 日志重建：滚动补偿 + DOM 只渲染 300 行", () => {
-  const src = fnSource("renderLogWindow");
-  assert.match(src, /atBottom\s*=\s*\(box\.scrollHeight\s*-\s*box\.scrollTop\s*-\s*box\.clientHeight\)\s*<\s*40/);
-  assert.match(src, /box\.scrollTop\s*=\s*atBottom\s*\?\s*box\.scrollHeight\s*:\s*prevT\s*\+\s*\(box\.scrollHeight\s*-\s*prevH\)/);
-  assert.match(src, /const start = Math\.max\(0, end - LOG_MAX_ROWS\)/);
-  assert.match(src, /const visible = shown\.slice\(start, end\)/);
-  assert.match(src, /for \(const it of visible\)/);
-  assert.match(html, /const LOG_MAX_ROWS = 300/);
-
-  // 中部阅读 + 新日志：补偿后 scrollTop 不归零（520 + 20）。
-  const prevT = 520;
-  const prevH = 1200;
-  const newH = 1220;
-  const atBottom = false;
-  assert.equal(atBottom ? newH : prevT + (newH - prevH), 540);
-
-  // 窗口算术：任何总量下 DOM 行数都不超过 300。
-  for (const total of [50, 300, 400, 2000]) {
-    const end = Math.max(total, Math.min(300, total));
-    const start = Math.max(0, end - 300);
-    assert.ok(end - start <= 300, "total=" + total);
-  }
+test("X6 时间线首屏上限 + 组内日志默认折叠", () => {
+  assert.match(html, /const TIMELINE_RENDER_LIMIT = 120/);
+  const render = fnSource("renderTimeline");
+  assert.match(render, /groups\.slice\(start\)/);
+  const group = fnSource("timelineGroupHtml");
+  assert.match(group, /timelineExpanded\.has\(g\.key\)/);
+  assert.match(group, /tl-logs"' \+ \(open \? '' : ' hidden'\)/);
+  assert.match(group, /slice\(0, LOG_MAX_ROWS\)/);
+  // 加载更早后保持视口（prepend 补偿）。
+  const earlier = fnSource("loadEarlierLogs");
+  assert.match(earlier, /box\.scrollTop\s*=\s*prevT\s*\+\s*\(box\.scrollHeight\s*-\s*prevH\)/);
 });

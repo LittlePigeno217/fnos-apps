@@ -200,15 +200,13 @@ test("W4 records 响应经 item.legacy 适配后喂给 recordLineHtml", () => {
   const refresh = sliceFunction(html, "refreshHistory");
   assert.match(refresh, /r\.data\.items/);
   assert.match(refresh, /it\.legacy/);
-  const render = sliceFunction(html, "renderHistoryPage");
-  assert.match(render, /recordLineHtml\(it, "history"/);
+  const group = sliceFunction(html, "timelineGroupHtml");
+  assert.match(group, /recordLineHtml\(x, x\.kind === "task" \? "history" : "log"/);
 
   const poll = sliceFunction(html, "pollLog");
   assert.match(poll, /logItemsFromResponse\(r\)/);
   const adapter = sliceFunction(html, "logItemsFromResponse");
   assert.match(adapter, /it\.legacy/);
-  const logRender = sliceFunction(html, "renderLogWindow");
-  assert.match(logRender, /recordLineHtml\([^)]*"log"/);
 
   // 适配后的对象必须保留历史/日志渲染所需的旧字段。
   assert.match(html, /function recordLineHtml\(rec, variant, inEarlier\)/);
