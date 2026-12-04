@@ -66,17 +66,9 @@ test("H1 errors>0 时不再以「生成完成」作为结果摘要", () => {
   assert.match(fn, /tint\("strmOnceResult",\s*onceOk\)/, "涂色应以「success 且零错误」为准");
 });
 
-test("H2 缺 ok 字段不计为成功（统计与明细徽标）", () => {
-  const stats = sliceFunction(html, "renderHistStats");
-  assert.doesNotMatch(stats, /ok\s*!==\s*false/, "renderHistStats 不得把缺字段当成功");
-  assert.equal(
-    (stats.match(/filter\(x => x\.ok === true/g) || []).length,
-    2,
-    "总成功与今日成功都必须用 x.ok === true"
-  );
-  const item = sliceFunction(html, "timelineStatusText");
-  assert.match(item, /h\.ok\s*===\s*true/, "任务行只认 ok === true");
-  assert.doesNotMatch(item, /h\.ok\s*!==\s*false/, "任务行不得把缺字段当成功");
+test("H2 错误日志行有明确标记", () => {
+  const item = sliceFunction(html, "logLineHtml");
+  assert.match(item, /toUpperCase\(\)\s*===\s*"ERROR"/, "日志错误行必须有明确标记");
 });
 
 // ── strmOnce 真值层 ────────────────────────────────────────────

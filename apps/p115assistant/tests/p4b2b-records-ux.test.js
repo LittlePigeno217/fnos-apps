@@ -44,36 +44,10 @@ function fnSource(name) {
 test("X1 日志加载更早：before + prepend + 滚动保持", () => {
   const src = fnSource("loadEarlierLogs");
   assert.match(src, /before="\s*\+\s*encodeURIComponent\(first\.id\)/);
-  assert.match(src, /logLoaded\s*=\s*mergeLogItems\(older,\s*logLoaded\)/, "older 必须 prepend 到现有列表");
+  assert.match(src, /logLoaded\s*=\s*mergeLogItems\(olderNew,\s*logLoaded\)/, "older 必须 prepend 到现有列表");
   assert.match(src, /box\.scrollTop\s*=\s*prevT\s*\+\s*\(box\.scrollHeight\s*-\s*prevH\)/, "必须保持滚动位置");
   assert.ok(html.includes('id="logEarlierBtn"'));
   assert.ok(html.includes("加载更早"));
-});
-
-test("X2 历史加载更多：cursor + append + has_more 隐藏", () => {
-  const src = fnSource("loadMoreHistory");
-  assert.match(src, /records\?scope=task&limit=50&cursor="\s*\+\s*encodeURIComponent\(historyCursor\)/);
-  assert.match(src, /historyAll\s*=\s*historyAll\.concat\(more\)/, "新页必须 append");
-  const render = fnSource("renderTimeline");
-  assert.match(render, /historyMoreBtn"\)\) el\("historyMoreBtn"\)\.hidden\s*=\s*!historyHasMore/);
-  assert.ok(html.includes('id="historyMoreBtn"'));
-  assert.ok(html.includes('onclick="loadMoreHistory()"'));
-});
-
-test("X3 历史行 taskId 过滤日志 + 返回全部日志", () => {
-  const row = fnSource("taskFlowRowHtml");
-  assert.match(row, /data-taskid/);
-  assert.match(row, /toggleTaskFlow/);
-
-  const filter = fnSource("filterLogsByTask");
-  assert.match(filter, /logTaskId\s*=\s*id/);
-  assert.match(filter, /renderTimeline\(\)/);
-  assert.match(filter, /pollLog\(\)/);
-
-  const poll = fnSource("pollLog");
-  assert.match(poll, /taskId="\s*\+\s*encodeURIComponent\(logTaskId\)/);
-  assert.match(fnSource("clearLogTaskFilter"), /logTaskId\s*=\s*""/);
-  assert.ok(html.includes("返回全部记录"));
 });
 
 test("X4 矮屏断点只改高度", () => {
@@ -133,8 +107,7 @@ test("X5 真实 STRM job：历史/日志带同一 taskId 且可过滤", async ()
     assert.ok(server.records({ scope: "log", taskId: "job-x5" }).data.items.length >= 1);
     assert.equal(server.records({ scope: "task" }).data.items.find((x) => x.event === "SYNC_DONE").taskId, "job-x5");
 
-    // UI 渲染/过滤入口仍由 taskId 驱动。
-    assert.match(fnSource("taskFlowRowHtml"), /data-taskid/);
+    assert.match(fnSource("logLineHtml"), /recordLineHtml\(rec, "log"\)/);
   } finally {
     console.log = quiet;
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 忽略 */ }
@@ -144,14 +117,12 @@ test("X5 真实 STRM job：历史/日志带同一 taskId 且可过滤", async ()
   }
 });
 
-test("X6 时间线首屏上限 + 组内日志默认折叠", () => {
+test("X6 日志流窗口上限 + 小时聚合折叠", () => {
   assert.match(html, /const TIMELINE_RENDER_LIMIT = 120/);
-  const render = fnSource("renderTimeline");
-  assert.match(render, /entries\.slice\(start\)/);
-  const row = fnSource("taskFlowRowHtml");
-  assert.match(row, /taskExpanded\.has\(entry\.key\)/);
-  assert.match(row, /tf-logs"' \+ \(open \? '' : ' hidden'\)/);
-  assert.match(fnSource("taskLogsHtml"), /slice\(0, LOG_MAX_ROWS\)/);
+  const render = fnSource("renderLogStream");
+  assert.match(render, /units\.slice\(start\)/);
+  assert.match(fnSource("buildLogUnits"), /SYSTEM_CONSOLE/);
+  assert.match(render, /expandedBuckets\.has\(u\.key\)/);
   // 加载更早后保持视口（prepend 补偿）。
   const earlier = fnSource("loadEarlierLogs");
   assert.match(earlier, /box\.scrollTop\s*=\s*prevT\s*\+\s*\(box\.scrollHeight\s*-\s*prevH\)/);

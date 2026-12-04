@@ -186,31 +186,24 @@ test("W2 关闭态 records_clear{task} 清旧 JSON，新表字节不变", () => 
   });
 });
 
-test("W3 界面三处取数已切到 records / records_clear", () => {
+test("W3 界面只调 records 日志接口", () => {
   assert.equal(html.includes('call("history")'), false, "不得再调用 history");
   assert.equal(html.includes("log_tail"), false, "不得再出现 log_tail");
   assert.equal(html.includes('call("history_clear"'), false, "不得再调用 history_clear");
-  assert.ok(html.includes('call("records?scope=task&limit=50")'), "历史应调 records task");
-  assert.match(html, /call\("records\?scope=log&limit=2000"\s*\+\s*\(logTaskId\s*\?/,
-    "日志应调 records log 全量上限（含 taskId 拼接）");
-  assert.ok(html.includes('call("records_clear", "POST", { scope: "task" })'), "清空应调 records_clear");
+  assert.ok(html.includes('"records?scope=log&limit=2000"'), "日志应调 records log 全量上限");
+  assert.equal(html.includes("records?scope=task"), false, "纯日志页不再请求 task");
+  assert.equal(html.includes("records_clear"), false, "纯日志页无清空入口");
 });
 
-test("W4 records 响应经 item.legacy 适配后喂给 recordLineHtml", () => {
-  const refresh = sliceFunction(html, "refreshHistory");
-  assert.match(refresh, /r\.data\.items/);
-  assert.match(refresh, /it\.legacy/);
-  const logs = sliceFunction(html, "taskLogsHtml");
-  assert.match(logs, /recordLineHtml\(l, "log"/);
-
+test("W4 records 响应经 item.legacy 适配后喂给日志渲染器", () => {
   const poll = sliceFunction(html, "pollLog");
   assert.match(poll, /logItemsFromResponse\(r\)/);
   const adapter = sliceFunction(html, "logItemsFromResponse");
   assert.match(adapter, /it\.legacy/);
 
-  // 适配后的对象必须保留历史/日志渲染所需的旧字段。
+  const line = sliceFunction(html, "logLineHtml");
+  assert.match(line, /recordLineHtml\(rec, "log"\)/);
   assert.match(html, /function recordLineHtml\(rec, variant, inEarlier\)/);
-  assert.ok(html.includes("h.ok === true"));
   assert.ok(html.includes("rec.l") && html.includes("rec.y") && html.includes("rec.x"));
 });
 
@@ -221,29 +214,33 @@ test("W5 颜色令牌未动（ui-tokens 外部实跑 6/6）", () => {
   assert.equal(sha, "3dfa3699422554885f02341b7c747607e93316f656650a3a2a7edb9fb95251d3");
 });
 
-test("W6 400 条日志：界面窗口取最新 300 条（line 100…399）", () => {
+test("W6 400 条日志：拉全量 2000 并在前端按升序窗口渲染", () => {
   withEnv("1", () => {
     const dir = tempDir("w6");
     const recs = Array.from({ length: 400 }, (_, i) => makeLog(i));
     seedRecords(dir, recs);
     const server = makeServer(dir);
 
-    // 旧实现（limit=300）拿到最旧 300：line 0…299。
-    const old = server.records({ scope: "log", limit: 300 }).data.items.map((it) => it.legacy);
-    assert.equal(old[0].x, "line 0");
-    assert.equal(old[299].x, "line 299");
-
-    // 新实现：limit=2000 全量 + 末尾 LOG_MAX_ROWS=300 窗口 → line 100…399。
     const all = server.records({ scope: "log", limit: 2000 }).data.items.map((it) => it.legacy);
-    const win = all.slice(-300);
-    assert.equal(win.length, 300);
-    assert.equal(win[0].x, "line 100");
-    assert.equal(win[299].x, "line 399");
-    assert.deepEqual(win.map((x) => x.x), server.logTail(0, 300).data.lines.map((x) => x.x));
+    assert.equal(all.length, 400);
+    assert.equal(all[0].x, "line 0");
+    assert.equal(all[399].x, "line 399");
 
-    // 结构护栏：请求上限与窗口截断必须同时在源码里。
-    assert.match(html, /call\("records\?scope=log&limit=2000"\s*\+\s*\(logTaskId\s*\?/);
-    assert.ok(html.includes(".slice(-LOG_MAX_ROWS)"));
+    // 请求上限与数据层去重上限在源码里。
+    assert.ok(html.includes('"records?scope=log&limit=2000"'));
+    assert.match(sliceFunction(html, "mergeLogItems"), /slice\(-2000\)/);
+
+    // 任意翻页后窗口最后一单元仍是最新。
+    const startFn = new Function(
+      "TIMELINE_RENDER_LIMIT", "TIMELINE_RENDER_HARD_CAP",
+      sliceFunction(html, "timelineWindowStart") + "\nreturn timelineWindowStart;"
+    )(120, 300);
+    const before = Array.from({ length: 150 }, (_, i) => "g" + i);
+    const afterOlder = Array.from({ length: 30 }, (_, i) => "old" + i).concat(before);
+    const initialLast = before.slice(startFn(before.length, null)).pop();
+    const afterLast = afterOlder.slice(startFn(afterOlder.length, 0)).pop();
+    assert.equal(initialLast, "g149");
+    assert.equal(afterLast, "g149");
   });
 });
 

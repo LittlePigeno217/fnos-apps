@@ -37,13 +37,7 @@ function fnSource(name) {
   throw new Error("函数花括号不闭合：" + name);
 }
 
-test("C1 历史/日志分页均有 in-flight 防重与 finally 恢复", () => {
-  const hist = fnSource("loadMoreHistory");
-  assert.match(hist, /if \(historyLoading \|\| !historyHasMore/);
-  assert.match(hist, /historyLoading = true/);
-  assert.match(hist, /btn\.disabled = true/);
-  assert.match(hist, /finally\s*\{[\s\S]*historyLoading = false[\s\S]*btn\.disabled = false/);
-
+test("C1 日志加载更早有 in-flight 防重与 finally 恢复", () => {
   const log = fnSource("loadEarlierLogs");
   assert.match(log, /if \(logEarlierLoading\) return/);
   assert.match(log, /logEarlierLoading = true/);

@@ -47,6 +47,6 @@ test("A3 时间线独立滚动 + 矮屏断点", () => {
 
 test("A4 toolbar 在时间线之前", () => {
   const section = recordsSection();
-  assert.ok(section.indexOf("timelineFilterNote") > 0);
-  assert.ok(section.indexOf("timelineFilterNote") < section.indexOf("recordsTimeline"));
+  assert.ok(section.indexOf("logLoadedNote") > 0);
+  assert.ok(section.indexOf("logLoadedNote") < section.indexOf("recordsTimeline"));
 });

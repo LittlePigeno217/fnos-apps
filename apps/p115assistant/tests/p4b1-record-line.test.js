@@ -45,15 +45,17 @@ test("B2 历史区与日志区共用 recordLineHtml，旧独立渲染器已移�
     assert.ok(hist.includes("return recordLineHtml("), "histItemHtml 只能是薄包装");
     assert.equal(/histTypeTag\(|histBadge\(/.test(hist), false, "薄包装不得重复渲染逻辑");
   }
-  assert.equal(html.includes("function logLineHtml"), false, "旧 logLineHtml 独立实现必须移除");
+  const logLine = fnSource("logLineHtml");
+  assert.ok(logLine.includes('recordLineHtml(rec, "log")'), "logLineHtml 只是行包装");
 });
 
-test("B3 自动滚底只在 enterRecords，不在 pollLog", () => {
+test("B3 进入页滚底；轮询仅在底部时吸附", () => {
   const enter = fnSource("enterRecords");
   const poll = fnSource("pollLog");
   assert.ok(/scrollTop\s*=\s*[^;]*scrollHeight/.test(enter), "进入记录页必须滚到底部");
   assert.ok(enter.includes("await pollLog()"), "必须先拉日志再滚底");
-  assert.equal(/scrollTop\s*=/.test(poll), false, "轮询不得强制滚底");
+  assert.match(poll, /box\.scrollTop = logScrollAfterAppend\(box, atBottom, prevT\)/, "轮询只在底部吸附，否则保持 prevT");
+  assert.equal(/box\.scrollTop\s*=\s*box\.scrollHeight/.test(poll), false, "轮询不得无条件滚底");
 });
 
 test("B4 颜色令牌未动（ui-tokens 外部跑 6/6）", () => {

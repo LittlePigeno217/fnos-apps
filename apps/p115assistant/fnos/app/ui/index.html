@@ -463,33 +463,20 @@
   .logf { color: var(--muted); }
   .logf:hover { color: var(--ink); }
 
-  /* ---------- 记录页：N1 极简任务流（任务行 + 系统事件行 + 行内日志） ---------- */
+  /* ---------- 记录页：纯运行日志流（小时聚合 + 底部吸附） ---------- */
   .subpane { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   .records-stack { min-height: 0; display: flex; flex-direction: column; gap: 12px; }
   .records-timeline {
     flex: 1 1 auto; min-height: 320px; max-height: 70vh; overflow-y: auto;
     overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; padding-right: 2px;
   }
-  .tf-row { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); overflow: hidden; }
-  .tf-row.tf-fail { border-color: var(--err); border-left: 3px solid var(--err); }
-  .tf-row.tf-system { opacity: .86; border-style: dashed; }
-  .tf-head {
-    width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px 12px;
-    background: transparent; border: 0; color: var(--ink); font: inherit; text-align: left; cursor: pointer;
-  }
-  .tf-head:hover { background: var(--surface); }
-  .tf-time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; flex: none; }
-  .tf-type { font-size: 12px; color: var(--muted); flex: none; }
-  .tf-title { font-weight: 600; font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tf-status { font-size: 12px; font-weight: 600; flex: none; }
-  .tf-task.tf-fail .tf-status { color: var(--err); }
-  .tf-counts { margin-left: auto; font-size: 11.5px; color: var(--muted); flex: none; }
-  .tf-dur { font-size: 11.5px; color: var(--muted); flex: none; }
-  .tf-chev { width: 12px; height: 12px; flex: none; color: var(--muted); transition: transform .15s ease; }
-  .tf-row.tf-open .tf-chev { transform: rotate(180deg); }
-  .tf-logs { border-top: 1px solid var(--border); padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; background: var(--surface); }
-  .tf-logs[hidden] { display: none; }
-  .tf-log { font-size: 12px; line-height: 1.5; }
+  .ls-hour { font-size: 11px; color: var(--muted); border-bottom: 1px solid var(--border); margin: 6px 0 2px; padding-bottom: 2px; }
+  .ls-line { border-left: 3px solid transparent; padding: 4px 8px; font-size: 12px; line-height: 1.55; border-bottom: 1px solid var(--border); cursor: pointer; }
+  .ls-line:hover { background: var(--surface); }
+  .ls-line.ls-error { border-left-color: var(--err); }
+  .ls-bucket { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); padding: 6px 10px; font-size: 12px; color: var(--muted); cursor: pointer; }
+  .ls-bucket:hover { color: var(--ink); }
+  .ls-json { margin: 6px 0 8px; padding: 8px 10px; background: var(--term-bg); color: var(--term-ink); border-radius: var(--radius-sm); overflow-x: auto; white-space: pre-wrap; font-family: var(--font-mono); font-size: 11.5px; }
   @media (max-height: 820px) {
     .records-timeline { max-height: 56vh; min-height: 220px; }
   }
@@ -1266,47 +1253,51 @@
         </div>
       </section>
 
-      <!-- 记录：时间线单流。任务事件作分组头，关联日志折叠在组内；无 taskId 归入未关联组。 -->
+      <!-- 记录：纯运行日志流。小时聚合系统输出，WARN+ 直出，底部吸附最新。 -->
       <section id="tab-records" class="pane" hidden>
         <div class="tab-stack records-stack">
           <div class="seg seg-actions">
             <div class="toolbar">
-              <span class="muted">记录时间线 · 本地时间</span>
-              <span class="muted" id="timelineFilterNote" hidden></span>
+              <span class="muted">运行日志 · 本地时间</span>
+              <span class="muted" id="logLoadedNote"></span>
               <span class="grow"></span>
-              <button class="btn btn-mini" id="timelineFailBtn" aria-pressed="false" onclick="toggleTimelineFailFilter()">仅失败</button>
+              <button class="btn btn-mini" id="warnPlusBtn" aria-pressed="false" onclick="toggleWarnPlus()">仅 WARN+</button>
               <button class="btn btn-mini" id="logEarlierBtn" onclick="loadEarlierLogs()" hidden>加载更早</button>
-              <button class="btn btn-mini" id="historyMoreBtn" onclick="loadMoreHistory()" hidden>加载更多</button>
-              <button class="btn btn-mini" id="logAllBtn" onclick="clearLogTaskFilter()" hidden>返回全部记录</button>
-              <button class="btn" onclick="refreshTimelineAll()">
+              <button class="btn" onclick="pollLog()">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 3v6h-6"/></svg>
                 刷新
               </button>
             </div>
           </div>
-          <div class="seg seg-flat">
-            <div class="hist-alert" id="conflictBlock" hidden>
-              <div class="alert-head">
-                <span>⚠ 上传身份冲突</span>
-                <span class="grow"></span>
-                <button class="btn btn-mini" onclick="refreshConflicts()">刷新</button>
-              </div>
-              <div class="table-wrap" style="margin-top:10px">
-                <table id="conflictTable" hidden>
-                  <thead><tr><th>本地文件</th><th>115 目录</th><th>记录标识</th><th>远端标识</th><th class="ops">处理</th></tr></thead>
-                  <tbody></tbody>
-                </table>
-              </div>
+          <div class="seg seg-tight">
+            <div class="log-filters">
+              <span class="muted" style="font-size:12px">级别</span>
+              <select id="logLevelSel" class="input" style="width:110px" onchange="renderLogStream()">
+                <option value="ALL">全部</option>
+                <option value="WARN+">WARN+</option>
+                <option value="ERROR">ERROR</option>
+              </select>
+              <span class="muted" style="font-size:12px">来源</span>
+              <select id="logSourceSel" class="input" style="width:120px" onchange="reloadLogStream()">
+                <option value="">全部</option>
+                <option>UPLOAD</option><option>SYNC</option><option>WATCH</option><option>RISK</option>
+                <option>CONFIG</option><option>LINK</option><option>CHECKIN</option><option>SYSTEM</option>
+              </select>
+              <span class="muted" style="font-size:12px">时间</span>
+              <select id="logRangeSel" class="input" style="width:100px" onchange="reloadLogStream()">
+                <option value="all">全部</option>
+                <option value="today">今天</option>
+                <option value="3d">近 3 天</option>
+              </select>
+              <input id="logKeyword" class="input" style="flex:1;min-width:140px" placeholder="搜索已加载日志…" oninput="debounceKeyword()">
+              <span class="muted" id="logKeywordNote" style="font-size:11.5px"></span>
+              <span class="err" id="logError" hidden></span>
+              <button class="btn btn-mini" id="logRetryBtn" hidden onclick="pollLog()">重试</button>
             </div>
-            <p class="empty" id="conflictEmpty" hidden></p>
           </div>
           <div class="records-timeline" id="recordsTimeline"></div>
-          <p class="empty" id="timelineEmpty">暂无记录</p>
-          <div class="hist-foot">
-            <span class="muted">清空会删除全部执行记录（今日签到状态保留），需再次确认。</span>
-            <span class="grow"></span>
-            <button class="btn danger" onclick="clearHistory()" title="清空历史执行记录（保留今日签到状态）">清空历史</button>
-          </div>
+          <p class="empty" id="timelineEmpty">还没有运行日志。</p>
+          <button class="btn btn-mini" id="logNewBtn" style="position:sticky;bottom:8px;align-self:flex-end" hidden onclick="scrollLogToBottom()">↓ 新日志</button>
         </div>
       </section>
 
@@ -3740,20 +3731,11 @@ document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{
   if (firstInput && !firstInput.disabled) firstInput.focus({ preventScroll: true });
 });
 
-/* ---- 记录页：上下分区单页（历史在上、日志在下），两区同时加载 ----
-   日志轮询仍是 boot() 里的无条件 4s；这里只在进页时补拉一次历史与冲突。
-   两区不再互斥隐藏，渲染/请求函数保持不变。 */
+/* ---- 记录页：纯运行日志流；进入页时拉一次并吸附底部 ---- */
 async function enterRecords(){
-  refreshHistory();
-  refreshConflicts();
   await pollLog();
-  // 时间线升序（旧→新）：仅进入页时滚到底部；轮询不强制滚底。
   const box = el("recordsTimeline");
   if (box) box.scrollTop = box.scrollHeight;
-}
-function refreshTimelineAll(){
-  refreshHistory();
-  pollLog();
 }
 
 /* ---- 网盘 ---- */
@@ -4821,7 +4803,6 @@ function finishStrmJob(job){
     tint("strmResult", job.state === "done" && !(Number(job.errors) > 0));
   }
   loadStrmMappings();
-  if (typeof refreshHistory === "function") refreshHistory();
 }
 async function cancelStrmJob(){
   const btn = el("strmJobCancelBtn");
@@ -4936,19 +4917,27 @@ async function hotfixMiniApply(){
 let logLoaded = [];         // 当前已加载日志（升序，含 id/_ts，便于「加载更早」）
 let logHasEarlier = false;
 let logEarlierLegacyOnly = false;
-let logTaskId = "";         // 非空 = 仅看该任务日志
 let logEarlierLoading = false;
 let taskExpanded = new Set();
 let taskLogCache = new Map();
 let taskLogLoading = new Set();
-let timelineFailedOnly = false;
 let timelineRenderFrom = null;   // null = 跟随最新；否则为窗口起点（加载更早后前移）
+let warnPlus = false;
+let logKeyword = "";
+let logKeywordTimer = null;
+let expandedBuckets = new Set();
+let expandedRows = new Set();
+let pendingNewCount = 0;
 const TIMELINE_RENDER_LIMIT = 120;
-const TIMELINE_RENDER_HARD_CAP = 400;
+const TIMELINE_RENDER_HARD_CAP = 300;
 const LOG_MAX_ROWS = 300;   // 与 records?scope=log&limit=2000 + 末尾 300 窗口对齐
 const TYPE_LABELS = { UPLOAD:"上传", STRM:"STRM", WATCH:"监听", CHECKIN:"签到", RISK:"风控", CONFIG:"配置", LINK:"取链", SYSTEM:"系统" };
-/* 记录行统一渲染器：variant="history"（历史）/ "log"（日志）。
-   两区共用同一函数，仅按 variant 分支样式；底色、字号、徽标位置沿用原实现。 */
+function timelineWindowStart(total, from){
+  const latest = Math.max(0, total - TIMELINE_RENDER_LIMIT);
+  const base = from == null ? latest : Math.max(0, Math.min(from, latest));
+  return Math.max(base, total - TIMELINE_RENDER_HARD_CAP);
+}
+/* 运行日志行渲染器（N1 后只保留 log 分支）。 */
 function recordLineHtml(rec, variant, inEarlier){
   if (!rec || typeof rec !== "object") return "";
   if (variant === "log"){
@@ -4989,183 +4978,202 @@ function mergeLogItems(a, b){
   for (const it of (a || []).concat(b || [])) if (it && it.id) map.set(it.id, it);
   return Array.from(map.values()).sort((x, y) => (x._ts || 0) - (y._ts || 0)).slice(-2000);
 }
-function updateLogEarlierBtn(){
-  const btn = el("logEarlierBtn");
-  if (btn) btn.hidden = !logHasEarlier;
-}
-/* 全量重建当前窗口：历史/日志共用 recordLineHtml，筛选与计数口径保持旧行为。 */
-function timelineRecords(){
-  const map = new Map();
-  for (const rec of historyAll.concat(logLoaded)) if (rec && rec.id) map.set(rec.id, rec);
-  return Array.from(map.values()).sort((a, b) =>
-    (a._ts || 0) - (b._ts || 0) || String(a.id).localeCompare(String(b.id))
-  );
-}
 function isLegacyRecord(x){
   if (!x) return false;
   const o = String(x.originId || "");
   return /^(history|log):/.test(o) || o.startsWith("legacy-") || String(x.id || "").includes("legacy");
 }
-function taskFlowEntries(){
-  const all = timelineRecords().filter(x => !isLegacyRecord(x));
-  const tasks = new Map();
-  const system = [];
-  for (const rec of all){
-    if (rec.taskId){
-      if (rec.kind === "task"){
-        const prev = tasks.get(rec.taskId);
-        if (!prev || (rec._ts || 0) >= (prev._ts || 0)) tasks.set(rec.taskId, rec);
-      } else if (!tasks.has(rec.taskId)) {
-        tasks.set(rec.taskId, null);
+function logStreamItems(){
+  return logLoaded.filter(x => x && !isLegacyRecord(x))
+    .sort((a, b) => (a._ts || 0) - (b._ts || 0) || String(a.id).localeCompare(String(b.id)));
+}
+function logLevelPass(rec){
+  const sel = el("logLevelSel") ? el("logLevelSel").value : "ALL";
+  const lv = String(rec.l || "INFO").toUpperCase();
+  if (warnPlus || sel === "WARN+") return lv === "WARN" || lv === "ERROR";
+  if (sel === "ERROR") return lv === "ERROR";
+  return true;
+}
+function logKeywordPass(rec){
+  if (!logKeyword) return true;
+  return String(rec.x || rec.message || "").toLowerCase().includes(logKeyword.toLowerCase());
+}
+function logHourKey(ts){
+  const d = new Date(Number(ts) || 0);
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" +
+    String(d.getDate()).padStart(2, "0") + "T" + String(d.getHours()).padStart(2, "0");
+}
+function logHourLabel(ts){
+  const d = new Date(Number(ts) || 0);
+  const hm = String(d.getHours()).padStart(2, "0");
+  return (histDateKey(ts) === histDateKey(Date.now()) ? "" : histMd(ts) + " ") + hm + ":00–" + hm + ":59";
+}
+function buildLogUnits(items){
+  const units = [];
+  const buckets = new Map();
+  let lastHour = "";
+  for (const rec of items){
+    const hk = logHourKey(rec._ts);
+    if (hk !== lastHour){
+      units.push({ type: "hour", key: "h:" + hk, label: logHourLabel(rec._ts) });
+      lastHour = hk;
+    }
+    const agg = rec.event === "SYSTEM_CONSOLE" && String(rec.l || "").toUpperCase() === "INFO";
+    if (agg){
+      let bucket = buckets.get(hk);
+      if (!bucket){
+        bucket = { type: "bucket", key: "b:" + hk, items: [], _ts: rec._ts };
+        buckets.set(hk, bucket);
+        units.push(bucket);
       }
+      bucket.items.push(rec);
     } else {
-      system.push({ key: "sys:" + rec.id, type: "system", rec });
+      units.push({ type: "line", key: "l:" + rec.id, rec });
     }
   }
-  const entries = [];
-  for (const [taskId, rec] of tasks) if (rec) entries.push({ key: "task:" + taskId, type: "task", taskId, rec });
-  entries.push(...system);
-  entries.sort((a, b) => ((a.rec && a.rec._ts) || 0) - ((b.rec && b.rec._ts) || 0) || String(a.key).localeCompare(String(b.key)));
-  return entries;
+  return units;
 }
-function timelineStatusText(h){
-  if (!h) return "未知";
-  if (h.status === "cancelled") return "已取消";
-  if (h.status === "aborted") return "中止";
-  if (h.ok === false || h.status === "failed") return "失败";
-  if (h.ok === true || h.status === "ok") return "成功";
-  return "未知";
+function logLineHtml(rec){
+  const open = expandedRows.has(String(rec.id));
+  const err = String(rec.l || "").toUpperCase() === "ERROR";
+  const json = open
+    ? '<pre class="ls-json">' + esc(JSON.stringify({
+        ts: rec.ts, level: rec.l, source: rec.y, event: rec.event,
+        message: rec.x, taskId: rec.taskId || null, counts: rec.counts || null,
+      }, null, 2)) + '</pre>'
+    : "";
+  return '<div class="ls-line' + (err ? " ls-error" : "") + '" data-id="' + escAttr(String(rec.id || "")) +
+    '" onclick="toggleLogJson(this.dataset.id)">' + recordLineHtml(rec, "log") + json + '</div>';
 }
-function taskCountsText(rec){
-  const c = rec.counts;
-  if (!c) return String(rec.detail || "");
-  return `新增 ${c.added || 0} · 更新 ${c.updated || 0} · 删除 ${c.removed || 0} · 跳过 ${c.skipped || 0} · 错误 ${c.errors || 0}`;
+function logScrollAfterAppend(box, atBottom, prevT){
+  return atBottom ? box.scrollHeight : prevT;
 }
-function taskDurationText(ms){
-  if (typeof ms !== "number" || !Number.isFinite(ms)) return "";
-  return ms < 1000 ? Math.round(ms) + "ms" : (ms / 1000).toFixed(1) + "s";
-}
-function taskLogsHtml(taskId){
-  if (taskLogLoading.has(taskId)) return '<span class="muted">日志加载中…</span>';
-  const logs = taskLogCache.get(taskId);
-  if (!logs || !logs.length) return '<span class="muted">无关联日志</span>';
-  return logs.slice(0, LOG_MAX_ROWS).map(l => '<div class="tf-log">' + recordLineHtml(l, "log") + '</div>').join("");
-}
-function taskFlowRowHtml(entry){
-  const rec = entry.rec;
-  const ts = rec._ts || 0;
-  const time = histDateKey(ts) === histDateKey(Date.now()) ? histHm(ts) : histMdHm(ts);
-  const isSystem = entry.type === "system";
-  const typeName = isSystem ? "系统事件" : (HISTORY_TYPES[rec.type] || rec.type || "任务");
-  const title = isSystem ? (rec.title || rec.event || "系统事件") : (rec.title || rec.event || ("任务 " + entry.taskId));
-  const status = isSystem ? (rec.l || "INFO") : timelineStatusText(rec);
-  const counts = isSystem ? String(rec.x || rec.detail || "") : taskCountsText(rec);
-  const duration = isSystem ? "" : taskDurationText(rec.durationMs);
-  const fail = isTimelineFail(rec);
-  const open = taskExpanded.has(entry.key);
-  const body = isSystem
-    ? '<div class="tf-log">' + recordLineHtml(rec, "log") + '</div>'
-    : taskLogsHtml(entry.taskId);
-  return '<section class="tf-row' + (isSystem ? " tf-system" : " tf-task") + (fail ? " tf-fail" : "") + (open ? " tf-open" : "") + '">' +
-    '<button type="button" class="tf-head" data-key="' + escAttr(entry.key) + '" data-taskid="' + escAttr(entry.taskId || "") + '" onclick="toggleTaskFlow(this.dataset.key, this.dataset.taskid)">' +
-      '<span class="tf-time">' + esc(time) + '</span>' +
-      '<span class="tf-type">' + esc(typeName) + '</span>' +
-      '<span class="tf-title">' + esc(title) + '</span>' +
-      '<span class="tf-status">' + esc(status) + '</span>' +
-      '<span class="tf-counts">' + esc(counts) + '</span>' +
-      (duration ? '<span class="tf-dur">' + esc(duration) + '</span>' : '') +
-      '<svg class="tf-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>' +
-    '</button>' +
-    '<div class="tf-logs"' + (open ? '' : ' hidden') + '>' + body + '</div>' +
-  '</section>';
-}
-function isTimelineFail(x){
-  if (!x) return false;
-  if (x.kind === "task") return x.ok === false || ["failed", "aborted", "cancelled"].includes(x.status);
-  if (x.kind === "log"){
-    return String(x.l || "").toUpperCase() === "ERROR"
-      || /RISK|限流|429|中止/i.test(String(x.event || ""))
-      || /RISK|限流|429|中止/i.test(String(x.x || ""));
-  }
-  return x.ok === false || ["failed", "aborted", "cancelled"].includes(x.status);
-}
-function toggleTimelineFailFilter(){
-  timelineFailedOnly = !timelineFailedOnly;
-  timelineRenderFrom = null;
-  renderTimeline();
-}
-function timelineWindowStart(total, from){
-  const latest = Math.max(0, total - TIMELINE_RENDER_LIMIT);
-  const base = from == null ? latest : Math.max(0, Math.min(from, latest));
-  // 起点前移时尾部永远保留最新；总渲染组数硬顶 400（超出时从头部裁剪）。
-  return Math.max(base, total - TIMELINE_RENDER_HARD_CAP);
-}
-function renderTimeline(){
+function renderLogStream(){
   const box = el("recordsTimeline");
   if (!box) return;
-  let entries = taskFlowEntries();
-  if (timelineFailedOnly) entries = entries.filter(e => isTimelineFail(e.rec));
-  if (logTaskId) entries = entries.filter(e => e.type === "task" && e.taskId === logTaskId);
-  const start = timelineWindowStart(entries.length, timelineRenderFrom);
-  const visible = entries.slice(start);
+  const all = logStreamItems();
+  const items = all.filter(r => logLevelPass(r) && logKeywordPass(r));
+  const units = buildLogUnits(items);
+  const start = timelineWindowStart(units.length, timelineRenderFrom);
+  const visible = units.slice(start);
+  const atBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 40;
+  const prevT = box.scrollTop;
   let html = "";
-  for (const e of visible) html += taskFlowRowHtml(e);
+  for (const u of visible){
+    if (u.type === "hour"){
+      html += '<div class="ls-hour">' + esc(u.label) + '</div>';
+    } else if (u.type === "line"){
+      html += logLineHtml(u.rec);
+    } else {
+      const open = expandedBuckets.has(u.key) || !!logKeyword;
+      html += '<div class="ls-bucket" data-key="' + escAttr(u.key) + '" onclick="toggleLogBucket(this.dataset.key)">' +
+        '系统输出 ×' + u.items.length + '（' + esc(logHourLabel(u._ts)) + '）</div>';
+      if (open) html += u.items.map(logLineHtml).join("");
+    }
+  }
   box.innerHTML = html;
+  box.scrollTop = logScrollAfterAppend(box, atBottom, prevT);
   const empty = el("timelineEmpty");
   if (empty){
-    if (entries.length){
+    if (items.length){
       empty.hidden = true;
     } else {
-      const oldest = timelineRecords().filter(x => !isLegacyRecord(x)).map(x => x._ts).filter(Boolean).sort()[0];
-      empty.innerHTML = "本页只显示新记录；更早的历史与日志仍在数据目录中，不再在此展示" +
-        (oldest ? "（当前记录起始 " + esc(histMdHm(oldest)) + "）" : "");
+      empty.textContent = (all.length ? "当前筛选条件下没有日志" : "还没有运行日志。仅显示新记录，更早数据仍在数据目录。");
       empty.hidden = false;
     }
   }
+  const note = el("logLoadedNote");
+  if (note) note.textContent = "已加载 " + all.length + " 条";
+  const kw = el("logKeywordNote");
+  if (kw) kw.textContent = "仅搜索已加载 " + all.length + " 条";
   const earlierBtn = el("logEarlierBtn");
   if (earlierBtn){
     earlierBtn.hidden = !(logHasEarlier || logEarlierLegacyOnly);
     earlierBtn.disabled = logEarlierLegacyOnly;
     earlierBtn.textContent = logEarlierLegacyOnly ? "更早仅旧记录" : "加载更早";
   }
-  if (el("historyMoreBtn")) el("historyMoreBtn").hidden = !historyHasMore;
-  if (el("logAllBtn")) el("logAllBtn").hidden = !logTaskId;
-  const failBtn = el("timelineFailBtn");
-  if (failBtn){ failBtn.textContent = timelineFailedOnly ? "全部记录" : "仅失败"; failBtn.setAttribute("aria-pressed", timelineFailedOnly ? "true" : "false"); }
-  const note = el("timelineFilterNote");
-  if (note){ note.hidden = !logTaskId; note.textContent = logTaskId ? ("仅看任务 " + logTaskId) : ""; }
+  const newBtn = el("logNewBtn");
+  if (newBtn){ newBtn.hidden = pendingNewCount <= 0 || atBottom; newBtn.textContent = "↓ " + pendingNewCount + " 条新日志"; }
+  const warnBtn = el("warnPlusBtn");
+  if (warnBtn){ warnBtn.textContent = warnPlus ? "显示全部" : "仅 WARN+"; warnBtn.setAttribute("aria-pressed", warnPlus ? "true" : "false"); }
 }
-async function toggleTaskFlow(key, taskId){
+function toggleLogBucket(key){
   if (!key) return;
-  if (taskExpanded.has(key)){
-    taskExpanded.delete(key);
-    renderTimeline();
+  if (expandedBuckets.has(key)) expandedBuckets.delete(key);
+  else expandedBuckets.add(key);
+  renderLogStream();
+}
+function toggleLogJson(id){
+  if (!id) return;
+  if (expandedRows.has(id)) expandedRows.delete(id);
+  else expandedRows.add(id);
+  renderLogStream();
+}
+function debounceKeyword(){
+  clearTimeout(logKeywordTimer);
+  logKeywordTimer = setTimeout(() => {
+    logKeyword = el("logKeyword") ? el("logKeyword").value.trim() : "";
+    renderLogStream();
+  }, 300);
+}
+function reloadLogStream(){
+  logLoaded = [];
+  timelineRenderFrom = null;
+  logHasEarlier = false;
+  logEarlierLegacyOnly = false;
+  pendingNewCount = 0;
+  pollLog();
+}
+function toggleWarnPlus(){
+  warnPlus = !warnPlus;
+  const sel = el("logLevelSel");
+  if (sel) sel.value = warnPlus ? "WARN+" : "ALL";
+  renderLogStream();
+}
+function logRangeSince(){
+  const v = el("logRangeSel") ? el("logRangeSel").value : "all";
+  if (v === "all") return "";
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  if (v === "3d") d.setDate(d.getDate() - 2);
+  return d.toISOString();
+}
+function scrollLogToBottom(){
+  const box = el("recordsTimeline");
+  if (box) box.scrollTop = box.scrollHeight;
+  pendingNewCount = 0;
+  const btn = el("logNewBtn");
+  if (btn) btn.hidden = true;
+}
+
+async function pollLog(){
+  if (el("tab-records") && el("tab-records").hidden) return;
+  const box = el("recordsTimeline");
+  const atBottom = !box || (box.scrollHeight - box.scrollTop - box.clientHeight) < 40;
+  const prevT = box ? box.scrollTop : 0;
+  const oldLen = logLoaded.length;
+  let q = "records?scope=log&limit=2000";
+  const src = el("logSourceSel") ? el("logSourceSel").value : "";
+  if (src) q += "&source=" + encodeURIComponent(src);
+  const since = logRangeSince();
+  if (since) q += "&since=" + encodeURIComponent(since);
+  const r = await call(q);
+  const err = el("logError");
+  const retry = el("logRetryBtn");
+  if (!(r && r.success)){
+    if (err){ err.hidden = false; err.textContent = "读取失败：" + ((r && r.message) || "未知错误"); }
+    if (retry) retry.hidden = false;
     return;
   }
-  taskExpanded.add(key);
-  if (taskId && !taskLogCache.has(taskId) && !taskLogLoading.has(taskId)){
-    taskLogLoading.add(taskId);
-    renderTimeline();
-    try {
-      const r = await call("records?scope=log&limit=2000&taskId=" + encodeURIComponent(taskId));
-      const logs = (r && r.success) ? logItemsFromResponse(r).filter(x => !isLegacyRecord(x)) : [];
-      taskLogCache.set(taskId, logs);
-    } catch {
-      taskLogCache.set(taskId, []);
-    } finally {
-      taskLogLoading.delete(taskId);
-    }
-  }
-  renderTimeline();
-}
-async function pollLog(){
-  const r=await call("records?scope=log&limit=2000" + (logTaskId ? "&taskId=" + encodeURIComponent(logTaskId) : ""));
-  if(!r.success) return;
-  const all = logItemsFromResponse(r);
-  const latest = all.slice(-LOG_MAX_ROWS);
-  logLoaded = mergeLogItems(logLoaded, latest);
-  logHasEarlier = all.length > logLoaded.length;
-  renderTimeline();
+  if (err) err.hidden = true;
+  if (retry) retry.hidden = true;
+  const all = logItemsFromResponse(r).filter(x => !isLegacyRecord(x));
+  logLoaded = mergeLogItems(logLoaded, all.slice(-2000));
+  logHasEarlier = all.length >= 2000;
+  if (!atBottom && logLoaded.length > oldLen) pendingNewCount += logLoaded.length - oldLen;
+  renderLogStream();
+  if (box) box.scrollTop = logScrollAfterAppend(box, atBottom, prevT);
+  if (atBottom) scrollLogToBottom();
 }
 /* 加载更早：before=当前最早 id；数据层 prepend，滚动位置保持不变。 */
 async function loadEarlierLogs(){
@@ -5177,8 +5185,11 @@ async function loadEarlierLogs(){
   const btn = el("logEarlierBtn");
   if (btn) btn.disabled = true;
   try {
-    const q = "records?scope=log&limit=2000&before=" + encodeURIComponent(first.id)
-      + (logTaskId ? "&taskId=" + encodeURIComponent(logTaskId) : "");
+    let q = "records?scope=log&limit=2000&before=" + encodeURIComponent(first.id);
+    const src = el("logSourceSel") ? el("logSourceSel").value : "";
+    if (src) q += "&source=" + encodeURIComponent(src);
+    const since = logRangeSince();
+    if (since) q += "&since=" + encodeURIComponent(since);
     const r = await call(q);
     if (!r.success) return;
     const all = logItemsFromResponse(r);
@@ -5186,166 +5197,31 @@ async function loadEarlierLogs(){
     const older = idx > 0
       ? all.slice(Math.max(0, idx - LOG_MAX_ROWS), idx)
       : all.filter(it => (it._ts || 0) < (first._ts || 0)).slice(-LOG_MAX_ROWS);
-    if (!older.length){
-      logHasEarlier = false;
-      updateLogEarlierBtn();
+    const olderNew = older.filter(x => !isLegacyRecord(x));
+    if (!olderNew.length){
+      logHasEarlier = older.length > 0;
+      logEarlierLegacyOnly = older.length > 0;
+      renderLogStream();
       return;
     }
-    const beforeKeys = new Set(buildTimelineGroups(timelineRecords()).map(g => g.key));
     const prevH = box ? box.scrollHeight : 0;
     const prevT = box ? box.scrollTop : 0;
-    logLoaded = mergeLogItems(older, logLoaded);
-    logHasEarlier = all.length > logLoaded.length;
-    const afterGroups = buildTimelineGroups(timelineRecords());
-    const added = afterGroups.filter(g => !beforeKeys.has(g.key)).length;
+    const beforeUnits = buildLogUnits(logStreamItems()).length;
+    logLoaded = mergeLogItems(olderNew, logLoaded);
+    const afterUnits = buildLogUnits(logStreamItems()).length;
     const base = timelineRenderFrom == null
-      ? Math.max(0, afterGroups.length - TIMELINE_RENDER_LIMIT)
+      ? Math.max(0, afterUnits - TIMELINE_RENDER_LIMIT)
       : timelineRenderFrom;
-    timelineRenderFrom = Math.max(0, base - added);
-    renderTimeline();
-    if (!taskFlowEntries().length && logHasEarlier){
-      logEarlierLegacyOnly = true;
-      renderTimeline();
-    }
+    timelineRenderFrom = Math.max(0, base - (afterUnits - beforeUnits));
+    logHasEarlier = all.length >= 2000;
+    logEarlierLegacyOnly = false;
+    renderLogStream();
     if (box) box.scrollTop = prevT + (box.scrollHeight - prevH);
   } finally {
     logEarlierLoading = false;
     if (btn) btn.disabled = false;
   }
 }
-/* ---- 历史 ---- */
-const HISTORY_TYPES = { upload:"上传", checkin:"签到", link:"取链", strm:"STRM", other:"其他" };
-let historyAll = [];
-let historyIdx = 0;
-let historyCursor = null;
-let historyHasMore = false;
-let historyLoading = false;
-const HISTORY_PAGE = 50;
-async function refreshConflicts(){
-  const tb = el("conflictTable").querySelector("tbody");
-  tb.innerHTML="";
-  const r = await call("upload_conflicts");
-  const items = (r.data && Array.isArray(r.data.items)) ? r.data.items.filter(c => c && typeof c === "object") : [];
-  const block = el("conflictBlock"), table = el("conflictTable"), empty = el("conflictEmpty");
-  block.hidden = table.hidden = empty.hidden = true;
-  if (!r.success || !items.length) { if (items.length===0) return; return; }
-  block.hidden = false;
-  table.hidden = false;
-  empty.hidden = true;
-  const labels = { adopt:"采用远端", reupload:"重传覆盖", dismiss:"先不管" };
-  for (const c of items){
-    const tr = document.createElement("tr");
-    const reason = c.reason || "";
-    const pathAttr = escAttr(c.path || "");
-    tr.innerHTML =
-      `<td class="name">${esc(c.path || "")}<div class="muted">${esc(reason)}</div></td>` +
-      `<td>${esc(c.target || "")}</td>` +
-      `<td class="mono">${esc(c.recorded_pickcode || "")}</td>` +
-      `<td class="mono">${esc(c.remote_pickcode || "")}</td>` +
-      `<td class="ops">` +
-        `<button class="btn btn-mini" data-role="conflict-resolve" data-action="adopt" data-path="${pathAttr}">${labels.adopt}</button> ` +
-        `<button class="btn btn-mini" data-role="conflict-resolve" data-action="reupload" data-path="${pathAttr}">${labels.reupload}</button> ` +
-        `<button class="btn btn-mini" data-role="conflict-resolve" data-action="dismiss" data-path="${pathAttr}">${labels.dismiss}</button>` +
-      `</td>`;
-    tb.appendChild(tr);
-  }
-}
-// 冲突按钮事件委托（属性转义 + data-* 读取，杜绝属性逃逸执行任意 JS；只注册一次）
-(function () {
-  const table = document.getElementById("conflictTable");
-  if (!table) return;
-  const tbody = table.querySelector("tbody");
-  if (!tbody || tbody.dataset.delegated) return;
-  tbody.dataset.delegated = "1";
-  tbody.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-role='conflict-resolve']");
-    if (!btn) return;
-    resolveConflict(btn.dataset.path || "", btn.dataset.action || "");
-  });
-})();
-async function resolveConflict(p, action){
-  const r = await call("upload_conflicts_resolve","POST",{action, paths:[p]});
-  alert(r.message || "完成");
-  refreshConflicts();
-}
-async function refreshHistory(){
-  const r = await call("records?scope=task&limit=50");
-  const empty = el("timelineEmpty");
-  if (!(r && r.success)){
-    historyAll = [];
-    if (empty){
-      empty.innerHTML = esc((r && r.message) || "读取失败") + " · <a href=\"javascript:void(0)\" onclick=\"refreshHistory()\" style=\"color:var(--accent-text);text-decoration:underline\">重试</a>";
-      empty.hidden = false;
-    }
-    renderTimeline();
-    return;
-  }
-  const raw = (r.data && Array.isArray(r.data.items)) ? r.data.items : [];
-  const items = raw.map(it => (it && typeof it === "object")
-      ? Object.assign({}, it.legacy || it, {
-          id: it.id, taskId: it.taskId || null, status: it.status || "", event: it.event || "",
-          counts: it.counts || null, originId: it.originId || "", kind: "task", _ts: Date.parse(it.ts) || Number((it.legacy || it).ts) || 0,
-        })
-      : it)
-    .filter(x => x && typeof x === "object");
-  historyAll = items;
-  historyCursor = (r.data && r.data.next_cursor) || null;
-  historyHasMore = !!(r.data && r.data.has_more);
-  historyIdx = items.length;
-  renderTimeline();
-}
-
-/* 加载更多：cursor 续页，结果 append 到 historyAll；has_more=false 时按钮隐藏。 */
-async function loadMoreHistory(){
-  if (historyLoading || !historyHasMore || !historyCursor) return;
-  historyLoading = true;
-  const btn = el("historyMoreBtn");
-  if (btn) btn.disabled = true;
-  try {
-    const r = await call("records?scope=task&limit=50&cursor=" + encodeURIComponent(historyCursor));
-    if (!(r && r.success)) return;
-    const raw = (r.data && Array.isArray(r.data.items)) ? r.data.items : [];
-    const more = raw.map(it => (it && typeof it === "object")
-        ? Object.assign({}, it.legacy || it, {
-            id: it.id, taskId: it.taskId || null, status: it.status || "", event: it.event || "",
-            counts: it.counts || null, originId: it.originId || "", kind: "task", _ts: Date.parse(it.ts) || Number((it.legacy || it).ts) || 0,
-          })
-        : it)
-      .filter(x => x && typeof x === "object");
-    historyAll = historyAll.concat(more);
-    historyCursor = (r.data && r.data.next_cursor) || null;
-    historyHasMore = !!(r.data && r.data.has_more);
-    historyIdx = historyAll.length;
-    renderTimeline();
-  } finally {
-    historyLoading = false;
-    if (btn) btn.disabled = false;
-  }
-}
-
-/* 概览四卡：由本次拉取的记录本地计算（本地时区），反映全量而非当前展示页。 */
-function renderHistStats(records){
-  const list = Array.isArray(records) ? records.filter(x => x && typeof x === "object") : [];
-  // 只有明确成功（ok === true）才计入成功；缺字段/ok:false 都按未成功统计。
-  const ok = list.filter(x => x.ok === true).length;
-  const fail = list.length - ok;
-  const todayK = histDateKey(Date.now());
-  const todayOk = list.filter(x => x.ok === true && histDateKey(x.ts) === todayK).length;
-  const rate = list.length ? Math.round((ok / list.length) * 1000) / 10 : 0;
-  const last = list[0] || null;
-  const cards = [
-    { k: "总记录", v: String(list.length) },
-    { k: "今日成功", v: String(todayOk) },
-    { k: "成功率", v: rate + "%" },
-    { k: "最近执行", v: last ? histMdHm(last.ts) : "—" },
-  ];
-  return '<div class="stat-grid">' +
-    cards.map(c => '<div class="stat-card"><div class="stat-k">' + esc(c.k) + '</div><div class="stat-v" title="' + esc(c.v) + '">' + esc(c.v) + '</div></div>').join("") +
-    '</div>' +
-    '<div class="hist-list-title">执行明细 <span class="muted" style="font-weight:400;font-size:11.5px">按日期分组 · 本地时间</span></div>';
-}
-
-/* ts(ms) → 本地日期键 YYYY-MM-DD；非法时间返回 "" */
 function histDateKey(ts){
   const d = new Date(Number(ts) || 0);
   if (!ts || isNaN(d.getTime())) return "";
@@ -5362,36 +5238,6 @@ function histMd(ts){
   return (d.getMonth()+1) + "-" + d.getDate();
 }
 function histMdHm(ts){ const md = histMd(ts), hm = histHm(ts); return (md ? md + " " : "") + hm || "—"; }
-function filterLogsByTask(taskId){
-  const id = String(taskId || "").trim();
-  if (!id) return;
-  logTaskId = id;
-  logLoaded = [];
-  timelineRenderFrom = null;
-  renderTimeline();
-  pollLog();
-}
-function clearLogTaskFilter(){
-  if (!logTaskId) return;
-  logTaskId = "";
-  logLoaded = [];
-  timelineRenderFrom = null;
-  renderTimeline();
-  pollLog();
-}
-
-async function clearHistory(){
-  if(!confirm("确定清空全部历史记录？\n（今日签到状态会保留，避免重复签到）")) return;
-  const r = await call("records_clear", "POST", { scope: "task" });
-  if (r.success) {
-    const num = r.data && r.data.cleared != null ? r.data.cleared : (r.data ? r.data.removed : null);
-    const n = num != null ? " " + num + " 条" : "";
-    alert("已清空" + n + "记录");
-  } else {
-    alert("清空失败：" + (r.message || ""));
-  }
-  refreshHistory();
-}
 
 /* ---- 一次性任务台 ---- */
 // 复用既有的目录选择器：onceMode 说明这次选择是给哪张一次性卡片用的
