@@ -46,7 +46,7 @@ test("B2 历史区与日志区共用 recordLineHtml，旧独立渲染器已移�
     assert.equal(/histTypeTag\(|histBadge\(/.test(hist), false, "薄包装不得重复渲染逻辑");
   }
   const logLine = fnSource("logLineHtml");
-  assert.ok(logLine.includes('recordLineHtml(rec, "log")'), "logLineHtml 只是行包装");
+  assert.ok(logLine.includes('recordLineHtml(rec, "log", { showLevel, showSource })'), "logLineHtml 只是行包装");
 });
 
 test("B3 进入页滚底；轮询仅在底部时吸附", () => {

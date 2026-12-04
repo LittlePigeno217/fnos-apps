@@ -107,7 +107,7 @@ test("X5 真实 STRM job：历史/日志带同一 taskId 且可过滤", async ()
     assert.ok(server.records({ scope: "log", taskId: "job-x5" }).data.items.length >= 1);
     assert.equal(server.records({ scope: "task" }).data.items.find((x) => x.event === "SYNC_DONE").taskId, "job-x5");
 
-    assert.match(fnSource("logLineHtml"), /recordLineHtml\(rec, "log"\)/);
+    assert.match(fnSource("logLineHtml"), /recordLineHtml\(rec, "log", \{ showLevel, showSource \}\)/);
   } finally {
     console.log = quiet;
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 忽略 */ }

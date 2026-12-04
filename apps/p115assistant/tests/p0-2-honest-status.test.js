@@ -68,7 +68,7 @@ test("H1 errors>0 时不再以「生成完成」作为结果摘要", () => {
 
 test("H2 错误日志行有明确标记", () => {
   const item = sliceFunction(html, "logLineHtml");
-  assert.match(item, /toUpperCase\(\)\s*===\s*"ERROR"/, "日志错误行必须有明确标记");
+  assert.match(item, /lv\s*===\s*"ERROR"/, "日志错误行必须有明确标记");
 });
 
 // ── strmOnce 真值层 ────────────────────────────────────────────

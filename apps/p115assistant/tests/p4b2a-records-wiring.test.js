@@ -202,8 +202,8 @@ test("W4 records 响应经 item.legacy 适配后喂给日志渲染器", () => {
   assert.match(adapter, /it\.legacy/);
 
   const line = sliceFunction(html, "logLineHtml");
-  assert.match(line, /recordLineHtml\(rec, "log"\)/);
-  assert.match(html, /function recordLineHtml\(rec, variant, inEarlier\)/);
+  assert.match(line, /recordLineHtml\(rec, "log", \{ showLevel, showSource \}\)/);
+  assert.match(html, /function recordLineHtml\(rec, variant, opts\)/);
   assert.ok(html.includes("rec.l") && html.includes("rec.y") && html.includes("rec.x"));
 });
 

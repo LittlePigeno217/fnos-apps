@@ -470,15 +470,24 @@
     flex: 1 1 auto; min-height: 320px; max-height: 70vh; overflow-y: auto;
     overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; padding-right: 2px;
   }
-  .ls-hour { font-size: 11px; color: var(--muted); border-bottom: 1px solid var(--border); margin: 6px 0 2px; padding-bottom: 2px; }
+  .ls-hour {
+    font-size: 11px; color: var(--muted); border-bottom: 1px solid var(--border);
+    margin: 6px 0 2px; padding: 2px 0; position: sticky; top: 0; z-index: 2; background: var(--card);
+  }
   .ls-line { border-left: 3px solid transparent; padding: 4px 8px; font-size: 12px; line-height: 1.55; border-bottom: 1px solid var(--border); cursor: pointer; }
   .ls-line:hover { background: var(--surface); }
   .ls-line.ls-error { border-left-color: var(--err); }
+  .ls-line.ls-warn { border-left-color: var(--warn); }
+  .ls-time { display: inline-block; width: 62px; font-family: var(--font-mono); color: var(--log-time); }
+  .ls-level { font-weight: 600; }
   .ls-bucket { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); padding: 6px 10px; font-size: 12px; color: var(--muted); cursor: pointer; }
   .ls-bucket:hover { color: var(--ink); }
   .ls-json { margin: 6px 0 8px; padding: 8px 10px; background: var(--term-bg); color: var(--term-ink); border-radius: var(--radius-sm); overflow-x: auto; white-space: pre-wrap; font-family: var(--font-mono); font-size: 11.5px; }
   @media (max-height: 820px) {
     .records-timeline { max-height: 56vh; min-height: 220px; }
+  }
+  @media (max-width: 640px) {
+    .ls-src { display: none; }
   }
 
   /* ---------- 历史 ---------- */
@@ -4939,15 +4948,19 @@ function timelineWindowStart(total, from){
   return Math.max(base, total - TIMELINE_RENDER_HARD_CAP);
 }
 /* 运行日志行渲染器（N1 后只保留 log 分支）。 */
-function recordLineHtml(rec, variant, inEarlier){
+function recordLineHtml(rec, variant, opts){
   if (!rec || typeof rec !== "object") return "";
   if (variant === "log"){
+    const o = opts && typeof opts === "object" ? opts : {};
     const lv = String(rec.l || "INFO");
     const color = lv === "ERROR" ? "var(--log-error)" : lv === "WARN" ? "var(--log-warn)" : "var(--log-info)";
     const typ = TYPE_LABELS[String(rec.y || "SYSTEM")] || String(rec.y || "SYSTEM");
     const time = String(rec.t || "");
     // level/type 也来自后端日志数据，统一转义，避免构造的日志行注入 HTML
-    return `<span style="color:var(--log-time)">[${escapeHtml(time)}]</span> <span style="color:${color};font-weight:600">[${escapeHtml(lv)}]</span> <span style="color:var(--log-type)">[${escapeHtml(typ)}]</span> ${escapeHtml(rec.x || "")}`;
+    return `<span class="ls-time">[${escapeHtml(time)}]</span>` +
+      (o.showLevel === false ? "" : ` <span class="ls-level" style="color:${color}">[${escapeHtml(lv)}]</span>`) +
+      (o.showSource === false ? "" : ` <span class="ls-src" style="color:var(--log-type)">[${escapeHtml(typ)}]</span>`) +
+      ` ${escapeHtml(rec.x || "")}`;
   }
   return "";
 }
@@ -5004,19 +5017,23 @@ function logHourKey(ts){
   return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" +
     String(d.getDate()).padStart(2, "0") + "T" + String(d.getHours()).padStart(2, "0");
 }
-function logHourLabel(ts){
+function logHourLabel(ts, withDate){
   const d = new Date(Number(ts) || 0);
   const hm = String(d.getHours()).padStart(2, "0");
-  return (histDateKey(ts) === histDateKey(Date.now()) ? "" : histMd(ts) + " ") + hm + ":00–" + hm + ":59";
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return (withDate ? day + " " : "") + hm + ":00–" + hm + ":59";
 }
 function buildLogUnits(items){
   const units = [];
   const buckets = new Map();
   let lastHour = "";
+  let lastDate = "";
   for (const rec of items){
     const hk = logHourKey(rec._ts);
     if (hk !== lastHour){
-      units.push({ type: "hour", key: "h:" + hk, label: logHourLabel(rec._ts) });
+      const dateKey = histDateKey(rec._ts);
+      units.push({ type: "hour", key: "h:" + hk, label: logHourLabel(rec._ts, dateKey !== lastDate) });
+      lastDate = dateKey;
       lastHour = hk;
     }
     const agg = rec.event === "SYSTEM_CONSOLE" && String(rec.l || "").toUpperCase() === "INFO";
@@ -5034,17 +5051,22 @@ function buildLogUnits(items){
   }
   return units;
 }
-function logLineHtml(rec){
+function logLineHtml(rec, prev){
   const open = expandedRows.has(String(rec.id));
-  const err = String(rec.l || "").toUpperCase() === "ERROR";
+  const lv = String(rec.l || "INFO").toUpperCase();
+  const err = lv === "ERROR";
+  const warn = lv === "WARN";
+  const src = String(rec.y || "SYSTEM");
+  const showLevel = !prev || prev.lv !== lv;
+  const showSource = !prev || prev.src !== src;
   const json = open
     ? '<pre class="ls-json">' + esc(JSON.stringify({
         ts: rec.ts, level: rec.l, source: rec.y, event: rec.event,
         message: rec.x, taskId: rec.taskId || null, counts: rec.counts || null,
       }, null, 2)) + '</pre>'
     : "";
-  return '<div class="ls-line' + (err ? " ls-error" : "") + '" data-id="' + escAttr(String(rec.id || "")) +
-    '" onclick="toggleLogJson(this.dataset.id)">' + recordLineHtml(rec, "log") + json + '</div>';
+  return '<div class="ls-line' + (err ? " ls-error" : (warn ? " ls-warn" : "")) + '" data-id="' + escAttr(String(rec.id || "")) +
+    '" onclick="toggleLogJson(this.dataset.id)">' + recordLineHtml(rec, "log", { showLevel, showSource }) + json + '</div>';
 }
 function logScrollAfterAppend(box, atBottom, prevT){
   return atBottom ? box.scrollHeight : prevT;
@@ -5060,16 +5082,22 @@ function renderLogStream(){
   const atBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 40;
   const prevT = box.scrollTop;
   let html = "";
+  let prevLine = null;
   for (const u of visible){
     if (u.type === "hour"){
       html += '<div class="ls-hour">' + esc(u.label) + '</div>';
     } else if (u.type === "line"){
-      html += logLineHtml(u.rec);
+      html += logLineHtml(u.rec, prevLine);
+      prevLine = { lv: String(u.rec.l || "INFO").toUpperCase(), src: String(u.rec.y || "SYSTEM") };
     } else {
       const open = expandedBuckets.has(u.key) || !!logKeyword;
+      const first = u.items[0], last = u.items[u.items.length - 1];
+      const range = histHm(first._ts) + "–" + histHm(last._ts);
+      const sample = String(first.x || "").slice(0, 40);
       html += '<div class="ls-bucket" data-key="' + escAttr(u.key) + '" onclick="toggleLogBucket(this.dataset.key)">' +
-        '系统输出 ×' + u.items.length + '（' + esc(logHourLabel(u._ts)) + '）</div>';
-      if (open) html += u.items.map(logLineHtml).join("");
+        '系统输出 ×' + u.items.length + ' · ' + esc(range) +
+        (sample ? ' · ' + esc(sample) : '') + '</div>';
+      if (open) html += u.items.map(x => logLineHtml(x, null)).join("");
     }
   }
   box.innerHTML = html;
@@ -5086,7 +5114,7 @@ function renderLogStream(){
   const note = el("logLoadedNote");
   if (note) note.textContent = "已加载 " + all.length + " 条";
   const kw = el("logKeywordNote");
-  if (kw) kw.textContent = "仅搜索已加载 " + all.length + " 条";
+  if (kw) kw.textContent = "仅搜索已加载日志";
   const earlierBtn = el("logEarlierBtn");
   if (earlierBtn){
     earlierBtn.hidden = !(logHasEarlier || logEarlierLegacyOnly);

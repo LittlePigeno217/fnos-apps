@@ -212,3 +212,52 @@ test("C3 清空日志后当日签到（task 区）仍可见", () => {
     else process.env.P115_RECORDS_SINK = old;
   }
 });
+
+test("G1 连续同级同来源省略级别/来源", () => {
+  const line = rec({ id: "g1", l: "INFO", y: "SYSTEM", t: "10:00:00", x: "same" });
+  const first = new Function("recordLineHtml", "rec", "return recordLineHtml(rec, 'log');")( (r, v, o) => {
+    return `time=${r.t} level=${o && o.showLevel === false ? "" : r.l} src=${o && o.showSource === false ? "" : r.y}`;
+  }, line);
+  assert.match(first, /level=INFO/);
+  assert.match(first, /src=SYSTEM/);
+  const next = new Function("recordLineHtml", "rec", "return recordLineHtml(rec, 'log', {showLevel:false,showSource:false});")( (r, v, o) => {
+    return `time=${r.t} level=${o && o.showLevel === false ? "" : r.l} src=${o && o.showSource === false ? "" : r.y}`;
+  }, line);
+  assert.equal(next.includes("level=INFO"), false);
+  assert.equal(next.includes("src=SYSTEM"), false);
+  const fn = fnSource("logLineHtml");
+  assert.match(fn, /prev\.lv !== lv/);
+  assert.match(fn, /prev\.src !== src/);
+});
+
+test("G2 WARN 琥珀条、ERROR 红条", () => {
+  const fn = fnSource("logLineHtml");
+  assert.match(fn, /ls-warn/);
+  assert.match(fn, /ls-error/);
+  assert.match(html, /\.ls-line\.ls-warn\s*\{[^}]*border-left-color:\s*var\(--warn\)/);
+  assert.match(html, /\.ls-line\.ls-error\s*\{[^}]*border-left-color:\s*var\(--err\)/);
+});
+
+test("G3 分隔条含日期且 sticky", () => {
+  const label = new Function(fnSource("logHourLabel") + "\nreturn logHourLabel;")()(Date.parse("2026-12-05T10:00:00+08:00"), true);
+  assert.match(label, /^\d{4}-\d{2}-\d{2} 10:00–10:59$/);
+  assert.match(fnSource("buildLogUnits"), /dateKey !== lastDate/);
+  assert.match(html, /\.ls-hour\s*\{[^}]*position:\s*sticky/);
+  assert.match(html, /\.ls-hour\s*\{[^}]*top:\s*0/);
+});
+
+test("G4 折叠桶含 ×N、起止时间、样例且转义", () => {
+  const render = fnSource("renderLogStream");
+  assert.match(render, /系统输出 ×/);
+  assert.match(render, /const range = histHm\(first\._ts\) \+ "–" \+ histHm\(last\._ts\)/);
+  assert.match(render, /esc\(sample\)/);
+  const esc = new Function(fnSource("escapeHtml") + "\nreturn escapeHtml;")();
+  assert.equal(esc("<img onerror=x>"), "&lt;img onerror=x&gt;");
+});
+
+test("G5 摘要计数不重复", () => {
+  const render = fnSource("renderLogStream");
+  assert.match(render, /已加载 " \+ all\.length \+ " 条/);
+  assert.match(render, /仅搜索已加载日志/);
+  assert.equal(/仅搜索已加载 " \+ all\.length/.test(render), false);
+});
