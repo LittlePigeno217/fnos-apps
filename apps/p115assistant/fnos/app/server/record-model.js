@@ -395,6 +395,10 @@ function fromLegacyLog(line, options) {
   const level = LEVELS.includes(String(it.l || "")) ? String(it.l) : "INFO";
   const y = String(it.y || "SYSTEM");
   const x = String(it.x || "");
+  // originId 只取行内自带时间（ts/date/t），绝不含迁移执行日期/当前时间；否则重跑迁移无法去重。
+  const sourceTime = it.ts != null
+    ? String(it.ts)
+    : (it.date != null ? String(it.date) : String(it.t || ""));
   return {
     id: String(o.id || ""),
     ver: SCHEMA_VERSION,
@@ -411,7 +415,7 @@ function fromLegacyLog(line, options) {
     error: null,
     paths: [],
     message: x,
-    originId: `log:${base.getTime()}:${legacyHash(level + "|" + y + "|" + x)}`,
+    originId: `log:${sourceTime}:${legacyHash(level + "|" + y + "|" + x)}`,
     legacy: true,
   };
 }

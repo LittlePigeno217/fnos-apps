@@ -504,3 +504,19 @@ test("T11 迁移窗口按设计截断：history 取最新 50、run-log 取末尾
     assert.equal(all.some((r) => r.message === "扫描 19"), false, "更早的日志必须截断");
   });
 });
+
+test("D1 run-log originId 不随迁移时刻变化", () => {
+  const line = { t: "10:00:05", l: "WARN", y: "UPLOAD", x: "同一条旧日志" };
+  const a = recordModel.fromLegacyLog(line, { date: new Date("2026-12-04T12:00:00") });
+  const b = recordModel.fromLegacyLog(line, { date: new Date("2026-12-05T12:00:00") });
+  assert.equal(a.originId, b.originId);
+  assert.equal(a.originId.includes("2026-12-04"), false);
+  assert.equal(a.originId.includes("2026-12-05"), false);
+});
+
+test("D2 内容相同但原始时间不同的 run-log originId 不同", () => {
+  const base = { l: "INFO", y: "SYSTEM", x: "重复内容" };
+  const a = recordModel.fromLegacyLog(Object.assign({ t: "10:00:05" }, base), { date: new Date("2026-12-05") });
+  const b = recordModel.fromLegacyLog(Object.assign({ t: "10:00:06" }, base), { date: new Date("2026-12-05") });
+  assert.notEqual(a.originId, b.originId);
+});

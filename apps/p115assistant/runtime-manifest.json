@@ -1,6 +1,6 @@
 {
   "version": "1.7.0",
-  "generated_at": "2026-12-04T19:28:48Z",
+  "generated_at": "2026-12-04T19:38:41Z",
   "files": {
     "server/client.js": {
       "sha256": "dac0bb271613d718bfd0b5c0087d4d20e3977d14688521d07f3a30528ec69f43",
@@ -35,8 +35,8 @@
       "size": 17497
     },
     "server/record-model.js": {
-      "sha256": "6c9e516204a16e41b755c5f175151b5c0373f182a5477429a8d1cd9beb70cd25",
-      "size": 24806
+      "sha256": "e9399f32d0e538c529ff576c0a3faea8b65cf8a523a05f40b969106baf65b0df",
+      "size": 25054
     },
     "server/records.js": {
       "sha256": "9972b5e5dd1072551c20fc4a8f8bda0161b9dc5d666c8584f499fe0069a4a26a",
