@@ -1,6 +1,6 @@
 {
   "version": "1.7.0",
-  "generated_at": "2026-12-04T21:32:23Z",
+  "generated_at": "2026-12-04T21:49:03Z",
   "files": {
     "server/client.js": {
       "sha256": "dac0bb271613d718bfd0b5c0087d4d20e3977d14688521d07f3a30528ec69f43",
@@ -59,8 +59,8 @@
       "size": 2946
     },
     "www/index.html": {
-      "sha256": "1c64b0529b5b9d1804ff18b7c5ea72c1dfceca757059911208e71960e8cd620c",
-      "size": 232982
+      "sha256": "72f8318a770c7fff697a83caac01573857cec26a58276cbd131dbf65ed634570",
+      "size": 232984
     },
     "www/qrcode.js": {
       "sha256": "18ae399f81182bc9de916e9c77b195df20cc58d6f2d55a62b085a299f1bf1780",

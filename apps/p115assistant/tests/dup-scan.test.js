@@ -10,6 +10,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const cp = require("node:child_process");
 
 const{  Store } = require("../fnos/app/server/store");
 const{  Server } = require("../fnos/app/server/server");
@@ -360,4 +361,28 @@ test("F1 前端交互：保留项禁用、全选排除 D4、超限禁用执行",
   update();
   assert.equal(els.dupDryRunBtn.disabled, false);
   assert.equal(els.dupLimitNote.hidden, true);
+});
+
+test("U1 所有 <script> 块语法可解析（node --check）", () => {
+  const re = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
+  let m;
+  let n = 0;
+  const tmps = [];
+  try {
+    while ((m = re.exec(html))) {
+      n += 1;
+      const startLine = html.slice(0, m.index).split("\n").length;
+      const tmp = path.join(os.tmpdir(), "p115-ui-script-" + process.pid + "-" + n + ".js");
+      tmps.push(tmp);
+      fs.writeFileSync(tmp, m[1]);
+      const r = cp.spawnSync(process.execPath, ["--check", tmp],{  encoding: "utf8" });
+      assert.equal(r.status, 0,
+        "script 块 " + n + "（起始行 " + startLine + "）语法错误: " + String(r.stderr || "").trim());
+    }
+  } finally {
+    for (const f of tmps) {
+      try{  fs.unlinkSync(f); } catch{  /* 忽略 */ }
+    }
+  }
+  assert.ok(n >= 3, "应至少抽出 3 个 script 块，实际 " + n);
 });

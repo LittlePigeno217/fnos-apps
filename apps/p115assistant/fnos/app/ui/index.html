@@ -5528,7 +5528,7 @@ async function runDupScan(){
   if (btn) btn.disabled = true;
   if (status) status.textContent = "扫描中…";
   const preview = el("dupPreview");
-  if (preview{) preview.hidden = true; preview.innerHTML = ""; }
+  if (preview) { preview.hidden = true; preview.innerHTML = ""; }
   try {
     const r = await call("dup_scan", "POST", { modes: ["D1", "D2", "D3", "D4"] });
     if (!(r && r.success)){
@@ -5549,7 +5549,7 @@ async function runDupDryRun(){
   const items = Array.from(dupSelection.values());
   if (!items.length) return;
   btn.disabled = true;
-  if (preview{) preview.hidden = false; preview.innerHTML = '<p class="empty">预览中…</p>'; }
+  if (preview) { preview.hidden = false; preview.innerHTML = '<p class="empty">预览中…</p>'; }
   try {
     const r = await call("dup_execute", "POST",{  dryRun: true, items });
     if (!(r && r.success)){
