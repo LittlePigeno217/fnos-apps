@@ -4456,12 +4456,22 @@ class Server {
   }
 
   // ── 签到 ──
-  async checkinNow() {
+  _markCheckinSuccess(source) {
+    const now = new Date();
+    this._writeCheckinState({
+      lastDate: this._localDateKey(now),
+      lastAt: now.toISOString(),
+      source: source === "auto" ? "auto" : "manual",
+    });
+  }
+
+  async checkinNow(source = "manual") {
     if (this._checkinBusy) return error("签到正在执行中，请稍候");
     this._checkinBusy = true;
     try {
       const result = await this._getClient().checkin();
       this._checkinToday = true;
+      this._markCheckinSuccess(source);
       if (result.already) {
         const detail = `今日已签到（跳过），连续 ${result.continuous_day || 0} 天，已获 ${result.points_num || 0} 点`;
         console.log(`签到完成：${detail}`);
@@ -7465,33 +7475,76 @@ class Server {
   }
 
   // ── 定时调度（由 main.js 的周期定时器调用）──
-  // 今日是否已签到：以当日 history 记录为准（持久化判据），
-  // 进程在签到窗口内重启也不会重复签到。
-  _checkinDoneToday() {
-    const today = new Date();
-    const startOfDay = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
-    const endOfDay = startOfDay + 24 * 60 * 60 * 1000;
-    // 批 3：已迁移 → 新表才是权威来源。若仍只读旧 history，迁移后写入新表的当日签到
-    // 会看不见 → 进程重启后再进签到窗口会重复签到（违反「重启不重复签到」硬约束）。
-    this._ensureRecordsMigrated();
-    if (this._recordsFrozenFlag) {
-      return this._taskRecords().some((rec) => {
-        if (!rec || rec.source !== "CHECKIN" || rec.status !== "ok") return false;
-        const ms = Date.parse(rec.ts) || 0;
-        return ms >= startOfDay && ms < endOfDay;
-      });
+  _checkinStatePath() {
+    return path.join(this.store.dir, "checkin_state.json");
+  }
+  _localDateKey(date) {
+    const d = date instanceof Date ? date : new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+  _readCheckinState() {
+    try {
+      const raw = fs.readFileSync(this._checkinStatePath(), "utf8");
+      const obj = JSON.parse(raw);
+      return obj && typeof obj === "object" && !Array.isArray(obj) ? obj : null;
+    } catch {
+      return null;
     }
-    const items = this.store.getHistory();
-    if (!Array.isArray(items)) return false;
-    return items.some(
-      (item) =>
-        item &&
-        item.type === "checkin" &&
-        item.ok === true &&
-        typeof item.ts === "number" &&
-        item.ts >= startOfDay &&
-        item.ts < endOfDay
-    );
+  }
+  _writeCheckinState(state) {
+    try {
+      const file = this._checkinStatePath();
+      const tmp = file + ".tmp";
+      fs.writeFileSync(tmp, JSON.stringify(state) + "\n");
+      fs.renameSync(tmp, file);
+      return true;
+    } catch (err) {
+      console.warn(`签到状态写入失败：${err.message}`);
+      return false;
+    }
+  }
+  _inferCheckinToday() {
+    const now = new Date();
+    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const endOfDay = startOfDay + 24 * 60 * 60 * 1000;
+    const history = this.store.getHistory();
+    if (Array.isArray(history)) {
+      const hit = history.find((it) => it && it.type === "checkin" && it.ok === true &&
+        typeof it.ts === "number" && it.ts >= startOfDay && it.ts < endOfDay);
+      if (hit) return { lastAt: new Date(hit.ts).toISOString(), source: "history" };
+    }
+    this._ensureRecordsMigrated();
+    const rec = this._taskRecords().find((r) => r && r.source === "CHECKIN" && r.status === "ok" &&
+      (Date.parse(r.ts) || 0) >= startOfDay && (Date.parse(r.ts) || 0) < endOfDay);
+    if (rec) return { lastAt: rec.ts, source: "records" };
+    return null;
+  }
+  // 今日是否已签到：以独立 checkin_state.json 为准；清空日志/记录不会影响判定。
+  _checkinDoneToday() {
+    const todayKey = this._localDateKey(new Date());
+    const stateExists = fs.existsSync(this._checkinStatePath());
+    const state = this._readCheckinState();
+    if (state && state.lastDate === todayKey) return true;
+    // 首次上线或状态文件缺失：一次性从旧 history / 记录表回填。
+    if (!stateExists) {
+      const inferred = this._inferCheckinToday();
+      if (inferred) {
+        this._writeCheckinState({ lastDate: todayKey, lastAt: inferred.lastAt, source: "backfill" });
+        this.recordLog(`签到状态已回填：来源 ${inferred.source === "history" ? "旧历史" : "记录表"}`, "INFO", "CHECKIN");
+        return true;
+      }
+      // 回填不到也落一次哨兵，避免每次调度都重扫旧数据。
+      this._writeCheckinState({ lastDate: "", lastAt: null, source: "backfill" });
+      return false;
+    }
+    // 状态文件存在但日期不是今天：仍给旧数据一次兜底（仅当能确定今天签过）。
+    const inferred = this._inferCheckinToday();
+    if (inferred) {
+      this._writeCheckinState({ lastDate: todayKey, lastAt: inferred.lastAt, source: "backfill" });
+      this.recordLog(`签到状态已回填：来源 ${inferred.source === "history" ? "旧历史" : "记录表"}`, "INFO", "CHECKIN");
+      return true;
+    }
+    return false;
   }
 
   async schedulerTick() {
@@ -7515,7 +7568,7 @@ class Server {
       this.recordLog("每日签到：今日已签到，跳过", "INFO", "CHECKIN");
       return;
     }
-    const result = await this.checkinNow();
+    const result = await this.checkinNow("auto");
     this._checkinToday = Boolean(result.success);
     this.recordLog(`每日签到：${result.message || "完成"}`, "INFO", "CHECKIN");
   }
