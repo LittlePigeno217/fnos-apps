@@ -463,36 +463,33 @@
   .logf { color: var(--muted); }
   .logf:hover { color: var(--ink); }
 
-  /* ---------- 记录页：时间线单流（任务分组头 + 折叠日志） ---------- */
+  /* ---------- 记录页：N1 极简任务流（任务行 + 系统事件行 + 行内日志） ---------- */
   .subpane { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   .records-stack { min-height: 0; display: flex; flex-direction: column; gap: 12px; }
   .records-timeline {
     flex: 1 1 auto; min-height: 320px; max-height: 70vh; overflow-y: auto;
     overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; padding-right: 2px;
   }
-  .tl-group { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); overflow: hidden; }
-  .tl-group.tl-fail { border-color: var(--err); }
-  .tl-group.tl-unassigned { opacity: .86; border-style: dashed; }
-  .tl-head-row { display: flex; align-items: center; gap: 6px; padding-right: 10px; }
-  .tl-head {
-    width: 100%; flex: 1 1 auto; display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+  .tf-row { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); overflow: hidden; }
+  .tf-row.tf-fail { border-color: var(--err); border-left: 3px solid var(--err); }
+  .tf-row.tf-system { opacity: .86; border-style: dashed; }
+  .tf-head {
+    width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px 12px;
     background: transparent; border: 0; color: var(--ink); font: inherit; text-align: left; cursor: pointer;
   }
-  .tl-head:hover { background: var(--surface); }
-  .tl-time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; flex: none; }
-  .tl-type { font-size: 12px; color: var(--muted); flex: none; }
-  .tl-title { font-weight: 600; font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tl-status { font-size: 12px; font-weight: 600; flex: none; }
-  .tl-ok .tl-status { color: var(--ok-text); }
-  .tl-fail .tl-status { color: var(--err); }
-  .tl-counts { margin-left: auto; font-size: 11.5px; color: var(--muted); flex: none; }
-  .tl-chev { width: 12px; height: 12px; flex: none; color: var(--muted); transition: transform .15s ease; }
-  .tl-group.tl-open .tl-chev { transform: rotate(180deg); }
-  .tl-filter { flex: none; }
-  .tl-logs { border-top: 1px solid var(--border); padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; background: var(--surface); }
-  .tl-logs[hidden] { display: none; }
-  .tl-log { font-size: 12px; line-height: 1.5; }
-  .tl-unassigned-note { font-size: 11px; color: var(--muted); }
+  .tf-head:hover { background: var(--surface); }
+  .tf-time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; flex: none; }
+  .tf-type { font-size: 12px; color: var(--muted); flex: none; }
+  .tf-title { font-weight: 600; font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tf-status { font-size: 12px; font-weight: 600; flex: none; }
+  .tf-task.tf-fail .tf-status { color: var(--err); }
+  .tf-counts { margin-left: auto; font-size: 11.5px; color: var(--muted); flex: none; }
+  .tf-dur { font-size: 11.5px; color: var(--muted); flex: none; }
+  .tf-chev { width: 12px; height: 12px; flex: none; color: var(--muted); transition: transform .15s ease; }
+  .tf-row.tf-open .tf-chev { transform: rotate(180deg); }
+  .tf-logs { border-top: 1px solid var(--border); padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; background: var(--surface); }
+  .tf-logs[hidden] { display: none; }
+  .tf-log { font-size: 12px; line-height: 1.5; }
   @media (max-height: 820px) {
     .records-timeline { max-height: 56vh; min-height: 220px; }
   }
@@ -4938,9 +4935,12 @@ async function hotfixMiniApply(){
 /* ---- 日志 ---- */
 let logLoaded = [];         // 当前已加载日志（升序，含 id/_ts，便于「加载更早」）
 let logHasEarlier = false;
+let logEarlierLegacyOnly = false;
 let logTaskId = "";         // 非空 = 仅看该任务日志
 let logEarlierLoading = false;
-let timelineExpanded = new Set();
+let taskExpanded = new Set();
+let taskLogCache = new Map();
+let taskLogLoading = new Set();
 let timelineFailedOnly = false;
 let timelineRenderFrom = null;   // null = 跟随最新；否则为窗口起点（加载更早后前移）
 const TIMELINE_RENDER_LIMIT = 120;
@@ -4958,29 +4958,6 @@ function recordLineHtml(rec, variant, inEarlier){
     const time = String(rec.t || "");
     // level/type 也来自后端日志数据，统一转义，避免构造的日志行注入 HTML
     return `<span style="color:var(--log-time)">[${escapeHtml(time)}]</span> <span style="color:${color};font-weight:600">[${escapeHtml(lv)}]</span> <span style="color:var(--log-type)">[${escapeHtml(typ)}]</span> ${escapeHtml(rec.x || "")}`;
-  }
-  if (variant === "history"){
-    const ok = rec.ok === true;
-    const typeName = HISTORY_TYPES[rec.type] || rec.type || "其他";
-    const title = esc(rec.title || typeName);
-    const detail = String(rec.detail || "");
-    const timeTxt = inEarlier ? histMdHm(rec.ts) : histHm(rec.ts);
-    const isStrm = rec.type === "strm";
-    const detailLine = detail
-      ? '<div class="hist-item-detail' + (ok ? "" : " fail") + (isStrm ? " multiline" : "") + '" title="' + escAttr(detail) + '">' + esc(detail) + '</div>'
-      : "";
-    const taskAttr = rec.taskId ? ' data-taskid="' + escAttr(String(rec.taskId)) + '"' : "";
-    return '<div class="hist-item' + (rec.taskId ? " clickable" : "") + '"' + taskAttr + '>' +
-      histTypeTag(rec.type) +
-      '<div class="hist-item-main">' +
-        '<div class="hist-item-title"><b>' + esc(typeName) + '</b> · ' + title + '</div>' +
-        detailLine +
-      '</div>' +
-      histBadge(ok) +
-      '<div class="hist-item-side">' +
-        (timeTxt ? '<span class="hist-item-time">' + esc(timeTxt) + '</span>' : "") +
-      '</div>' +
-    '</div>';
   }
   return "";
 }
@@ -5001,6 +4978,7 @@ function logItemsFromResponse(r){
       status: it.status || "",
       event: it.event || "",
       counts: it.counts || null,
+      originId: it.originId || "",
       kind: "log",
       _ts: Date.parse(it.ts) || Number(legacy.ts) || 0,
     });
@@ -5023,26 +5001,32 @@ function timelineRecords(){
     (a._ts || 0) - (b._ts || 0) || String(a.id).localeCompare(String(b.id))
   );
 }
-function buildTimelineGroups(items){
-  const map = new Map();
-  for (const rec of items){
-    const key = rec.taskId ? ("t:" + rec.taskId) : "__unassigned__";
-    if (!map.has(key)) map.set(key, { key, taskId: rec.taskId || null, items: [], header: null, unassigned: !rec.taskId });
-    map.get(key).items.push(rec);
+function isLegacyRecord(x){
+  if (!x) return false;
+  const o = String(x.originId || "");
+  return /^(history|log):/.test(o) || o.startsWith("legacy-") || String(x.id || "").includes("legacy");
+}
+function taskFlowEntries(){
+  const all = timelineRecords().filter(x => !isLegacyRecord(x));
+  const tasks = new Map();
+  const system = [];
+  for (const rec of all){
+    if (rec.taskId){
+      if (rec.kind === "task"){
+        const prev = tasks.get(rec.taskId);
+        if (!prev || (rec._ts || 0) >= (prev._ts || 0)) tasks.set(rec.taskId, rec);
+      } else if (!tasks.has(rec.taskId)) {
+        tasks.set(rec.taskId, null);
+      }
+    } else {
+      system.push({ key: "sys:" + rec.id, type: "system", rec });
+    }
   }
-  const groups = Array.from(map.values());
-  for (const g of groups){
-    g.items.sort((a, b) => (a._ts || 0) - (b._ts || 0) || String(a.id).localeCompare(String(b.id)));
-    const tasks = g.items.filter(x => x.kind === "task").sort((a, b) => (b._ts || 0) - (a._ts || 0));
-    g.header = g.unassigned ? null : (tasks[0] || null);
-    g.firstTs = g.items[0]._ts || 0;
-    g.fail = g.unassigned
-      ? g.items.some(x => x.ok === false || ["failed", "aborted", "cancelled"].includes(x.status) || x.l === "ERROR")
-      : (g.header
-      ? (g.header.ok === false || ["failed", "aborted", "cancelled"].includes(g.header.status))
-      : g.items.some(x => x.l === "ERROR"));
-  }
-  return groups.sort((a, b) => a.firstTs - b.firstTs || a.key.localeCompare(b.key));
+  const entries = [];
+  for (const [taskId, rec] of tasks) if (rec) entries.push({ key: "task:" + taskId, type: "task", taskId, rec });
+  entries.push(...system);
+  entries.sort((a, b) => ((a.rec && a.rec._ts) || 0) - ((b.rec && b.rec._ts) || 0) || String(a.key).localeCompare(String(b.key)));
+  return entries;
 }
 function timelineStatusText(h){
   if (!h) return "未知";
@@ -5052,34 +5036,47 @@ function timelineStatusText(h){
   if (h.ok === true || h.status === "ok") return "成功";
   return "未知";
 }
-function timelineGroupHtml(g){
-  const h = g.header;
-  const ts = h ? h._ts : (g.items[g.items.length - 1]._ts || 0);
+function taskCountsText(rec){
+  const c = rec.counts;
+  if (!c) return String(rec.detail || "");
+  return `新增 ${c.added || 0} · 更新 ${c.updated || 0} · 删除 ${c.removed || 0} · 跳过 ${c.skipped || 0} · 错误 ${c.errors || 0}`;
+}
+function taskDurationText(ms){
+  if (typeof ms !== "number" || !Number.isFinite(ms)) return "";
+  return ms < 1000 ? Math.round(ms) + "ms" : (ms / 1000).toFixed(1) + "s";
+}
+function taskLogsHtml(taskId){
+  if (taskLogLoading.has(taskId)) return '<span class="muted">日志加载中…</span>';
+  const logs = taskLogCache.get(taskId);
+  if (!logs || !logs.length) return '<span class="muted">无关联日志</span>';
+  return logs.slice(0, LOG_MAX_ROWS).map(l => '<div class="tf-log">' + recordLineHtml(l, "log") + '</div>').join("");
+}
+function taskFlowRowHtml(entry){
+  const rec = entry.rec;
+  const ts = rec._ts || 0;
   const time = histDateKey(ts) === histDateKey(Date.now()) ? histHm(ts) : histMdHm(ts);
-  const title = g.unassigned ? "未关联记录" : (h ? (h.title || h.event || ("任务 " + g.taskId)) : ("任务 " + g.taskId));
-  const typeName = g.unassigned ? "其他" : (h ? (HISTORY_TYPES[h.type] || h.type || "任务") : "任务");
-  const status = g.unassigned ? "无任务编号" : timelineStatusText(h);
-  const counts = h && h.counts
-    ? `新增 ${h.counts.added || 0} · 错误 ${h.counts.errors || 0}`
-    : (h && h.detail ? String(h.detail).slice(0, 48) : (g.items.length + " 条"));
-  const open = timelineExpanded.has(g.key);
-  const lines = g.items.filter(x => x !== h).slice(0, LOG_MAX_ROWS)
-    .map(x => '<div class="tl-log">' + recordLineHtml(x, x.kind === "task" ? "history" : "log") + '</div>').join("");
-  const filterBtn = g.taskId
-    ? '<button class="btn btn-mini tl-filter" data-taskid="' + escAttr(String(g.taskId)) + '" onclick="filterLogsByTask(this.dataset.taskid)">只看此任务</button>'
-    : "";
-  return '<section class="tl-group' + (g.fail ? " tl-fail" : "") + (g.unassigned ? " tl-unassigned" : "") + (open ? " tl-open" : "") + '">' +
-    '<div class="tl-head-row">' +
-      '<button type="button" class="tl-head" data-key="' + escAttr(g.key) + '" onclick="toggleTimelineGroup(this.dataset.key)">' +
-        '<span class="tl-time">' + esc(time) + '</span>' +
-        '<span class="tl-type">' + esc(typeName) + '</span>' +
-        '<span class="tl-title">' + esc(title) + '</span>' +
-        '<span class="tl-status">' + esc(status) + '</span>' +
-        '<span class="tl-counts">' + esc(counts) + '</span>' +
-        '<svg class="tl-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>' +
-      '</button>' + filterBtn +
-    '</div>' +
-    '<div class="tl-logs"' + (open ? '' : ' hidden') + '>' + (lines || '<span class="muted">无日志</span>') + '</div>' +
+  const isSystem = entry.type === "system";
+  const typeName = isSystem ? "系统事件" : (HISTORY_TYPES[rec.type] || rec.type || "任务");
+  const title = isSystem ? (rec.title || rec.event || "系统事件") : (rec.title || rec.event || ("任务 " + entry.taskId));
+  const status = isSystem ? (rec.l || "INFO") : timelineStatusText(rec);
+  const counts = isSystem ? String(rec.x || rec.detail || "") : taskCountsText(rec);
+  const duration = isSystem ? "" : taskDurationText(rec.durationMs);
+  const fail = isTimelineFail(rec);
+  const open = taskExpanded.has(entry.key);
+  const body = isSystem
+    ? '<div class="tf-log">' + recordLineHtml(rec, "log") + '</div>'
+    : taskLogsHtml(entry.taskId);
+  return '<section class="tf-row' + (isSystem ? " tf-system" : " tf-task") + (fail ? " tf-fail" : "") + (open ? " tf-open" : "") + '">' +
+    '<button type="button" class="tf-head" data-key="' + escAttr(entry.key) + '" data-taskid="' + escAttr(entry.taskId || "") + '" onclick="toggleTaskFlow(this.dataset.key, this.dataset.taskid)">' +
+      '<span class="tf-time">' + esc(time) + '</span>' +
+      '<span class="tf-type">' + esc(typeName) + '</span>' +
+      '<span class="tf-title">' + esc(title) + '</span>' +
+      '<span class="tf-status">' + esc(status) + '</span>' +
+      '<span class="tf-counts">' + esc(counts) + '</span>' +
+      (duration ? '<span class="tf-dur">' + esc(duration) + '</span>' : '') +
+      '<svg class="tf-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>' +
+    '</button>' +
+    '<div class="tf-logs"' + (open ? '' : ' hidden') + '>' + body + '</div>' +
   '</section>';
 }
 function isTimelineFail(x){
@@ -5106,18 +5103,31 @@ function timelineWindowStart(total, from){
 function renderTimeline(){
   const box = el("recordsTimeline");
   if (!box) return;
-  let items = timelineRecords();
-  if (timelineFailedOnly) items = items.filter(isTimelineFail);
-  let groups = buildTimelineGroups(items);
-  if (logTaskId) groups = groups.filter(g => String(g.taskId || "") === logTaskId);
-  const start = timelineWindowStart(groups.length, timelineRenderFrom);
-  const visible = groups.slice(start);
+  let entries = taskFlowEntries();
+  if (timelineFailedOnly) entries = entries.filter(e => isTimelineFail(e.rec));
+  if (logTaskId) entries = entries.filter(e => e.type === "task" && e.taskId === logTaskId);
+  const start = timelineWindowStart(entries.length, timelineRenderFrom);
+  const visible = entries.slice(start);
   let html = "";
-  for (const g of visible) html += timelineGroupHtml(g);
+  for (const e of visible) html += taskFlowRowHtml(e);
   box.innerHTML = html;
   const empty = el("timelineEmpty");
-  if (empty) empty.hidden = groups.length > 0;
-  if (el("logEarlierBtn")) el("logEarlierBtn").hidden = !logHasEarlier;
+  if (empty){
+    if (entries.length){
+      empty.hidden = true;
+    } else {
+      const oldest = timelineRecords().filter(x => !isLegacyRecord(x)).map(x => x._ts).filter(Boolean).sort()[0];
+      empty.innerHTML = "本页只显示新记录；更早的历史与日志仍在数据目录中，不再在此展示" +
+        (oldest ? "（当前记录起始 " + esc(histMdHm(oldest)) + "）" : "");
+      empty.hidden = false;
+    }
+  }
+  const earlierBtn = el("logEarlierBtn");
+  if (earlierBtn){
+    earlierBtn.hidden = !(logHasEarlier || logEarlierLegacyOnly);
+    earlierBtn.disabled = logEarlierLegacyOnly;
+    earlierBtn.textContent = logEarlierLegacyOnly ? "更早仅旧记录" : "加载更早";
+  }
   if (el("historyMoreBtn")) el("historyMoreBtn").hidden = !historyHasMore;
   if (el("logAllBtn")) el("logAllBtn").hidden = !logTaskId;
   const failBtn = el("timelineFailBtn");
@@ -5125,10 +5135,27 @@ function renderTimeline(){
   const note = el("timelineFilterNote");
   if (note){ note.hidden = !logTaskId; note.textContent = logTaskId ? ("仅看任务 " + logTaskId) : ""; }
 }
-function toggleTimelineGroup(key){
+async function toggleTaskFlow(key, taskId){
   if (!key) return;
-  if (timelineExpanded.has(key)) timelineExpanded.delete(key);
-  else timelineExpanded.add(key);
+  if (taskExpanded.has(key)){
+    taskExpanded.delete(key);
+    renderTimeline();
+    return;
+  }
+  taskExpanded.add(key);
+  if (taskId && !taskLogCache.has(taskId) && !taskLogLoading.has(taskId)){
+    taskLogLoading.add(taskId);
+    renderTimeline();
+    try {
+      const r = await call("records?scope=log&limit=2000&taskId=" + encodeURIComponent(taskId));
+      const logs = (r && r.success) ? logItemsFromResponse(r).filter(x => !isLegacyRecord(x)) : [];
+      taskLogCache.set(taskId, logs);
+    } catch {
+      taskLogCache.set(taskId, []);
+    } finally {
+      taskLogLoading.delete(taskId);
+    }
+  }
   renderTimeline();
 }
 async function pollLog(){
@@ -5176,6 +5203,10 @@ async function loadEarlierLogs(){
       : timelineRenderFrom;
     timelineRenderFrom = Math.max(0, base - added);
     renderTimeline();
+    if (!taskFlowEntries().length && logHasEarlier){
+      logEarlierLegacyOnly = true;
+      renderTimeline();
+    }
     if (box) box.scrollTop = prevT + (box.scrollHeight - prevH);
   } finally {
     logEarlierLoading = false;
@@ -5253,7 +5284,7 @@ async function refreshHistory(){
   const items = raw.map(it => (it && typeof it === "object")
       ? Object.assign({}, it.legacy || it, {
           id: it.id, taskId: it.taskId || null, status: it.status || "", event: it.event || "",
-          counts: it.counts || null, kind: "task", _ts: Date.parse(it.ts) || Number((it.legacy || it).ts) || 0,
+          counts: it.counts || null, originId: it.originId || "", kind: "task", _ts: Date.parse(it.ts) || Number((it.legacy || it).ts) || 0,
         })
       : it)
     .filter(x => x && typeof x === "object");
@@ -5277,7 +5308,7 @@ async function loadMoreHistory(){
     const more = raw.map(it => (it && typeof it === "object")
         ? Object.assign({}, it.legacy || it, {
             id: it.id, taskId: it.taskId || null, status: it.status || "", event: it.event || "",
-            counts: it.counts || null, kind: "task", _ts: Date.parse(it.ts) || Number((it.legacy || it).ts) || 0,
+            counts: it.counts || null, originId: it.originId || "", kind: "task", _ts: Date.parse(it.ts) || Number((it.legacy || it).ts) || 0,
           })
         : it)
       .filter(x => x && typeof x === "object");
@@ -5331,23 +5362,6 @@ function histMd(ts){
   return (d.getMonth()+1) + "-" + d.getDate();
 }
 function histMdHm(ts){ const md = histMd(ts), hm = histHm(ts); return (md ? md + " " : "") + hm || "—"; }
-/* 类型标签：色块 + 一字缩写，对齐 checkin 站点色块视觉 */
-function histTypeTag(type){
-  const map = {
-    upload:  { cls: "ht-upload",  s: "上" },
-    checkin: { cls: "ht-checkin", s: "签" },
-    link:    { cls: "ht-link",    s: "链" },
-    strm:    { cls: "ht-strm",    s: "S" },
-  };
-  const t = map[type] || { cls: "ht-other", s: "•" };
-  return '<span class="type-tag ' + t.cls + '">' + t.s + '</span>';
-}
-function histBadge(ok){
-  return ok
-    ? '<span class="row-badge b-ok"><span class="dot"></span>成功</span>'
-    : '<span class="row-badge b-err"><span class="dot"></span>失败</span>';
-}
-
 function filterLogsByTask(taskId){
   const id = String(taskId || "").trim();
   if (!id) return;

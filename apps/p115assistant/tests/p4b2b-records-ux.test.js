@@ -61,9 +61,9 @@ test("X2 历史加载更多：cursor + append + has_more 隐藏", () => {
 });
 
 test("X3 历史行 taskId 过滤日志 + 返回全部日志", () => {
-  const group = fnSource("timelineGroupHtml");
-  assert.match(group, /data-taskid/);
-  assert.match(group, /filterLogsByTask/);
+  const row = fnSource("taskFlowRowHtml");
+  assert.match(row, /data-taskid/);
+  assert.match(row, /toggleTaskFlow/);
 
   const filter = fnSource("filterLogsByTask");
   assert.match(filter, /logTaskId\s*=\s*id/);
@@ -134,8 +134,7 @@ test("X5 真实 STRM job：历史/日志带同一 taskId 且可过滤", async ()
     assert.equal(server.records({ scope: "task" }).data.items.find((x) => x.event === "SYNC_DONE").taskId, "job-x5");
 
     // UI 渲染/过滤入口仍由 taskId 驱动。
-    assert.match(fnSource("recordLineHtml"), /rec\.taskId\s*\?/);
-    assert.ok(html.includes("data-taskid"));
+    assert.match(fnSource("taskFlowRowHtml"), /data-taskid/);
   } finally {
     console.log = quiet;
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 忽略 */ }
@@ -148,11 +147,11 @@ test("X5 真实 STRM job：历史/日志带同一 taskId 且可过滤", async ()
 test("X6 时间线首屏上限 + 组内日志默认折叠", () => {
   assert.match(html, /const TIMELINE_RENDER_LIMIT = 120/);
   const render = fnSource("renderTimeline");
-  assert.match(render, /groups\.slice\(start\)/);
-  const group = fnSource("timelineGroupHtml");
-  assert.match(group, /timelineExpanded\.has\(g\.key\)/);
-  assert.match(group, /tl-logs"' \+ \(open \? '' : ' hidden'\)/);
-  assert.match(group, /slice\(0, LOG_MAX_ROWS\)/);
+  assert.match(render, /entries\.slice\(start\)/);
+  const row = fnSource("taskFlowRowHtml");
+  assert.match(row, /taskExpanded\.has\(entry\.key\)/);
+  assert.match(row, /tf-logs"' \+ \(open \? '' : ' hidden'\)/);
+  assert.match(fnSource("taskLogsHtml"), /slice\(0, LOG_MAX_ROWS\)/);
   // 加载更早后保持视口（prepend 补偿）。
   const earlier = fnSource("loadEarlierLogs");
   assert.match(earlier, /box\.scrollTop\s*=\s*prevT\s*\+\s*\(box\.scrollHeight\s*-\s*prevH\)/);

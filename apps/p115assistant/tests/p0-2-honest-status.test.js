@@ -74,9 +74,9 @@ test("H2 缺 ok 字段不计为成功（统计与明细徽标）", () => {
     2,
     "总成功与今日成功都必须用 x.ok === true"
   );
-  const item = sliceFunction(html, "recordLineHtml");
-  assert.match(item, /rec\.ok\s*===\s*true/, "明细行只认 ok === true");
-  assert.doesNotMatch(item, /rec\.ok\s*!==\s*false/, "明细行不得把缺字段当成功");
+  const item = sliceFunction(html, "timelineStatusText");
+  assert.match(item, /h\.ok\s*===\s*true/, "任务行只认 ok === true");
+  assert.doesNotMatch(item, /h\.ok\s*!==\s*false/, "任务行不得把缺字段当成功");
 });
 
 // ── strmOnce 真值层 ────────────────────────────────────────────
