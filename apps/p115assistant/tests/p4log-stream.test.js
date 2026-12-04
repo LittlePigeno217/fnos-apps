@@ -16,7 +16,11 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
+const { Store } = require("../fnos/app/server/store");
+const { Server } = require("../fnos/app/server/server");
+const recordModel = require("../fnos/app/server/record-model");
 
 const UI = path.join(__dirname, "..", "fnos", "app", "ui", "index.html");
 const html = fs.readFileSync(UI, "utf8");
@@ -152,4 +156,59 @@ test("L9 上滚追加不漂移，底部追加吸附", () => {
   assert.equal(restore(box, false, 200), 200, "中部阅读必须保持 scrollTop=200");
   assert.equal(restore(box, true, 200), 1000, "底部必须吸附");
   assert.match(fnSource("renderLogStream"), /expandedBuckets\.has\(u\.key\) \|\| !!logKeyword/, "关键字自动展开桶");
+});
+
+test("C1 清空日志按钮带二次确认", () => {
+  assert.ok(html.includes('id="clearLogsBtn"'));
+  assert.ok(html.includes('onclick="clearLogs()"'));
+  const fn = fnSource("clearLogs");
+  assert.match(fn, /confirm\("确定清空运行日志/);
+});
+
+test("C2 清空调用 records_clear scope=log", () => {
+  assert.match(fnSource("clearLogs"), /call\("records_clear", "POST", \{ scope: "log" \}\)/);
+});
+
+test("C3 清空日志后当日签到（task 区）仍可见", () => {
+  const old = process.env.P115_RECORDS_SINK;
+  process.env.P115_RECORDS_SINK = "1";
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "p115-p4log-c3-"));
+  const oldLog = console.log;
+  console.log = () => {};
+  console.warn = () => {};
+  console.error = () => {};
+  try {
+    const now = new Date();
+    const checkin = {
+      id: "c1", ver: recordModel.SCHEMA_VERSION,
+      ts: new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 5).toISOString(),
+      tz: "+08:00", level: "INFO", source: "CHECKIN", event: "CHECKIN_DONE", status: "ok",
+      taskId: null, mappingId: null, counts: recordModel.zeroCounts(), durationMs: null,
+      error: null, paths: [], message: "签到成功", originId: "checkin:1", legacy: false,
+    };
+    const logs = Array.from({ length: 3 }, (_, i) => ({
+      id: "l" + i, ver: recordModel.SCHEMA_VERSION,
+      ts: new Date(now.getFullYear(), now.getMonth(), now.getDate(), 1, 0, i).toISOString(),
+      tz: "+08:00", level: "INFO", source: "SYSTEM", event: "SYSTEM_CONSOLE", status: "unknown",
+      taskId: null, mappingId: null, counts: recordModel.zeroCounts(), durationMs: null,
+      error: null, paths: [], message: "日志 " + i, originId: "log:" + i, legacy: false,
+    }));
+    fs.writeFileSync(path.join(dir, "records.ndjson"), [checkin].concat(logs).map((r) => JSON.stringify(r)).join("\n") + "\n");
+    fs.writeFileSync(recordModel.recordsMarkerPath(dir), JSON.stringify({
+      ver: recordModel.SCHEMA_VERSION, migrated_at: now.toISOString(), from_history: 0, from_log: 0, total: 4,
+    }) + "\n");
+    const server = new Server(new Store(dir));
+    assert.equal(server._ensureRecordsMigrated(), true);
+    const res = server.recordsClear({ scope: "log" });
+    assert.equal(res.success, true);
+    assert.equal(res.data.cleared, 3);
+    assert.equal(server.records({ scope: "log" }).data.items.length, 0);
+    const tasks = server.records({ scope: "task" }).data.items;
+    assert.equal(tasks.some((x) => x.event === "CHECKIN_DONE"), true, "当日签到必须保留");
+  } finally {
+    console.log = oldLog;
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 忽略 */ }
+    if (old === undefined) delete process.env.P115_RECORDS_SINK;
+    else process.env.P115_RECORDS_SINK = old;
+  }
 });

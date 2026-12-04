@@ -192,7 +192,7 @@ test("W3 界面只调 records 日志接口", () => {
   assert.equal(html.includes('call("history_clear"'), false, "不得再调用 history_clear");
   assert.ok(html.includes('"records?scope=log&limit=2000"'), "日志应调 records log 全量上限");
   assert.equal(html.includes("records?scope=task"), false, "纯日志页不再请求 task");
-  assert.equal(html.includes("records_clear"), false, "纯日志页无清空入口");
+  assert.ok(html.includes('call("records_clear", "POST", { scope: "log" })'), "清空日志调 records_clear scope=log");
 });
 
 test("W4 records 响应经 item.legacy 适配后喂给日志渲染器", () => {
