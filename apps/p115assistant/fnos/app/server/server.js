@@ -206,6 +206,7 @@ function gatewayError(message) {
 // 前端可安全接收配置字段的白名单（隐藏 cookie/tokens 等敏感值）。
 const PUBLIC_CONFIG_FIELDS = new Set([
   "enabled",
+  "records_sink_enabled",
   "version",
   "rate_limit_profile",
   "login_client_type",
@@ -245,6 +246,7 @@ const PUBLIC_CONFIG_FIELDS = new Set([
 // 只允许用户从界面改这些键。
 const EDITABLE_CONFIG_FIELDS = new Set([
   "enabled",
+  "records_sink_enabled",
   "rate_limit_profile",
   "upload_mappings",
   "upload_include_sidecars",
@@ -2391,7 +2393,9 @@ class Server {
     this._logAppendCount = 0;   // 自上次压实以来的追加条数（达 _logMax 触发压实）
     this._logPersistErr = false; // 落盘失败仅静默记一次标记，绝不经 console 输出（会递归回 recordLog）
     // 统一记录模型旁路 sink（批 1，灰度）：开关关闭时 _recordsSink 为 null，recordLog 走原路径零新增 IO。
-    this._recordsSinkEnabled = recordModel.isSinkEnabled(process.env);
+    let configSinkEnabled = false;
+    try { configSinkEnabled = store.getConfig().records_sink_enabled === true; } catch { /* 配置不可读按关闭 */ }
+    this._recordsSinkEnabled = recordModel.isSinkEnabled(process.env) || configSinkEnabled;
     this._recordsSink = this._recordsSinkEnabled
       ? new recordModel.RecordsSink({ dir: store.dir, max: this._logMax })
       : null;
