@@ -120,14 +120,14 @@ test("Z4 扫码登录显隐不改变工具栏布局", () => {
   assert.match(navCss, /gap:\s*var\(--sp-2\)/);
   assert.doesNotMatch(navCss, /(?:^|;)\s*(?:width|height)\s*:/, "容器不得写死宽高");
 
-  const termCss = cssBlockAt(html, ".seg-nav .termline {");
+  const termCss = cssBlockAt(html, ".seg-nav .drive-crumb {");
   assert.match(termCss, /min-width:\s*0/, "路径框必须可压缩");
   assert.match(termCss, /flex:\s*1 1 220px/, "路径框用弹性宽度吸收按钮增减");
   assert.match(cssBlockAt(html, ".seg-nav > .btn {"), /flex:\s*none/, "上级按钮不得被压缩");
 
   const mobile = cssBlockAt(html, "@media (max-width: 560px)");
   assert.match(mobile, /\.seg-nav \{ flex-wrap: wrap; \}/, "窄屏允许分行");
-  assert.match(mobile, /\.seg-nav \.termline \{ flex: 1 1 100%; order: 1; \}/, "窄屏路径第一行");
+  assert.match(mobile, /\.seg-nav \.drive-crumb \{ flex: 1 1 100%; order: 1; \}/, "窄屏路径第一行");
   assert.match(mobile, /\.seg-nav > \.btn \{ order: 2; \}/, "窄屏上级在按钮行首位");
   assert.match(mobile, /\.seg-nav \.toolbar \{ order: 3; \}/, "窄屏按钮组固定第二行");
 });

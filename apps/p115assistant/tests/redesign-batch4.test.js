@@ -80,8 +80,8 @@ test("T1 四页均使用新组件类，且无旧样式残留", () => {
   const need = {
     drive: ['class="table"', "empty-state", "skeleton", "card card-flush"],
     upload: ["stat-grid", 'class="table"', "pill", "empty-state", "card card-flush"],
-    signin: ["stat-grid", 'class="table"', "pill", "empty-state", "card card-flush"],
-    link: ["stat-grid", "pill", "empty-state", "card card-flush", "progress"],
+    signin: ["signin-meta", 'class="table"', "pill", "empty-state", "card card-flush"],
+    link: ["strmOverview", "pill", "empty-state", "card card-flush", "progress"],
   };
   // 旧样式残留：类名带边界，empty-state 不会被 class="empty 误判。
   // 只检查本批四个 section（日志/查重等页不在本批范围）。
@@ -102,7 +102,7 @@ test("T1 四页均使用新组件类，且无旧样式残留", () => {
 
   // 旧 nth-child 定宽规则会随列数变化错位，必须已换成列类名
   assert.ok(!/#driveTable th:nth-child\(\d\)/.test(html), "drive 表不得再使用 th:nth-child 定宽");
-  assert.ok(html.includes("#driveTable .col-type { width: 56px; }"), "drive 列宽应改为列类名控制");
+  assert.ok(html.includes("#driveTable .col-size { width: 88px; }"), "drive 列宽仍由列类名控制");
   assert.ok(html.includes("table-layout: fixed;"), "drive 表应为固定布局以支持省略");
 });
 
@@ -149,7 +149,7 @@ test("T3 <768 表格降列规则存在（说明隐藏哪列）", () => {
   assert.ok(!m767.includes(".col-reason"), "失败原因列不得隐藏");
 
   const m560 = cssBlockAt(html, "@media (max-width: 560px) {");
-  assert.ok(m560.includes("#driveTable .col-type { display: none; }"), "<560 应隐藏类型列");
+  assert.doesNotMatch(html, /#driveTable[^\n]*\.col-type/, "类型并入名称，不再依赖单独列");
   assert.ok(m560.includes("#driveTable .ops { width: 96px; }"), "<560 操作列应同步收窄");;
 });
 

@@ -243,7 +243,10 @@
   /* 网盘导航卡：路径条与操作按钮并进同一张卡。
      路径可伸缩（吃掉剩余宽度），按钮固定靠右；窄屏路径独占一行、按钮另起一行。 */
   .seg-nav { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: nowrap; }
-  .seg-nav .termline { flex: 1 1 220px; min-width: 0; }
+  .seg-nav .drive-crumb { flex: 1 1 220px; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
+  .drive-crumb-item { max-width: min(100%, 16ch); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .drive-crumb button.drive-crumb-item { display: inline-block; }
+  .drive-crumb-sep { color: var(--muted); }
   .seg-nav > .btn { flex: none; }
   .seg-nav .toolbar { margin: 0; flex: 0 0 auto; flex-wrap: nowrap; }
   .seg-nav .toolbar .btn { flex: none; }
@@ -392,15 +395,13 @@
     box-shadow: inset 0 -1px 0 var(--shadow-inset), 0 2px 3px -1px rgba(16, 24, 40, .08);
   }
   th.ops, td.ops { text-align: right; }
-  /* 第四批改版：五列（类型/名称/大小/修改时间/操作）。列宽全部由类名控制，
-     名称列吃剩余宽度，长路径只在自身单元格内省略；<768 隐藏修改时间、<560 隐藏类型。 */
+  /* 类型归入名称。修改时间只在宽屏保留，其余列按类名控制宽度。 */
   #driveTable { table-layout: fixed; }
-  #driveTable .col-type { width: 56px; }
   #driveTable .col-size { width: 88px; }
   #driveTable .col-mtime { width: 150px; }
-  #driveTable .ops { width: 124px; }
+  #driveTable .ops { width: 124px; text-align: center; }
   #driveTable td.name { overflow: hidden; }
-  #driveTable td.col-type { color: var(--muted); font-size: 12px; }
+  .drive-type { display: block; color: var(--muted); font-size: var(--fs-11); }
   #driveTable td.col-mtime { color: var(--muted); font-size: 12px; white-space: nowrap; }
   td.name { font-weight: 500; }
   td.size { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; }
@@ -425,10 +426,13 @@
   .signin-title { font-size: 15px; font-weight: 650; }
   .signin-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
   .signin-hint { font-size: 12.5px; color: var(--muted); }
-  .signin-result { min-width: 0; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .signin-result { overflow-wrap: anywhere; }
+  .signin-result:empty { display: none; }
+  .signin-meta { font-variant-numeric: tabular-nums; gap: var(--sp-2) var(--sp-3); }
+  .signin-settings { margin-block: var(--sp-3); }
   /* 时间戳类指标比默认 .stat-v 略小，避免长日期撑破卡片 */
   #signinLastAt, #strmStatTime { font-size: 14px; font-weight: 600; white-space: nowrap; }
-  .link-result-card { margin-top: 12px; }
+  #linkResultName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .link-result-row { display: flex; gap: 8px; align-items: center; }
   .link-result-row .input { flex: 1; min-width: 0; }
   #upFailTable { table-layout: fixed; }
@@ -877,11 +881,22 @@
   .mapping-toolbar { margin: 10px 0 8px; }
 
   /* 高级设置卡：卡框由 .settings-group 提供；保存行常驻卡尾 */
-  .adv-card > .setting-row.save-row { border-top: 1px solid var(--border); }
+  .adv-card > .setting-row.save-row, .strm-risk-row { border-top: 1px solid var(--border); }
+  .strm-risk-row .setting-label { color: var(--err); }
+  #dupPreview:empty, #dupResult:empty { display: none; }
 
 
 
   /* STRM：状态与主操作并进同一张卡（同一视线），结果行与说明同卡收尾 */
+  .strm-pairs { min-width: 0; }
+  .strm-pairs .strm-path { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #strmOverview { gap: var(--sp-2) var(--sp-3); font-variant-numeric: tabular-nums; }
+  .page-more { min-width: 0; max-width: 100%; }
+  .page-more > summary { cursor: pointer; list-style: none; }
+  .page-more > summary::-webkit-details-marker { display: none; }
+  .page-more-items { display: grid; gap: var(--sp-2); padding-top: var(--sp-2); }
+  .page-more-items > button { justify-self: start; }
+  #strmJobArea:not(:has(> :not([hidden]))) { display: none; }
   .strm-head .toolbar { margin-bottom: 0; }
   .strm-head .toolbar + .toolbar { margin-top: 10px; }
   .strm-head .seg-note { margin-top: 10px; }
@@ -1078,6 +1093,7 @@
   @media (min-width: 768px) and (max-width: 1279.98px) {
     .app { grid-template-columns: 56px minmax(0, 1fr); }
     .sidebar { padding: 16px 6px 12px; align-items: center; }
+    #driveTable .col-mtime { display: none; }
     .nav { width: 100%; align-items: center; gap: 4px; overflow-x: hidden; }
     .nav button {
       position: relative; width: 44px; height: 40px; padding: 0;
@@ -1127,6 +1143,7 @@
     .sidebar-foot-status { display: none; }
     .main { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
     .page-crumb, .page-crumb-sep { display: none; }
+    .signin-head > .btn { flex: 1 1 100%; }
     .topbar { padding: 12px 16px 0; }
     .content { padding: 12px 16px 32px; padding-bottom: calc(56px + env(safe-area-inset-bottom) + 16px); }
     /* 设置页 <768：所有分组的非操作行统一堆叠，标签在上、控件在下，避免横向挤压 */
@@ -1173,13 +1190,12 @@
     }
     /* 窄屏导航：路径独占一行，按钮另起一行靠左，避免和路径抢宽度把路径挤没 */
     .seg-nav { flex-wrap: wrap; }
-    .seg-nav .termline { flex: 1 1 100%; order: 1; }
+    .seg-nav .drive-crumb { flex: 1 1 100%; order: 1; }
     .seg-nav > .btn { order: 2; }
     .seg-nav .toolbar { order: 3; }
     /* 窄屏仍按视口比例限制文件名，避免在 320/360 上把名称列压到只剩图标 */
     span.name { max-width: 50vw; }
     /* <560：隐藏类型列、操作列收窄，名称列保留 */
-    #driveTable .col-type { display: none; }
     #driveTable .ops { width: 96px; }
     #driveTable th:first-child, #driveTable td:first-child { padding-left: 10px; }
     #driveTable th:last-child, #driveTable td:last-child { padding-right: 10px; }
@@ -1395,11 +1411,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9 12 4l8 5"/><path d="M6 8v9a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8"/></svg>
               上级
             </button>
-            <div class="termline" aria-label="当前目录">
-              <span class="term-prompt">❯</span>
-              <span class="term-path" id="crumb">/</span>
-              <span class="term-cursor" aria-hidden="true"></span>
-            </div>
+            <nav class="drive-crumb" id="crumb" aria-label="当前目录"><span aria-current="page">根目录</span></nav>
             <div class="toolbar">
               <button class="btn" onclick="openQr()" id="qrBtn" hidden>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3h-3zM20 14v.01M20 20h.01M14 20v.01M17 17h3"/></svg>
@@ -1415,7 +1427,7 @@
             <div class="skeleton skeleton-block" id="driveSkeleton" hidden></div>
             <div class="table-wrap">
               <table id="driveTable" class="table" hidden>
-                <thead><tr><th class="col-type">类型</th><th>名称</th><th class="col-size num">大小</th><th class="col-mtime">修改时间</th><th class="ops"></th></tr></thead>
+                <thead><tr><th>名称</th><th class="col-size num">大小</th><th class="col-mtime">修改时间</th><th class="ops"></th></tr></thead>
                 <tbody></tbody>
               </table>
             </div>
@@ -1424,11 +1436,12 @@
               <div class="empty-desc" id="driveEmptyDesc">当前目录没有可显示的内容</div>
             </div>
           </div>
-          <div class="card card-flush link-result-card" id="linkResultCard" hidden>
+          <template id="driveLinkTemplate">
+          <div class="card card-flush link-result-card" id="linkResultCard">
             <div class="card-header">
               <span id="linkResultName">取链结果</span>
               <span class="grow"></span>
-              <button class="btn btn-sm" type="button" onclick="closeLinkResult()">关闭</button>
+              <button class="btn btn-sm" type="button" onclick="closeLinkResult(true)">关闭</button>
             </div>
             <div class="card-body">
               <div class="link-result-row">
@@ -1437,6 +1450,7 @@
               </div>
             </div>
           </div>
+          </template>
         </div>
       </section>
 
@@ -1503,7 +1517,7 @@
             </div>
             <div class="empty-state empty-no-data" id="taskEmpty" hidden>
               <div class="empty-title">还没有配对</div>
-              <div class="empty-desc">到「设置 → 上传」添加一个「本地目录 → 115 目录」配对后，放进来的文件会自动上传。</div>
+              <div class="empty-desc">有配对后，上传任务会显示在这里。</div>
             </div>
           </div>
           <div class="seg mapping-brief" id="mappingBrief">
@@ -1529,18 +1543,39 @@
                 <div class="signin-hint" id="signinAutoHint"></div>
               </div>
               <span class="pill info" id="signinRange">06:00-09:00</span>
-              <span class="muted signin-result" id="signinResult"></span>
+              <span class="pill neutral" id="signinTodayState">—</span>
               <button class="btn primary" onclick="checkinNow()">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></svg>
                 立即签到
               </button>
             </div>
-            <div class="stat-grid" id="signinStats">
-              <div class="stat-card"><div class="stat-k">今日状态</div><div class="stat-v"><span class="pill neutral" id="signinTodayState">—</span></div></div>
-              <div class="stat-card"><div class="stat-k">最近签到</div><div class="stat-v" id="signinLastAt">—</div></div>
-              <div class="stat-card"><div class="stat-k">最近结果</div><div class="stat-v"><span class="pill neutral" id="signinLastResult">—</span></div></div>
-              <div class="stat-card" title="现有接口未暴露签到来源，暂按历史记录展示"><div class="stat-k">来源</div><div class="stat-v" id="signinSource">—</div></div>
+            <div class="toolbar signin-meta" id="signinStats">
+              <span>最近签到 <b id="signinLastAt">—</b></span>
+              <span>最近结果 <span class="pill neutral" id="signinLastResult">—</span></span>
             </div>
+            <p class="seg-note signin-result" id="signinResult" role="status"></p>
+            <details id="signinSettings" class="page-more signin-settings">
+              <summary class="btn">自动签到设置</summary>
+              <div class="field-row" style="margin-top:14px;flex-wrap:wrap">
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                  <input type="checkbox" id="checkinEnabled" onchange="markDirty('signin')">
+                  <span class="muted">每日自动签到（时段内执行）</span>
+                </label>
+                <span class="muted" style="font-size:12px">（推送设置见「设置 → 通知」）</span>
+                <span class="grow"></span>
+                <span class="muted" style="width:84px;flex:none">签到时段</span>
+                <input class="input mono grow" type="text" id="checkinTimeRange" placeholder="06:00-09:00" style="max-width:160px" onchange="markDirty('signin')">
+              </div>
+              <p class="seg-note" style="margin-top:8px">24 小时制，格式 HH:MM-HH:MM，如 06:00-09:00。</p>
+              <div class="ui-errorbar" id="signinErrorBar" role="alert" hidden>
+                <span class="ui-errorbar-msg"></span>
+                <button class="btn btn-mini" onclick="retryErrorBar(this.dataset.retry)">重试</button>
+              </div>
+              <div class="field-row" style="margin-top:12px;justify-content:flex-end">
+                <span class="muted" id="signinCfgStatus"></span>
+                <button class="btn primary" id="signinSaveBtn" onclick="withBusy(this,()=>saveSigninCfg())">保存设置</button>
+              </div>
+            </details>
             <div class="card card-flush" id="signinHistCard">
               <div class="card-header">
                 <span>最近签到记录</span>
@@ -1558,25 +1593,6 @@
                 <div class="empty-desc">完成一次签到后，这里会显示最近记录。</div>
               </div>
             </div>
-            <div class="field-row" style="margin-top:14px;flex-wrap:wrap">
-              <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-                <input type="checkbox" id="checkinEnabled" onchange="markDirty('signin')">
-                <span class="muted">每日自动签到（时段内执行）</span>
-              </label>
-              <span class="muted" style="font-size:12px">（推送设置见「设置 → 通知」）</span>
-              <span class="grow"></span>
-              <span class="muted" style="width:84px;flex:none">签到时段</span>
-              <input class="input mono grow" type="text" id="checkinTimeRange" placeholder="06:00-09:00" style="max-width:160px" autofocus onchange="markDirty('signin')">
-            </div>
-            <p class="seg-note" style="margin-top:8px">24 小时制，格式 HH:MM-HH:MM，如 06:00-09:00。</p>
-            <div class="ui-errorbar" id="signinErrorBar" role="alert" hidden>
-              <span class="ui-errorbar-msg"></span>
-              <button class="btn btn-mini" onclick="retryErrorBar(this.dataset.retry)">重试</button>
-            </div>
-            <div class="field-row" style="margin-top:12px;justify-content:flex-end">
-              <span class="muted" id="signinCfgStatus"></span>
-              <button class="btn primary" id="signinSaveBtn" onclick="withBusy(this,()=>saveSigninCfg())">保存设置</button>
-            </div>
           </div>
         </div>
       </section>
@@ -1584,37 +1600,38 @@
       <!-- STRM：状态与主操作 → 任务/映射列表 → 高级设置与危险区（保存行、「待确认」常驻，不进折叠） -->
       <section id="tab-link" class="pane" hidden>
         <div class="tab-stack">
-          <!-- STRM：主操作、状态与说明并进同一张卡（同一视线），不再拆两段 -->
+          <div class="seg seg-flat strm-pairs">
+            <div id="strmList"></div>
+            <div class="empty-state empty-no-data" id="strmEmpty" hidden>
+              <div class="empty-title">还没有配对</div>
+              <div class="empty-desc">点「添加配对」→ 选 115 目录 → 选输出目录 → 点「立即生成」。</div>
+            </div>
+          </div>
           <div class="seg strm-head">
+            <div class="toolbar" id="strmOverview" aria-label="同步概览">
+              <span>最近同步 <b id="strmStatTime">—</b></span>
+              <span class="pill neutral" id="strmStatResult">—</span>
+              <span>新增 / 更新 <b id="strmStatAddUpd">—</b></span>
+              <span>删除 / 跳过 <b id="strmStatDelSkip">—</b></span>
+            </div>
             <div class="toolbar">
+              <button class="btn primary" onclick="withBusy(this,()=>runStrmSync())">立即生成</button>
               <button class="btn" onclick="addStrmCard()">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
                 添加配对
               </button>
-              <button class="btn" onclick="toggleOnceCard('strmOnceCard')">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
-                对指定目录生成一次
-              </button>
-              <span class="grow"></span>
-              <button class="btn primary" onclick="withBusy(this,()=>runStrmSync())">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2v6h-6"/><path d="M21 8a9 9 0 1 0 1 7"/></svg>
-                立即生成
-              </button>
+              <details class="page-more" id="strmMore">
+                <summary class="btn">⋯ 更多</summary>
+                <div class="page-more-items">
+                  <button class="btn" onclick="toggleOnceCard('strmOnceCard'); this.closest('details').open=false">对指定目录生成一次</button>
+                  <p class="seg-note">STRM 只在本地生成播放链接，媒体文件仍留在 115 云端。</p>
+                  <p class="seg-note" id="strmHelp"></p>
+                </div>
+              </details>
             </div>
-            <div class="toolbar">
-              <span class="muted" id="strmHelp"></span>
-              <span class="grow"></span>
-              <span class="muted" id="strmResult"></span>
-            </div>
-            <p class="seg-note">STRM：媒体文件留在 115 云端，本地只生成轻量占位 .strm，播放时自动拉取视频流。</p>
+            <div id="strmResult" hidden></div>
           </div>
-          <div class="seg seg-flat">
-            <div class="stat-grid" id="strmOverview">
-              <div class="stat-card"><div class="stat-k">最近同步</div><div class="stat-v" id="strmStatTime">—</div></div>
-              <div class="stat-card"><div class="stat-k">结果</div><div class="stat-v"><span class="pill neutral" id="strmStatResult">—</span></div></div>
-              <div class="stat-card"><div class="stat-k">新增 / 更新</div><div class="stat-v" id="strmStatAddUpd">—</div></div>
-              <div class="stat-card"><div class="stat-k">删除 / 跳过</div><div class="stat-v" id="strmStatDelSkip">—</div></div>
-            </div>
+          <div class="seg seg-flat" id="strmJobArea">
             <div class="card card-flush" id="strmJobCard" hidden>
               <div class="card-header">
                 <span class="pill info" id="strmJobState">任务</span>
@@ -1642,11 +1659,6 @@
                 <button class="btn" onclick="toggleOnceCard('strmOnceCard')">关闭</button>
                 <button class="btn primary" id="strmOnceRunBtn" onclick="withBusy(this,()=>runStrmOnce())" disabled>生成一次</button>
               </div>
-            </div>
-            <div id="strmList"></div>
-            <div class="empty-state empty-no-data" id="strmEmpty" hidden>
-              <div class="empty-title">还没有配对</div>
-              <div class="empty-desc">点「添加配对」→ 选 115 目录 → 选输出目录 → 点「立即生成」。</div>
             </div>
           </div>
         </div>
@@ -1837,7 +1849,7 @@
             </details>
           </div>
           <div class="settings-group adv-card strm-card" id="strmGenGroup">
-            <header>STRM 生成</header>
+            <header>STRM</header>
             <div class="setting-row">
               <div class="setting-main">
                 <div class="setting-label">播放地址</div>
@@ -1906,10 +1918,7 @@
               <span class="muted" id="strmCfgStatus"></span>
               <button class="btn primary" id="strmSaveBtn" onclick="withBusy(this,()=>saveStrmCfg())">保存设置</button>
             </div>
-          </div>
-          <div class="settings-group danger-zone">
-            <header>清理与安全</header>
-            <div class="setting-row">
+            <div class="setting-row strm-risk-row">
               <div class="setting-main">
                 <div class="setting-label">反向删除 <span class="pill" id="strmReverseBadge" title="反向删除当前状态">未启用</span></div>
                 <div class="setting-desc">开启后，删掉本地播放文件，1–2 秒后云端的片子和字幕也会删除，进 115 回收站能找回；删到剧集最后一个片子时，空目录会一起删。只认本应用生成的播放文件。盘没挂上或路径变了会暂停等你确认，云端不动。与「重传覆盖」不可同开，同时启用会被保存拒绝。</div>
@@ -1933,7 +1942,7 @@
                   <span class="muted" id="strmConfirmCount"></span>
                 </div>
                 <div class="field-row" style="margin-top:10px">
-                  <button class="btn btn-mini" onclick="resolveStrmConfirm('confirm')">全部确认删除</button>
+                  <button class="btn btn-mini btn-danger" onclick="resolveStrmConfirm('confirm')">全部确认删除</button>
                   <span class="grow"></span>
                   <button class="btn btn-mini" onclick="resolveStrmConfirm('dismiss')">全部放弃并重建</button>
                 </div>
@@ -1941,6 +1950,9 @@
                 <p class="seg-note" style="margin-top:8px">这些是之前就删掉的文件，不是刚发生的。你点确认才动云端，点放弃就作废。</p>
               </div>
             </div>
+          </div>
+          <div class="settings-group danger-zone">
+            <header>清理与安全</header>
             <div class="setting-row">
               <div class="setting-main">
                 <div class="setting-label">清空运行日志</div>
@@ -1965,20 +1977,15 @@
       <section id="tab-records" class="pane" hidden>
         <div class="tab-stack records-stack">
           <div class="seg seg-actions">
-            <div class="toolbar">
+            <div class="toolbar log-filters" id="recordsToolbar">
               <span class="muted">运行日志 · 本地时间</span>
               <span class="muted" id="logLoadedNote"></span>
-              <span class="grow"></span>
               <button class="btn btn-mini" id="warnPlusBtn" aria-pressed="false" onclick="toggleWarnPlus()">仅 WARN+</button>
               <button class="btn btn-mini" id="logEarlierBtn" onclick="loadEarlierLogs()" hidden>加载更早</button>
               <button class="btn" onclick="pollLog()">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 3v6h-6"/></svg>
                 刷新
               </button>
-            </div>
-          </div>
-          <div class="seg seg-tight">
-            <div class="log-filters">
               <span class="muted" style="font-size:12px">级别</span>
               <select id="logLevelSel" class="input" style="width:110px" onchange="renderLogStream()">
                 <option value="ALL">全部</option>
@@ -4744,10 +4751,36 @@ async function enterRecords(){
 let cid="0", stack=[], nameStack=[];
 const ICON_DIR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
 const ICON_FILE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/></svg>';
+function renderDriveCrumb(){
+  const nav = el("crumb");
+  nav.replaceChildren();
+  ["根目录", ...nameStack].forEach((name, depth)=>{
+    if (depth){
+      const sep=document.createElement("span"); sep.className="drive-crumb-sep"; sep.textContent="/";
+      sep.setAttribute("aria-hidden","true"); nav.append(sep);
+    }
+    const current=depth===nameStack.length;
+    const item=document.createElement(current?"span":"button");
+    item.className=current?"drive-crumb-item":"btn btn-mini drive-crumb-item";
+    item.textContent=name; item.title=name;
+    if (current) item.setAttribute("aria-current","page");
+    else { item.type="button"; item.addEventListener("click", ()=>jumpDriveDepth(depth)); }
+    nav.append(item);
+  });
+  el("upBtn").disabled=stack.length===0;
+}
+function jumpDriveDepth(depth){
+  if (!Number.isInteger(depth) || depth<0 || depth>=stack.length) return;
+  cid=stack[depth]; stack.length=depth; nameStack.length=depth; refreshDrive();
+}
+let driveLoadSeq=0;
 async function refreshDrive(){
+  const seq=++driveLoadSeq;
+  closeLinkResult(); renderDriveCrumb();
   const sk = el("driveSkeleton"), empty = el("driveEmpty");
   if (sk) sk.hidden = false;
   const r = await call("disk_list?cid="+encodeURIComponent(cid));
+  if (seq!==driveLoadSeq) return;
   if (sk) sk.hidden = true;
   const tb = el("driveTable").querySelector("tbody");
   tb.innerHTML="";
@@ -4763,9 +4796,7 @@ async function refreshDrive(){
       el("driveEmptyDesc").innerHTML = esc(r.message||"加载失败")+" · <a href=\"javascript:void(0)\" onclick=\"refreshDrive()\">重试</a>"; }
     return;
   }
-  el("upBtn").disabled = (stack.length===0);
   if (qrAuthExpired){ qrAuthExpired=false; applyAuthStatus(lastAuthStatus); }
-  el("crumb").textContent = nameStack.length ? ("/" + nameStack.join("/")) : "/";
   if (!r.data.items.length){
     el("driveTable").hidden=true;
     if (empty){ empty.className="empty-state empty-no-data"; empty.hidden=false;
@@ -4789,17 +4820,16 @@ async function refreshDrive(){
     if (it.is_dir){
       action=`<button class="btn btn-sm" data-enter="${escjs(it.id)}">打开</button>`;
     } else {
-      action=(it.pickcode?`<button class="btn btn-sm" data-link="${escjs(it.pickcode)}">取链</button>`:"")+
+      action=(it.pickcode?`<button class="btn btn-sm" data-link="${escjs(it.pickcode)}" aria-expanded="false">取链</button>`:"")+
              `<button class="btn btn-sm btn-danger" data-del="${escjs(it.id)}">删除</button>`;
     }
-    tr.innerHTML=`<td class="col-type">${type}</td>`+
-                 `<td class="name"><span class="glyph">${glyph}</span><span class="name" title="${escAttr(name)}">${esc(name)}</span></td>`+
+    tr.innerHTML=`<td class="name"><span class="glyph">${glyph}</span><span class="name" title="${escAttr(name)}">${esc(name)}</span><small class="drive-type">${type}</small></td>`+
                  `<td class="col-size size num"><span class="size">${size}</span></td>`+
                  `<td class="col-mtime">${esc(fmtMtime(it.mtime))}</td>`+
                  `<td class="ops">${action}</td>`;
     tr.addEventListener("click", (ev)=>{
       const lk=ev.target.closest("button[data-link]");
-      if (lk){ ev.stopPropagation(); fetchLink(lk.dataset.link, it.name); return; }
+      if (lk){ ev.stopPropagation(); fetchLink(lk.dataset.link, it.name, lk); return; }
       const del=ev.target.closest("button[data-del]");
       if (del){ ev.stopPropagation(); deleteItem(del.dataset.del); return; }
       const ent=ev.target.closest("button[data-enter]");
@@ -4817,12 +4847,21 @@ function fmtMtime(m){
   const d=new Date(n);
   return isNaN(d.getTime()) ? "—" : d.toLocaleString();
 }
-async function fetchLink(pc, name){
+let driveLinkTrigger=null;
+async function fetchLink(pc, name, trigger){
+  if (driveLinkTrigger===trigger){ closeLinkResult(true); return; }
+  closeLinkResult();
+  const row=document.createElement("tr"); row.className="drive-link-row";
+  const cell=row.insertCell(); cell.colSpan=4;
+  cell.append(el("driveLinkTemplate").content.cloneNode(true));
+  trigger.closest("tr").after(row);
+  driveLinkTrigger=trigger; trigger.setAttribute("aria-expanded","true");
   const card=el("linkResultCard");
   el("linkResultName").textContent = name ? ("取链："+name) : "取链结果";
   el("linkResultInput").value="获取中…";
-  card.hidden=false;
+  el("linkResultName").title=el("linkResultName").textContent;
   const r=await call("link?pickcode="+encodeURIComponent(pc));
+  if (!card.isConnected) return;
   if (r.success && r.data && (r.data.redirect_url || r.data.url)){
     el("linkResultInput").value = r.data.redirect_url || r.data.url;
     el("linkResultInput").focus(); el("linkResultInput").select();
@@ -4831,7 +4870,14 @@ async function fetchLink(pc, name){
     showToast(r.message || "获取链接失败");
   }
 }
-function closeLinkResult(){ el("linkResultCard").hidden=true; }
+function closeLinkResult(restoreFocus=false){
+  el("linkResultCard")?.closest(".drive-link-row")?.remove();
+  if (driveLinkTrigger){
+    driveLinkTrigger.setAttribute("aria-expanded","false");
+    if (restoreFocus) driveLinkTrigger.focus();
+    driveLinkTrigger=null;
+  }
+}
 function copyLinkResult(){
   const inp=el("linkResultInput"), val=inp.value||"";
   if(!val) return;
@@ -4846,8 +4892,8 @@ function copyLinkResult(){
     try{ document.execCommand("copy"); done(); }catch(e){}
   }
 }
-function enterDir(id, name){ stack.push(cid); if(name!==undefined) nameStack.push(name); cid=id; refreshDrive(); }
-function goUp(){ if(stack.length){ cid=stack.pop(); nameStack.pop(); refreshDrive(); } }
+function enterDir(id, name){ stack.push(cid); nameStack.push(String(name ?? id)); cid=id; refreshDrive(); }
+function goUp(){ jumpDriveDepth(stack.length-1); }
 async function deleteItem(id){ if(!confirm("删除到 115 回收站？"))return; const r=await call("disk_delete","POST",{file_ids:[id]}); alert(r.message||(r.success?"已删除":"失败")); refreshDrive(); }
 
 /* ---- 二维码 ---- */
@@ -5893,7 +5939,6 @@ async function refreshSigninStatus(){
     lr.textContent=last?(last.ok?(last.skipped?"已跳过":"成功"):"失败"):"—";
     lr.className="pill "+(!last?"neutral":(last.ok?(last.skipped?"warn":"ok"):"danger"));
   }
-  const src=el("signinSource"); if(src) src.textContent="—";   // 现有接口未暴露签到来源
   const top=items.slice(0,5);
   if(table) table.hidden=!top.length;
   if(empty) empty.hidden=!!top.length;
@@ -5989,8 +6034,9 @@ function strmCardEl(m){
   wrap.className = "pane";
   wrap.style.marginBottom = "12px";
   wrap.style.padding = "14px 16px";
-  const srcShow = m.source_cid ? `<span class="mono">${esc(m.source_name || m.source_cid)}</span>` : `<span class="muted">未选择 115 目录</span>`;
-  const tgtShow = m.target_dir ? `<span class="mono">${esc(m.target_dir)}</span>` : `<span class="muted">未选择输出目录</span>`;
+  const srcPath = m.source_name || m.source_cid;
+  const srcShow = m.source_cid ? `<span class="mono strm-path" title="${escAttr(srcPath)}">${esc(srcPath)}</span>` : `<span class="muted">未选择 115 目录</span>`;
+  const tgtShow = m.target_dir ? `<span class="mono strm-path" title="${escAttr(m.target_dir)}">${esc(m.target_dir)}</span>` : `<span class="muted">未选择输出目录</span>`;
   wrap.innerHTML = `
     <div class="field-row" style="justify-content:space-between;gap:8px">
       <input class="input mono" style="flex:1;min-width:140px;max-width:260px" value="${escAttr(m.name)}" data-field="name" placeholder="配对名称">
@@ -6054,6 +6100,7 @@ async function saveStrmCard(m){
   }
   el("strmResult").textContent = r.success ? (r.message || "已保存") : (r.message || "保存失败");
   tint("strmResult", r.success);
+  showToast(el("strmResult").textContent,r.success);
 }
 async function addStrmCard(){
   const name = "STRM 配对 " + (strmCards.length + 1);
@@ -6174,6 +6221,7 @@ function finishStrmJob(job){
   if (box){
     box.textContent = strmJobSummary(job);
     tint("strmResult", job.state === "done" && !(Number(job.errors) > 0));
+    showToast(box.textContent, job.state === "done" && !(Number(job.errors) > 0));
   }
   loadStrmMappings();
 }
@@ -6194,6 +6242,7 @@ async function runStrmSync(){
     el("strmResult").textContent = r.message || "生成失败";
     tint("strmResult", false);
     showErrorBar("strm", "生成失败：" + friendlyError(r), "strmSync");
+    showToast(el("strmResult").textContent,false);
     return;
   }
   hideErrorBar("strm");
@@ -6202,6 +6251,7 @@ async function runStrmSync(){
     // 兼容旧服务端同步返回
     el("strmResult").textContent = r.message || "生成完成";
     tint("strmResult", true);
+    showToast(el("strmResult").textContent,true);
     loadStrmMappings();
     return;
   }
