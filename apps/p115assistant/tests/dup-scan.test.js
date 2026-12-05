@@ -346,7 +346,7 @@ test("Q6 预览前后目标文件 stat 完全不变（只读）", async () => {
 
 test("F1 前端交互：保留项禁用、全选排除只读组、超限禁用执行", () => {
   // 1) 渲染成员时保留项 checkbox 置 disabled
-  assert.match(fnSourceFor(html, "renderDupReport"), /item.canProcess !== true \? ' disabled' : ''/);
+  assert.match(fnSourceFor(html, "renderDupReport"), /const allowed = !readOnly && item.canProcess === true && !keep;[\s\S]*allowed \? ' data-dup-select' : ' disabled'/);
   // 2) 全选候选路径跳过 semantic（T5b/T6/T7/T9 只读）组与保留项
   const selectable = new Function(
     "dupCurrentReport",
