@@ -53,8 +53,11 @@ test("U2 统一错误条：五宿主 + 重试接线 + 失败不清内容", () =>
   assert.match(fnSource("showErrorBar"), /data-retry/);
   assert.match(fnSource("retryErrorBar"), /ERR_RETRY\[key\]/);
   assert.ok((html.match(/showErrorBar\(/g) || []).length >= 15, "失败路径必须接错误条");
-  assert.ok(html.includes("预览失败，可点击上方「重试」再次尝试。"), "预览失败保留页面内容");
-  assert.ok(html.includes("处理失败，可点击上方「重试」再次尝试。"), "处理失败保留页面内容");
+  for (const [fn, label] of [["runDupDryRun", "预览失败"], ["runDupExecute", "处理失败"]]) {
+    const src = fnSource(fn);
+    assert.match(src, new RegExp('showErrorBar\\("dup", "' + label));
+    assert.doesNotMatch(src, /innerHTML[^\n]*失败|replaceChildren\(\)/, "失败提示不替换现有结果");
+  }
 });
 
 test("U3 骨架补全：日志首屏 / 查重扫描 / 上传失败列表", () => {

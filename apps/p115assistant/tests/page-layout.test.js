@@ -15,23 +15,24 @@ test('PL1 链接配对先于概览和操作，一次生成只从更多进入', (
   assert.match(h, /id="strmMore"[\s\S]*>对指定目录生成一次<\/button>[\s\S]*?<\/details>/);
   for (const id of ['strmList','strmOverview','strmOnceCard','strmHelp']) assert.equal(h.split(`id="${id}"`).length, 2);
 });
-test('PL2 签到状态和按钮同区，结果独立且设置折叠，无恒空来源', () => {
+test('PL2 签到状态和按钮同区，结果走 toast，设置折叠', () => {
   const h = page('signin');
-  assert.doesNotMatch(html, /signinSource/);
-  assert.match(h, /class="signin-head"[\s\S]*id="signinTodayState"[\s\S]*checkinNow\(\)[\s\S]*id="signinResult"/);
+  assert.doesNotMatch(html, /signinSource|signinResult/);
+  assert.match(h, /class="signin-head"[\s\S]*id="signinTodayState"[\s\S]*checkinNow\(\)/);
   assert.match(h, /<details id="signinSettings"[^>]*>\s*<summary[^>]*>[^<]+<\/summary>[\s\S]*id="checkinEnabled"[\s\S]*id="checkinTimeRange"[\s\S]*saveSigninCfg\(\)[\s\S]*?<\/details>/);
+  assert.match(html, /call\("checkin_now",[^\n]+showToast\(/);
 });
-test('PL3 网盘祖先可直达，类型在名称中，取链结果紧邻触发行', () => {
+test('PL3 网盘单行路径与单一上级，类型独立，取链在表格外展开', () => {
   const h = page('drive');
-  assert.match(h, /id="upBtn"[\s\S]*<nav[^>]*id="crumb"/);
-  assert.doesNotMatch(h, /termline|term-cursor|col-type|❯/);
-  assert.match(h, /<template id="driveLinkTemplate">\s*<div[^>]*id="linkResultCard"/);
-  assert.match(html, /item\.addEventListener\("click", \(\)=>jumpDriveDepth\(depth\)\)/);
-  assert.match(html, /class="name" title=[^\n]+<small class="drive-type"/);
-  assert.match(html, /trigger\.closest\("tr"\)\.after\(row\)/);
-  const jump = html.match(/function jumpDriveDepth\(depth\)\{[\s\S]*?\n\}/)[0];
-  const result = new Function(`${jump};let cid='c', stack=['0','a','b'], nameStack=['A','B','C']; let calls=0; function refreshDrive(){calls++} jumpDriveDepth(1); return {cid,stack,nameStack,calls}`)();
-  assert.deepEqual(result, {cid:'a',stack:['0'],nameStack:['A'],calls:1});
+  assert.equal((h.match(/id="upBtn"/g)||[]).length,1);
+  assert.match(h, /<div class="drive-path" id="crumb"[^>]*title="\/">/);
+  assert.doesNotMatch(h, /termline|term-cursor|❯/);
+  assert.match(h, /<th class="col-type">类型<\/th>[\s\S]*<\/table>[\s\S]*id="driveLinkSlot"/);
+  assert.match(html, /node.textContent=fullPath; node.title=fullPath/);
+  assert.match(html, /#driveTable \.col-type \{ width: 56px;/);
+  assert.match(html, /seq!==driveLoadSeq/);
+  assert.doesNotMatch(html, /drive-link-row|jumpDriveDepth/);
+  assert.match(html, /slot.append\(el\("driveLinkTemplate"\).content.cloneNode\(true\)\)/);
 });
 test('PL4 上传配对引导只在摘要，任务空态不重复', () => {
   const h = page('upload');
@@ -56,4 +57,44 @@ test('PL7 日志操作和全部筛选控件共用一个工具栏', () => {
   for (const id of ['warnPlusBtn','logEarlierBtn','logLevelSel','logSourceSel','logRangeSel','logKeyword']) assert.ok(bar.includes(`id="${id}"`),id);
   assert.equal((h.match(/class="toolbar\b/g) || []).length,1);
   assert.doesNotMatch(h, /class="seg seg-tight"/);
+});
+test('LN1 页标题只有外壳一处，签到没有重复页标题', () => {
+  assert.equal((html.match(/id="pageTitle"/g)||[]).length,1);
+  for (const id of ['drive','link','signin','upload','settings','dup','records']) assert.doesNotMatch(page(id), /class="(?:page-title|signin-title)"/);
+});
+test('LN2 空态统一为 empty-state，保留无数据与无匹配变体', () => {
+  assert.doesNotMatch(html, /class="empty(?:\s|")|(?:^|\s)\.empty(?=[\s:{])/);
+  assert.match(html, /\.empty-state:empty \{ display: none;/);
+  assert.match(html, /\.empty-no-data::before/);
+  assert.match(html, /\.empty-no-match::before/);
+});
+test('LN3 文本左、状态操作居中、数字右等宽', () => {
+  assert.match(html, /th, td \{[^}]*text-align: left/);
+  assert.match(html, /th\.ops, td\.ops, th\.col-status, td\.col-status, th\.col-result, td\.col-result \{ text-align: center;/);
+  assert.match(html, /\.table \.num \{ text-align: right; font-variant-numeric: tabular-nums;/);
+  assert.doesNotMatch(html, /\.ops[^{}]*\{[^}]*text-align: right/);
+});
+test('LN4 默认操作与主操作同规格，危险是描边变体', () => {
+  assert.doesNotMatch(html, /\bbtn-(?:mini|md|lg)\b/);
+  assert.match(html, /\.btn \{[^}]*height: 28px; padding: 0 var\(--sp-2\)/);
+  assert.match(html, /\.btn-sm \{ height: 28px; padding: 0 var\(--sp-2\)/);
+  assert.match(html, /\.btn\.btn-danger \{[^}]*border-color:[^}]*background: var\(--card\)/);
+});
+test('LN5 普通布局间距不再硬编码 12/14px', () => {
+  assert.doesNotMatch(html, /(?<![\w-])(?:margin|padding|gap)(?:-[\w-]+)?\s*:[^;}\n"<>]*\b(?:12|14)px\b/);
+  assert.match(html, /\.tab-stack \{[^}]*gap: var\(--sp-3\)/);
+});
+test('LN6 通用容器、卡片共用密度内距', () => {
+  assert.match(html, /\.seg \{[^}]*padding: var\(--density-pad\) var\(--pad-x\)/);
+  assert.match(html, /\.card-body[^{}]*\{[^}]*padding:[^}]*var\(--density-pad\)/);
+  assert.doesNotMatch(html, /\.seg \{[^}]*padding: (?:12|14)px/);
+});
+test('LN7 窄屏先降时间再降次要列，不隐藏名称或操作', () => {
+  assert.match(html, /#driveTable \.col-mtime, #upFailTable \.col-time \{ display: none; \}[\s\S]*\.upload-map-table \.col-target \{ display: none; \}[\s\S]*#driveTable \.col-type \{ display: none; \}/);
+  assert.doesNotMatch(html, /[^{}\n]*\.(?:ops|col-name)\s*\{[^{}]*display:\s*none/);
+});
+test('LN8 临时反馈浮层不占位，危险删除带确认短语', () => {
+  assert.match(html, /\.ui-errorbar \{\s*position: fixed;/);
+  assert.match(html, /function clearDirty\(area\)\{[^}]+showToast\("已保存",true\)/);
+  assert.match(html, /function deleteItem\(id\)\{[^\n]*\n[^\n]*openPhraseDialog\([^\n]*phrase:"删除文件"/);
 });

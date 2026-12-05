@@ -114,7 +114,7 @@ test("S1 设置页危险项均为描边 danger，且含输入确认短语", () =
   assert.doesNotMatch(settings, /runDupPurge\(\)/, "设置页只指向查重回收区，不再直接处理");
   const dup = sliceBetween(html, 'id="tab-dup"', "</section>");
   const trashActions = sliceBetween(dup, 'id="dupTrashBox"', 'id="dupTrashList"');
-  assert.match(trashActions, /<button[^>]*class="btn btn-mini btn-danger"[^\n]*runDupPurge\(\)/, "彻底删除在查重回收区，仍使用描边危险按钮");
+  assert.match(trashActions, /<button[^>]*class="btn btn-sm btn-danger"[^\n]*runDupPurge\(\)/, "彻底删除在查重回收区，仍使用描边危险按钮");
   assert.equal((html.match(/<button[^\n]*runDupPurge\(\)/g) || []).length, 1, "彻底删除按钮全页唯一");
   for (const b of btns) {
     assert.match(b, /class="btn btn-danger"/, "危险项必须是描边 danger 变体：" + b);

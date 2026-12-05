@@ -111,7 +111,7 @@ test("R3 密度三档真切换，并作用于表格与卡片", () => {
 
 test("R4 触控下更新按钮至少 44×44", () => {
   const coarse = cssBlock(html, "@media (pointer: coarse)");
-  const btn = ruleIn(coarse, ".sidebar-foot .btn-mini {");
+  const btn = ruleIn(coarse, ".sidebar-foot .btn-sm {");
   const minW = btn.match(/min-width:\s*(\d+)px/);
   const minH = btn.match(/min-height:\s*(\d+)px/);
   assert.ok(minW && Number(minW[1]) >= 44, "coarse 下 min-width 需 ≥44px");
@@ -163,8 +163,8 @@ test("R7 小时刻度 sticky 吸顶且不透字（实底 + 8% 底边线 + 圆点
   assert.match(hour, /z-index:\s*[1-9]/, "刻度行需高于日志行");
   assert.match(hour, /border-bottom:\s*1px solid var\(--border\)/, "底边线需为 8% --border");
   assert.ok(!/rgba?\(|#[0-9a-fA-F]{3,8}\b/.test(hour), "刻度行不得出现裸色值");
-  assert.match(hour, /margin:[^;]*-12px/, "刻度行需左扩盖住导轨");
-  assert.match(hour, /padding:[^;]*\b12px/, "左内边距回补文本对齐");
+  assert.match(hour, /margin:[^;]*calc\(-1 \* var\(--sp-3\)\)/, "刻度行需左扩盖住导轨");
+  assert.match(hour, /padding:[^;]*var\(--sp-3\)/, "左内边距回补文本对齐");
 
   const dot = ruleIn(html, ".ls-hour::before");
   assert.match(dot, /border-radius:\s*50%/, "刻度节点需为圆点");
@@ -185,7 +185,7 @@ test("R8 时间列等宽对齐：系统等宽栈 + tabular-nums + 零字距", ()
 
 test("R9 左侧导轨与三档：≥768 完整、<768 收起、不遮挡不横滚", () => {
   const tl = ruleIn(html, ".records-timeline {");
-  assert.match(tl, /padding-left:\s*12px/, "容器需给导轨留通道");
+  assert.match(tl, /padding-left:\s*var\(--sp-3\)/, "容器需给导轨留通道");
   assert.match(tl, /background-image:\s*linear-gradient\(var\(--line\)/, "导轨需用 --line 令牌");
   assert.match(tl, /background-size:\s*1px 100%/, "导轨宽 1px");
   assert.ok(!/(?:^|;)\s*min-width:\s*\d+px/.test(tl), "容器不得写死最小宽度引发横滚");

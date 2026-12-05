@@ -195,14 +195,13 @@ test("W1 表头与单元格逐列共用同一对齐声明", () => {
   const cols = [
     [".upload-map-table .col-name {", "left"],
     [".upload-map-table .col-target {", "left"],
-    [".upload-map-table .col-status {", "center"],
-    [".upload-map-table .ops {", "center"],
   ];
   for (const [sel, align] of cols) {
     const block = cssBlockAt(html, sel);
     assert.match(block, new RegExp("text-align:\\s*" + align), sel + " 应为 " + align);
     assert.doesNotMatch(block, /\b(?:th|td)\./, "类规则需同时作用于 th 与 td：" + sel);
   }
+  assert.match(html, /th\.ops, td\.ops, th\.col-status, td\.col-status[^{}]*\{ text-align: center;/);
   for (const c of ["col-name", "col-target", "col-status", "ops"]) {
     assert.match(mappingTable, new RegExp('class="' + c + '"'), "表头列 " + c);
   }
@@ -213,8 +212,9 @@ test("W1 表头与单元格逐列共用同一对齐声明", () => {
 });
 
 test("W2 状态列与操作列水平居中", () => {
-  assert.match(cssBlockAt(html, ".upload-map-table .col-status {"), /text-align:\s*center/, "状态列居中");
-  assert.match(cssBlockAt(html, ".upload-map-table .ops {"), /text-align:\s*center/, "操作列居中");
+  const rule = cssBlockAt(html, "th.ops, td.ops,");
+  assert.match(rule, /th\.col-status, td\.col-status.*text-align:\s*center/, "状态列居中");
+  assert.match(rule, /th\.ops, td\.ops,.*text-align:\s*center/, "操作列居中");
 });
 
 test("W3 操作列 flex 居中容器，按钮不换行", () => {
@@ -328,9 +328,9 @@ test("Y3 主操作与「添加配对」统一 btn-sm 尺寸类", () => {
   assert.equal(buttons.length, 1, "配对工具栏只保留添加按钮");
   assert.match(buttons[0], /\bbtn-sm\b/, "添加按钮声明 btn-sm");
   assert.match(buttons[0], /onclick="addMappingCard\(\)"/, "添加按钮动作不变");
-  const sm = cssBlockAt(html, ".btn-sm {");
+  const sm = cssBlockAt(html, "\n  .btn-sm {");
   assert.match(sm, /height:\s*28px/, "btn-sm 高 28px");
-  assert.match(sm, /padding:\s*0 10px/, "btn-sm 内边距 0 10px");
+  assert.match(sm, /padding:\s*0 var\(--sp-2\)/, "btn-sm 内边距用 --sp-2");
   assert.match(sm, /font-size:\s*var\(--fs-12\)/, "btn-sm 字号走 --fs-12");
 });
 

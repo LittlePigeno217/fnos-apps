@@ -63,10 +63,10 @@ function buttonTagById(id) {
 }
 const mainTag = buttonTagById("uploadMainBtn");
 
-const SIZE_CLASSES = ["btn-sm", "btn-md", "btn-lg"];
+const SIZE_CLASSES = ["btn-sm"];
 const baseDecl = declarations(cssBlockAt(style, ".btn {\n"));
 const sizeDecl = {};
-for (const cls of SIZE_CLASSES) sizeDecl[cls] = declarations(cssBlockAt(style, "." + cls + " {"));
+for (const cls of SIZE_CLASSES) sizeDecl[cls] = declarations(cssBlockAt(style, "\n  ." + cls + " {"));
 
 function cssVar(name) {
   const i = style.indexOf(name + ":");
@@ -104,7 +104,7 @@ test("B1 主操作与添加按钮生效尺寸一致", () => {
   const addSize = effectiveSize(buttonTags[0]);
   const mainSize = effectiveSize(mainTag);
   assert.deepEqual(addSize, mainSize, "主操作与添加按钮尺寸不一致：" + JSON.stringify({ mainSize, addSize }));
-  assert.deepEqual(mainSize, { height: "28px", padding: "0 10px", "font-size": "12px" }, "统一为 btn-sm 实测值");
+  assert.deepEqual(mainSize, { height: "28px", padding: "0 var(--sp-2)", "font-size": "12px" }, "统一为 btn-sm 实测值");
   for (const sel of [".btn.primary {", ".btn.btn-primary {", ".btn.btn-danger {"]) {
     assert.doesNotMatch(
       cssBlockAt(style, sel),
@@ -163,7 +163,7 @@ test("B4 仪表带与主操作同行、间距走令牌、窄屏不跳动", () =>
   assert.match(top, /gap:\s*var\(--sp-3\)/, "同行间距走 --sp-3 令牌");
   const btn = cssBlockAt(style, ".upload-main-btn {");
   assert.match(btn, /flex:\s*none/, "主按钮宽度不参与收缩（防状态切换抖动）");
-  assert.match(cssBlockAt(style, "@media (max-width: 560px)"), /\.btn\s*\{\s*height:\s*36px/, "≤560 全局按钮同高规则存在");
+  assert.match(cssBlockAt(style, "@media (max-width: 560px)"), /\.btn,\s*\.btn-sm\s*\{\s*height:\s*30px/, "≤560 全局按钮同高规则存在");
   assert.match(
     cssBlockAt(style, "@media (max-width: 420px)"),
     /\.upload-main-btn svg\s*\{\s*display:\s*none/,

@@ -79,9 +79,9 @@ test("Q2 6 个配置项全部 label + control 两列，标签列共用等宽规�
 
 test("Q3 组间距 / 行距 / 卡头内边距使用设置页同一套 token", () => {
   assert.match(cssBlockAt(html, ".settings-stack {"), /gap:\s*var\(--sp-5\)/, "组间 24px token");
-  assert.match(cssBlockAt(html, ".settings-group > header {"), /padding:\s*12px var\(--pad-x\)/, "卡头内边距与其它组一致");
-  assert.match(cssBlockAt(html, ".setting-row {"), /padding:\s*12px var\(--pad-x\)/, "行内边距与其它组一致");
-  assert.match(cssBlockAt(html, ".setting-row {"), /gap:\s*14px/, "两列间距 14px");
+  assert.match(cssBlockAt(html, ".settings-group > header {"), /padding:\s*var\(--sp-3\) var\(--pad-x\)/, "卡头内边距与其它组一致");
+  assert.match(cssBlockAt(html, ".setting-row {"), /padding:\s*var\(--sp-3\) var\(--pad-x\)/, "行内边距与其它组一致");
+  assert.match(cssBlockAt(html, ".setting-row {"), /gap:\s*var\(--sp-4\)/, "两列间距使用 --sp-4");
   assert.doesNotMatch(uploadGroup, /\sstyle="[^"]*(?:padding|gap|margin)\s*:/, "上传组不得写内联间距");
 });
 

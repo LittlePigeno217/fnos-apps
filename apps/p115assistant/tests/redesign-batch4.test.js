@@ -143,13 +143,13 @@ test("T2 上传/同步危险操作：描边 danger + 有确认入口", () => {
 test("T3 <768 表格降列规则存在（说明隐藏哪列）", () => {
   const m767 = cssBlockAt(html, "@media (max-width: 767.98px) {");
   assert.ok(
-    m767.includes("#driveTable .col-mtime, #upFailTable .col-time, #signinHistTable .col-detail { display: none; }"),
+    m767.includes("#driveTable .col-mtime, #upFailTable .col-time { display: none; }") && m767.includes("#signinHistTable .col-detail { display: none; }"),
     "<768 应隐藏修改时间 / 失败时间 / 签到详情三列"
   );
   assert.ok(!m767.includes(".col-reason"), "失败原因列不得隐藏");
 
   const m560 = cssBlockAt(html, "@media (max-width: 560px) {");
-  assert.doesNotMatch(html, /#driveTable[^\n]*\.col-type/, "类型并入名称，不再依赖单独列");
+  assert.ok(m560.includes("#driveTable .col-type { display: none; }"), "窄屏先隐藏时间，再隐藏类型");
   assert.ok(m560.includes("#driveTable .ops { width: 96px; }"), "<560 操作列应同步收窄");;
 });
 
