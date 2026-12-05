@@ -322,7 +322,7 @@ test("U5 日志页 momo 版式 + 三档外壳骨架", function () {
     ".ls-line { grid-template-columns: 62px 46px minmax(0, 1fr); gap: 6px; }",
     ".ls-src { display: none; }",
     ".log-filters { display: flex; flex-wrap: wrap;",
-    'style="margin-left:auto;min-width:140px;max-width:260px"',
+    '<label class="log-filter">',
     'id="clearLogFilterBtn"',
     '"筛选后无匹配"',
     '"还没有日志"',

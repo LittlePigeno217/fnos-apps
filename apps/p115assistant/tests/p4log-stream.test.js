@@ -8,7 +8,7 @@
  *   L3 不折叠：同小时 3 条 SYSTEM_CONSOLE 渲染 3 行
  *   L4 WARN / 业务事件同样逐条成行
  *   L5 仅 WARN+ 过滤 INFO
- *   L6 级别/来源/关键字/时间筛选路径
+ *   L6 级别/来源/时间筛选路径
  *   L7 legacy 记录不渲染，整页旧记录提示
  *   L8 ui-tokens 6/6（样式只用既有令牌）
  *   F1–F4 跟随状态机 / 暂停 / 点击恢复
@@ -115,17 +115,12 @@ test("L5 仅 WARN+ 过滤 INFO", () => {
   assert.equal(pass(rec({ l: "ERROR" })), true);
 });
 
-test("L6 级别/来源/关键字/时间筛选路径", () => {
+test("L6 级别/来源/时间筛选路径", () => {
   assert.ok(html.includes('id="logLevelSel"'));
   assert.ok(html.includes('id="logSourceSel"'));
   assert.ok(html.includes('id="logRangeSel"'));
-  assert.ok(html.includes('id="logKeyword"'));
-  assert.ok(html.includes("仅搜索已加载"));
   assert.match(fnSource("pollLog"), /source=/);
   assert.match(fnSource("pollLog"), /since=/);
-  const kw = new Function("logKeyword", fnSource("logKeywordPass") + "\nreturn logKeywordPass;")("abc");
-  assert.equal(kw(rec({ x: "xx ABC yy" })), true);
-  assert.equal(kw(rec({ x: "nope" })), false);
 });
 
 test("L7 legacy 记录不渲染，整页旧记录提示", () => {
@@ -259,8 +254,7 @@ test("G4 四列结构保留（时间/级别/来源/正文）", () => {
 test("G5 摘要计数不重复", () => {
   const chrome = fnSource("updateLogChrome");
   assert.match(chrome, /已加载 " \+ all\.length \+ " 条/);
-  assert.match(chrome, /仅搜索已加载日志/);
-  assert.equal(/仅搜索已加载 " \+ all\.length/.test(chrome), false);
+  assert.equal((chrome.match(/all\.length/g) || []).length, 1);
 });
 
 test("H1 轮询新增只 append，不重置容器", () => {
@@ -327,7 +321,7 @@ test("H8 满 1500 条窗口后新日志提示仍出现", () => {
   assert.equal(count(items.concat(fresh), 1499, "l1499"), 3);
   const poll = fnSource("pollLog");
   assert.match(poll, /countFreshLogs\(/);
-  assert.match(poll, /all\.filter\(r => logLevelPass\(r\) && logKeywordPass\(r\)\)/);
+  assert.match(poll, /all\.filter\(logLevelPass\)/);
   assert.match(fnSource("scrollLogToBottom"), /pendingNewCount = 0/);
 });
 
@@ -349,7 +343,7 @@ test("H7 仅 WARN+ 时 freshCount 不计 INFO", () => {
   const filtered = all.filter(r => pass(r));
   const count = new Function(fnSource("countFreshLogs") + "\nreturn countFreshLogs;")();
   assert.equal(count(filtered, 0, ""), 1);
-  assert.match(fnSource("pollLog"), /all\.filter\(r => logLevelPass\(r\) && logKeywordPass\(r\)\)/);
+  assert.match(fnSource("pollLog"), /all\.filter\(logLevelPass\)/);
 });
 
 test("C11 超过 1500 条后「加载更早」真正进入 DOM 且视口不跳", async () => {
@@ -382,7 +376,6 @@ test("C11 超过 1500 条后「加载更早」真正进入 DOM 且视口不跳",
     "let logEarlierLoading = false;",
     "let timelineRenderFrom = null;",
     "let warnPlus = false;",
-    "let logKeyword = \"\";",
     "let expandedRows = new Set();",
     "let pendingNewCount = 0;",
     "let logFollowPaused = false;",
@@ -403,7 +396,6 @@ test("C11 超过 1500 条后「加载更早」真正进入 DOM 且视口不跳",
     fnSource("isLegacyRecord"),
     fnSource("logStreamItems"),
     fnSource("logLevelPass"),
-    fnSource("logKeywordPass"),
     fnSource("histDateKey"),
     fnSource("logHourKey"),
     fnSource("logHourLabel"),
@@ -492,4 +484,47 @@ test("F4 滚动监听只在用户滚动时判定，程序化滚动有静默期",
   assert.match(html, /initLogFollow\(\);\s*\n\s*pollLog\(\)/, "boot 必须先挂载监听再轮询");
   const guards = (html.match(/logScrollGuardUntil = logNow\(\) \+ 200/g) || []).length;
   assert.equal(guards, 6, "程序化滚底路径恰好 6 处静默期，实际 " + guards);
+});
+
+test("S1 日志页没有搜索输入框、按钮或提示", () => {
+  const page = html.slice(html.indexOf('<section id="tab-records"'), html.indexOf('<section id="tab-dup"'));
+  assert.match(page, /id="recordsToolbar"/);
+  assert.doesNotMatch(page, /<input\b|搜索|关键字|search/i);
+});
+
+test("S2 日志关键字状态、去抖和筛选代码无残留", () => {
+  assert.doesNotMatch(html, /logKeyword|debounceKeyword|searchLog|仅搜索已加载/i);
+});
+
+test("S3 级别、来源、时间与仅 WARN+ 仍可用", async () => {
+  const controls = {
+    logLevelSel: { value: "ALL" }, logSourceSel: { value: "SYNC" }, logRangeSel: { value: "today" },
+  };
+  const queries = [];
+  const run = new Function("el", "call", [
+    'let warnPlus = false, rendered = 0, logFollowPaused = false, lastSeenLogTs = 0, lastSeenLogId = "";',
+    'function renderLogStream(){ rendered++; }',
+    ...["logLevelPass", "toggleWarnPlus", "logRangeSince", "pollLog"].map(fnSource),
+    "return {logLevelPass, toggleWarnPlus, pollLog, get rendered(){return rendered;}};",
+  ].join("\n"))(id => controls[id], async q => { queries.push(new URL(q, "https://example.invalid/").searchParams); return { success: false }; });
+  const info = rec({ l: "INFO" }), warn = rec({ l: "WARN" }), error = rec({ l: "ERROR" });
+  assert.equal(run.logLevelPass(info), true);
+  controls.logLevelSel.value = "ERROR";
+  assert.equal(run.logLevelPass(warn), false);
+  assert.equal(run.logLevelPass(error), true);
+  run.toggleWarnPlus();
+  assert.equal(controls.logLevelSel.value, "WARN+");
+  assert.equal(run.logLevelPass(info), false);
+  assert.equal(run.logLevelPass(warn), true);
+  run.toggleWarnPlus();
+  assert.equal(run.logLevelPass(info), true);
+  assert.equal(run.rendered, 2);
+  await run.pollLog();
+  assert.equal(queries[0].get("source"), "SYNC");
+  const since = new Date(queries[0].get("since"));
+  assert.ok(Number.isFinite(since.getTime()) && since.getHours() === 0 && since.getMinutes() === 0);
+  controls.logSourceSel.value = ""; controls.logRangeSel.value = "all";
+  await run.pollLog();
+  assert.equal(queries[1].has("source"), false);
+  assert.equal(queries[1].has("since"), false);
 });

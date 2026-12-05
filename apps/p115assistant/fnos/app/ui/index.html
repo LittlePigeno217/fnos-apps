@@ -543,6 +543,7 @@
 
   /* ---------- 日志筛选 ---------- */
   .log-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .log-filter { display: inline-flex; align-items: center; gap: var(--sp-1); white-space: nowrap; font-size: var(--fs-12); }
   .logf { color: var(--muted); }
   .logf:hover { color: var(--ink); }
 
@@ -1975,26 +1976,30 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 3v6h-6"/></svg>
                 刷新
               </button>
-              <span class="muted" style="font-size:12px">级别</span>
-              <select id="logLevelSel" class="input" style="width:110px" onchange="renderLogStream()">
-                <option value="ALL">全部</option>
-                <option value="WARN+">WARN+</option>
-                <option value="ERROR">ERROR</option>
-              </select>
-              <span class="muted" style="font-size:12px">来源</span>
-              <select id="logSourceSel" class="input" style="width:120px" onchange="reloadLogStream()">
-                <option value="">全部</option>
-                <option>UPLOAD</option><option>SYNC</option><option>WATCH</option><option>RISK</option>
-                <option>CONFIG</option><option>LINK</option><option>CHECKIN</option><option>SYSTEM</option>
-              </select>
-              <span class="muted" style="font-size:12px">时间</span>
-              <select id="logRangeSel" class="input" style="width:100px" onchange="reloadLogStream()">
-                <option value="all">全部</option>
-                <option value="today">今天</option>
-                <option value="3d">近 3 天</option>
-              </select>
-              <input id="logKeyword" class="input" style="margin-left:auto;min-width:140px;max-width:260px" placeholder="搜索已加载日志…" oninput="debounceKeyword()">
-              <span class="muted" id="logKeywordNote" style="font-size:11.5px"></span>
+              <label class="log-filter">
+                <span class="muted">级别</span>
+                <select id="logLevelSel" class="input" style="width:110px" onchange="renderLogStream()">
+                  <option value="ALL">全部</option>
+                  <option value="WARN+">WARN+</option>
+                  <option value="ERROR">ERROR</option>
+                </select>
+              </label>
+              <label class="log-filter">
+                <span class="muted">来源</span>
+                <select id="logSourceSel" class="input" style="width:120px" onchange="reloadLogStream()">
+                  <option value="">全部</option>
+                  <option>UPLOAD</option><option>SYNC</option><option>WATCH</option><option>RISK</option>
+                  <option>CONFIG</option><option>LINK</option><option>CHECKIN</option><option>SYSTEM</option>
+                </select>
+              </label>
+              <label class="log-filter">
+                <span class="muted">时间</span>
+                <select id="logRangeSel" class="input" style="width:100px" onchange="reloadLogStream()">
+                  <option value="all">全部</option>
+                  <option value="today">今天</option>
+                  <option value="3d">近 3 天</option>
+                </select>
+              </label>
               <div class="ui-errorbar log-error-layer" role="alert">
                 <span class="err ui-errorbar-msg" id="logError" hidden></span>
                 <button class="btn btn-sm" id="logRetryBtn" hidden onclick="pollLog()">重试</button>
@@ -6335,8 +6340,6 @@ let taskLogCache = new Map();
 let taskLogLoading = new Set();
 let timelineRenderFrom = null;   // null = 跟随最新；否则为窗口起点（加载更早后前移）
 let warnPlus = false;
-let logKeyword = "";
-let logKeywordTimer = null;
 let pendingNewCount = 0;
 let logFollowPaused = false;      // 上滚超过阈值 → 暂停跟随
 let logScrollGuardUntil = 0;      // 程序化滚动的静默期（防误判为用户上滚）
@@ -6417,10 +6420,6 @@ function logLevelPass(rec){
   if (warnPlus || sel === "WARN+") return lv === "WARN" || lv === "ERROR";
   if (sel === "ERROR") return lv === "ERROR";
   return true;
-}
-function logKeywordPass(rec){
-  if (!logKeyword) return true;
-  return String(rec.x || rec.message || "").toLowerCase().includes(logKeyword.toLowerCase());
 }
 function logHourKey(ts){
   const d = new Date(Number(ts) || 0);
@@ -6519,8 +6518,7 @@ function logFilterActive(){
   return !!(warnPlus ||
     (el("logLevelSel") && el("logLevelSel").value !== "ALL") ||
     (el("logSourceSel") && el("logSourceSel").value) ||
-    (el("logRangeSel") && el("logRangeSel").value !== "all") ||
-    (el("logKeyword") && el("logKeyword").value.trim()));
+    (el("logRangeSel") && el("logRangeSel").value !== "all"));
 }
 function updateLogChrome(all, items, atBottom){
   const sk = el("logSkeleton");
@@ -6539,8 +6537,6 @@ function updateLogChrome(all, items, atBottom){
   if (clearBtn) clearBtn.hidden = !(items.length === 0 && active);
   const note = el("logLoadedNote");
   if (note) note.textContent = "已加载 " + all.length + " 条";
-  const kw = el("logKeywordNote");
-  if (kw) kw.textContent = "仅搜索已加载日志";
   const earlierBtn = el("logEarlierBtn");
   if (earlierBtn){
     earlierBtn.hidden = !(logHasEarlier || logEarlierLegacyOnly);
@@ -6569,7 +6565,7 @@ function renderLogStream(){
   const box = el("recordsTimeline");
   if (!box) return;
   const all = logStreamItems();
-  const items = all.filter(r => logLevelPass(r) && logKeywordPass(r));
+  const items = all.filter(logLevelPass);
   const units = buildLogUnits(items);
   const start = timelineWindowStart(units.length, timelineRenderFrom);
   const visible = units.slice(start);
@@ -6587,13 +6583,6 @@ function renderLogStream(){
   logScrollGuardUntil = logNow() + 200;
   box.scrollTop = logScrollAfterAppend(box, atBottom, prevT);
   updateLogChrome(all, items, atBottom);
-}
-function debounceKeyword(){
-  clearTimeout(logKeywordTimer);
-  logKeywordTimer = setTimeout(() => {
-    logKeyword = el("logKeyword") ? el("logKeyword").value.trim() : "";
-    renderLogStream();
-  }, 300);
 }
 function reloadLogStream(){
   logLoaded = [];
@@ -6618,10 +6607,6 @@ function clearLogFilters(){
   if (src) src.value = "";
   const range = el("logRangeSel");
   if (range) range.value = "all";
-  const kw = el("logKeyword");
-  if (kw) kw.value = "";
-  logKeyword = "";
-  clearTimeout(logKeywordTimer);
   reloadLogStream();
 }
 function logRangeSince(){
@@ -6675,7 +6660,7 @@ async function pollLog(){
   if (retry) retry.hidden = true;
   const all = logItemsFromResponse(r).filter(x => !isLegacyRecord(x));
   const freshCount = countFreshLogs(
-    all.filter(r => logLevelPass(r) && logKeywordPass(r)),
+    all.filter(logLevelPass),
     oldMaxTs, oldMaxId
   );
   for (const rec of all){
@@ -6689,9 +6674,9 @@ async function pollLog(){
   logHasEarlier = all.length >= 2000;
   if (!atBottom && oldMaxTs > 0 && freshCount) pendingNewCount += freshCount;
   const levelSel = el("logLevelSel") ? el("logLevelSel").value : "ALL";
-  const canIncremental = !warnPlus && levelSel === "ALL" && !logKeyword && timelineRenderFrom == null;
+  const canIncremental = !warnPlus && levelSel === "ALL" && timelineRenderFrom == null;
   if (canIncremental){
-    const items = logStreamItems().filter(r => logLevelPass(r) && logKeywordPass(r));
+    const items = logStreamItems().filter(logLevelPass);
     const units = buildLogUnits(items);
     const visible = units.slice(timelineWindowStart(units.length, null));
     const applied = visible.length <= TIMELINE_RENDER_LIMIT && applyLogIncremental(visible, atBottom, prevT);

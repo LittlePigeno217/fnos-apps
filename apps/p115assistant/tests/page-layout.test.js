@@ -54,7 +54,7 @@ test('PL6 查重预览和结果空时没有布局盒', () => {
 test('PL7 日志操作和全部筛选控件共用一个工具栏', () => {
   const h = page('records');
   const bar = h.slice(h.indexOf('id="recordsToolbar"'),h.indexOf('id="recordsTimeline"'));
-  for (const id of ['warnPlusBtn','logEarlierBtn','logLevelSel','logSourceSel','logRangeSel','logKeyword']) assert.ok(bar.includes(`id="${id}"`),id);
+  for (const id of ['warnPlusBtn','logEarlierBtn','logLevelSel','logSourceSel','logRangeSel']) assert.ok(bar.includes(`id="${id}"`),id);
   assert.equal((h.match(/class="toolbar\b/g) || []).length,1);
   assert.doesNotMatch(h, /class="seg seg-tight"/);
 });
