@@ -164,7 +164,7 @@ test("S4 T6：同片不同清晰度，带仅供参考标记", async () => {
   assert.equal(d4[0].readonly, true);
   assert.match(d4[0].note, /仅供参考/);
   assert.equal(d4[0].reclaimBytes, 0, "T6 不得出现可回收");
-  assert.ok(html.includes('g.semantic ? "仅供参考"'));
+  assert.ok(html.includes('readOnly ? "仅供参考"'));
 });
 
 test("S8 扫描请求体含 force:true（绕过 24h 旧缓存）", () => {
@@ -172,9 +172,9 @@ test("S8 扫描请求体含 force:true（绕过 24h 旧缓存）", () => {
   assert.match(src, /call\("dup_scan",\s*"POST",\s*\{[^}]*\bforce:\s*true\b/, "开始扫描必须携带 force:true");
 });
 
-test("S5 dup_report：未扫描时明确提示", () => {
+test("S5 dup_report：未扫描时明确提示", async () => {
   const dir = tempDir("empty");
-  const res = makeServer(dir).dupReport();
+  const res = await makeServer(dir).dupReport();
   assert.equal(res.success, false);
   assert.match(res.message, /尚未查重/);
 });
@@ -226,10 +226,12 @@ test("T2 记录页抽屉已移除，日志页不再有查重跳转入口", () =>
 test("T3 角标只计 T1+T2+T3+T4+T5a，不含 T5b/T6/T7/T9", () => {
   const badge = { hidden: false, textContent: "" };
   const fn = new Function("el", fnSourceFor(html, "updateDupBadge") + "\nreturn updateDupBadge;")(() => badge);
-  fn({ counts: { byMode: { T1: { groups: 1 }, T2: { groups: 2 }, T3: { groups: 3 }, T4: { groups: 1 }, T5a: { groups: 2 }, T5b: { groups: 9 }, T6: { groups: 9 }, T7: { groups: 9 }, T9: { groups: 9 } } } });
+  const readonly = ["T5b","T6","T7","T9"].map(mode => ({mode, readonly:true, canProcess:false}));
+  const eligible = Array.from({length:9}, () => ({mode:"T3", readonly:false, canProcess:true}));
+  fn({ groups: eligible.concat(readonly) });
   assert.equal(badge.hidden, false);
   assert.match(badge.textContent, /9 组待处理/);
-  fn({ counts: { byMode: { T1: { groups: 0 }, T2: { groups: 0 }, T3: { groups: 0 }, T4: { groups: 0 }, T5a: { groups: 0 }, T5b: { groups: 9 }, T6: { groups: 9 }, T7: { groups: 9 }, T9: { groups: 9 } } } });
+  fn({ groups: readonly });
   assert.equal(badge.hidden, true);
 });
 
@@ -256,7 +258,7 @@ test("Q1 dryRun=true：普通 .strm 通过，rejected 为空", async () => {
   const { dir, server } = setup();
   const restore = allowDir(path.join(dir, "media"));
   try {
-    const p = path.join(dir, "media", "copy1.strm");
+    const p = path.join(dir, "media", "copy2.strm");
     const res = await server.dupExecute({ dryRun: true, items: [{ path: p, kind: "strm" }] });
     assert.equal(res.success, true);
     assert.equal(res.data.dryRun, true);
@@ -344,15 +346,15 @@ test("Q6 预览前后目标文件 stat 完全不变（只读）", async () => {
 
 test("F1 前端交互：保留项禁用、全选排除只读组、超限禁用执行", () => {
   // 1) 渲染成员时保留项 checkbox 置 disabled
-  assert.match(fnSourceFor(html, "renderDupReport"), /keep \? ' disabled' : ''/);
+  assert.match(fnSourceFor(html, "renderDupReport"), /item.canProcess !== true \? ' disabled' : ''/);
   // 2) 全选候选路径跳过 semantic（T5b/T6/T7/T9 只读）组与保留项
   const selectable = new Function(
     "dupCurrentReport",
     fnSourceFor(html, "dupSelectablePaths") + "\nreturn dupSelectablePaths;"
   )({
     groups: [
-      { mode: "T1", semantic: false, keepSuggestion: "/m/a.strm", members: [{ path: "/m/a.strm" }, { path: "/m/b.strm" }] },
-      { mode: "T6", semantic: true, keepSuggestion: "/m/x.strm", members: [{ path: "/m/x.strm" }, { path: "/m/y.strm" }] },
+      { mode: "T1", readonly: false, canProcess: true, keepSuggestion: "/m/a.strm", members: [{ path: "/m/a.strm", canProcess:false }, { path: "/m/b.strm", canProcess:true }] },
+      { mode: "T6", readonly: true, canProcess:false, keepSuggestion: "/m/x.strm", members: [{ path: "/m/x.strm" }, { path: "/m/y.strm" }] },
     ],
   })();
   assert.deepEqual(selectable, ["/m/b.strm"]);

@@ -57,7 +57,7 @@ function renderWith(report) {
   const make = new Function(
     "el", "esc", "escAttr", "fmtDupSize", "fmtDupTime", "updateDupBadge",
     "updateDupSelectionSummary", "dupSelection",
-    "var dupCurrentReport = null;\n" + src + "\nreturn renderDupReport;"
+    "var dupCurrentReport = null; function resetDupApproval(){}\n" + fnSourceFor(html, "dupTypeName") + "\n" + src + "\nreturn renderDupReport;"
   );
   make(el, esc, escAttr, fmtDupSize, fmtDupTime, updateDupBadge, updateDupSelectionSummary, dupSelection)(report);
   return {
@@ -74,16 +74,16 @@ function fixture() {
     scannedAt: 1700000000000,
     groups: [
       {
-        groupId: "g1", mode: "T5a", semantic: false, readonly: false, idBody: "ABC-123",
+        groupId: "g1", mode: "T5a", semantic: false, readonly: false, canProcess: true, idBody: "ABC-123",
         keepSuggestion: "/tv/A.strm", reclaimBytes: 4096,
         note: "同号同源：多份 .strm 指向同一个云端文件",
         members: [
           { path: "/tv/A.strm", size: 2048, mtime: 1700000000000, pickcode: "pickaaaabbbb" },
-          { path: "/tv/B.strm", size: 2048, mtime: 1700000000001, pickcode: "pickccccdddd" },
+          { path: "/tv/B.strm", canProcess: true, size: 2048, mtime: 1700000000001, pickcode: "pickccccdddd" },
         ],
       },
       {
-        groupId: "g2", mode: "T5b", semantic: true, readonly: true, idBody: "ABC-123",
+        groupId: "g2", mode: "T5b", semantic: true, readonly: true, canProcess: false, idBody: "ABC-123",
         keepSuggestion: "/tv/C.strm", reclaimBytes: 0,
         note: "这些是不同的云端文件，删本地只隐藏入口，云端仍占空间",
         members: [
@@ -141,8 +141,8 @@ test("S2 查重页三段区块存在且标题正确", () => {
   assert.ok(h.includes('<span class="dup-sec-title">可处理</span>'), "可处理标题错误");
   assert.ok(h.includes('<span class="dup-sec-title">仅供参考</span>'), "仅供参考标题错误");
   assert.ok(h.includes('<span class="dup-sec-title">已排除</span>'), "已排除标题错误");
-  assert.ok(h.includes("T1/T2/T3/T4/T5a"), "可处理档应标注 T1–T5a");
-  assert.ok(h.includes("T5b/T6/T7/T9"), "仅供参考档应标注 T5b–T9");
+  assert.ok(h.includes("同号同源"), "可处理档应标注 T1–T5a");
+  assert.ok(h.includes("同号异源（云端不同文件）"), "仅供参考档应标注 T5b–T9");
   assert.ok(h.includes("3 组 / 7 个文件"), "已排除应显示 T8 计数说明");
   assert.ok(h.indexOf('id="dupSecActionable"') < h.indexOf('id="dupSecReadonly"'), "三段顺序应为可处理、仅供参考、已排除");
   assert.ok(h.indexOf('id="dupSecReadonly"') < h.indexOf('id="dupSecExcluded"'), "三段顺序应为可处理、仅供参考、已排除");
@@ -153,7 +153,7 @@ test("S2 查重页三段区块存在且标题正确", () => {
 test("S3 只读档组内零可操作控件（可复制路径）", () => {
   const h = renderWith(fixture()).html;
   const ro = h.slice(h.indexOf('id="dupSecReadonly"'), h.indexOf('id="dupSecExcluded"'));
-  assert.ok(ro.includes('>T5b<'), "只读档应渲染 T5b 组");
+  assert.ok(ro.includes('>同号异源（云端不同文件）<'), "只读档应渲染 T5b 组");
   assert.ok(!/<input/i.test(ro), "只读档不得有勾选框");
   assert.ok(!/checkbox/i.test(ro), "只读档不得有 checkbox");
   assert.ok(!/toggleDupSelection/.test(ro), "只读档不得绑定选择逻辑");
@@ -175,10 +175,38 @@ test("S5 「建议保留」项勾选框 disabled", () => {
   const h = renderWith(fixture()).html;
   const act = h.slice(h.indexOf('id="dupSecActionable"'), h.indexOf('id="dupSecReadonly"'));
   assert.ok(
-    act.includes('<input type="checkbox" data-path="/tv/A.strm" disabled onchange='),
+    act.includes('<input type="checkbox" data-path="/tv/A.strm" data-group="g1" disabled onchange='),
     "建议保留项勾选框必须 disabled"
   );
-  assert.ok(act.includes('data-path="/tv/B.strm" onchange='), "非建议保留项可勾选");
+  assert.ok(act.includes('data-path="/tv/B.strm" data-group="g1" onchange='), "非建议保留项可勾选");
   assert.equal((act.match(/ disabled /g) || []).length, 1, "只有建议保留项被禁用");
   assert.ok(act.includes('<span class="pill ok">建议保留</span>'), "建议保留应有 Badge");
+});
+
+test("H1 全部只读时解释为何没有可选项，只读组数来自报告", () => {
+  const report = fixture();
+  const readOnly = report.groups[1];
+  report.groups = [readOnly, { ...readOnly, groupId: "g3" }, { ...readOnly, groupId: "g4" },
+    { ...readOnly, groupId: "g5", readonly: undefined }];
+  const { els, html: rendered } = renderWith(report);
+  assert.equal(els.dupReadonlyHint.hidden, false);
+  assert.match(els.dupReadonlyHint.textContent, /其中 3 组只读.*删本地不会释放云端空间/);
+  assert.equal(els.dupReadonlyHint.title, els.dupReadonlyHint.textContent);
+  assert.doesNotMatch(rendered, /type="checkbox"/);
+});
+
+test("H2 有可处理组、无只读组或报告无效时不显示说明", () => {
+  const report = fixture();
+  for (const data of [report, { ...report, groups: [] }, null]) {
+    const hint = renderWith(data).els.dupReadonlyHint;
+    assert.equal(hint.hidden, true);
+    assert.equal(hint.textContent, "");
+  }
+});
+
+test("H3 说明只用次要色，固定单行与计数概览分离", () => {
+  assert.match(html, /id="dupCoverage"[^>]*><\/span>\s*<\/div>\s*<div class="dup-readonly-hint-line">\s*<span class="muted" id="dupReadonlyHint" hidden>/);
+  assert.match(html, /\.dup-readonly-hint-line\s*\{[^}]*block-size:\s*1lh/);
+  assert.match(html, /#dupReadonlyHint\s*\{[^}]*white-space:\s*nowrap;\s*text-overflow:\s*ellipsis/);
+  assert.doesNotMatch(html.match(/#dupReadonlyHint\s*\{[^}]*\}/)[0], /color|--err|--warn/);
 });
