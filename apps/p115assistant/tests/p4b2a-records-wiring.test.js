@@ -207,11 +207,11 @@ test("W4 records 响应经 item.legacy 适配后喂给日志渲染器", () => {
   assert.ok(html.includes("rec.l") && html.includes("rec.y") && html.includes("rec.x"));
 });
 
-test("W5 颜色令牌未动（ui-tokens 外部实跑 6/6）", () => {
+test("W5 颜色令牌锁定（momo 暗色批 1 快照）", () => {
   const start = html.indexOf(":root");
   const end = html.indexOf("}", start) + 1;
   const sha = crypto.createHash("sha256").update(html.slice(start, end)).digest("hex");
-  assert.equal(sha, "3dfa3699422554885f02341b7c747607e93316f656650a3a2a7edb9fb95251d3");
+  assert.equal(sha, "de79a77e5cf03fc296b0d3ec51518db863e6ea423d385ae34f00c6d0c72ccb26");
 });
 
 test("W6 400 条日志：拉全量 2000 并在前端按升序窗口渲染", () => {
@@ -228,13 +228,13 @@ test("W6 400 条日志：拉全量 2000 并在前端按升序窗口渲染", () =
 
     // 请求上限与数据层去重上限在源码里。
     assert.ok(html.includes('"records?scope=log&limit=2000"'));
-    assert.match(sliceFunction(html, "mergeLogItems"), /slice\(-2000\)/);
+    assert.match(sliceFunction(html, "mergeLogItems"), /slice\(-limit\)/);
 
     // 任意翻页后窗口最后一单元仍是最新。
     const startFn = new Function(
-      "TIMELINE_RENDER_LIMIT", "TIMELINE_RENDER_HARD_CAP",
+      "TIMELINE_RENDER_LIMIT",
       sliceFunction(html, "timelineWindowStart") + "\nreturn timelineWindowStart;"
-    )(120, 300);
+    )(120);
     const before = Array.from({ length: 150 }, (_, i) => "g" + i);
     const afterOlder = Array.from({ length: 30 }, (_, i) => "old" + i).concat(before);
     const initialLast = before.slice(startFn(before.length, null)).pop();

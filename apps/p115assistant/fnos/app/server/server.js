@@ -295,6 +295,19 @@ const STRM_WATCH_DEBOUNCE_MS = 300;
 // .strm 内 expires 距现在超过 3 天视为内容仍新鲜，同步不重写（避免每日全量重写）。
 const STRM_FRESHNESS_MIN_SECONDS = 3 * 86400;
 
+// ── 查重 A 批类型（服务端统一定义）：T1/T2/T3/T4/T5a 可处理；T5b/T6/T7/T9 只读；
+//    T8 是负规则（集数/分段不同），只统计「已排除」，绝不产生组。 ──
+const DUP_TYPES = ["T1", "T2", "T3", "T4", "T5a", "T5b", "T6", "T7", "T9"];
+const DUP_READONLY_TYPES = new Set(["T5b", "T6", "T7", "T9"]);
+// M1：编码/季集/分段标记常与数字连写（HDR10 / HEVC10 / DDP51 / SEASON-01），
+// 番号提取前先剔除这些 token（含其后紧邻数字），避免被当成番号本体。
+const DUP_ID_STOPWORDS = ["HDR", "HEVC", "AVC", "AAC", "DDP", "EAC", "AC3", "DTS", "ATMOS", "SEASON", "EP", "CD", "DISC", "PART", "VOL"];
+const DUP_ID_STOPWORD_RE = new RegExp("\\b(?:" + DUP_ID_STOPWORDS.join("|") + ")\\d*\\b", "g");
+const DUP_LEGACY_MODES = { D1: "T1", D2: "T4", D3: "T3", D4: "T6" };
+const DUP_ORPHAN_MAX_DEPTH = 8;
+const DUP_ORPHAN_MAX_ENTRIES = 20000;
+const DUP_ORPHAN_SKIP_DIRS = new Set(["trash", "#recycle", "@eadir", ".trash", ".git", "node_modules"]);
+
 /** 1.6.14：把"其他"拆开的全局计数器。只在分段计时开关打开时累加（PERF.on）。
  *  为什么用全局而不是逐个函数传参：像快照读写、日志落盘发生在**别的对象/定时器**里
  *  （_strmDeleteWatcher 的 tick），它们同步阻塞事件循环、直接抬高整轮同步的墙钟时间，
@@ -6065,17 +6078,9 @@ class Server {
     return record;
   }
 
-  // ── 查重（只读）：D1 同路径 / D2 同内容 / D3 同源 / D4 同媒体 ──
+  // ── 查重（只读）：统一类型 T1–T7/T9（A 批，纯列示；T8 只统计排除）──
   _dupNormalizePath(p) {
     return path.normalize(String(p || "")).replace(/\\/g, "/").toLowerCase();
-  }
-  _dupMediaKey(p) {
-    const dir = path.dirname(String(p || "")).replace(/\\/g, "/").toLowerCase();
-    let base = path.basename(String(p || ""), path.extname(String(p || ""))).toLowerCase();
-    base = base.replace(/\[[^\]]*\]|\([^)]*\)/g, " ")
-      .replace(/\b(2160p|1080p|720p|480p|4k|uhd|hdr10?|dv|dolby|web[- ]?dl|webrip|bluray|bdrip|remux|hevc|h264|x264|x265|aac|dts|atmos|truehd|10bit|8bit)\b/g, " ")
-      .replace(/[-_.]+/g, " ").replace(/\s+/g, " ").trim();
-    return base ? dir + "/" + base : "";
   }
   _dupNormalizeStrm(text) {
     return String(text || "").replace(/\r\n/g, "\n")
@@ -6086,32 +6091,270 @@ class Server {
       .replace(/\?([^#\s]+)/g, (m, q) => "?" + q.split("&").sort().join("&"))
       .trim();
   }
+  _dupPathDepth(p) {
+    return path.resolve(String(p || "")).split(path.sep).filter(Boolean).length;
+  }
+  _dupNameNorm(s) {
+    return String(s || "").normalize("NFKC").toUpperCase()
+      .replace(/[‐‑‒–—―−]/g, "-")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+  _dupBaseName(p) {
+    const raw = String(p || "");
+    const base = path.basename(raw);
+    const ext = path.extname(base);
+    return ext && ext.length <= 6 ? base.slice(0, -ext.length) : base;
+  }
+  _dupIdCandidates(entry) {
+    const out = [];
+    const add = (v) => {
+      const s = String(v || "").trim();
+      if (s) out.push(s);
+    };
+    add(entry.name);
+    if (entry.cloudPath) add(this._dupBaseName(entry.cloudPath));
+    add(this._dupBaseName(entry.path));
+    for (const p of [entry.cloudPath, entry.path]) {
+      let dir = "";
+      try { dir = path.dirname(String(p || "")); } catch { dir = ""; }
+      for (let i = 0; i < 3 && dir && dir !== path.dirname(dir); i += 1) {
+        add(path.basename(dir));
+        dir = path.dirname(dir);
+      }
+    }
+    add(path.basename(String(entry.rel || "")));
+    return out;
+  }
+  _dupIdSuffixType(suffix) {
+    const s = String(suffix || "").toUpperCase();
+    if (!s) return "";
+    if (s === "C" || s === "CH" || s === "UC") return "tag";
+    if (/^\d{1,3}$/.test(s)) return "ep";
+    return "body";
+  }
+  _dupTags(text) {
+    const s = this._dupNameNorm(text);
+    const quality = new Set();
+    const version = new Set();
+    if (/\b(4320P|8K)\b/.test(s)) quality.add("8K");
+    if (/\b(2160P|4K|UHD)\b/.test(s)) quality.add("2160P");
+    if (/\b1080P\b/.test(s)) quality.add("1080P");
+    if (/\b720P\b/.test(s)) quality.add("720P");
+    if (/\b480P\b/.test(s)) quality.add("480P");
+    const rules = [
+      ["剧场版", /剧场版|劇場版/],
+      ["导演剪辑", /导演剪辑|導演剪輯|DIRECTOR'?S? CUT/],
+      ["无删减", /无删减|未删减|無刪減|UNCUT/],
+      ["中字", /中字|中文字幕|简繁字幕|\bCHS\b|\bCHT\b/],
+      ["双语", /双语|雙語|中英双语/],
+      ["国语", /国语|國語/],
+      ["粤语", /粤语|粵語/],
+      ["无码", /无码|無碼|UNCENSORED/],
+      ["REMUX", /\bREMUX\b/],
+      ["WEB-DL", /\bWEB[- ]?DL\b/],
+    ];
+    for (const [name, re] of rules) if (re.test(s)) version.add(name);
+    return { quality: Array.from(quality).sort(), version: Array.from(version).sort() };
+  }
+  _dupEpSuffix(rest) {
+    const t = this._dupNameNorm(rest);
+    let m;
+    if ((m = /\bS(\d{1,2})[ ._-]?E(\d{1,3})\b/.exec(t))) {
+      return "S" + String(parseInt(m[1], 10)).padStart(2, "0") + "E" + String(parseInt(m[2], 10)).padStart(2, "0");
+    }
+    if ((m = /第\s*(\d{1,4})\s*[集话話期]/.exec(t))) return "E" + String(parseInt(m[1], 10));
+    if ((m = /\b(?:CD|DISC|DISK)[-_. ]?(\d{1,2})\b/.exec(t))) return "D" + String(parseInt(m[1], 10));
+    if ((m = /[-_. ](\d{1,3})\s*$/.exec(t))) return "E" + String(parseInt(m[1], 10));
+    if ((m = /[-_. ]([A-D])\s*$/.exec(t))) return "P" + m[1];
+    return "";
+  }
+  _dupParseId(text) {
+    const s = this._dupNameNorm(text);
+    if (!s) return null;
+    // 先用停用词剔除编码/季集/分段标记，再跑番号正则（M1）。
+    const idText = s.replace(DUP_ID_STOPWORD_RE, " ").replace(/\s+/g, " ").trim();
+    if (!idText) return null;
+    const tags = [];
+    let body = "";
+    let epSuffix = "";
+    let m = null;
+    if ((m = /\bFC2[-_ ]?PPV[-_ ]?(\d{5,7})\b/.exec(idText))) {
+      body = "FC2-PPV-" + m[1];
+    } else if ((m = /\bHEYZO[-_ ]?(\d{3,4})\b/.exec(idText))) {
+      body = "HEYZO-" + m[1];
+    } else if ((m = /\b([A-Z]{2,6})-?(\d{2,5})(?:[-_ ]?([A-Z]{1,3}|\d{1,2}))?\b/.exec(idText))) {
+      body = m[1] + "-" + m[2];
+      const suffix = String(m[3] || "").toUpperCase();
+      const st = this._dupIdSuffixType(suffix);
+      if (st === "tag") tags.push(suffix);
+      else if (st === "ep") epSuffix = "E" + String(parseInt(suffix, 10));
+      else if (st === "body") body += "-" + suffix;
+    }
+    if (!body) return null;
+    const matched = m ? m[0] : "";
+    // 集数后缀仍从原文（未剔除停用词）计算，保留 CD1 / DISC1 等既有语义。
+    const at = matched ? s.indexOf(matched) : -1;
+    const rest = at >= 0 ? (s.slice(0, at) + " " + s.slice(at + matched.length)) : s;
+    if (!epSuffix) epSuffix = this._dupEpSuffix(rest);
+    const tagInfo = this._dupTags(s);
+    for (const t of tags) if (!tagInfo.version.includes(t)) tagInfo.version.push(t);
+    return { idBody: body, epSuffix, tags: tagInfo };
+  }
+  _dupIdInfo(entry) {
+    for (const text of this._dupIdCandidates(entry)) {
+      const parsed = this._dupParseId(text);
+      if (!parsed) continue;
+      return {
+        idBody: parsed.idBody,
+        epSuffix: parsed.epSuffix || "",
+        titleKey: this._dupTitleKey(text),
+        tags: parsed.tags,
+        source: text,
+      };
+    }
+    return null;
+  }
+  _dupTitleKey(text) {
+    let s = this._dupNameNorm(text);
+    s = s.replace(/\bFC2[-_ ]?PPV[-_ ]?\d{5,7}\b/g, " ")
+      .replace(/\bHEYZO[-_ ]?\d{3,4}\b/g, " ")
+      .replace(/\b([A-Z]{2,6})-?\d{2,5}(?:[-_ ]?(?:[A-Z]{1,3}|\d{1,2}))?\b/g, " ")
+      .replace(/\[[^\]]*\]|\([^)]*\)|\{[^}]*\}/g, " ")
+      .replace(/\b(2160P|1080P|720P|480P|4K|UHD|8K|HDR10?|DV|DOLBY|WEB[- ]?DL|WEBRIP|BLURAY|BDRIP|REMUX|HEVC|H264|X264|X265|AAC|DTS|ATMOS|TRUEHD|10BIT|8BIT)\b/g, " ")
+      .replace(/剧场版|劇場版|导演剪辑|導演剪輯|无删减|未删减|無刪減|中文字幕|中字|中英双语|双语|雙語|国语|國語|粤语|粵語|无码|無碼|UNCENSORED|UNCUT/g, " ")
+      .replace(/[^0-9A-Z\u4e00-\u9fff]+/g, "");
+    return s;
+  }
+  _dupTitleSimilarity(a, b) {
+    if (!a && !b) return 1;
+    if (!a || !b) return 0;
+    if (a === b) return 1;
+    const grams = (s) => {
+      if (s.length < 2) return [s];
+      const out = [];
+      for (let i = 0; i < s.length - 1; i += 1) out.push(s.slice(i, i + 2));
+      return out;
+    };
+    const ga = grams(a);
+    const gb = grams(b);
+    const counts = new Map();
+    for (const g of ga) counts.set(g, (counts.get(g) || 0) + 1);
+    let inter = 0;
+    for (const g of gb) {
+      const n = counts.get(g) || 0;
+      if (n > 0) { inter += 1; counts.set(g, n - 1); }
+    }
+    return (2 * inter) / (ga.length + gb.length);
+  }
+  _dupCloudDirKey(entry) {
+    const raw = String((entry && entry.cloudDir) || "").trim();
+    if (!raw) return "";
+    return this._dupNormalizePath(raw).replace(/\/+$/, "");
+  }
+  _dupReadonlyType(type) {
+    return DUP_READONLY_TYPES.has(String(type || ""));
+  }
   _dupPickKeep(members) {
     return members.slice().sort((a, b) =>
-      (Number(b.mtime) || 0) - (Number(a.mtime) || 0) ||
-      String(a.path || "").length - String(b.path || "").length)[0];
+      this._dupPathDepth(a.path) - this._dupPathDepth(b.path) ||
+      (Number(b.size) || 0) - (Number(a.size) || 0) ||
+      String(a.path || "").localeCompare(String(b.path || "")))[0];
   }
-  _dupGroup(mode, members, note) {
+  _dupGroup(mode, members, note, extra) {
     const keep = this._dupPickKeep(members);
-    const reclaimBytes = mode === "D4"
+    const readonly = this._dupReadonlyType(mode);
+    const reclaimBytes = readonly
       ? 0
       : members.reduce((sum, m) => sum + (Number(m.size) || 0), 0) - (Number(keep && keep.size) || 0);
-    return {
+    return Object.assign({
       groupId: `${mode}-${hashString(members.map((m) => m.path).join("|"))}`,
       mode,
+      type: mode,
       note,
-      semantic: mode === "D4",
-      deletable: false,
+      readonly,
+      semantic: readonly,
+      deletable: !readonly,
       keepSuggestion: keep && keep.path || "",
       reclaimBytes,
       members: members.map((m) => ({
         path: m.path, size: Number(m.size) || 0, mtime: Number(m.mtime) || 0,
-        pickcode: String(m.pickcode || ""), inLedger: true, exists: !!m.exists,
+        pickcode: String(m.pickcode || ""), inLedger: m.inLedger !== false, exists: m.exists !== false,
       })),
-    };
+    }, extra && typeof extra === "object" ? extra : {});
+  }
+  async _dupOrphanWalk(entries, roots) {
+    const known = new Set(entries.map((e) => this._dupNormalizePath(e.path)));
+    const dataDir = String(this.store.dir || this.store._dir || "");
+    const normData = dataDir ? path.resolve(dataDir) : "";
+    const stack = [];
+    for (const r of roots || []) {
+      if (!r || !r.dir) continue;
+      const resolved = path.resolve(r.dir);
+      if (normData && (resolved === normData || resolved.startsWith(normData + path.sep))) continue;
+      stack.push({ dir: resolved, depth: 0 });
+    }
+    const found = [];
+    let visited = 0;
+    while (stack.length && visited < DUP_ORPHAN_MAX_ENTRIES) {
+      const cur = stack.pop();
+      let list = null;
+      try { list = await fs.promises.readdir(cur.dir, { withFileTypes: true }); } catch { continue; }
+      for (const d of list) {
+        visited += 1;
+        if (visited > DUP_ORPHAN_MAX_ENTRIES) break;
+        const full = path.join(cur.dir, d.name);
+        if (d.isSymbolicLink()) continue;
+        if (d.isDirectory()) {
+          if (cur.depth < DUP_ORPHAN_MAX_DEPTH && !DUP_ORPHAN_SKIP_DIRS.has(String(d.name).toLowerCase())) {
+            stack.push({ dir: full, depth: cur.depth + 1 });
+          }
+          continue;
+        }
+        if (!d.isFile() || !/\.strm$/i.test(d.name)) continue;
+        if (known.has(this._dupNormalizePath(full))) continue;
+        let st = null;
+        try { st = await fs.promises.stat(full); } catch { /* 保底提示 */ }
+        found.push({ path: full, size: st ? st.size : 0, mtime: st ? st.mtimeMs : 0, inLedger: false });
+      }
+    }
+    return found;
   }
   _dupReportPath() {
     return path.join(this.store.dir, "dup_report.json");
+  }
+  _dupReadReport() {
+    try {
+      const report = JSON.parse(fs.readFileSync(this._dupReportPath(), "utf8"));
+      if (!report || !Array.isArray(report.groups)) return null;
+      return report;
+    } catch { return null; }
+  }
+  _dupReadonlyGate(report, params, items) {
+    if (!report) return null;
+    const groups = Array.isArray(report.groups) ? report.groups : [];
+    const isRo = (g) => !!g && (g.readonly === true || this._dupReadonlyType(g.type || g.mode));
+    const roGroups = groups.filter(isRo);
+    if (!roGroups.length) return null;
+    const roKeys = new Set(roGroups.map((g) => String(g.groupId || "")).filter(Boolean));
+    const topKey = String((params && params.groupKey) || "");
+    if (topKey && roKeys.has(topKey)) return "该组类型为只读（T5b/T6/T7/T9），不提供处理";
+    const roPaths = new Set();
+    for (const g of roGroups) {
+      for (const m of (Array.isArray(g.members) ? g.members : [])) {
+        const np = this._dupNormalizePath(m && m.path);
+        if (np) roPaths.add(np);
+      }
+    }
+    for (const item of items || []) {
+      if (!item) continue;
+      const ik = String(item.groupKey || "");
+      if (ik && roKeys.has(ik)) return "该组类型为只读（T5b/T6/T7/T9），不提供处理";
+      if (roPaths.has(this._dupNormalizePath(item.path))) {
+        return "该文件属于只读组（T5b/T6/T7/T9），不提供处理";
+      }
+    }
+    return null;
   }
   async dupScan(payload) {
     if (this._dupBusy) return error("查重任务正在执行，请稍候");
@@ -6119,9 +6362,13 @@ class Server {
     try {
       const params = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : {};
       if (this.store.getConfig().dup_enabled === false) return error("查重功能未启用");
-      const modes = Array.isArray(params.modes) && params.modes.length
-        ? params.modes.map((m) => String(m).toUpperCase()).filter((m) => ["D1", "D2", "D3", "D4"].includes(m))
-        : ["D1", "D2", "D3", "D4"];
+      const requested = Array.isArray(params.modes) && params.modes.length
+        ? params.modes.map((m) => String(m).toUpperCase()) : null;
+      const modes = DUP_TYPES.filter((t) => {
+        if (!requested) return true;
+        if (requested.includes(t)) return true;
+        return requested.some((m) => DUP_LEGACY_MODES[m] === t);
+      });
       const started = Date.now();
       const ledgerPath = typeof this.store.strmRecordsFilePath === "function"
         ? this.store.strmRecordsFilePath() : path.join(this.store.dir, "strm_records.json");
@@ -6147,52 +6394,70 @@ class Server {
         if (!p) continue;
         let stat = null;
         try { stat = await fs.promises.stat(p); } catch { /* 文件不存在 */ }
-        entries.push({
+        const sep = key.indexOf(":");
+        const entry = {
           key, path: p, pickcode: String(r.pickcode || r.pick_code || ""),
           size: stat ? stat.size : (Number(r.size) || 0),
           mtime: stat ? stat.mtimeMs : (Number(r.mtime) || 0),
           exists: !!stat,
-        });
+          name: String(r.name || ""),
+          rel: String(r.rel || (sep >= 0 ? key.slice(sep + 1) : "")),
+          mappingId: String(r.mapping_id || (sep > 0 ? key.slice(0, sep) : "")),
+          cloudPath: String(r.cloud_path || ""),
+          cloudDir: String(r.cloud_dir || ""),
+        };
+        entry.cloudDirKey = this._dupCloudDirKey(entry);
+        entry.idInfo = this._dupIdInfo(entry);
+        entries.push(entry);
         scanned += 1;
         if (scanned % 200 === 0) await new Promise((resolve) => setImmediate(resolve));
       }
 
       const groups = [];
-      const pushGroups = (mode, buckets, note, accept) => {
+      const distinctPaths = (list) => new Set(list.map((m) => this._dupNormalizePath(m.path))).size;
+      const pushGroups = (mode, buckets, note) => {
         for (const members of buckets.values()){
-          if (accept && !accept(members)) continue;
           if (members.length > 1) groups.push(this._dupGroup(mode, members, note));
         }
       };
-      const d1 = new Map();
+      const t1 = new Map();
       for (const e of entries){
         const k = this._dupNormalizePath(e.path);
-        if (!d1.has(k)) d1.set(k, []);
-        d1.get(k).push(e);
+        if (!t1.has(k)) t1.set(k, []);
+        t1.get(k).push(e);
       }
-      if (modes.includes("D1")) pushGroups("D1", d1, "同一个路径出现了多份记录");
+      if (modes.includes("T1")) pushGroups("T1", t1, "同一个路径出现了多份记录");
 
-      const d3 = new Map();
-      for (const e of entries){
-        if (!e.pickcode) continue;
-        if (!d3.has(e.pickcode)) d3.set(e.pickcode, []);
-        d3.get(e.pickcode).push(e);
+      if (modes.includes("T2")){
+        const t2 = new Map();
+        for (const e of entries){
+          if (!e.pickcode || !e.rel || !e.mappingId) continue;
+          const k = e.mappingId + "\u0000" + e.pickcode + "\u0000" + e.rel;
+          if (!t2.has(k)) t2.set(k, []);
+          t2.get(k).push(e);
+        }
+        for (const list of t2.values()){
+          if (list.length > 1 && distinctPaths(list) > 1){
+            groups.push(this._dupGroup("T2", list, "同一映射下同一个云端文件写了两遍"));
+          }
+        }
       }
-      if (modes.includes("D3")) pushGroups("D3", d3, "同一个云端文件被多个 .strm 指向", (list) => {
-        const paths = new Set(list.map((m) => this._dupNormalizePath(m.path)));
-        return paths.size > 1;
-      });
 
-      const d4 = new Map();
-      for (const e of entries){
-        const k = this._dupMediaKey(e.path);
-        if (!k) continue;
-        if (!d4.has(k)) d4.set(k, []);
-        d4.get(k).push(e);
+      if (modes.includes("T3")){
+        const t3 = new Map();
+        for (const e of entries){
+          if (!e.pickcode) continue;
+          if (!t3.has(e.pickcode)) t3.set(e.pickcode, []);
+          t3.get(e.pickcode).push(e);
+        }
+        for (const list of t3.values()){
+          if (list.length > 1 && distinctPaths(list) > 1){
+            groups.push(this._dupGroup("T3", list, "同一个云端文件被多个 .strm 指向"));
+          }
+        }
       }
-      if (modes.includes("D4")) pushGroups("D4", d4, "仅供参考，可能不是真重复");
 
-      if (modes.includes("D2")){
+      if (modes.includes("T4")){
         const bySig = new Map();
         let read = 0;
         for (const e of entries){
@@ -6216,20 +6481,155 @@ class Server {
             parts.get(k).push(m);
           }
           for (const part of parts.values()){
-            if (part.length > 1) groups.push(this._dupGroup("D2", part, "归一化后内容完全相同"));
+            if (part.length > 1) groups.push(this._dupGroup("T4", part, "归一化后内容完全相同"));
           }
         }
       }
 
+      // T5a/T5b/T6/T7：同番号分桶（番号本体 + 集数/分段后缀），桶内防误合并。
+      let excludedT8 = { groups: 0, files: 0 };
+      const idBodies = new Map();
+      for (const e of entries){
+        if (!e.idInfo) continue;
+        const b = e.idInfo.idBody;
+        if (!idBodies.has(b)) idBodies.set(b, { count: 0, eps: new Set() });
+        const rec = idBodies.get(b);
+        rec.count += 1;
+        if (e.idInfo.epSuffix) rec.eps.add(e.idInfo.epSuffix);
+      }
+      for (const rec of idBodies.values()){
+        if (rec.eps.size >= 2){ excludedT8.groups += 1; excludedT8.files += rec.count; }
+      }
+
+      if (modes.includes("T5a") || modes.includes("T5b") || modes.includes("T6") || modes.includes("T7")){
+        const buckets = new Map();
+        for (const e of entries){
+          if (!e.idInfo) continue;
+          const k = e.idInfo.idBody + "\u0000" + e.idInfo.epSuffix;
+          if (!buckets.has(k)) buckets.set(k, []);
+          buckets.get(k).push(e);
+        }
+        for (const list of buckets.values()){
+          if (list.length < 2) continue;
+          const rest = [];
+          const byPc = new Map();
+          for (const e of list){
+            if (!e.pickcode){ rest.push(e); continue; }
+            if (!byPc.has(e.pickcode)) byPc.set(e.pickcode, []);
+            byPc.get(e.pickcode).push(e);
+          }
+          for (const part of byPc.values()){
+            if (modes.includes("T5a") && part.length > 1 && distinctPaths(part) > 1){
+              groups.push(this._dupGroup("T5a", part, "同号同源：多份 .strm 指向同一个云端文件", {
+                idBody: list[0].idInfo.idBody, epSuffix: list[0].idInfo.epSuffix,
+              }));
+            } else {
+              for (const e of part) rest.push(e);
+            }
+          }
+          if (rest.length < 2) continue;
+          const parent = rest.map((_, i) => i);
+          const find = (i) => {
+            let n = i;
+            while (parent[n] !== n){ parent[n] = parent[parent[n]]; n = parent[n]; }
+            return n;
+          };
+          const union = (a, b) => {
+            const ra = find(a), rb = find(b);
+            if (ra !== rb) parent[rb] = ra;
+          };
+          for (let i = 0; i < rest.length; i += 1){
+            for (let j = i + 1; j < rest.length; j += 1){
+              const a = rest[i], b = rest[j];
+              const samePc = !!a.pickcode && a.pickcode === b.pickcode;
+              const sameDir = !!a.cloudDirKey && a.cloudDirKey === b.cloudDirKey;
+              const sim = this._dupTitleSimilarity(a.idInfo.titleKey, b.idInfo.titleKey);
+              if (samePc || sameDir || sim >= 0.6) union(i, j);
+            }
+          }
+          const clusters = new Map();
+          for (let i = 0; i < rest.length; i += 1){
+            const r = find(i);
+            if (!clusters.has(r)) clusters.set(r, []);
+            clusters.get(r).push(rest[i]);
+          }
+          for (const cluster of clusters.values()){
+            if (cluster.length < 2 || distinctPaths(cluster) < 2) continue;
+            const pcs = new Set(cluster.map((m) => m.pickcode).filter(Boolean));
+            const vers = new Set(cluster.map((m) => (m.idInfo.tags.version || []).join(",")));
+            const quals = new Set(cluster.map((m) => (m.idInfo.tags.quality || []).join(",")));
+            let type;
+            if (pcs.size <= 1 && cluster.every((m) => m.pickcode)) type = "T5a";
+            else if (vers.size > 1) type = "T7";
+            else if (quals.size > 1) type = "T6";
+            else type = "T5b";
+            if (!modes.includes(type)) continue;
+            const note = type === "T5a"
+              ? "同号同源：多份 .strm 指向同一个云端文件"
+              : type === "T5b"
+                ? "这些是不同的云端文件，删本地只隐藏入口，云端仍占空间"
+                : type === "T6"
+                  ? "同号不同清晰度（2160p/1080p/720p），仅供参考，不提供处理"
+                  : "同号不同版本（剧场版/导演剪辑/无删减/中字/双语等），仅供参考，不提供处理";
+            groups.push(this._dupGroup(type, cluster, note, {
+              idBody: cluster[0].idInfo.idBody, epSuffix: cluster[0].idInfo.epSuffix,
+            }));
+          }
+        }
+      }
+
+      // 无番号条目：仅当标题（去标记）相同且清晰度/版本标记不同，才归入 T6/T7。
+      if (modes.includes("T6") || modes.includes("T7")){
+        const titleBuckets = new Map();
+        for (const e of entries){
+          if (e.idInfo) continue;
+          const src = e.name || this._dupBaseName(e.path);
+          const norm = this._dupNameNorm(src);
+          const tk = this._dupTitleKey(src);
+          if (!tk) continue;
+          e.titleTags = this._dupTags(src);
+          const ep = this._dupEpSuffix(norm);
+          const k = tk + "\u0000" + ep;
+          if (!titleBuckets.has(k)) titleBuckets.set(k, []);
+          titleBuckets.get(k).push(e);
+        }
+        for (const [k, list] of titleBuckets.entries()){
+          if (list.length < 2 || distinctPaths(list) < 2) continue;
+          const quals = new Set(list.map((m) => (m.titleTags.quality || []).join(",")));
+          const vers = new Set(list.map((m) => (m.titleTags.version || []).join(",")));
+          if (quals.size <= 1 && vers.size <= 1) continue;
+          const type = vers.size > 1 ? "T7" : "T6";
+          if (!modes.includes(type)) continue;
+          const note = type === "T7" ? "标题相同但版本标记不同，仅供参考，不提供处理" : "标题相同但清晰度不同，仅供参考，不提供处理";
+          groups.push(this._dupGroup(type, list, note, { idBody: "", epSuffix: k.split("\u0000")[1] || "" }));
+        }
+      }
+
+      // T9：映射根下磁盘有、账本没有的 .strm，只读提示。
+      if (modes.includes("T9")){
+        let roots = [];
+        try {
+          const watcher = this._strmDeleteWatcher;
+          roots = watcher && typeof watcher._collectScanRoots === "function"
+            ? watcher._collectScanRoots(this.store.getConfig(), raw)
+            : [];
+        } catch { roots = []; }
+        const orphans = await this._dupOrphanWalk(entries, roots);
+        if (orphans.length){
+          groups.push(this._dupGroup("T9", orphans.map((o) => Object.assign({ exists: true }, o)), "账本中没有这些 .strm（库外/孤儿文件），仅供核对，不提供处理", { idBody: "", epSuffix: "" }));
+        }
+      }
+
       const byMode = {};
-      for (const mode of ["D1", "D2", "D3", "D4"]){
-        const list = groups.filter((g) => g.mode === mode);
-        byMode[mode] = {
+      for (const type of DUP_TYPES){
+        const list = groups.filter((g) => g.mode === type);
+        byMode[type] = {
           groups: list.length,
           files: list.reduce((n, g) => n + g.members.length, 0),
           reclaimBytes: list.reduce((n, g) => n + g.reclaimBytes, 0),
         };
       }
+      const withId = entries.filter((e) => !!e.idInfo).length;
       const report = {
         reportId: "dup-" + Date.now(),
         scannedAt: new Date().toISOString(),
@@ -6242,6 +6642,14 @@ class Server {
           files: groups.reduce((n, g) => n + g.members.length, 0),
           reclaimBytes: groups.reduce((n, g) => n + g.reclaimBytes, 0),
           byMode,
+          readonlyGroups: groups.filter((g) => g.readonly).length,
+          excludedT8,
+        },
+        coverage: {
+          totalFiles: entries.length,
+          withId,
+          withIdRate: entries.length ? Math.round((withId / entries.length) * 10000) / 10000 : 0,
+          excludedT8,
         },
         groups,
       };
@@ -6263,6 +6671,8 @@ class Server {
       return error("请显式传入 dryRun:true（预览）或 dryRun:false（执行）");
     }
     const items = Array.isArray(params.items) ? params.items : [];
+    const readonlyGate = this._dupReadonlyGate(this._dupReadReport(), params, items);
+    if (readonlyGate) return error(readonlyGate);
     const total = Object.keys(this._getStrmRecords() || {}).length;
     const limit = Math.min(50, Math.max(1, Math.floor(total * 0.02)));
     if (items.length > limit) return error("单次最多 " + limit + " 个，请分批处理");

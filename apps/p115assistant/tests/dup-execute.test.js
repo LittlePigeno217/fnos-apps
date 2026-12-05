@@ -445,3 +445,73 @@ test("E12 M3：dup_purge 无确认串拒绝且不删任何回收项", async () =
   assert.equal(fs.existsSync(fresh), true);
   assert.equal(server._dupBusy, false);
 });
+
+test("E13 只读组拦截：T5b/T9 在 dup_execute 被后端拒绝且零写入", async () => {
+  const root = path.join(os.tmpdir(), "p115-dupexec-e13-" + process.pid);
+  try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* 无旧目录 */ }
+  fs.mkdirSync(root, { recursive: true });
+  DIRS.push(root);
+  const data = path.join(root, "data");
+  const media = path.join(root, "media");
+  fs.mkdirSync(data, { recursive: true });
+  const writeStrm = (rel) => {
+    const p = path.join(media, rel);
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, "body:" + rel + "\n");
+    return p;
+  };
+  const a1 = writeStrm("a/CAWB-040.strm");
+  const a2 = writeStrm("b/CAWB-040.strm");
+  const orphan = writeStrm("orphan-one.strm");
+  const rec = (p, name, pickcode, cloudDir) => ({
+    path: p, name, pickcode, cloud_dir: cloudDir,
+    size: fs.statSync(p).size, mtime: fs.statSync(p).mtimeMs,
+  });
+  new Store(data).saveStrmRecords({
+    "m1:a/CAWB-040.strm": rec(a1, "CAWB-040", "pcA1", "/cloud/a"),
+    "m1:b/CAWB-040.strm": rec(a2, "CAWB-040", "pcB2", "/cloud/b"),
+  });
+  new Store(data).saveConfig({
+    strm_mappings: [{ id: "m1", name: "media", target_dir: media, enabled: true }],
+  });
+  const server = new Server(new Store(data));
+  LIVE.push(server);
+  const restoreEnv = allowDir(media);
+  try {
+    const scan = await server.dupScan({ force: true });
+    assert.equal(scan.success, true);
+    const t5b = scan.data.groups.find((g) => g.mode === "T5b");
+    assert.ok(t5b, "应扫出 T5b 组");
+    const t9 = scan.data.groups.find((g) => g.mode === "T9");
+    assert.ok(t9, "应扫出 T9 组");
+
+    const ledgerFile = server.store.strmRecordsFilePath
+      ? server.store.strmRecordsFilePath() : path.join(data, "strm_records.json");
+    const ledgerBefore = fs.readFileSync(ledgerFile, "utf8");
+    const suppressFile = path.join(data, "strm_projection_suppress.json");
+    const auditFile = path.join(data, "dup_audit.ndjson");
+    const trashDir = path.join(data, "trash");
+
+    const r1 = await server.dupExecute({
+      dryRun: false,
+      confirm: "处理2",
+      groupKey: t5b.groupId,
+      items: t5b.members.map((m) => ({ path: m.path, kind: "strm" })),
+    });
+    assert.equal(r1.success, false);
+    assert.match(r1.message, /只读/);
+    assert.match(r1.message, /T5b\/T6\/T7\/T9/);
+
+    const r2 = await server.dupExecute({ dryRun: true, items: [{ path: orphan, kind: "strm" }] });
+    assert.equal(r2.success, false);
+    assert.match(r2.message, /只读/);
+
+    assert.equal(fs.readFileSync(ledgerFile, "utf8"), ledgerBefore, "账本不得改动");
+    assert.equal(fs.existsSync(suppressFile), false, "不得写抑制清单");
+    assert.equal(fs.existsSync(auditFile), false, "不得写审计");
+    assert.equal(fs.existsSync(trashDir), false, "不得创建回收区");
+    assert.equal(fs.existsSync(a1) && fs.existsSync(a2) && fs.existsSync(orphan), true, "文件不得移动");
+  } finally {
+    restoreEnv();
+  }
+});

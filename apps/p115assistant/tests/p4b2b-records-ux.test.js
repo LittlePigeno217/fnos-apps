@@ -44,7 +44,7 @@ function fnSource(name) {
 test("X1 日志加载更早：before + prepend + 滚动保持", () => {
   const src = fnSource("loadEarlierLogs");
   assert.match(src, /before="\s*\+\s*encodeURIComponent\(first\.id\)/);
-  assert.match(src, /logLoaded\s*=\s*mergeLogItems\(olderNew,\s*logLoaded\)/, "older 必须 prepend 到现有列表");
+  assert.match(src, /logLoaded\s*=\s*mergeLogItems\(olderNew,\s*logLoaded,\s*LOG_LOOKBACK_LIMIT\)/, "older 必须 prepend 到现有列表");
   assert.match(src, /box\.scrollTop\s*=\s*prevT\s*\+\s*\(box\.scrollHeight\s*-\s*prevH\)/, "必须保持滚动位置");
   assert.ok(html.includes('id="logEarlierBtn"'));
   assert.ok(html.includes("加载更早"));
@@ -117,12 +117,14 @@ test("X5 真实 STRM job：历史/日志带同一 taskId 且可过滤", async ()
   }
 });
 
-test("X6 日志流窗口上限 + 小时聚合折叠", () => {
+test("X6 日志流窗口上限 + 不折叠逐条渲染", () => {
   assert.match(html, /const TIMELINE_RENDER_LIMIT = 120/);
+  assert.match(html, /const LOG_STORE_LIMIT = 1500/);
   const render = fnSource("renderLogStream");
   assert.match(render, /units\.slice\(start\)/);
-  assert.match(fnSource("buildLogUnits"), /SYSTEM_CONSOLE/);
-  assert.match(fnSource("logUnitHtml"), /expandedBuckets\.has\(u\.key\)/);
+  assert.equal(fnSource("buildLogUnits").includes("SYSTEM_CONSOLE"), false);
+  assert.equal(fnSource("logUnitHtml").includes("expandedBuckets"), false);
+  assert.equal(html.includes("expandedBuckets"), false);
   // 加载更早后保持视口（prepend 补偿）。
   const earlier = fnSource("loadEarlierLogs");
   assert.match(earlier, /box\.scrollTop\s*=\s*prevT\s*\+\s*\(box\.scrollHeight\s*-\s*prevH\)/);

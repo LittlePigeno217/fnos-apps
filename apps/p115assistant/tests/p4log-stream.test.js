@@ -1,16 +1,18 @@
 "use strict";
 
 /**
- * 纯运行日志流（小时聚合）。
+ * 纯运行日志流（不折叠 + 自动跟随）。
  *
  *   L1 只渲染日志，无任务行
  *   L2 升序 + 底部吸附，上滚不拉回
- *   L3 同一小时 3 条 INFO SYSTEM_CONSOLE → 1 个 ×3 折叠桶
- *   L4 WARN / 业务事件不聚合
- *   L5 仅 WARN+ 过滤 INFO 与折叠行
+ *   L3 不折叠：同小时 3 条 SYSTEM_CONSOLE 渲染 3 行
+ *   L4 WARN / 业务事件同样逐条成行
+ *   L5 仅 WARN+ 过滤 INFO
  *   L6 级别/来源/关键字/时间筛选路径
  *   L7 legacy 记录不渲染，整页旧记录提示
  *   L8 ui-tokens 6/6（样式只用既有令牌）
+ *   F1–F4 跟随状态机 / 暂停 / 点击恢复
+ *   H5 数据层只保留最近 1500 条
  */
 
 const test = require("node:test");
@@ -64,7 +66,7 @@ test("L2 升序 + 底部吸附，上滚不拉回", () => {
   assert.match(enter, /scrollTop = box\.scrollHeight/);
 });
 
-test("L3 同小时 3 条 INFO SYSTEM_CONSOLE 聚合成 ×3", () => {
+test("L3 不折叠：同小时 3 条 SYSTEM_CONSOLE 渲染 3 行", () => {
   const build = new Function(
     fnSource("histDateKey") + "\n" + fnSource("histMd") + "\n" +
     fnSource("logHourKey") + "\n" + fnSource("logHourLabel") + "\n" +
@@ -75,13 +77,15 @@ test("L3 同小时 3 条 INFO SYSTEM_CONSOLE 聚合成 ×3", () => {
     rec({ id: "b", _ts: Date.parse("2026-12-05T10:02:00+08:00"), x: "b" }),
     rec({ id: "c", _ts: Date.parse("2026-12-05T10:03:00+08:00"), x: "c" }),
   ]);
-  const buckets = units.filter((u) => u.type === "bucket");
-  assert.equal(buckets.length, 1);
-  assert.equal(buckets[0].items.length, 3);
-  assert.match(fnSource("logBucketText"), /系统输出 ×/);
+  const lines = units.filter((u) => u.type === "line");
+  assert.equal(lines.length, 3, "3 条日志必须逐条成行");
+  assert.equal(units.filter((u) => u.type === "hour").length, 1);
+  assert.equal(units.some((u) => u.type === "bucket"), false, "不得再出现折叠桶");
+  assert.match(fnSource("logUnitHtml"), /u\.type === "line"\) return logLineHtml\(u\.rec, prevLine\)/);
+  assert.equal(fnSource("buildLogUnits").includes("SYSTEM_CONSOLE"), false);
 });
 
-test("L4 WARN 与业务事件不聚合", () => {
+test("L4 WARN 与业务事件同样逐条成行", () => {
   const build = new Function(
     fnSource("histDateKey") + "\n" + fnSource("histMd") + "\n" +
     fnSource("logHourKey") + "\n" + fnSource("logHourLabel") + "\n" +
@@ -91,27 +95,20 @@ test("L4 WARN 与业务事件不聚合", () => {
     rec({ id: "w", l: "WARN" }),
     rec({ id: "s", event: "SYNC_DONE", x: "同步完成" }),
   ]);
-  assert.equal(units.filter((u) => u.type === "bucket").length, 0);
   assert.equal(units.filter((u) => u.type === "line").length, 2);
+  assert.equal(units.some((u) => u.type === "bucket"), false);
 });
 
-test("L3b 同小时被非聚合行打断仍只有一个桶", () => {
-  const build = new Function(
-    fnSource("histDateKey") + "\n" + fnSource("histMd") + "\n" +
-    fnSource("logHourKey") + "\n" + fnSource("logHourLabel") + "\n" +
-    fnSource("buildLogUnits") + "\nreturn buildLogUnits;"
-  )();
-  const units = build([
-    rec({ id: "a", _ts: Date.parse("2026-12-05T10:01:00+08:00"), x: "a" }),
-    rec({ id: "w", _ts: Date.parse("2026-12-05T10:02:00+08:00"), l: "WARN", x: "warn" }),
-    rec({ id: "b", _ts: Date.parse("2026-12-05T10:03:00+08:00"), x: "b" }),
-  ]);
-  const buckets = units.filter((u) => u.type === "bucket");
-  assert.equal(buckets.length, 1);
-  assert.equal(buckets[0].items.length, 2);
+test("L4b 折叠 UI 与状态彻底移除", () => {
+  assert.equal(html.includes("ls-bucket"), false);
+  assert.equal(html.includes("expandedBuckets"), false);
+  assert.equal(html.includes("logBucketText"), false);
+  assert.equal(html.includes("toggleLogBucket"), false);
+  assert.equal(html.includes("系统输出 ×"), false);
+  assert.equal(html.includes("ls-bucket-lines"), false);
 });
 
-test("L5 仅 WARN+ 过滤 INFO 与折叠行", () => {
+test("L5 仅 WARN+ 过滤 INFO", () => {
   const pass = new Function("warnPlus", "el", fnSource("logLevelPass") + "\nreturn logLevelPass;")(true, () => null);
   assert.equal(pass(rec({ l: "INFO" })), false);
   assert.equal(pass(rec({ l: "WARN" })), true);
@@ -137,7 +134,7 @@ test("L7 legacy 记录不渲染，整页旧记录提示", () => {
   assert.equal(legacy({ originId: undefined, id: "1796394086487-m1" }), false);
   assert.match(fnSource("logStreamItems"), /filter\(x => x && !isLegacyRecord\(x\)\)/);
   assert.match(fnSource("loadEarlierLogs"), /logEarlierLegacyOnly/);
-  assert.ok(html.includes("更早仅旧记录"));
+  assert.ok(html.includes("更早仅旧日志"));
 });
 
 test("L8 新样式只用既有令牌（ui-tokens 6/6）", () => {
@@ -155,14 +152,15 @@ test("L9 上滚追加不漂移，底部追加吸附", () => {
   const box = { scrollHeight: 1000 };
   assert.equal(restore(box, false, 200), 200, "中部阅读必须保持 scrollTop=200");
   assert.equal(restore(box, true, 200), 1000, "底部必须吸附");
-  assert.match(fnSource("logUnitHtml"), /expandedBuckets\.has\(u\.key\) \|\| !!logKeyword/, "关键字自动展开桶");
+  assert.equal(fnSource("logUnitHtml").includes("bucket"), false, "行单元不再有折叠分支");
 });
 
 test("C1 清空日志按钮带二次确认", () => {
   assert.ok(html.includes('id="clearLogsBtn"'));
-  assert.ok(html.includes('onclick="clearLogs()"'));
+  assert.ok(html.includes('onclick="withBusy(this,()=>clearLogs())"'));
   const fn = fnSource("clearLogs");
-  assert.match(fn, /confirm\("确定清空运行日志/);
+  assert.match(fn, /openPhraseDialog\(\{/);
+  assert.match(fn, /phrase:\s*"清空日志"/);
 });
 
 test("C2 清空调用 records_clear scope=log", () => {
@@ -246,15 +244,16 @@ test("G3 分隔条含日期且 sticky", () => {
   assert.match(html, /\.ls-hour\s*\{[^}]*top:\s*0/);
 });
 
-test("G4 折叠桶含 ×N、起止时间、样例且转义", () => {
-  const text = fnSource("logBucketText");
-  assert.match(text, /系统输出 ×/);
-  assert.match(text, /const range = histHm\(first\._ts\) \+ "–" \+ histHm\(last\._ts\)/);
-  assert.match(text, /String\(first\.x \|\| ""\)\.slice\(0, 40\)/);
-  const unit = fnSource("logUnitHtml");
-  assert.match(unit, /esc\(logBucketText\(u\)\)/);
+test("G4 四列结构保留（时间/级别/来源/正文）", () => {
+  const line = fnSource("recordLineHtml");
+  assert.match(line, /ls-time/);
+  assert.match(line, /ls-level/);
+  assert.match(line, /ls-src/);
+  assert.match(line, /ls-msg/);
+  assert.match(line, /escapeHtml\(rec\.x \|\| ""\)/);
   const esc = new Function(fnSource("escapeHtml") + "\nreturn escapeHtml;")();
   assert.equal(esc("<img onerror=x>"), "&lt;img onerror=x&gt;");
+  assert.match(fnSource("logUnitHtml"), /u\.type === "hour"\) return '<div class="ls-hour">'/);
 });
 
 test("G5 摘要计数不重复", () => {
@@ -267,49 +266,65 @@ test("G5 摘要计数不重复", () => {
 test("H1 轮询新增只 append，不重置容器", () => {
   const apply = fnSource("applyLogIncremental");
   assert.match(apply, /insertAdjacentHTML\("beforeend"/);
-  assert.equal(apply.includes('innerHTML = ""'), false);
+  assert.equal(apply.includes("innerHTML"), false, "增量只追加，不整体重写容器");
   const compute = new Function(fnSource("computeLogAppend") + "\nreturn computeLogAppend;")();
-  const prev = JSON.parse('[{"type":"line","key":"l:1"},{"type":"bucket","key":"b:h1","items":[1]}]');
-  const next = JSON.parse('[{"type":"line","key":"l:1"},{"type":"bucket","key":"b:h1","items":[1]},{"type":"line","key":"l:2"}]');
+  const prev = JSON.parse('[{"type":"hour","key":"h:h1","label":"2026-12-05 10:00–10:59"},{"type":"line","key":"l:1"}]');
+  const next = JSON.parse('[{"type":"hour","key":"h:h1","label":"2026-12-05 10:00–10:59"},{"type":"line","key":"l:1"},{"type":"line","key":"l:2"}]');
   const plan = compute(prev, next);
   assert.equal(plan.mode, "append");
+  assert.equal(plan.drop, 0);
   assert.equal(plan.from, 2);
 });
 
-test("H2 已展开桶在轮询后仍展开", () => {
+test("H2 增量只删头部丢弃节点并逐条追加", () => {
   const apply = fnSource("applyLogIncremental");
-  assert.match(apply, /ls-bucket-lines/);
-  assert.equal(apply.includes("expandedBuckets.delete"), false);
+  assert.match(apply, /plan\.drop && box\.firstElementChild/);
+  assert.match(apply, /removeChild/);
   assert.equal(apply.includes("innerHTML"), false);
+  assert.equal(apply.includes("querySelector"), false);
 });
 
-test("H3 新日志落入已有小时桶只更新计数", () => {
+test("H3 同小时新日志追加为独立行", () => {
   const compute = new Function(fnSource("computeLogAppend") + "\nreturn computeLogAppend;")();
-  const prev = JSON.parse('[{"type":"bucket","key":"b:h1","items":[{"id":"a"},{"id":"b"}]}]');
-  const next = JSON.parse('[{"type":"bucket","key":"b:h1","items":[{"id":"a"},{"id":"b"},{"id":"c"}]}]');
+  const prev = JSON.parse('[{"type":"hour","key":"h:h1","label":"10"},{"type":"line","key":"l:a"},{"type":"line","key":"l:b"}]');
+  const next = prev.concat(JSON.parse('[{"type":"line","key":"l:c"}]'));
   const plan = compute(prev, next);
   assert.equal(plan.mode, "append");
-  assert.equal(plan.bucketUpdate.key, "b:h1");
-  assert.equal(plan.bucketUpdate.newItems.length, 1);
-  assert.equal(plan.from, 1);
+  assert.equal(plan.drop, 0);
+  assert.equal(plan.from, 3);
+  assert.equal(plan.bucketUpdate, undefined);
 });
 
-test("H4 跨新小时会追加分隔条与新桶", () => {
+test("H4 跨新小时会追加分隔条与新行", () => {
   const compute = new Function(fnSource("computeLogAppend") + "\nreturn computeLogAppend;")();
-  const prev = JSON.parse('[{"type":"hour","key":"h:h1","label":"10"},{"type":"bucket","key":"b:h1","items":[1]}]');
-  const next = prev.concat(JSON.parse('[{"type":"hour","key":"h:h2","label":"11"},{"type":"bucket","key":"b:h2","items":[2]}]'));
+  const prev = JSON.parse('[{"type":"hour","key":"h:h1","label":"10"},{"type":"line","key":"l:a"}]');
+  const next = prev.concat(JSON.parse('[{"type":"hour","key":"h:h2","label":"11"},{"type":"line","key":"l:b"}]'));
   const plan = compute(prev, next);
   assert.equal(plan.mode, "append");
   assert.equal(plan.from, 2);
   assert.equal(next[plan.from].type, "hour");
-  assert.equal(next[plan.from + 1].type, "bucket");
+  assert.equal(next[plan.from + 1].type, "line");
 });
 
-test("H5 满 2000 条后新日志提示仍出现", () => {
+test("H5 前向数据层只保留最近 1500 条", () => {
+  assert.match(html, /const LOG_STORE_LIMIT = 1500/);
+  const merge = new Function(fnSource("mergeLogItems") + "\nreturn mergeLogItems;")();
+  const items = Array.from({ length: 2003 }, function (_, i) { return { id: "l" + i, _ts: i }; });
+  const merged = merge([], items, 1500);
+  assert.equal(merged.length, 1500);
+  assert.equal(merged[0].id, "l503", "只裁掉最旧的 503 条");
+  assert.equal(merged[merged.length - 1].id, "l2002");
+  assert.match(fnSource("mergeLogItems"), /slice\(-limit\)/);
+  assert.match(fnSource("pollLog"), /mergeLogItems\(logLoaded, all\.slice\(-storeLimit\), storeLimit\)/);
+  assert.ok(html.includes('id="logEarlierBtn"'));
+  assert.match(fnSource("loadEarlierLogs"), /before=/);
+});
+
+test("H8 满 1500 条窗口后新日志提示仍出现", () => {
   const count = new Function(fnSource("countFreshLogs") + "\nreturn countFreshLogs;")();
-  const items = Array.from({ length: 2000 }, function (_, i) { return { _ts: i, id: "l" + i }; });
-  const fresh = JSON.parse('[{"_ts":2000,"id":"l2000"},{"_ts":2001,"id":"l2001"},{"_ts":2002,"id":"l2002"}]');
-  assert.equal(count(items.concat(fresh), 1999, "l1999"), 3);
+  const items = Array.from({ length: 1500 }, function (_, i) { return { _ts: i, id: "l" + i }; });
+  const fresh = JSON.parse('[{"_ts":1500,"id":"l1500"},{"_ts":1501,"id":"l1501"},{"_ts":1502,"id":"l1502"}]');
+  assert.equal(count(items.concat(fresh), 1499, "l1499"), 3);
   const poll = fnSource("pollLog");
   assert.match(poll, /countFreshLogs\(/);
   assert.match(poll, /all\.filter\(r => logLevelPass\(r\) && logKeywordPass\(r\)\)/);
@@ -335,4 +350,146 @@ test("H7 仅 WARN+ 时 freshCount 不计 INFO", () => {
   const count = new Function(fnSource("countFreshLogs") + "\nreturn countFreshLogs;")();
   assert.equal(count(filtered, 0, ""), 1);
   assert.match(fnSource("pollLog"), /all\.filter\(r => logLevelPass\(r\) && logKeywordPass\(r\)\)/);
+});
+
+test("C11 超过 1500 条后「加载更早」真正进入 DOM 且视口不跳", async () => {
+  const recs = Array.from({ length: 1600 }, function (_, i) {
+    const ts = Date.parse("2026-12-01T00:00:00+08:00") + i * 60000;
+    return { id: "l" + i, ts: new Date(ts).toISOString(), _ts: ts, l: "INFO", y: "SYSTEM", x: "m" + i, event: "SYSTEM_CONSOLE", originId: "" };
+  });
+  const state = { html: "" };
+  const box = {
+    scrollTop: 0, clientHeight: 300, dataset: {},
+    get scrollHeight(){
+      const lines = (state.html.match(/class="ls-line"/g) || []).length;
+      const hours = (state.html.match(/class="ls-hour"/g) || []).length;
+      return lines * 20 + hours * 24;
+    },
+    get innerHTML(){ return state.html; },
+    set innerHTML(v){ state.html = v; },
+  };
+  const btn = { disabled: false };
+  const el = (id) => (id === "recordsTimeline" ? box : (id === "logEarlierBtn" ? btn : null));
+  const call = async (q) => {
+    assert.match(q, /before=/, "加载更早必须带 before 游标");
+    return { success: true, data: { items: recs.slice(0, 300), has_more: false, next_cursor: null } };
+  };
+  assert.ok(html.includes("const LOG_LOOKBACK_LIMIT = 3000"), "回看上限必须是 3000");
+  const run = new Function("el", "call", "box", [
+    "let logLoaded = [];",
+    "let logHasEarlier = false;",
+    "let logEarlierLegacyOnly = false;",
+    "let logEarlierLoading = false;",
+    "let timelineRenderFrom = null;",
+    "let warnPlus = false;",
+    "let logKeyword = \"\";",
+    "let expandedRows = new Set();",
+    "let pendingNewCount = 0;",
+    "let logFollowPaused = false;",
+    "let logScrollGuardUntil = 0;",
+    "let lastRenderedUnits = [];",
+    "const TIMELINE_RENDER_LIMIT = 120;",
+    "const LOG_MAX_ROWS = 300;",
+    "const LOG_STORE_LIMIT = 1500;",
+    "const LOG_LOOKBACK_LIMIT = 3000;",
+    "function logNow(){ return 1000; }",
+    "function logRangeSince(){ return \"\"; }",
+    "function updateLogChrome(){}",
+    "function logUnitHtml(u){",
+    "  if (u.type === \"hour\") return '<div class=\"ls-hour\"></div>';",
+    "  return '<div class=\"ls-line\" data-id=\"' + u.rec.id + '\"></div>';",
+    "}",
+    fnSource("logItemsFromResponse"),
+    fnSource("isLegacyRecord"),
+    fnSource("logStreamItems"),
+    fnSource("logLevelPass"),
+    fnSource("logKeywordPass"),
+    fnSource("histDateKey"),
+    fnSource("logHourKey"),
+    fnSource("logHourLabel"),
+    fnSource("buildLogUnits"),
+    fnSource("mergeLogItems"),
+    fnSource("timelineWindowStart"),
+    fnSource("copyLogUnits"),
+    fnSource("logScrollAfterAppend"),
+    fnSource("renderLogStream"),
+    fnSource("loadEarlierLogs"),
+    "function seed(items){ logLoaded = items.slice(); timelineRenderFrom = null; }",
+    "return { seed, renderLogStream, loadEarlierLogs,",
+    "  get logLoaded(){ return logLoaded; },",
+    "  get timelineRenderFrom(){ return timelineRenderFrom; },",
+    "  get lastRenderedUnits(){ return lastRenderedUnits; } };",
+  ].join("\n"))(el, call, box);
+
+  run.seed(recs.slice(100)); // 前向窗口只留最近 1500 条
+  run.renderLogStream();
+  box.scrollTop = 500; // 模拟用户停留在中部
+  const prevH = box.scrollHeight;
+  const prevT = box.scrollTop;
+  await run.loadEarlierLogs();
+
+  const ids = run.lastRenderedUnits.filter((u) => u.type === "line").map((u) => u.rec.id);
+  assert.equal(ids[0], "l0", "更早条目必须从第一条开始渲染");
+  assert.ok(ids.includes("l99"), "新取回的 100 条更早条目必须在渲染单元里");
+  assert.ok(state.html.includes('data-id="l0"'), "更早条目必须真实写入 DOM");
+  assert.equal(run.timelineRenderFrom, 0);
+  assert.equal(run.logLoaded.length, 1600, "1600 条不得再被 1500 裁剪");
+  assert.ok(run.logLoaded.length <= 3000, "总数据量不得超过回看上限 3000");
+  assert.equal(box.scrollTop, prevT + (box.scrollHeight - prevH), "视口必须按 prevT 补偿，不得跳动");
+  assert.ok(box.scrollTop > prevT, "新内容在上方，scrollTop 应增加");
+});
+
+test("F1 跟随滞回：>40 暂停，≤8 恢复，中间保持", () => {
+  const next = new Function("LOG_FOLLOW_GAP", "LOG_FOLLOW_RESUME_GAP", fnSource("logFollowNext") + "\nreturn logFollowNext;")(40, 8);
+  assert.equal(next(false, 0), false);
+  assert.equal(next(false, 20), false, "滞回带内保持跟随");
+  assert.equal(next(false, 40), false, "40px 恰好不暂停");
+  assert.equal(next(false, 41), true, "超过 40px 暂停");
+  assert.equal(next(true, 9), true, "滞回带内保持暂停");
+  assert.equal(next(true, 40), true);
+  assert.equal(next(true, 8), false, "≤8px 恢复跟随");
+  assert.equal(next(true, 0), false);
+});
+
+test("F2 暂停后轮询不吸附，按钮提示回到最新", () => {
+  assert.match(fnSource("renderLogStream"), /if \(logFollowPaused\) atBottom = false/);
+  assert.match(fnSource("pollLog"), /if \(logFollowPaused\) atBottom = false/);
+  const btn = fnSource("logFollowBtn");
+  assert.match(btn, /hidden = !logFollowPaused/);
+  assert.ok(btn.includes("回到最新 ↓"));
+  assert.match(btn, /pendingNewCount/);
+  assert.match(fnSource("updateLogChrome"), /logFollowBtn\(\)/);
+  assert.ok(html.includes('id="logNewBtn"'));
+  assert.ok(html.includes("回到最新 ↓"));
+});
+
+test("F3 点击回到最新：解除暂停、清零计数、滚底", () => {
+  const box = { scrollTop: 0, scrollHeight: 900, clientHeight: 300 };
+  const btn = { hidden: false };
+  const el = (id) => (id === "recordsTimeline" ? box : (id === "logNewBtn" ? btn : null));
+  const run = new Function("el", "logNow", "box", "btn", [
+    "let logFollowPaused = true;",
+    "let logScrollGuardUntil = 0;",
+    "let pendingNewCount = 7;",
+    fnSource("scrollLogToBottom"),
+    "scrollLogToBottom();",
+    "return { paused: logFollowPaused, pending: pendingNewCount, guard: logScrollGuardUntil, top: box.scrollTop, hidden: btn.hidden };",
+  ].join("\n"));
+  const out = run(el, () => 1000, box, btn);
+  assert.equal(out.paused, false);
+  assert.equal(out.pending, 0);
+  assert.equal(out.top, 900);
+  assert.equal(out.hidden, true);
+  assert.equal(out.guard, 1200, "滚底后进入 200ms 静默期");
+});
+
+test("F4 滚动监听只在用户滚动时判定，程序化滚动有静默期", () => {
+  const init = fnSource("initLogFollow");
+  assert.match(init, /addEventListener\("scroll"/);
+  assert.match(init, /logFollowNext\(logFollowPaused, gap\)/);
+  assert.match(init, /logNow\(\) < logScrollGuardUntil/);
+  assert.match(init, /dataset\.logFollowBound/);
+  assert.match(html, /initLogFollow\(\);\s*\n\s*pollLog\(\)/, "boot 必须先挂载监听再轮询");
+  const guards = (html.match(/logScrollGuardUntil = logNow\(\) \+ 200/g) || []).length;
+  assert.equal(guards, 6, "程序化滚底路径恰好 6 处静默期，实际 " + guards);
 });
