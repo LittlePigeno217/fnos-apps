@@ -180,7 +180,7 @@ test("C4 scope 缺失/非法返回错误且不抛异常", () => {
     let res;
     assert.doesNotThrow(() => { res = server.recordsClear(params); });
     assert.equal(res.success, false);
-    assert.match(res.message, /scope/);
+    assert.match(res.message, /记录范围不合法/);
   }
 });
 

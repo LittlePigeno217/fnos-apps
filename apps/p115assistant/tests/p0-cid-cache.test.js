@@ -84,7 +84,7 @@ test("A1 diskMkdir：cid 缺失/空 → 失败，且不调用 createChildDir（�
   for (const payload of [{ name: "deepA" }, { name: "deepA", cid: "" }, { name: "deepA", cid: "   " }]) {
     const res = await server.diskMkdir(payload);
     assert.equal(res.success, false, `cid=${JSON.stringify(payload.cid)} 必须失败`);
-    assert.match(res.message, /缺少父目录 cid/);
+    assert.match(res.message, /请先选定要新建目录的位置/);
   }
   assert.equal(calls.mkdir.length, 0, "绝不能调用 createChildDir");
 });

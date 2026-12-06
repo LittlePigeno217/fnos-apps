@@ -114,7 +114,7 @@ test("P3 非法 before 返回 success:false 且不抛", () => {
     let res;
     assert.doesNotThrow(() => { res = server.records({ scope: "log", before }); });
     assert.equal(res.success, false, "before=" + String(before));
-    assert.match(res.message, /before/);
+    assert.match(res.message, /这条记录已过期/);
   }
   // task scope 不支持 before
   const task = server.records({ scope: "task", before: "log-4" });

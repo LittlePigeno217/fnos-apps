@@ -297,7 +297,7 @@ test("Q5 已废弃预览/确认请求不得触发真实处理", async () => {
   const before=fs.statSync(p), names=fs.readdirSync(media).sort();
   for(const legacy of [{dryRun:true},{dryRun:false},{confirm:"处理1"},{confirmToken:"expired"}]){
     const r=await server.dupExecute({...legacy,items:[{path:p,groupKey}]});
-    assert.equal(r.success,false);assert.match(r.message,/仅接收 items/);
+    assert.equal(r.success,false);assert.match(r.message,/页面版本过旧/);
   }
   const after=fs.statSync(p);
   assert.equal(after.size,before.size);assert.equal(after.mtimeMs,before.mtimeMs);assert.equal(after.ino,before.ino);

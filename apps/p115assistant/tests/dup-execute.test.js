@@ -211,11 +211,11 @@ test("E7 旧确认与预览请求拒绝且零写入", async () => {
     const p = files[0];
     const noConfirm = await server.dupExecute({ dryRun: false, groupKey: "g7", items: [{ path: p, kind: "strm" }] });
     assert.equal(noConfirm.success, false);
-    assert.match(noConfirm.message, /仅接收 items/);
+    assert.match(noConfirm.message, /页面版本过旧/);
 
     const oldPreview = await server.dupExecute({ dryRun:true, items:[{path:p}] });
     assert.equal(oldPreview.success, false);
-    assert.match(oldPreview.message, /仅接收 items/);
+    assert.match(oldPreview.message, /页面版本过旧/);
 
     assert.equal(fs.existsSync(p), true);
     assert.equal(fs.existsSync(path.join(dir, "strm_projection_suppress.json")), false);

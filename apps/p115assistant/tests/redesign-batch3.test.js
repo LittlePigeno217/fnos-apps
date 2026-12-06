@@ -121,7 +121,7 @@ test('V2-2 成员四列、每行删除、坐标标记与路径 title',()=>{
   const h=harness();h.renderDupReport(report([g()]));
   h.openDupGroupDialog("g1"); const out=h.els.dupDetailRows.innerHTML;
   assert.equal((out.match(/>删除<\/button>/g)||[]).length,2);
-  assert.match(out,/云端坐标 ✓/);assert.match(out,/云端坐标 —/);
+  assert.match(out,/云端状态<\/span> ✓/);assert.match(out,/云端状态<\/span> —/);
   assert.match(out,/title="\/tmp\/v2\/A.strm"/);
   assert.match(html,/grid-template-columns: minmax\(0,1fr\) 88px 96px 96px/);
 });
@@ -132,7 +132,7 @@ test('V2-3 开关两态各显示一次无口令确认，取消不执行',async()
     h.renderDupReport(report([g()]));await h.runDupSingleDelete('/tmp/v2/A.strm','g1');
     assert.deepEqual(routes,['get_config']);assert.equal(dialogs.length,1);assert.equal(dialogs[0].phrase,undefined);
     assert.match(dialogs[0].desc,/直接删除，不可还原/);
-    assert.match(dialogs[0].desc,enabled ? /云端对应文件 1 个.*115 回收站/ : /仅删除本地 1 个，云端文件保留/);
+    assert.match(dialogs[0].desc,enabled ? /云端对应文件也会删除（可从 115 回收站找回）/ : /仅删除本地 1 个，云端文件保留/);
   }
 });
 test('V2-4 pending 显示已删除及待删除，不提供本地还原',async()=>{
@@ -152,8 +152,8 @@ test('V2-5 skipped 显示缺坐标且云端未触发，n/a 不显示云端反馈
     const h=harness({call:async name=>name==='get_config'?scan({strm_reverse_delete:true}):name==='dup_execute'?moved('/tmp/v2/B.strm',cloud):scan({items:[]})});
     h.renderDupReport(report([g()]));await h.runDupSingleDelete('/tmp/v2/B.strm','g1');
     assert.match(h.els.dupRecent.innerHTML,/已删除/);
-    if(cloud==='skipped')assert.match(h.els.dupRecent.innerHTML,/无云端坐标，未触发云端删除/);
-    else assert.doesNotMatch(h.els.dupRecent.innerHTML,/云端待删除|未触发云端删除/);
+    if(cloud==='skipped')assert.match(h.els.dupRecent.innerHTML,/未记录云端位置，云端文件不动/);
+    else assert.doesNotMatch(h.els.dupRecent.innerHTML,/云端待删除|未记录云端位置/);
   }
 });
 test('V2-6 2→1 先淡出，再移除当组、保留其他组',async()=>{
@@ -166,7 +166,7 @@ test('V2-6 2→1 先淡出，再移除当组、保留其他组',async()=>{
 test('V2-7 整组删空或 V2 仅剩一个成员，不画组并报检查量',()=>{
   const h=harness(), src=report([group('solo',[file('A')])]);
   const next=h.dupRemoveFile(src,'solo','/tmp/v2/A.strm');assert.deepEqual(next.groups,[]);
-  for (const data of [src,next]) {h.renderDupReport(data);assert.doesNotMatch(h.els.dupGroups.innerHTML,/class="dup-card"/);assert.match(h.els.dupGroups.innerHTML,/没有发现重复的 .strm（共检查 12 个）/);}
+  for (const data of [src,next]) {h.renderDupReport(data);assert.doesNotMatch(h.els.dupGroups.innerHTML,/class="dup-card"/);assert.match(h.els.dupGroups.innerHTML,/没有发现重复的播放文件（共检查 12 个）/);}
 });
 test('V2-8 操作日志可读历史和新删除事件，但无还原或清理入口',async()=>{
   const h=harness({call:async()=>scan({items:[{path:'/tmp/old.strm',ok:true,action:'restore'},{path:'/tmp/new.strm',ok:true,action:'execute',deleted:'unlinked',cloud:'n/a'}]})});
@@ -180,7 +180,7 @@ test('V2-9 失败原因转义并就地提供重试，列表不消失',async()=>{
   assert.match(out,/>重试<\/button>/);assert.match(out,/失败：&lt;unsafe>/);assert.doesNotMatch(out,/<unsafe>/);assert.match(h.els.dupDetailMetric.textContent,/2 个文件/);
 });
 test('V2-10 未知开关有后果警示，无坐标明确说只删本地',()=>{
-  const h=harness();assert.match(h.dupDeleteCopy(null,true),/状态未知.*可能同时删除/);assert.match(h.dupDeleteCopy(true,false),/无云端坐标/);
+  const h=harness();assert.match(h.dupDeleteCopy(null,true),/无法确认云端是否保留，可能一并删除/);assert.match(h.dupDeleteCopy(true,false),/未记录云端位置/);
 });
 test('V2-11 旧 schema 不能展示成可执行组',async()=>{
   const routes=[];const h=harness({call:async name=>{routes.push(name);return scan({});}});
@@ -218,7 +218,7 @@ test('卡片点击打开 Dialog：完整成员，默认关闭焦点，Tab 环绕
   assert.equal(h.els.dupDetailTitle.textContent,'A 等 2 个');
   assert.match(h.els.dupDetailMetric.textContent,/2 个文件/);
   assert.equal((h.els.dupDetailRows.innerHTML.match(/>删除<\/button>/g)||[]).length,2);
-  assert.match(h.els.dupDetailRows.innerHTML,/云端坐标 ✓/);assert.match(h.els.dupDetailRows.innerHTML,/云端坐标 —/);
+  assert.match(h.els.dupDetailRows.innerHTML,/云端状态<\/span> ✓/);assert.match(h.els.dupDetailRows.innerHTML,/云端状态<\/span> —/);
   const first={focus(){h.doc.activeElement=this;}};overlay.querySelectorAll=()=>[first,close];
   let prevented=0;
   overlay.events.keydown({key:'Tab',preventDefault:()=>prevented++});assert.equal(h.doc.activeElement,first);
@@ -272,7 +272,7 @@ test('云端 UI 5：failed 停止并保留服务端原因',async()=>{
 test('云端 UI 6：超时最多六次，未知结果停止；挂起请求也被截止取消',async()=>{
   const pending=cloudHarness((_count,path)=>cloudReply(path,'pending'));
   await pending.runDupSingleDelete(pending.path,'g1');await pending.clock.advance(6000);
-  assert.equal(pending.hits(),6);assert.equal(pending.clock.size(),0);assert.match(pending.status.textContent,/云端状态未知，去同步页查看/);
+  assert.equal(pending.hits(),6);assert.equal(pending.clock.size(),0);assert.match(pending.status.textContent,/云端状态未知，请稍后刷新本页查看/);
   const missing=cloudHarness((_count,path)=>cloudReply(path,'unknown'));
   await missing.runDupSingleDelete(missing.path,'g1');await missing.clock.advance(6000);
   assert.equal(missing.hits(),1);assert.equal(missing.clock.size(),0);
@@ -404,7 +404,7 @@ test('账本孤儿提示只在正数显示，可展开三条完整转义样本�
   h.renderDupReport({...report([g()]),orphanLedger:{count:9,samples:[path,'/tmp/b.strm','/tmp/c.strm','/tmp/d.strm']}});
   const box=h.els.dupOrphanLedger, note=h.els.dupOrphanLedgerNote, list=h.els.dupOrphanLedgerSamples;
   assert.equal(box.hidden,false);
-  assert.equal(note.textContent,'另有 9 条账本记录对应的文件已不存在（可能是已删除），不参与查重');
+  assert.equal(note.textContent,'另有 9 条记录对应的文件已不存在（可能已删除），不参与查重');
   assert.match(html,/<details class="dup-orphans" id="dupOrphanLedger" hidden>\s*<summary>[^\n]+查看<\/span><\/summary>\s*<ul[^>]*id="dupOrphanLedgerSamples"/);
   assert.match(html,/\.dup-orphans-samples \{ position: absolute;/);
   assert.match(list.innerHTML, /title="\/tmp\/fixture\/&quot;&lt;film>\.strm"/);
@@ -428,5 +428,5 @@ test('清账部分失败：已删除成员仍从组中移除，失败原因留�
   assert.equal(h.els.dupDetailDialog.hidden,true);
   assert.match(h.els.dupGroups.innerHTML,/没有发现重复/);
   assert.match(h.els.dupRecent.innerHTML,/部分失败：文件已删，账本未删/);
-  assert.doesNotMatch(h.els.dupRecent.innerHTML,/runDupSingleDelete|>重试|无云端坐标/);
+  assert.doesNotMatch(h.els.dupRecent.innerHTML,/runDupSingleDelete|>重试|未记录云端位置/);
 });

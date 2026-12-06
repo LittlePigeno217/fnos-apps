@@ -181,7 +181,7 @@ test("R3 scope 缺失/非法返回错误且不抛异常", () => {
     assert.doesNotThrow(() => { res = server.records(params); });
     assert.equal(res.success, false);
     assert.equal(typeof res.message, "string");
-    assert.match(res.message, /scope/);
+    assert.match(res.message, /记录范围不合法/);
   }
 });
 

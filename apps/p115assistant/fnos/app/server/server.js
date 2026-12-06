@@ -3046,7 +3046,7 @@ class Server {
       return error("目录名里不能带路径分隔符");
     }
     const parentCid = String(data.cid || "").trim();   // 1.6.6：不再 String(|| "0") 静默落到云端根
-    if (!parentCid) return error("缺少父目录 cid（不允许默认建到云端根目录）");
+    if (!parentCid) return error("请先选定要新建目录的位置");
     try {
       await this._getClient().createChildDir(parentCid, name);
     } catch (err) {
@@ -3102,7 +3102,7 @@ class Server {
     try {
       const roots = this._accessibleRoots();
       if (!roots.length) {
-        return error("没有可用的本地可访问目录（TRIM_DATA_ACCESSIBLE_PATHS 未配置）");
+        return error("没有可访问的本地目录，请先在应用设置里选择本地目录");
       }
       const requested = String((query || {}).path || "");
       const base = roots[0];
@@ -3904,7 +3904,7 @@ class Server {
   /** 手动刷新一次观测（只读派生 + 写自有报告文件，无云端调用）。 */
   shadowRebuild() {
     try {
-      if (!this._shadowEnabled()) return error("影子账本已关闭（strm_shadow_ledger=false）");
+      if (!this._shadowEnabled()) return error("影子比对功能已关闭，请先在设置里打开");
       const report = this._runShadowOnce();
       if (!report) return error("影子账本观测失败，详见运行日志");
       return ok(Object.assign({ enabled: true }, report), "影子账本已刷新（只读，不影响任何行为）");
@@ -3971,7 +3971,7 @@ class Server {
   taskCancel(payload) {
     const kind = String((payload || {}).kind || "").trim();
     if (kind && kind !== "upload") {
-      return error(`暂不支持取消任务类型: ${kind}`);
+      return error("这类任务不能取消");
     }
     const wasRunning = this._uploadWorker.cancel();
     const pending = this._uploadWorker.pending();
@@ -6399,7 +6399,7 @@ class Server {
     if (this.store.getConfig().dup_enabled === false) return error("查重功能未启用");
     // 严格拒绝旧请求契约，旧页面的预览请求绝不能变成实际移动。
     if (!payload || Object.keys(payload).length !== 1 || !Array.isArray(payload.items) || !payload.items.length) {
-      return error("请求格式不支持：仅接收 items，请使用新版页面");
+      return error("页面版本过旧，请刷新后再试");
     }
     const items = payload.items;
     if (items.length > 50) return error("单次最多 50 个，请分批处理");
@@ -6571,7 +6571,7 @@ class Server {
     if (!Array.isArray(paths) || paths.length < 1 || paths.length > 50 ||
         paths.some(p => typeof p !== "string" || !path.isAbsolute(p) || path.resolve(p) !== p ||
           p.length > 4096 || p.includes("\0") || !/\.strm$/i.test(p))) {
-      return error("paths 必须是 1–50 项绝对 .strm 路径");
+      return error("一次最多处理 50 个本地播放文件");
     }
     // 只读落盘快照：正常台账加载遇到损坏文件会重命名，这里不能产生该副作用。
     const read = name => {
@@ -7074,7 +7074,7 @@ class Server {
   async link(payload) {
     const data = payload || {};
     const pickcode = String(data.pickcode || "").trim();
-    if (!pickcode) return error("缺少 pickcode");
+    if (!pickcode) return error("该文件缺少云端标识，请重新扫描后再试");
     const userAgent = String(data.ua || data.user_agent || "").trim() || undefined;
     const mode = String(data.mode || "").trim() || undefined;
     try {
@@ -7631,7 +7631,7 @@ class Server {
       const params = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : {};
       const scope = String(params.scope || "").trim().toLowerCase();
       if (scope !== "task" && scope !== "log") {
-        return error("scope 必填，且只能是 task 或 log");
+        return error("记录范围不合法，请刷新页面后重试");
       }
 
       const defaultLimit = scope === "task" ? 50 : 300;
@@ -7648,7 +7648,7 @@ class Server {
       let sinceMs = null;
       if (sinceRaw) {
         const ms = /^\d+$/.test(sinceRaw) ? Number(sinceRaw) : Date.parse(sinceRaw);
-        if (!Number.isFinite(ms)) return error("since 不是合法时间");
+        if (!Number.isFinite(ms)) return error("时间范围不合法，请重新选择");
         sinceMs = ms;
       }
 
@@ -7677,7 +7677,7 @@ class Server {
       // cursor（向后）优先于 before（向前）：并存时忽略 before，不改变既有 cursor 契约。
       let beforeIdx = -1;
       if (!cursor && before) {
-        if (scope !== "log") return error("before 仅支持 scope=log");
+        if (scope !== "log") return error("该操作只适用于运行日志");
         beforeIdx = list.findIndex((rec) => String((rec && rec.id) || "") === before);
         if (beforeIdx < 0) {
           let beforeMs = null;
@@ -7686,7 +7686,7 @@ class Server {
             const ms = Date.parse(before);
             if (Number.isFinite(ms)) beforeMs = ms;
           }
-          if (beforeMs === null) return error("before 无效或已过期");
+          if (beforeMs === null) return error("这条记录已过期，请点「刷新」重新加载");
           // 严格早于 before：找到第一条 ts >= beforeMs 的记录作为右边界。
           beforeIdx = list.findIndex((rec) => (Date.parse(rec && rec.ts) || 0) >= beforeMs);
           if (beforeIdx < 0) beforeIdx = list.length;
@@ -7696,7 +7696,7 @@ class Server {
       // cursor 优先于 offset：cursor 为上页最后一条的 id（设计 §6.2），offset 为兼容别名。
       if (cursor) {
         const idx = list.findIndex((rec) => String((rec && rec.id) || "") === cursor);
-        if (idx < 0) return error("cursor 无效或已过期");
+        if (idx < 0) return error("分页位置已失效，请点「刷新」重新加载");
         offset = idx + 1;
       }
 
@@ -7754,7 +7754,7 @@ class Server {
       const params = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : {};
       const scope = String(params.scope || "").trim().toLowerCase();
       if (scope !== "task" && scope !== "log" && scope !== "all") {
-        return error("scope 必填，且只能是 task、log 或 all");
+        return error("记录范围不合法，请刷新页面后重试");
       }
 
       this._ensureRecordsMigrated();
@@ -7782,7 +7782,7 @@ class Server {
         const res = this._recordsSink.replaceAll(kept);
         if (res && res.written === false) {
           this._recordsSinkErr = true;
-          return error(`清空记录写盘失败: ${res.reason || "io_error"}`);
+          return error("清空记录失败：文件写入出错，请稍后重试");
         }
       } else {
         const body = kept.map((rec) => JSON.stringify(rec)).join("\n");
