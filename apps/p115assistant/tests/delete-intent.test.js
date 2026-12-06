@@ -360,6 +360,8 @@ test("T6 _processTombstone：先写台账再清墓碑/账本；台账写失败�
     },
   });
   store.updateConfig({ strm_reverse_delete: true });
+  // 1.6.3 输出根守卫需要身份基线：等价于 watcher 正常观测过一次输出根（本用例直接调 _processTombstone，不走 tick）。
+  watcher._rememberRootIdentities([outDir]);
   const file = path.join(outDir, "sub", "a.strm");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   seedRecord(server, file, { cloud_dir: "/Media/sub", cloud_path: "/Media/sub/a.mkv" });
