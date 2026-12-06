@@ -6661,6 +6661,60 @@ class Server {
     return error("历史删除记录不受影响");
   }
 
+  // ── 抑制清单（查重删除留下的"禁止重建"记录）只读列表 + 移除单条 ──
+  // 文件路径固定为 <DATA>/strm_projection_suppress.json（_dupSuppressFile），不接受任何客户端传入的路径。
+  dupSuppress() {
+    try {
+      const entries = this._dupSuppressRead().entries
+        .slice()
+        .sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
+      const byState = { pending: 0, staged: 0, skipped: 0, other: 0 };
+      for (const entry of entries) {
+        const state = String((entry && entry.cloudDelete) || "");
+        if (Object.prototype.hasOwnProperty.call(byState, state)) byState[state] += 1;
+        else byState.other += 1;
+      }
+      return ok({ total: entries.length, byState, items: entries });
+    } catch (err) {
+      return error("读取抑制清单失败：" + err.message);
+    }
+  }
+
+  /** 移除单条抑制记录：按规范化绝对路径精确匹配。
+   *  只改抑制清单，不动本地文件、不动云端文件；移除后该路径可能被下次同步重新生成。 */
+  dupSuppressRemove(payload) {
+    const raw = payload && typeof payload === "object" ? payload.path : "";
+    if (typeof raw !== "string" || !raw || raw.length > 4096 || raw.includes("\0") || !path.isAbsolute(raw)) {
+      return error("要移除的抑制条目无效（需要完整的绝对路径）");
+    }
+    let key;
+    try { key = path.resolve(raw); } catch { return error("要移除的抑制条目无效（路径无法解析）"); }
+    // 未规范化的路径（含 .. 段）一律拒绝：唯一键必须是规范化后的绝对路径，杜绝靠路径变形试探文件系统。
+    if (key !== raw) return error("要移除的抑制条目无效（路径必须已规范化）");
+    try {
+      const before = this._dupSuppressRead().entries;
+      const removedEntry = before.find((entry) => path.resolve(entry.path) === key);
+      if (!removedEntry) return error("未找到该抑制条目（可能已被移除）");
+      const entries = before.filter((entry) => path.resolve(entry.path) !== key);
+      if (!this._dupSuppressWrite({ entries })) return error("抑制清单不可写，未做任何修改");
+      try {
+        this._dupAuditAppend({
+          at: new Date().toISOString(), action: "suppress_remove", path: key,
+          groupKey: String(removedEntry.groupKey || ""), cloudDelete: String(removedEntry.cloudDelete || ""),
+          ok: true, error: "", cloud: "n/a",
+        });
+      } catch { /* 审计写失败不影响移除结果 */ }
+      return ok({
+        removed: 1,
+        remaining: entries.length,
+        entry: removedEntry,
+        hint: "该操作不删除云端文件；移除后对应文件可能被下次同步重新生成，下次查重会再次出现",
+      });
+    } catch (err) {
+      return error("移除抑制条目失败：" + err.message);
+    }
+  }
+
   // ── 1.6.8 清理安全阀状态（<DATA>/strm_cleanup_guard.json，按映射记忆最近三次候选数）──
   _cleanupGuardFile() {
     const dir = this.store.dir || this.store._dir || "";

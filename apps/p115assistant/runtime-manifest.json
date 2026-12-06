@@ -1,6 +1,6 @@
 {
   "version": "1.7.1",
-  "generated_at": "2026-12-06T20:22:55Z",
+  "generated_at": "2026-12-06T22:58:40Z",
   "files": {
     "server/client.js": {
       "sha256": "dac0bb271613d718bfd0b5c0087d4d20e3977d14688521d07f3a30528ec69f43",
@@ -23,8 +23,8 @@
       "size": 5820
     },
     "server/main.js": {
-      "sha256": "1107a8e7b70be023347bc619d7dfe91d2943aad8e0ebf8aa6fca226d58db2f78",
-      "size": 33719
+      "sha256": "9b7dd4b5345f27952396a944ea7be6faa10492207a9b351555710a8a26c3078f",
+      "size": 33821
     },
     "server/notify.js": {
       "sha256": "c259b045ad4766f4b5ef565d01502a5ac87fa9b55bf1e47f5f7a9e209af32e30",
@@ -43,8 +43,8 @@
       "size": 5086
     },
     "server/server.js": {
-      "sha256": "196ad88357f392254e1fbf6355c77943e719db108360b940076f4801398cdfc3",
-      "size": 388633
+      "sha256": "a9a64cfeca57f46c4984e523042715354ef71f2e88fb6784480a1dac1846716e",
+      "size": 391529
     },
     "server/shadow.js": {
       "sha256": "e4e3ed37e07d7bad5617e41dbb1b69ba36e398288855963823071eec192b7d28",
@@ -59,8 +59,8 @@
       "size": 2946
     },
     "www/index.html": {
-      "sha256": "4578ea2ac695cf1cb784a891424680d4fd091572487e092bcc9e3c8b53b33a35",
-      "size": 310778
+      "sha256": "634658e358b1a28220bbdc8a29e7cc332619c7791a275677354811087c779a8d",
+      "size": 315238
     },
     "www/qrcode.js": {
       "sha256": "18ae399f81182bc9de916e9c77b195df20cc58d6f2d55a62b085a299f1bf1780",

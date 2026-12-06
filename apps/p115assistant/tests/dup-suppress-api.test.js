@@ -1,0 +1,183 @@
+"use strict";
+
+/**
+ * 抑制清单接口（dup_suppress / dup_suppress_remove）。
+ * 覆盖：空清单、正常条目、删除存在项、删除不存在项、非法入参（含路径穿越）一律拒绝。
+ */
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const { Store } = require("../fnos/app/server/store");
+const { Server } = require("../fnos/app/server/server");
+
+const LIVE = [];
+const DIRS = [];
+
+test.after(() => {
+  for (const s of LIVE) {
+    try { s._strmDeleteWatcher.stop(); } catch { /* 忽略 */ }
+    try { if (s._intentSweepTimer) clearTimeout(s._intentSweepTimer); } catch { /* 忽略 */ }
+    try { s._fileWatcher.stop(); } catch { /* 忽略 */ }
+  }
+  for (const dir of DIRS) {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 忽略 */ }
+  }
+});
+
+function makeServer() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "p115-suppress-"));
+  DIRS.push(dir);
+  const store = new Store(dir);
+  store.updateConfig({ dup_enabled: true, strm_reverse_delete: false });
+  const server = new Server(store);
+  LIVE.push({ server, dir });
+  return { dir, store, server };
+}
+
+function suppressPath(dir) {
+  return path.join(dir, "strm_projection_suppress.json");
+}
+
+function writeSuppress(dir, entries) {
+  fs.writeFileSync(
+    suppressPath(dir),
+    JSON.stringify({ entries, updatedAt: "2026-12-07T00:00:00.000Z" }, null, 2) + "\n"
+  );
+}
+
+function readSuppress(dir) {
+  return JSON.parse(fs.readFileSync(suppressPath(dir), "utf8"));
+}
+
+function entry(p, extra) {
+  return {
+    path: p,
+    reason: "dup_execute_trash",
+    at: "2026-12-07T04:00:00.000Z",
+    groupKey: "g1",
+    cloudDelete: "skipped",
+    coords: null,
+    ...(extra || {}),
+  };
+}
+
+test("S1 空清单：total=0、items=[]、byState 全 0（文件不存在也不报错）", () => {
+  const { server, dir } = makeServer();
+  assert.equal(fs.existsSync(suppressPath(dir)), false);
+  const r = server.dupSuppress();
+  assert.equal(r.success, true);
+  assert.equal(r.data.total, 0);
+  assert.deepEqual(r.data.items, []);
+  assert.deepEqual(r.data.byState, { pending: 0, staged: 0, skipped: 0, other: 0 });
+});
+
+test("S2 正常条目：字段原样带出、按 at 倒序、byState 分类正确", () => {
+  const { server, dir } = makeServer();
+  const a = entry(path.join(dir, "out", "a.strm"));
+  const b = entry(path.join(dir, "out", "b.strm"), {
+    at: "2026-12-07T05:00:00.000Z",
+    groupKey: "g2",
+    cloudDelete: "pending",
+    coords: { pickcode: "pc1", source_cid: "1", cloud_dir: "/Media", mapping_id: "m1" },
+  });
+  const c = entry(path.join(dir, "out", "c.strm"), { at: "2026-12-06T04:00:00.000Z", cloudDelete: "staged" });
+  writeSuppress(dir, [a, b, c]);
+
+  const r = server.dupSuppress();
+  assert.equal(r.success, true);
+  assert.equal(r.data.total, 3);
+  assert.deepEqual(r.data.items.map((x) => path.basename(x.path)), ["b.strm", "a.strm", "c.strm"]);
+  assert.deepEqual(r.data.byState, { pending: 1, staged: 1, skipped: 1, other: 0 });
+  // 字段不裁剪：path / reason / at / groupKey / cloudDelete / coords 都要在
+  const item = r.data.items[0];
+  for (const key of ["path", "reason", "at", "groupKey", "cloudDelete", "coords"]) {
+    assert.ok(Object.prototype.hasOwnProperty.call(item, key), "条目缺字段：" + key);
+  }
+  assert.equal(item.coords.pickcode, "pc1");
+});
+
+test("S3 删除存在的条目：只删这一条，原子写回，返回被删条目与提示", () => {
+  const { server, dir } = makeServer();
+  const target = path.join(dir, "out", "a.strm");
+  writeSuppress(dir, [entry(target), entry(path.join(dir, "out", "b.strm"))]);
+
+  const r = server.dupSuppressRemove({ path: target });
+  assert.equal(r.success, true);
+  assert.equal(r.data.removed, 1);
+  assert.equal(r.data.remaining, 1);
+  assert.equal(r.data.entry.path, target);
+  assert.match(r.data.hint, /不删除云端文件/);
+  assert.match(r.data.hint, /重新生成/);
+
+  const after = readSuppress(dir);
+  assert.equal(after.entries.length, 1);
+  assert.equal(after.entries[0].path, path.join(dir, "out", "b.strm"));
+  // 写回带 updatedAt，且不残留 tmp 文件
+  assert.ok(after.updatedAt);
+  assert.deepEqual(fs.readdirSync(dir).filter((n) => n.includes(".tmp-")), []);
+  // 审计留痕可查
+  const audit = server.dupAudit();
+  assert.ok(audit.data.items.some((it) => it.action === "suppress_remove" && it.path === target));
+});
+
+test("S4 删除不存在的条目：明确报错且文件不变", () => {
+  const { server, dir } = makeServer();
+  const keep = path.join(dir, "out", "a.strm");
+  writeSuppress(dir, [entry(keep)]);
+  const before = fs.readFileSync(suppressPath(dir), "utf8");
+
+  const r = server.dupSuppressRemove({ path: path.join(dir, "out", "nope.strm") });
+  assert.equal(r.success, false);
+  assert.match(r.message, /未找到该抑制条目/);
+  assert.equal(fs.readFileSync(suppressPath(dir), "utf8"), before);
+
+  // 重复删除同一条：第二次也必须是明确失败，不能静默成功
+  assert.equal(server.dupSuppressRemove({ path: keep }).success, true);
+  const again = server.dupSuppressRemove({ path: keep });
+  assert.equal(again.success, false);
+  assert.match(again.message, /未找到该抑制条目/);
+});
+
+test("S5 非法入参（含路径穿越）一律拒绝，且清单不变", () => {
+  const { server, dir } = makeServer();
+  const keep = path.join(dir, "out", "a.strm");
+  writeSuppress(dir, [entry(keep)]);
+  const before = fs.readFileSync(suppressPath(dir), "utf8");
+
+  const bad = [
+    "../../etc/passwd",
+    "/etc/passwd",
+    "/../../etc/passwd",
+    path.join(dir, "out", "..", "a.strm"),   // 未规范化（含 .. 段），即便 resolve 后等于合法条目的祖先也必须拒
+    "",
+    "out/a.strm",                            // 相对路径
+    "x".repeat(4097),                        // 超长
+    "bad" + String.fromCharCode(0) + "path",  // 含 NUL
+    123,
+    null,
+    undefined,
+    {},
+    [],
+  ];
+  for (const value of bad) {
+    const r = server.dupSuppressRemove({ path: value });
+    assert.equal(r.success, false, "非法入参必须拒绝：" + JSON.stringify(value));
+    // 两条合法拒绝路径：格式非法 → "无效"；格式合法但与清单无交集（如 /etc/passwd）→ "未找到"。
+    // 两者都不会触碰文件系统，符合"不按客户端路径读盘"的硬约束。
+    assert.match(r.message, /无效|未找到/, "拒绝原因应可读：" + JSON.stringify(value));
+  }
+  const missing = server.dupSuppressRemove();
+  assert.equal(missing.success, false);
+  assert.equal(fs.readFileSync(suppressPath(dir), "utf8"), before, "非法入参不得改动清单");
+  assert.equal(readSuppress(dir).entries.length, 1);
+});
+
+test("S6 路由已注册：main.js 同时存在 GET/POST 两条抑制清单端点", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "fnos", "app", "server", "main.js"), "utf8");
+  assert.match(src, /\["dup_suppress", \["GET", "dupSuppress"\]\]/);
+  assert.match(src, /\["dup_suppress_remove", \["POST", "dupSuppressRemove"\]\]/);
+});

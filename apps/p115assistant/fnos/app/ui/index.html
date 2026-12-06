@@ -2040,6 +2040,11 @@
             <summary><span id="dupOrphanLedgerNote"></span> <span class="dup-orphans-toggle">查看</span></summary>
             <ul class="dup-orphans-samples" id="dupOrphanLedgerSamples"></ul>
           </details>
+          <details class="dup-orphans" id="dupSuppress" hidden ontoggle="onDupSuppressToggle(this)">
+            <summary><span id="dupSuppressNote">抑制清单</span> <span class="dup-orphans-toggle">查看</span></summary>
+            <p class="muted" id="dupSuppressIntro" style="margin:6px 0 0 0;font-size:12px">这里是被删除过的播放文件记录：有它在，同步时不会再把这些文件生成回来，也不会再出现在查重提示里。移除记录不会删除云端文件。</p>
+            <ul id="dupSuppressList" style="margin:6px 0 0 0;padding:0;list-style:none"></ul>
+          </details>
           <div class="seg seg-flat">
             <div class="dup-body" id="dupGroups">
               <p class="empty-state">点击「开始扫描」查找重复的播放文件。</p>
@@ -6939,6 +6944,86 @@ function renderDupOrphanLedger(orphan){
   note.textContent = `另有 ${count} 条记录对应的文件已不存在（可能已删除），不参与查重`;
   const samples = Array.isArray(orphan.samples) ? orphan.samples.filter(p=>typeof p === "string").slice(0,3) : [];
   list.innerHTML = samples.map(p=>'<li title="' + escAttr(p) + '">' + esc(p) + '</li>').join("");
+}
+/* ---- 抑制清单（查重删除留下的"禁止重建"记录）：折叠区懒加载 + 单条移除 ---- */
+let dupSuppressItems = [];
+let dupSuppressLoaded = false;
+function dupSuppressStateText(cloudDelete){
+  const s = String(cloudDelete || "");
+  if (s === "pending") return "云端已排队";
+  if (s === "staged") return "云端未处理";
+  if (s === "skipped") return "云端未动";
+  return "";
+}
+function dupSuppressShortPath(p){
+  const s = String(p || "");
+  return s.length <= 44 ? s : s.slice(0, 22) + "…" + s.slice(-21);
+}
+function renderDupSuppress(data){
+  const box = el("dupSuppress"), note = el("dupSuppressNote"), list = el("dupSuppressList");
+  if (!box || !note || !list) return;
+  const items = Array.isArray(data && data.items) ? data.items : [];
+  const total = Number.isFinite(Number(data && data.total)) ? Number(data.total) : items.length;
+  box.hidden = false;
+  note.textContent = total > 0 ? "抑制清单（" + total + " 条）" : "抑制清单";
+  if (!items.length){
+    list.innerHTML = '<li class="muted" style="padding:4px 0">暂无抑制记录</li>';
+    return;
+  }
+  list.innerHTML = items.map(it => {
+    const p = String((it && it.path) || "");
+    const when = it && it.at ? fmtDupTime(Date.parse(it.at)) : "—";
+    const state = dupSuppressStateText(it && it.cloudDelete);
+    return '<li class="dup-member dup-file-row" data-suppress-path="' + escAttr(p) + '">' +
+      '<span class="dup-path" title="' + escAttr(p) + '">' + esc(dupSuppressShortPath(p)) + '</span>' +
+      '<span class="muted">' + esc(when) + '</span>' +
+      '<span class="muted">' + esc(state) + '</span>' +
+      '<div class="dup-file-actions"><button class="btn btn-sm btn-danger" type="button" data-path="' + escAttr(p) + '" onclick="removeDupSuppressEntry(this.dataset.path,this)">移除</button></div>' +
+      '</li>';
+  }).join("");
+}
+async function onDupSuppressToggle(node){
+  if (!node || !node.open || dupSuppressLoaded) return;
+  dupSuppressLoaded = true;
+  const note = el("dupSuppressNote");
+  if (note) note.textContent = "抑制清单（加载中…）";
+  try {
+    const r = await call("dup_suppress");
+    if (!r || !r.success) throw new Error(friendlyError(r, "读取抑制清单失败"));
+    dupSuppressItems = Array.isArray(r.data && r.data.items) ? r.data.items : [];
+    renderDupSuppress({ total: r.data && r.data.total, items: dupSuppressItems });
+  } catch (e){
+    dupSuppressLoaded = false;
+    if (note) note.textContent = "抑制清单";
+    const list = el("dupSuppressList");
+    if (list) list.innerHTML = '<li class="err" style="padding:4px 0">读取失败：' + esc((e && e.message) || "网络错误") + '（收起后再展开可重试）</li>';
+  }
+}
+async function removeDupSuppressEntry(path, btn){
+  if (!path) return;
+  const ok = await openPhraseDialog({
+    title: "移除抑制记录",
+    desc: "移除后这条记录不再阻止重建：该文件可能在下次同步时被重新生成，下次查重会再次出现。\n不会删除云端文件，也不会还原任何已删内容。\n操作不可撤销。",
+    okText: "移除",
+  });
+  if (!ok) return;
+  if (btn && btn.disabled) return;
+  if (btn) btn.disabled = true;
+  try {
+    const r = await call("dup_suppress_remove", "POST", { path });
+    if (!r || !r.success){
+      showErrorBar("dup", "移除失败：" + friendlyError(r, "请稍后重试"), "dupSuppress");
+      return;
+    }
+    hideErrorBar("dup");
+    dupSuppressItems = dupSuppressItems.filter(it => String((it && it.path) || "") !== path);
+    renderDupSuppress({ total: dupSuppressItems.length, items: dupSuppressItems });
+    showToast("已移除 1 条抑制记录", true);
+  } catch (e){
+    showErrorBar("dup", "移除失败：" + ((e && e.message) || "网络错误"), "dupSuppress");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 function renderDupReport(report){
   const box = el("dupGroups"), recent = el("dupRecent");
