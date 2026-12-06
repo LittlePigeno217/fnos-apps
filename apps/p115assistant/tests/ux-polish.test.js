@@ -53,11 +53,9 @@ test("U2 统一错误条：五宿主 + 重试接线 + 失败不清内容", () =>
   assert.match(fnSource("showErrorBar"), /data-retry/);
   assert.match(fnSource("retryErrorBar"), /ERR_RETRY\[key\]/);
   assert.ok((html.match(/showErrorBar\(/g) || []).length >= 15, "失败路径必须接错误条");
-  for (const [fn, label] of [["runDupDryRun", "预览失败"], ["runDupExecute", "处理失败"]]) {
-    const src = fnSource(fn);
-    assert.match(src, new RegExp('showErrorBar\\("dup", "' + label));
-    assert.doesNotMatch(src, /innerHTML[^\n]*失败|replaceChildren\(\)/, "失败提示不替换现有结果");
-  }
+  assert.match(fnSource("runDupScan"), /showErrorBar\("dup", "扫描失败/);
+  assert.match(fnSource("runDupSingleDelete"),/dupRowResults.set\(path,\{file,groupKey,ok:false,reason:/);
+  assert.match(fnSource("dupFeedbackHtml"), /失败：/);
 });
 
 test("U3 骨架补全：日志首屏 / 查重扫描 / 上传失败列表", () => {
@@ -70,7 +68,7 @@ test("U3 骨架补全：日志首屏 / 查重扫描 / 上传失败列表", () =>
 test("U4 危险操作不再使用 window.prompt", () => {
   assert.equal(html.includes("window.prompt"), false);
   assert.equal(/prompt\(/.test(html), false, "全文件不得再有 prompt(");
-  for (const name of ["clearLogs", "runDupExecute", "runDupPurge"]) {
+  for (const name of ["clearLogs", "runDupSingleDelete"]) {
     assert.match(fnSource(name), /openPhraseDialog\(\{/, name + " 必须走自绘弹窗");
   }
 });
@@ -82,7 +80,7 @@ test("U5 确认弹窗：默认焦点取消 / Esc / Tab 陷阱 / 口令提示", (
   assert.match(bind, /shiftKey/);
   assert.match(fnSource("openPhraseDialog"), /el\("uiDialogCancel"\)\.focus\(\)/);
   assert.match(fnSource("submitPhraseDialog"), /口令不匹配/);
-  assert.match(fnSource("runDupExecute"), /移入回收区并从账本移除/);
+  assert.match(fnSource("runDupSingleDelete"), /本地文件将直接删除，不可还原/);
 });
 
 test("U6 即时表单校验：blur 提示 + 提交强制校验", () => {
@@ -103,7 +101,11 @@ test("U7 统一按钮 loading：withBusy 写 aria-busy 且覆盖主要提交按�
   assert.match(wb, /setAttribute\("aria-busy", "true"\)/);
   assert.match(wb, /finally/);
   assert.ok(html.includes('.btn[aria-busy="true"]'), "统一 loading 样式");
-  assert.ok((html.match(/withBusy\(this,/g) || []).length >= 12, "主要提交按钮都要包裹");
+  for (const action of ["saveSigninCfg","runStrmSync","cancelStrmJob","runStrmOnce","saveAppCfg","saveUploadCfg","saveStrmCfg","clearLogs","runDupScan","runDupSingleDelete"]) {
+    assert.ok(html.includes("withBusy(this,()=>"+action+"("),action+" 保留防重入");
+  }
+  assert.match(fnSource("dupRenderFile"), /withBusy\(this,\(\)=>runDupSingleDelete/);
+  assert.match(html, /id="dupScanBtn"[^>]*onclick="withBusy/);
 });
 
 test("U8 回日志页恢复阅读位置（底部吸附 / 中途原位）", () => {
@@ -120,13 +122,10 @@ test("U8 回日志页恢复阅读位置（底部吸附 / 中途原位）", () =>
   assert.match(enter, /logSavedFollowPaused/, "恢复暂停跟随状态");
 });
 
-test("U9 动词统一：清空数据 / 移入回收区移除 / 彻底删除", () => {
-  assert.equal(html.includes("清空超 14 天"), false);
-  assert.equal(html.includes("删除全部运行日志"), false);
-  assert.equal((html.match(/彻底删除超 14 天/g) || []).length, 2);
+test("U9 动词区分清空日志和不可还原的本地删除", () => {
+  assert.equal(html.includes("删除全部运行日志"),false);
+  assert.doesNotMatch(html,/runDupPurge|彻底删除超 14 天/);
   assert.ok(html.includes("清空全部运行日志"));
-  const purge = fnSource("runDupPurge");
-  assert.match(purge, /phrase:\s*"彻底删除" \+ count/);
-  assert.match(purge, /okText:\s*"彻底删除"/);
   assert.match(fnSource("clearLogs"), /okText:\s*"清空"/);
+  assert.match(fnSource("runDupSingleDelete"), /本地文件将直接删除，不可还原/);
 });

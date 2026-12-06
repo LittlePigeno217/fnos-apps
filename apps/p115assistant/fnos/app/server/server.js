@@ -295,21 +295,15 @@ const STRM_WATCH_DEBOUNCE_MS = 300;
 // .strm 内 expires 距现在超过 3 天视为内容仍新鲜，同步不重写（避免每日全量重写）。
 const STRM_FRESHNESS_MIN_SECONDS = 3 * 86400;
 
-// ── 查重 A 批类型（服务端统一定义）：T1/T2/T3/T4/T5a 可处理；T5b/T6/T7/T9 只读；
-//    T8 是负规则（集数/分段不同），只统计「已排除」，绝不产生组。 ──
-const DUP_TYPES = ["T1", "T2", "T3", "T4", "T5a", "T5b", "T6", "T7", "T9"];
-const DUP_SCHEMA_VERSION = 1;
-const DUP_REPORT_TTL = 30 * 60 * 1000;
-const DUP_CONFIRM_TTL = 5 * 60 * 1000;
-const DUP_READONLY_TYPES = new Set(["T5b", "T6", "T7", "T9"]);
+const DUP_SCHEMA_VERSION = 2;
 // M1：编码/季集/分段标记常与数字连写（HDR10 / HEVC10 / DDP51 / SEASON-01），
 // 番号提取前先剔除这些 token（含其后紧邻数字），避免被当成番号本体。
 const DUP_ID_STOPWORDS = ["HDR", "HEVC", "AVC", "AAC", "DDP", "EAC", "AC3", "DTS", "ATMOS", "SEASON", "EP", "CD", "DISC", "PART", "VOL"];
 const DUP_ID_STOPWORD_RE = new RegExp("\\b(?:" + DUP_ID_STOPWORDS.join("|") + ")\\d*\\b", "g");
-const DUP_LEGACY_MODES = { D1: "T1", D2: "T4", D3: "T3", D4: "T6" };
-const DUP_ORPHAN_MAX_DEPTH = 8;
-const DUP_ORPHAN_MAX_ENTRIES = 20000;
-const DUP_ORPHAN_SKIP_DIRS = new Set(["trash", "#recycle", "@eadir", ".trash", ".git", "node_modules"]);
+
+
+
+
 
 /** 1.6.14：把"其他"拆开的全局计数器。只在分段计时开关打开时累加（PERF.on）。
  *  为什么用全局而不是逐个函数传参：像快照读写、日志落盘发生在**别的对象/定时器**里
@@ -843,6 +837,7 @@ class StrmDeleteWatcher {
       cloud_path: String(entry.cloud_path || ""),
       source_cid: String(entry.source_cid || ""),
       target_dir: String(entry.target_dir || ""),
+      ...(entry.dup_exact === true ? { dup_exact: true } : {}),
     };
   }
 
@@ -1499,7 +1494,13 @@ class StrmDeleteWatcher {
     if (this._consumeSelfUnlink(key)) return;  // 同步自身清理产生的删除，不写墓碑
     let config;
     try { config = this._server.store.getConfig(); } catch { return; }
-    const entry = this._lookupTrackedEntry(key);
+    const dup = this._server._dupSuppressedEntry?.(key);
+    let entry;
+    if (dup) {
+      if (dup.cloudDelete !== "pending" || config.strm_reverse_delete !== true || !dup.coords?.pickcode || !dup.coords?.source_cid) return false;
+      if (this.tombstoneFor(key) || this._server._intents().get(key)) return true;
+      entry = this._pickEntry({...dup.coords,name:"",dup_exact:true});
+    } else entry = this._lookupTrackedEntry(key);
     if (!entry || (!entry.pickcode && !entry.name)) {
       // P0-5：这里原来是静默跳过（一条 WARN 之后 return），是「删了又回来」的成因之二：
       // 不落意图 → _projectionBlocked 不拦 → 下一次同步把 .strm 原样建回来，且无从查询。
@@ -1539,7 +1540,7 @@ class StrmDeleteWatcher {
     const guard = this._verifyOutputRoot(ownerRoot);
     if (!guard.ok) {
       this._degradeToConfirm(key, entry, guard.reason, "watch-guard");
-      return;
+      return true;
     }
     // 闸门 2：同一根短时间内大量疑似失效 → 熔断，停止自动删除。
     if (this._breakerTripped(ownerRoot, Date.now())) {
@@ -1548,11 +1549,12 @@ class StrmDeleteWatcher {
         `${STRM_BREAKER_WINDOW_MS / 1000}s 内同目录失效数超过 ${STRM_BREAKER_MAX_EVENTS}（熔断）`,
         "watch-breaker"
       );
-      return;
+      return true;
     }
     this._addTombstone(key, entry, { origin: "watch", armed: true });
     this._removeEntry(key);
     this._scheduleDrain(ownerRoot);
+    return true;
   }
 
   /** 同根事件合并执行：等这批事件都到齐（最后一个事件后再等 STRM_WATCH_DRAIN_SETTLE_MS）
@@ -1816,7 +1818,7 @@ class StrmDeleteWatcher {
         // 既不落意图，也不进 pending_confirm。一次性消费：下一个轮次不再豁免。
         // 只有 walkRemove 会调用 noteSelfCleaned()，任何其它来源（用户 rm/mv、其它工具、
         // 挂载异常）都不在登记里，照常走下面的推断。
-        if (this._consumeSelfCleaned(filePath)) { delete snapshot[filePath]; continue; }
+        if (this._consumeSelfCleaned(filePath) || this._server._dupSuppressedEntry?.(filePath)) { delete snapshot[filePath]; continue; }
         if (!this._deletionCovered(filePath, roots, scannedDirs)) continue;
         this._unresolvedLogged.delete(filePath);
         if (entry.unresolved || (!String(entry.pickcode || "") && !String(entry.name || ""))) {
@@ -2194,7 +2196,7 @@ class StrmDeleteWatcher {
           itemPickcode(raw) === pickcode
       );
     }
-    if (!media) {
+    if (!media && entry.dup_exact !== true) {
       const name = String(entry.name || "");
       if (name) {
         media = items.find(
@@ -2434,7 +2436,6 @@ class Server {
     this._recordsMigrateMs = 0;      // 首次迁移耗时（records_migration.ms）
     this._strmBusy = false;          // STRM 生成的并发闸（同步与一次性任务共用）
     this._dupBusy = false;           // 查重扫描/处理互斥闸
-    this._dupConfirmTokens = new Map();
     this._dupSuppressCache = null;   // 投影抑制清单内存缓存（mtime+size 失效）
     this._strmJob = null;            // 当前/最近一次后台 STRM 任务（保留供前端轮询）
     this._strmQueue = [];            // 等待执行的 STRM 任务（严格串行）
@@ -4023,25 +4024,44 @@ class Server {
    * 上传一条映射。配置里的映射与「指定目录上传一次」共用这一条路径 —— 单一事实源：
    * 增量判断、秒传、风控节流、身份冲突处理全在这一个循环里，别处不再复制第二套上传实现。
    */
-  async _runUploadMapping(mapping, config) {
+  async _runUploadMapping(mapping, config, requestedPath = "") {
     config = config || this.store.getConfig();
     const [source, sourceErr] = this._authorizedLocalPath(mapping.source);
     if (source === null) {
       return `配对「${mapping.name}」的本地目录不可用：${sourceErr}`;
     }
-    const targetCid = String(mapping.target_cid || "").trim();   // 1.6.6：不再兜底到云端根
-    if (!targetCid) return `配对「${mapping.name}」缺少 115 目标目录（target_cid），已跳过（不会上传到根目录）`;
+    let targetCid = String(mapping.target_cid || "").trim();   // 1.6.6：不再兜底到云端根
+    if (!requestedPath && !targetCid) return `配对「${mapping.name}」缺少 115 目标目录（target_cid），已跳过（不会上传到根目录）`;
     const includeSidecars = config.upload_include_sidecars !== false;
     const mediaExts = extensionSet(config.upload_media_extensions);
     const sidecarExts = extensionSet(config.upload_sidecar_extensions);
 
-    console.log(`开始上传扫描：${source} -> ${targetCid}`);
+    console.log(`开始上传扫描：${source} -> ${requestedPath || targetCid}`);
     try {
       const client = this._getClient();
-      const targetDir =
-        targetCid !== "0"
-          ? await client.getItemById(targetCid)
-          : { fileid: "0", path: "/", type: "dir" };
+      // 显式目标路径仅从一次性任务传入，不改变已配置映射跟随 CID 的行为。
+      const resolveExplicitDir = async (value) => {
+        try {
+          const cloudPath = normalizeUploadOnceTargetPath(value);
+          const dir = await client.ensureRemoteDir(cloudPath);
+          const cid = String(dir?.fileid ?? "").trim();
+          if (dir?.type !== "dir" || dir.path !== cloudPath || !/^\d+$/.test(cid) ||
+              (/^0+$/.test(cid) !== (cloudPath === "/"))) {
+            throw new Error("返回的目录与上传目标不一致");
+          }
+          return { ...dir, fileid: cid };
+        } catch (err) {
+          if (err instanceof U115AccessLimitError) this._riskPause(err.message);
+          throw new Error(`无法定位或创建 115 目标目录：${err.message}；本批上传已中止`);
+        }
+      };
+      const targetDir = requestedPath
+        ? await resolveExplicitDir(requestedPath)
+        : (targetCid !== "0" ? await client.getItemById(targetCid) : { fileid: "0", path: "/", type: "dir" });
+      if (requestedPath) {
+        targetCid = targetDir.fileid;
+        mapping = { ...mapping, target_cid: targetCid, target_path: targetDir.path };
+      }
       if (!targetDir || typeof targetDir !== "object" || targetDir.type !== "dir") {
         return `配对「${mapping.name}」的输出目录不可用`;
       }
@@ -4127,9 +4147,17 @@ class Server {
           }
           continue;
         }
-        try {
+        // 显式目标的子目录也必须解析到正确位置；失败走批级异常，不发上传请求。
+        let explicitParent;
+        if (requestedPath) {
           const parentCloudPath = remapRelativePath(filePath, source, targetDir);
-          const parentDir = await client.ensureRemoteDir(parentCloudPath);
+          explicitParent = parentCloudPath === targetDir.path ? targetDir : await resolveExplicitDir(parentCloudPath);
+          if (parentCloudPath !== targetDir.path && explicitParent.fileid === targetCid) {
+            throw new Error("115 子目录解析回到目标根目录，本批上传已中止");
+          }
+        }
+        try {
+          const parentDir = explicitParent || await client.ensureRemoteDir(remapRelativePath(filePath, source, targetDir));
           const result = await client.uploadFile(parentDir, filePath);
           if (result.success) {
             if (result.reused) {
@@ -6095,9 +6123,6 @@ class Server {
       .replace(/\?([^#\s]+)/g, (m, q) => "?" + q.split("&").sort().join("&"))
       .trim();
   }
-  _dupPathDepth(p) {
-    return path.resolve(String(p || "")).split(path.sep).filter(Boolean).length;
-  }
   _dupNameNorm(s) {
     return String(s || "").normalize("NFKC").toUpperCase()
       .replace(/[‐‑‒–—―−]/g, "-")
@@ -6119,13 +6144,11 @@ class Server {
     add(entry.name);
     if (entry.cloudPath) add(this._dupBaseName(entry.cloudPath));
     add(this._dupBaseName(entry.path));
-    for (const p of [entry.cloudPath, entry.path]) {
-      let dir = "";
-      try { dir = path.dirname(String(p || "")); } catch { dir = ""; }
-      for (let i = 0; i < 3 && dir && dir !== path.dirname(dir); i += 1) {
-        add(path.basename(dir));
-        dir = path.dirname(dir);
-      }
+    let dir = path.dirname(entry.path);
+    // 输出根及其祖先不是媒体名，不把挂载点或临时目录编号当作番号。
+    for (let i = 0; i < 3 && entry.root && dir !== entry.root && pathWithinDirectory(entry.root,dir); i += 1) {
+      add(path.basename(dir));
+      dir = path.dirname(dir);
     }
     add(path.basename(String(entry.rel || "")));
     return out;
@@ -6136,30 +6159,6 @@ class Server {
     if (s === "C" || s === "CH" || s === "UC") return "tag";
     if (/^\d{1,3}$/.test(s)) return "ep";
     return "body";
-  }
-  _dupTags(text) {
-    const s = this._dupNameNorm(text);
-    const quality = new Set();
-    const version = new Set();
-    if (/\b(4320P|8K)\b/.test(s)) quality.add("8K");
-    if (/\b(2160P|4K|UHD)\b/.test(s)) quality.add("2160P");
-    if (/\b1080P\b/.test(s)) quality.add("1080P");
-    if (/\b720P\b/.test(s)) quality.add("720P");
-    if (/\b480P\b/.test(s)) quality.add("480P");
-    const rules = [
-      ["剧场版", /剧场版|劇場版/],
-      ["导演剪辑", /导演剪辑|導演剪輯|DIRECTOR'?S? CUT/],
-      ["无删减", /无删减|未删减|無刪減|UNCUT/],
-      ["中字", /中字|中文字幕|简繁字幕|\bCHS\b|\bCHT\b/],
-      ["双语", /双语|雙語|中英双语/],
-      ["国语", /国语|國語/],
-      ["粤语", /粤语|粵語/],
-      ["无码", /无码|無碼|UNCENSORED/],
-      ["REMUX", /\bREMUX\b/],
-      ["WEB-DL", /\bWEB[- ]?DL\b/],
-    ];
-    for (const [name, re] of rules) if (re.test(s)) version.add(name);
-    return { quality: Array.from(quality).sort(), version: Array.from(version).sort() };
   }
   _dupEpSuffix(rest) {
     const t = this._dupNameNorm(rest);
@@ -6179,7 +6178,6 @@ class Server {
     // 先用停用词剔除编码/季集/分段标记，再跑番号正则（M1）。
     const idText = s.replace(DUP_ID_STOPWORD_RE, " ").replace(/\s+/g, " ").trim();
     if (!idText) return null;
-    const tags = [];
     let body = "";
     let epSuffix = "";
     let m = null;
@@ -6191,8 +6189,7 @@ class Server {
       body = m[1] + "-" + m[2];
       const suffix = String(m[3] || "").toUpperCase();
       const st = this._dupIdSuffixType(suffix);
-      if (st === "tag") tags.push(suffix);
-      else if (st === "ep") epSuffix = "E" + String(parseInt(suffix, 10));
+      if (st === "ep") epSuffix = "E" + String(parseInt(suffix, 10));
       else if (st === "body") body += "-" + suffix;
     }
     if (!body) return null;
@@ -6201,143 +6198,17 @@ class Server {
     const at = matched ? s.indexOf(matched) : -1;
     const rest = at >= 0 ? (s.slice(0, at) + " " + s.slice(at + matched.length)) : s;
     if (!epSuffix) epSuffix = this._dupEpSuffix(rest);
-    const tagInfo = this._dupTags(s);
-    for (const t of tags) if (!tagInfo.version.includes(t)) tagInfo.version.push(t);
-    return { idBody: body, epSuffix, tags: tagInfo };
+    return { idBody: body, epSuffix };
   }
   _dupIdInfo(entry) {
     for (const text of this._dupIdCandidates(entry)) {
       const parsed = this._dupParseId(text);
-      if (!parsed) continue;
-      return {
-        idBody: parsed.idBody,
-        epSuffix: parsed.epSuffix || "",
-        titleKey: this._dupTitleKey(text),
-        tags: parsed.tags,
-        source: text,
-      };
+      if (parsed) return parsed;
     }
     return null;
   }
-  _dupTitleKey(text) {
-    let s = this._dupNameNorm(text);
-    s = s.replace(/\bFC2[-_ ]?PPV[-_ ]?\d{5,7}\b/g, " ")
-      .replace(/\bHEYZO[-_ ]?\d{3,4}\b/g, " ")
-      .replace(/\b([A-Z]{2,6})-?\d{2,5}(?:[-_ ]?(?:[A-Z]{1,3}|\d{1,2}))?\b/g, " ")
-      .replace(/\[[^\]]*\]|\([^)]*\)|\{[^}]*\}/g, " ")
-      .replace(/\b(2160P|1080P|720P|480P|4K|UHD|8K|HDR10?|DV|DOLBY|WEB[- ]?DL|WEBRIP|BLURAY|BDRIP|REMUX|HEVC|H264|X264|X265|AAC|DTS|ATMOS|TRUEHD|10BIT|8BIT)\b/g, " ")
-      .replace(/剧场版|劇場版|导演剪辑|導演剪輯|无删减|未删减|無刪減|中文字幕|中字|中英双语|双语|雙語|国语|國語|粤语|粵語|无码|無碼|UNCENSORED|UNCUT/g, " ")
-      .replace(/[^0-9A-Z\u4e00-\u9fff]+/g, "");
-    return s;
-  }
-  _dupTitleSimilarity(a, b) {
-    if (!a && !b) return 1;
-    if (!a || !b) return 0;
-    if (a === b) return 1;
-    const grams = (s) => {
-      if (s.length < 2) return [s];
-      const out = [];
-      for (let i = 0; i < s.length - 1; i += 1) out.push(s.slice(i, i + 2));
-      return out;
-    };
-    const ga = grams(a);
-    const gb = grams(b);
-    const counts = new Map();
-    for (const g of ga) counts.set(g, (counts.get(g) || 0) + 1);
-    let inter = 0;
-    for (const g of gb) {
-      const n = counts.get(g) || 0;
-      if (n > 0) { inter += 1; counts.set(g, n - 1); }
-    }
-    return (2 * inter) / (ga.length + gb.length);
-  }
-  _dupCloudDirKey(entry) {
-    const raw = String((entry && entry.cloudDir) || "").trim();
-    if (!raw) return "";
-    return this._dupNormalizePath(raw).replace(/\/+$/, "");
-  }
-  _dupCanProcess(group, typeOnly = false) {
-    const type = group.type || group.mode;
-    if (!DUP_TYPES.includes(type) || DUP_READONLY_TYPES.has(type)) return false;
-    if (typeOnly) return true;
-    return new Set(group.members.filter(m => m.exists !== false && m.usable !== false && m.inLedger !== false)
-      .map(m => path.resolve(m.path))).size >= 2 &&
-      (!group.members.some(m => Object.hasOwn(m, "canProcess")) || group.members.some(m => m.canProcess === true));
-  }
-  _dupGroupId(mode, members) {
-    const stable = members.map(m => {
-      const p = path.resolve(m.path);
-      return JSON.stringify([path.relative(path.parse(p).root, p), String(m.pickcode || "")]);
-    }).sort();
-    return `${mode}-${crypto.createHash("sha1").update(JSON.stringify(stable)).digest("hex")}`;
-  }
-  _dupPickKeep(members) {
-    return members.slice().sort((a, b) =>
-      this._dupPathDepth(a.path) - this._dupPathDepth(b.path) ||
-      (Number(b.size) || 0) - (Number(a.size) || 0) ||
-      String(a.path || "").localeCompare(String(b.path || "")))[0];
-  }
-  _dupGroup(mode, members, note, extra) {
-    const keep = this._dupPickKeep(members.filter(m => m.exists !== false && m.usable !== false)) || this._dupPickKeep(members);
-    const readonly = !this._dupCanProcess({ mode, members });
-    const reclaimBytes = readonly
-      ? 0
-      : members.reduce((sum, m) => sum + (Number(m.size) || 0), 0) - (Number(keep && keep.size) || 0);
-    return Object.assign({
-      groupId: this._dupGroupId(mode, members),
-      canProcess: !readonly,
-      mode,
-      type: mode,
-      note,
-      readonly,
-      semantic: readonly,
-      deletable: !readonly,
-      keepSuggestion: keep && keep.path || "",
-      reclaimBytes,
-      members: members.map((m) => ({
-        path: m.path, size: Number(m.size) || 0, mtime: Number(m.mtime) || 0,
-        pickcode: String(m.pickcode || ""), inLedger: m.inLedger !== false, exists: m.exists !== false,
-        usable: m.usable !== false,
-        canProcess: !readonly && m.inLedger !== false && m.exists !== false && m.usable !== false && m.path !== keep?.path,
-      })),
-    }, extra && typeof extra === "object" ? extra : {});
-  }
-  async _dupOrphanWalk(entries, roots) {
-    const known = new Set(entries.map((e) => this._dupNormalizePath(e.path)));
-    const dataDir = String(this.store.dir || this.store._dir || "");
-    const normData = dataDir ? path.resolve(dataDir) : "";
-    const stack = [];
-    for (const r of roots || []) {
-      if (!r || !r.dir) continue;
-      const resolved = path.resolve(r.dir);
-      if (normData && (resolved === normData || resolved.startsWith(normData + path.sep))) continue;
-      stack.push({ dir: resolved, depth: 0 });
-    }
-    const found = [];
-    let visited = 0;
-    while (stack.length && visited < DUP_ORPHAN_MAX_ENTRIES) {
-      const cur = stack.pop();
-      let list = null;
-      try { list = await fs.promises.readdir(cur.dir, { withFileTypes: true }); } catch { continue; }
-      for (const d of list) {
-        visited += 1;
-        if (visited > DUP_ORPHAN_MAX_ENTRIES) break;
-        const full = path.join(cur.dir, d.name);
-        if (d.isSymbolicLink()) continue;
-        if (d.isDirectory()) {
-          if (cur.depth < DUP_ORPHAN_MAX_DEPTH && !DUP_ORPHAN_SKIP_DIRS.has(String(d.name).toLowerCase())) {
-            stack.push({ dir: full, depth: cur.depth + 1 });
-          }
-          continue;
-        }
-        if (!d.isFile() || !/\.strm$/i.test(d.name)) continue;
-        if (known.has(this._dupNormalizePath(full))) continue;
-        let st = null;
-        try { st = await fs.promises.stat(full); } catch { /* 保底提示 */ }
-        found.push({ path: full, size: st ? st.size : 0, mtime: st ? st.mtimeMs : 0, inLedger: false });
-      }
-    }
-    return found;
+  _dupGroupId(files) {
+    return crypto.createHash("sha1").update(JSON.stringify(files.map(f => f.path).sort())).digest("hex");
   }
   _dupReportPath() {
     return path.join(this.store.dir, "dup_report.json");
@@ -6345,16 +6216,8 @@ class Server {
   _dupReadReport() {
     try {
       const report = JSON.parse(fs.readFileSync(this._dupReportPath(), "utf8"));
-      if (report?.schemaVersion !== DUP_SCHEMA_VERSION || report.generatedBy !== "p115assistant/dup" ||
-          !Array.isArray(report.groups) || !Array.isArray(report.modes) || !Number.isFinite(report.ledgerMtime) ||
-          !Number.isFinite(Date.parse(report.scannedAt)) || typeof report.diskFingerprint !== "string") return null;
-      return report;
+      return report?.schemaVersion === DUP_SCHEMA_VERSION && Array.isArray(report.groups) ? report : null;
     } catch { return null; }
-  }
-  _dupStale(old, current) {
-    return !old || Date.now() - Date.parse(old.scannedAt) >= DUP_REPORT_TTL ||
-      old.ledgerMtime !== current.ledgerMtime || old.diskFingerprint !== current.diskFingerprint ||
-      JSON.stringify(old.modes) !== JSON.stringify(current.modes);
   }
   _dupDiskId(stat) {
     return stat ? [stat.dev, stat.ino, stat.mode, stat.nlink, stat.size, stat.mtimeMs, stat.ctimeMs].join(":") : "";
@@ -6366,479 +6229,230 @@ class Server {
     try { return fs.statSync(this._dupLedgerPath()).mtimeMs; }
     catch (err) { if (err.code === "ENOENT") return 0; throw err; }
   }
-  _dupReadLedger() {
+  _dupReadLedger(requirePresent = false) {
     // Store 的通用读取吞解析错误；处理入口必须区分空账本与读取失败。
     try {
       const raw = JSON.parse(fs.readFileSync(this._dupLedgerPath(), "utf8"));
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("账本格式无效");
       return raw;
-    } catch (err) { if (err.code === "ENOENT") return {}; throw err; }
+    } catch (err) { if (!requirePresent && err.code === "ENOENT") return {}; throw err; }
   }
-  async dupScan(payload) {
+  _dupRoots(config) {
+    const mappings = Array.isArray(config.strm_mappings) ? config.strm_mappings : [];
+    return mappings.filter(m => m && m.enabled !== false && m.target_dir)
+      .map(m => path.resolve(String(m.target_dir)))
+      .filter(root => root !== path.parse(root).root && this._authorizedLocalPath(root)[0] !== null);
+  }
+  _dupTrackedFile(file, roots) {
+    return roots.some(root => pathWithinDirectory(root, file)) &&
+      !pathWithinDirectory(path.join(this.store.dir, "trash"), file) && /\.strm$/i.test(file);
+  }
+  _dupCoords(record, config, file) {
+    const pickcode = String(record?.pickcode || record?.pick_code || "").trim();
+    const source_cid = String(record?.source_cid ?? "").trim();
+    const mapping_id = String(record?.mapping_id || "");
+    const cloud_dir = String(record?.cloud_dir || "").trim();
+    const target_dir = String(record?.target_dir || "");
+    // 目录 ID 不能唯一确定媒体；只有完整可信账本坐标才交给监听器。
+    if (!/^[a-z0-9]+$/i.test(pickcode) || !/^\d+$/.test(source_cid) || !cloud_dir || !mapping_id) return null;
+    const mapping = (Array.isArray(config.strm_mappings) ? config.strm_mappings : []).find(m =>
+      m && m.enabled !== false && String(m.id || "") === mapping_id && m.target_dir && pathWithinDirectory(m.target_dir, file));
+    if (!mapping || relativeCloudSegments(String(mapping.source_path || mapping.source_name || "/"), cloud_dir) === null ||
+        String(mapping.source_cid ?? "") !== source_cid) return null;
+    return { pickcode, source_cid, mapping_id, cloud_dir, target_dir, name: "", dup_exact: true };
+  }
+  async _dupScanCurrent(config = this.store.getConfig()) {
+    const ledgerMtime = this._dupLedgerMtime();
+    const raw = this._dupReadLedger();
+    const roots = this._dupRoots(config);
+    const entries = new Map();
+    const orphanLedger = {count:0,samples:[]};
+    const orphanOther = {count:0,nonRegular:0,hardLink:0,realpathMismatch:0,lstatError:0,realpathError:0};
+    const skipOther = reason => { orphanOther.count++; orphanOther[reason]++; };
+    let index = 0;
+    for (const record of Object.values(raw)) {
+      if (typeof record?.path !== "string" || !path.isAbsolute(record.path)) continue;
+      const file = path.resolve(record.path);
+      if (record.path !== file || !this._dupTrackedFile(file, roots)) continue;
+      let e = entries.get(file);
+      if (e) { e.records.push(record); continue; }
+      let stat;
+      try { stat = await fs.promises.lstat(file); }
+      catch (err) {
+        if (err?.code === "ENOENT") {
+          orphanLedger.count++;
+          if (orphanLedger.samples.length < 3) orphanLedger.samples.push(file);
+        } else skipOther("lstatError");
+        continue;
+      }
+      if (!stat.isFile()) { skipOther("nonRegular"); continue; }
+      if (stat.nlink !== 1) { skipOther("hardLink"); continue; }
+      let real;
+      try { real = fs.realpathSync(file); }
+      catch { skipOther("realpathError"); continue; }
+      if (real !== file) { skipOther("realpathMismatch"); continue; }
+      e = { path: file, size: stat.size, mtime: stat.mtimeMs, diskId: this._dupDiskId(stat), records: [record] };
+      entries.set(file,e);
+      if (++index % 200 === 0) await new Promise(resolve => setImmediate(resolve));
+    }
+    // 各种判据只是内部分桶，同一文件出现在多个桶时合并，外部不暴露类型码。
+    const parent = new Map(), flags = new Map(), buckets = new Map();
+    const find = key => {
+      let p = key;
+      while (parent.get(p) !== p) p = parent.get(p);
+      while (parent.get(key) !== key) { const next = parent.get(key); parent.set(key,p); key = next; }
+      return p;
+    };
+    const bucket = (type,key,file) => {
+      if (!key) return;
+      const tag = JSON.stringify([type,key]);
+      if (!buckets.has(tag)) buckets.set(tag,{type,paths:new Set()});
+      buckets.get(tag).paths.add(file);
+    };
+    index = 0;
+    for (const e of entries.values()) {
+      parent.set(e.path,e.path);
+      const pickcodes = new Set(e.records.map(r => String(r.pickcode || r.pick_code || "")).filter(Boolean));
+      e.pickcode = pickcodes.size === 1 ? [...pickcodes][0] : "";
+      if (e.records.length > 1) flags.set(e.path,new Set(["path"]));
+      bucket("path",this._dupNormalizePath(e.path),e.path);
+      bucket("source",e.pickcode,e.path);
+      const record = e.records[0];
+      const root = roots.filter(r=>pathWithinDirectory(r,e.path)).sort((a,b)=>b.length-a.length)[0];
+      const id = this._dupIdInfo({ path:e.path, root, name:record.name, cloudPath:record.cloud_path, rel:record.rel });
+      if (id) bucket("number",JSON.stringify([id.idBody,id.epSuffix]),e.path);
+      try {
+        const text = await fs.promises.readFile(e.path,"utf8");
+        const fingerprint = crypto.createHash("sha1").update(this._dupNormalizeStrm(text)).digest("hex");
+        bucket("content",fingerprint,e.path);
+      } catch { /* 不可读正文不参与指纹分桶 */ }
+      if (++index % 200 === 0) await new Promise(resolve => setImmediate(resolve));
+    }
+    const connect = (paths,type) => {
+      if (paths.length < 2) return;
+      const first = find(paths[0]);
+      for (const file of paths) {
+        parent.set(find(file),first);
+        if (!flags.has(file)) flags.set(file,new Set());
+        flags.get(file).add(type);
+      }
+    };
+    for (const {type,paths} of buckets.values()) {
+      if (type !== "content") { connect([...paths],type); continue; }
+      // 归一化正文相同但已知 pickcode 不同，不按内容合并。
+      const known = new Set([...paths].map(f => entries.get(f).pickcode).filter(Boolean));
+      if (known.size <= 1) connect([...paths],type);
+      else {
+        const byPickcode = new Map();
+        for (const file of paths) {
+          const pickcode = entries.get(file).pickcode;
+          if (!byPickcode.has(pickcode)) byPickcode.set(pickcode,[]);
+          byPickcode.get(pickcode).push(file);
+        }
+        for (const files of byPickcode.values()) connect(files,type);
+      }
+    }
+    const components = new Map();
+    for (const e of entries.values()) {
+      if (!flags.has(e.path)) continue;
+      const root = find(e.path);
+      if (!components.has(root)) components.set(root,[]);
+      components.get(root).push(e);
+    }
+    const groups = [];
+    for (const component of components.values()) {
+      const files = component.sort((a,b) => a.path.localeCompare(b.path)).map(e => ({
+        path:e.path,size:e.size,mtime:e.mtime,hasCoords:!!this._dupUnambiguousCoords(e.records,config,e.path),
+      }));
+      const evidence = new Set(component.flatMap(e => [...flags.get(e.path)]));
+      const note = files.length === 1 ? "同一个本地路径重复入库" : evidence.size !== 1 ? `${files.length} 个文件可能重复` :
+        evidence.has("number") ? `${files.length} 个文件指向同一部片` :
+        evidence.has("source") ? `${files.length} 个文件指向同一个云端文件` :
+        evidence.has("content") ? `${files.length} 个文件内容相同` : `${files.length} 个文件的路径相同`;
+      groups.push({groupKey:this._dupGroupId(files),note,files,totalBytes:files.reduce((n,f)=>n+f.size,0)});
+    }
+    groups.sort((a,b)=>a.groupKey.localeCompare(b.groupKey));
+    if (ledgerMtime !== this._dupLedgerMtime() || JSON.stringify(raw) !== JSON.stringify(this._dupReadLedger())) {
+      throw new Error("扫描期间账本变化，请重试");
+    }
+    return { report:{schemaVersion:DUP_SCHEMA_VERSION,scannedAt:new Date().toISOString(),ledgerMtime,scannedFiles:entries.size,orphanLedger,orphanOther,groups},entries,raw };
+  }
+  _dupUnambiguousCoords(records, config, file) {
+    const all = records.map(r => this._dupCoords(r,config,file));
+    return all.length && all[0] && all.every(c => c && JSON.stringify(c) === JSON.stringify(all[0])) ? all[0] : null;
+  }
+  async dupScan() {
     if (this._dupBusy) return error("查重任务正在执行，请稍候");
-    if (this.store.getConfig().dup_enabled === false) return error("查重功能未启用");
+    const config = this.store.getConfig();
+    if (config.dup_enabled === false) return error("查重功能未启用");
     this._dupBusy = true;
     try {
-      const { report } = await this._dupScanCurrent(payload || {});
-      fs.writeFileSync(this._dupReportPath(), JSON.stringify(report) + "\n");
-      this.recordLog(`查重扫描完成：${report.groups.length} 组，${report.counts.files} 个文件`, "INFO", "SYSTEM");
+      const {report} = await this._dupScanCurrent(config);
+      fs.writeFileSync(this._dupReportPath(),JSON.stringify(report)+"\n");
+      this.recordLog(`查重扫描完成：检查 ${report.scannedFiles} 个本地文件，发现 ${report.groups.length} 组`,"INFO","SYSTEM");
       return ok(report);
-    } catch (err) { return error(`查重扫描失败: ${err.message}`); }
+    } catch (err) { return error("查重扫描失败：" + err.message); }
     finally { this._dupBusy = false; }
-  }
-  async _dupScanCurrent(params) {
-      const requested = Array.isArray(params.modes) && params.modes.length
-        ? params.modes.map((m) => String(m).toUpperCase()) : null;
-      const modes = DUP_TYPES.filter((t) => {
-        if (!requested) return true;
-        if (requested.includes(t.toUpperCase())) return true;
-        return requested.some((m) => DUP_LEGACY_MODES[m] === t);
-      });
-      const started = Date.now();
-      const ledgerMtime = this._dupLedgerMtime();
-      const raw = this._dupReadLedger();
-      const ledgerSignature = JSON.stringify(raw);
-      const entries = [];
-      let scanned = 0;
-      for (const key of Object.keys(raw || {})){
-        const r = raw[key] || {};
-        const p = String(r.path || "");
-        if (!p) continue;
-        let stat = null, diskError = "";
-        try { stat = await fs.promises.lstat(p); } catch (err) {
-          diskError = err.code || "UNKNOWN";
-        }
-        const sep = key.indexOf(":");
-        const entry = {
-          key, path: p, pickcode: String(r.pickcode || r.pick_code || ""),
-          size: stat ? stat.size : (Number(r.size) || 0),
-          mtime: stat ? stat.mtimeMs : (Number(r.mtime) || 0),
-          exists: !!stat, usable: !!stat?.isFile() && stat.nlink === 1, diskId: this._dupDiskId(stat), diskError,
-          name: String(r.name || ""),
-          rel: String(r.rel || (sep >= 0 ? key.slice(sep + 1) : "")),
-          mappingId: String(r.mapping_id || (sep > 0 ? key.slice(0, sep) : "")),
-          cloudPath: String(r.cloud_path || ""),
-          cloudDir: String(r.cloud_dir || ""),
-        };
-        entry.cloudDirKey = this._dupCloudDirKey(entry);
-        entry.idInfo = this._dupIdInfo(entry);
-        entries.push(entry);
-        scanned += 1;
-        if (scanned % 200 === 0) await new Promise((resolve) => setImmediate(resolve));
-      }
-
-      const groups = [];
-      const distinctPaths = (list) => new Set(list.map((m) => this._dupNormalizePath(m.path))).size;
-      const pushGroups = (mode, buckets, note) => {
-        for (const members of buckets.values()){
-          if (members.length > 1) groups.push(this._dupGroup(mode, members, note));
-        }
-      };
-      const t1 = new Map();
-      for (const e of entries){
-        const k = this._dupNormalizePath(e.path);
-        if (!t1.has(k)) t1.set(k, []);
-        t1.get(k).push(e);
-      }
-      if (modes.includes("T1")) pushGroups("T1", t1, "同一个路径出现了多份记录");
-
-      if (modes.includes("T2")){
-        const t2 = new Map();
-        for (const e of entries){
-          if (!e.pickcode || !e.rel || !e.mappingId) continue;
-          const k = e.mappingId + "\u0000" + e.pickcode + "\u0000" + e.rel;
-          if (!t2.has(k)) t2.set(k, []);
-          t2.get(k).push(e);
-        }
-        for (const list of t2.values()){
-          if (list.length > 1 && distinctPaths(list) > 1){
-            groups.push(this._dupGroup("T2", list, "同一映射下同一个云端文件写了两遍"));
-          }
-        }
-      }
-
-      if (modes.includes("T3")){
-        const t3 = new Map();
-        for (const e of entries){
-          if (!e.pickcode) continue;
-          if (!t3.has(e.pickcode)) t3.set(e.pickcode, []);
-          t3.get(e.pickcode).push(e);
-        }
-        for (const list of t3.values()){
-          if (list.length > 1 && distinctPaths(list) > 1){
-            groups.push(this._dupGroup("T3", list, "同一个云端文件被多个 .strm 指向"));
-          }
-        }
-      }
-
-      if (modes.includes("T4")){
-        const bySig = new Map();
-        let read = 0;
-        for (const e of entries){
-          if (!e.usable || !/\.strm$/i.test(e.path)) continue;
-          try {
-            const body = this._dupNormalizeStrm(await fs.promises.readFile(e.path, "utf8"));
-            const sig = crypto.createHash("sha1").update(body).digest("hex");
-            if (!bySig.has(sig)) bySig.set(sig, []);
-            bySig.get(sig).push(e);
-          } catch { /* 跳过不可读 */ }
-          read += 1;
-          if (read % 200 === 0) await new Promise((resolve) => setImmediate(resolve));
-        }
-        // pickcode 守卫：同组必须同一 pickcode 或全部缺失，否则拆组。
-        for (const list of bySig.values()){
-          if (list.length < 2) continue;
-          const parts = new Map();
-          for (const m of list){
-            const k = m.pickcode ? "p:" + m.pickcode : "none";
-            if (!parts.has(k)) parts.set(k, []);
-            parts.get(k).push(m);
-          }
-          for (const part of parts.values()){
-            if (part.length > 1) groups.push(this._dupGroup("T4", part, "归一化后内容完全相同"));
-          }
-        }
-      }
-
-      // T5a/T5b/T6/T7：同番号分桶（番号本体 + 集数/分段后缀），桶内防误合并。
-      let excludedT8 = { groups: 0, files: 0 };
-      const idBodies = new Map();
-      for (const e of entries){
-        if (!e.idInfo) continue;
-        const b = e.idInfo.idBody;
-        if (!idBodies.has(b)) idBodies.set(b, { count: 0, eps: new Set() });
-        const rec = idBodies.get(b);
-        rec.count += 1;
-        if (e.idInfo.epSuffix) rec.eps.add(e.idInfo.epSuffix);
-      }
-      for (const rec of idBodies.values()){
-        if (rec.eps.size >= 2){ excludedT8.groups += 1; excludedT8.files += rec.count; }
-      }
-
-      if (modes.includes("T5a") || modes.includes("T5b") || modes.includes("T6") || modes.includes("T7")){
-        const buckets = new Map();
-        for (const e of entries){
-          if (!e.idInfo) continue;
-          const k = e.idInfo.idBody + "\u0000" + e.idInfo.epSuffix;
-          if (!buckets.has(k)) buckets.set(k, []);
-          buckets.get(k).push(e);
-        }
-        for (const list of buckets.values()){
-          if (list.length < 2) continue;
-          const rest = [];
-          const byPc = new Map();
-          for (const e of list){
-            if (!e.pickcode){ rest.push(e); continue; }
-            if (!byPc.has(e.pickcode)) byPc.set(e.pickcode, []);
-            byPc.get(e.pickcode).push(e);
-          }
-          for (const part of byPc.values()){
-            if (modes.includes("T5a") && part.length > 1 && distinctPaths(part) > 1){
-              groups.push(this._dupGroup("T5a", part, "同号同源：多份 .strm 指向同一个云端文件", {
-                idBody: list[0].idInfo.idBody, epSuffix: list[0].idInfo.epSuffix,
-              }));
-            } else {
-              for (const e of part) rest.push(e);
-            }
-          }
-          if (rest.length < 2) continue;
-          const parent = rest.map((_, i) => i);
-          const find = (i) => {
-            let n = i;
-            while (parent[n] !== n){ parent[n] = parent[parent[n]]; n = parent[n]; }
-            return n;
-          };
-          const union = (a, b) => {
-            const ra = find(a), rb = find(b);
-            if (ra !== rb) parent[rb] = ra;
-          };
-          for (let i = 0; i < rest.length; i += 1){
-            for (let j = i + 1; j < rest.length; j += 1){
-              const a = rest[i], b = rest[j];
-              const samePc = !!a.pickcode && a.pickcode === b.pickcode;
-              const sameDir = !!a.cloudDirKey && a.cloudDirKey === b.cloudDirKey;
-              const sim = this._dupTitleSimilarity(a.idInfo.titleKey, b.idInfo.titleKey);
-              if (samePc || sameDir || sim >= 0.6) union(i, j);
-            }
-          }
-          const clusters = new Map();
-          for (let i = 0; i < rest.length; i += 1){
-            const r = find(i);
-            if (!clusters.has(r)) clusters.set(r, []);
-            clusters.get(r).push(rest[i]);
-          }
-          for (const cluster of clusters.values()){
-            if (cluster.length < 2 || distinctPaths(cluster) < 2) continue;
-            const pcs = new Set(cluster.map((m) => m.pickcode).filter(Boolean));
-            const vers = new Set(cluster.map((m) => (m.idInfo.tags.version || []).join(",")));
-            const quals = new Set(cluster.map((m) => (m.idInfo.tags.quality || []).join(",")));
-            let type;
-            if (pcs.size <= 1 && cluster.every((m) => m.pickcode)) type = "T5a";
-            else if (vers.size > 1) type = "T7";
-            else if (quals.size > 1) type = "T6";
-            else type = "T5b";
-            if (!modes.includes(type)) continue;
-            const note = type === "T5a"
-              ? "同号同源：多份 .strm 指向同一个云端文件"
-              : type === "T5b"
-                ? "这些是不同的云端文件，删本地只隐藏入口，云端仍占空间"
-                : type === "T6"
-                  ? "同号不同清晰度（2160p/1080p/720p），仅供参考，不提供处理"
-                  : "同号不同版本（剧场版/导演剪辑/无删减/中字/双语等），仅供参考，不提供处理";
-            groups.push(this._dupGroup(type, cluster, note, {
-              idBody: cluster[0].idInfo.idBody, epSuffix: cluster[0].idInfo.epSuffix,
-            }));
-          }
-        }
-      }
-
-      // 无番号条目：仅当标题（去标记）相同且清晰度/版本标记不同，才归入 T6/T7。
-      if (modes.includes("T6") || modes.includes("T7")){
-        const titleBuckets = new Map();
-        for (const e of entries){
-          if (e.idInfo) continue;
-          const src = e.name || this._dupBaseName(e.path);
-          const norm = this._dupNameNorm(src);
-          const tk = this._dupTitleKey(src);
-          if (!tk) continue;
-          e.titleTags = this._dupTags(src);
-          const ep = this._dupEpSuffix(norm);
-          const k = tk + "\u0000" + ep;
-          if (!titleBuckets.has(k)) titleBuckets.set(k, []);
-          titleBuckets.get(k).push(e);
-        }
-        for (const [k, list] of titleBuckets.entries()){
-          if (list.length < 2 || distinctPaths(list) < 2) continue;
-          const quals = new Set(list.map((m) => (m.titleTags.quality || []).join(",")));
-          const vers = new Set(list.map((m) => (m.titleTags.version || []).join(",")));
-          if (quals.size <= 1 && vers.size <= 1) continue;
-          const type = vers.size > 1 ? "T7" : "T6";
-          if (!modes.includes(type)) continue;
-          const note = type === "T7" ? "标题相同但版本标记不同，仅供参考，不提供处理" : "标题相同但清晰度不同，仅供参考，不提供处理";
-          groups.push(this._dupGroup(type, list, note, { idBody: "", epSuffix: k.split("\u0000")[1] || "" }));
-        }
-      }
-
-      // T9：映射根下磁盘有、账本没有的 .strm，只读提示。
-      if (modes.includes("T9")){
-        let roots = [];
-        try {
-          const watcher = this._strmDeleteWatcher;
-          roots = watcher && typeof watcher._collectScanRoots === "function"
-            ? watcher._collectScanRoots(this.store.getConfig(), raw)
-            : [];
-        } catch { roots = []; }
-        const orphans = await this._dupOrphanWalk(entries, roots);
-        if (orphans.length){
-          groups.push(this._dupGroup("T9", orphans.map((o) => Object.assign({ exists: true }, o)), "账本中没有这些 .strm（库外/孤儿文件），仅供核对，不提供处理", { idBody: "", epSuffix: "" }));
-        }
-      }
-
-      // 保留跨组只读保护：同一路径既出现在可处理组又出现在只读类型时，不允许勾选。
-      const readonlyPaths = new Set(groups.filter(g => !this._dupCanProcess(g, true))
-        .flatMap(g => g.members.map(m => path.resolve(m.path))));
-      for (const group of groups) {
-        for (const m of group.members) if (readonlyPaths.has(path.resolve(m.path))) m.canProcess = false;
-        group.canProcess = this._dupCanProcess(group);
-        group.readonly = group.semantic = !group.canProcess;
-        group.deletable = group.canProcess;
-        if (!group.canProcess) group.reclaimBytes = 0;
-      }
-      if (ledgerMtime !== this._dupLedgerMtime() || ledgerSignature !== JSON.stringify(this._dupReadLedger())) {
-        throw new Error("扫描期间账本变化，请重试");
-      }
-      const diskFingerprint = crypto.createHash("sha256").update(ledgerSignature)
-        .update(JSON.stringify(entries.map(e => [e.key,e.path,e.diskId,e.diskError])))
-        .update(JSON.stringify(groups.map(g => [g.groupId,g.members.map(m => [m.path,m.exists,m.mtime,m.size])]))).digest("hex");
-      const byMode = {};
-      for (const type of DUP_TYPES){
-        const list = groups.filter((g) => g.mode === type);
-        byMode[type] = {
-          groups: list.length,
-          files: list.reduce((n, g) => n + g.members.length, 0),
-          reclaimBytes: list.reduce((n, g) => n + g.reclaimBytes, 0),
-        };
-      }
-      const withId = entries.filter((e) => !!e.idInfo).length;
-      const report = {
-        reportId: "dup-" + Date.now(),
-        schemaVersion: DUP_SCHEMA_VERSION,
-        generatedBy: "p115assistant/dup",
-        scannedAt: new Date().toISOString(),
-        ledgerMtime,
-        diskFingerprint,
-        modes,
-        totalFiles: entries.length,
-        elapsedMs: Date.now() - started,
-        counts: {
-          groups: groups.length,
-          files: groups.reduce((n, g) => n + g.members.length, 0),
-          reclaimBytes: groups.reduce((n, g) => n + g.reclaimBytes, 0),
-          byMode,
-          readonlyGroups: groups.filter((g) => g.readonly).length,
-          excludedT8,
-        },
-        coverage: {
-          totalFiles: entries.length,
-          withId,
-          withIdRate: entries.length ? Math.round((withId / entries.length) * 10000) / 10000 : 0,
-          excludedT8,
-        },
-        groups,
-      };
-      return { report, raw, entries, readonlyPaths };
-  }
-  _dupRequestKey(params, items) {
-    return JSON.stringify([String(params.groupKey || ""), items.length,
-      items.map(m => JSON.stringify([String(m?.path || ""), String(m?.groupKey || ""), String(m?.kind || "")])).sort()]);
-  }
-  _dupIssueToken(key, claims) {
-    const now = Date.now();
-    for (const [token, entry] of this._dupConfirmTokens) if (entry.expires <= now) this._dupConfirmTokens.delete(token);
-    if (this._dupConfirmTokens.size >= 128) this._dupConfirmTokens.delete(this._dupConfirmTokens.keys().next().value);
-    const token = crypto.randomBytes(32).toString("hex");
-    this._dupConfirmTokens.set(token, { key, claims, expires: now + DUP_CONFIRM_TTL });
-    return token;
-  }
-  _dupEntryIdentity(entries) {
-    return JSON.stringify(entries.map(e => [e.key,e.diskId,e.pickcode,e.rel,e.mappingId,e.cloudPath,e.cloudDir,e.name]).sort());
   }
   async dupExecute(payload) {
     if (this._dupBusy) return error("查重任务正在执行，请稍候");
-    const params = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : {};
     if (this.store.getConfig().dup_enabled === false) return error("查重功能未启用");
-    const preview = params.dryRun === true;
-    if (!preview && params.dryRun !== false) return error("请显式传入 dryRun:true（预览）或 dryRun:false（执行）");
-    const items = Array.isArray(params.items) ? params.items : [];
-    const requestKey = this._dupRequestKey(params, items);
+    // 严格拒绝旧请求契约，旧页面的预览请求绝不能变成实际移动。
+    if (!payload || Object.keys(payload).length !== 1 || !Array.isArray(payload.items) || !payload.items.length) {
+      return error("请求格式不支持：仅接收 items，请使用新版页面");
+    }
+    const items = payload.items;
+    if (items.length > 50) return error("单次最多 50 个，请分批处理");
     this._dupBusy = true;
     try {
-      // 下限 1：小库（总数 <50）时 floor(count*0.02)=0 会让任何执行都被拒，等于功能不可用。
-      const limitFor = count => Math.max(1, Math.min(50, Math.floor(count * 0.02)));
-      const tooMany = limit => items.length > (preview ? Math.max(1, limit) : limit);
-      if (!preview) {
-        if (!items.length) return error("没有可处理的条目");
-        const want = "处理" + items.length;
-        if (String(params.confirm || "") !== want) return error('confirm 必须精确等于 "' + want + '"（dryRun:false 执行前确认）');
-        // 先做廉价上限拦截，不在无令牌的请求上扫描磁盘。
-        const limit = limitFor(Object.keys(this._dupReadLedger()).length);
-        if (tooMany(limit)) return error("单次最多 " + limit + " 个，请分批处理");
-      }
-      const tokenKey = typeof params.confirmToken === "string" ? params.confirmToken : "";
-      const token = preview ? null : this._dupConfirmTokens.get(tokenKey);
-      if (!preview && (!token || token.expires <= Date.now() || token.key !== requestKey)) {
-        return error("confirmToken 缺失、过期或与组和所选条目不符，请重新预览");
-      }
-      if (!preview) this._dupConfirmTokens.delete(tokenKey);
-      const old = this._dupReadReport();
-      // 即使缓存表面新鲜，也不依赖落盘报告授权；全模式重算才能发现只读交集。
-      const { report, raw, entries, readonlyPaths } = await this._dupScanCurrent({});
-      const recomputed = this._dupStale(old, report);
-      const message = recomputed ? "已按当前盘面重算" : "";
-      const limit = limitFor(Object.keys(raw).length);
-      if (tooMany(limit)) return error("单次最多 " + limit + " 个，请分批处理");
-      const byPath = new Map(), groupsByPath = new Map();
-      const oldGroups = new Map((old?.groups || []).filter(Boolean).map(g => [g.groupId,g]));
-      for (const e of entries) {
-        const p = path.resolve(e.path);
-        if (!byPath.has(p)) byPath.set(p, []);
-        byPath.get(p).push(e);
-      }
-      for (const g of report.groups) for (const m of g.members) {
-        const p = path.resolve(m.path);
-        if (!groupsByPath.has(p)) groupsByPath.set(p, new Set());
-        groupsByPath.get(p).add(g);
-      }
-      const selected = new Set(items.map(m => path.resolve(String(m?.path || ""))));
-      const seen = new Set(), rejected = [], accepted = [], claims = new Map();
-      const stamp = preview ? "" : this._dupStamp();
-      let okCount = 0, totalBytes = 0;
+      const {report,entries,raw} = await this._dupScanCurrent();
+      const limit = Math.max(1,Math.min(50,Math.floor(Object.keys(raw).length * 0.02)));
+      if (items.length > limit) return error(`单次最多 ${limit} 个，请分批处理`);
+      const groups = new Map(report.groups.map(g=>[g.groupKey,new Set(g.files.map(f=>f.path))]));
+      const previous = new Map((this._dupReadReport()?.groups || []).filter(g=>Array.isArray(g?.files))
+        .map(g=>[g.groupKey,new Set(g.files.map(f=>f?.path))]));
+      const currentGroup = (key,file) => {
+        if (groups.get(key)?.has(file)) return true;
+        const old = previous.get(key);
+        return !!old?.has(file) && [...groups.values()].some(g=>g.has(file) && [...g].every(p=>old.has(p)));
+      };
+      const seen = new Set(), results = [];
       for (const item of items) {
-        const input = String(item?.path || "");
-        const resolved = path.resolve(input);
-        const groupKey = String(item?.groupKey || params.groupKey || "");
-        const reject = reason => rejected.push({ path: input, reason });
-        if (!["strm", ".strm"].includes(String(item?.kind || "").toLowerCase()) || !/\.strm$/i.test(input)) { reject("本版只处理 .strm"); continue; }
-        if (seen.has(resolved)) { reject("同一路径重复勾选"); continue; }
-        seen.add(resolved);
-        let stat;
-        try { stat = await fs.promises.lstat(resolved); }
-        catch (err) { reject(err.code === "ENOENT" || err.code === "ENOTDIR" ? "文件不存在" : "文件状态异常"); continue; }
-        if (stat.isSymbolicLink()) { reject("是符号链接"); continue; }
-        if (!stat.isFile()) { reject("不是普通文件"); continue; }
-        if (Number(stat.nlink) > 1) { reject("是硬链接"); continue; }
-        if (readonlyPaths.has(resolved)) { reject("该文件属于只读组（T5b/T6/T7/T9），不提供处理"); continue; }
-        const allowed = this._authorizedLocalPath(path.dirname(resolved));
-        if (allowed[0] === null) { reject("路径不在白名单"); continue; }
+        const input = typeof item?.path === "string" ? item.path : "";
+        const groupKey = typeof item?.groupKey === "string" ? item.groupKey : "";
+        const reject = reason => {
+          results.push({path:input,ok:false,local:"failed",cloud:"n/a",reason});
+          // 拦截（条件不满足放弃删除）不得静默：复用既有运行日志留一条 WARN，日志失败不影响本次结果。
+          try { this.recordLog(`查重拦截：未删除 ${input || "(空路径)"}（${reason}）；组 ${groupKey || "(空)"}`, "WARN", "SYSTEM"); } catch { /* 忽略日志异常 */ }
+        };
+        if (!path.isAbsolute(input) || path.resolve(input) !== input || !/\.strm$/i.test(input)) { reject("仅支持绝对路径的 .strm 文件"); continue; }
+        if (seen.has(input)) { reject("同一路径重复提交"); continue; }
+        seen.add(input);
         try {
-          if (fs.realpathSync(resolved) !== resolved) { reject("路径经符号链接重定向"); continue; }
-        } catch { reject("文件状态异常"); continue; }
-        if (this._strmBusy || (this._uploadWorker && this._uploadWorker.active())) { reject("在同步中"); continue; }
-        if (typeof this._projectionBlocked === "function" && this._projectionBlocked(resolved)) { reject("路径受删除意图/抑制清单保护"); continue; }
-        const current = byPath.get(resolved) || [];
-        const diskId = this._dupDiskId(stat);
-        if (!current.some(e => e.usable && e.diskId === diskId) || current.some(e => e.path !== resolved)) {
-          reject("盘面与账本不一致或文件状态已变化"); continue;
-        }
-        const identity = this._dupEntryIdentity(current);
-        const prior = token && token.claims.get(resolved);
-        if (!preview && (!prior || prior.identity !== identity)) { reject("盘面与 confirmToken 不符或该项未通过预览"); continue; }
-        const group = [...(groupsByPath.get(resolved) || [])].find(g => {
-          if (!this._dupCanProcess(g) || !g.members.some(m => path.resolve(m.path) === resolved && m.canProcess)) return false;
-          if (preview) {
-            if (!groupKey || g.groupId === groupKey) return true;
-            const previous = oldGroups.get(groupKey);
-            if (!previous || g.mode !== previous.mode || !Array.isArray(previous.members)) return false;
-            const paths = new Set(previous.members.filter(m => m?.path).map(m => path.resolve(m.path)));
-            return paths.has(resolved) && g.members.every(m => paths.has(path.resolve(m.path)));
-          }
-          return g.mode === prior.mode && g.members.every(m => prior.members.has(path.resolve(m.path)));
-        });
-        const witness = group?.members.find(m => m.exists && !selected.has(path.resolve(m.path)) &&
-          (byPath.get(path.resolve(m.path)) || []).some(e => e.usable));
-        if (!witness && (!preview || groupKey)) { reject("当前无可处理组或没有未勾选的保留副本"); continue; }
-        if (witness) {
-          const keeper = path.resolve(witness.path);
-          const keeperId = byPath.get(keeper).find(e => e.usable).diskId;
-          if (preview) claims.set(resolved, { identity, mode: group.mode, members: new Set(group.members.map(m => path.resolve(m.path))) });
-          else {
-            let target;
-            try { target = this._dupTrashTarget(resolved, stamp); } catch (err) { reject(err.message); continue; }
-            if (this._dupPathExists(target)) { reject("回收区已有同名文件"); continue; }
-            const ledgerIdentity = JSON.stringify(current.map(e => [e.key,raw[e.key]]).sort());
-            const keeperLedgerIdentity = JSON.stringify(byPath.get(keeper).map(e => [e.key,raw[e.key]]).sort());
-            accepted.push({ path: resolved, size: Number(stat.size) || 0, target, rel: this._dupTrashRel(resolved),
-              groupKey: group.groupId, diskId, keeper, keeperId, ledgerIdentity, keeperLedgerIdentity });
-          }
-        }
-        okCount += 1;
-        totalBytes += Number(stat.size) || 0;
+          const stat = fs.lstatSync(input);
+          if (!stat.isFile() || stat.nlink !== 1 || fs.realpathSync(input) !== input) { reject("不是可移除的普通文件（符号链接或硬链接）"); continue; }
+          const config = this.store.getConfig();
+          if (config.dup_enabled === false || !this._dupTrackedFile(input,this._dupRoots(config))) { reject("不在启用的 STRM 输出目录"); continue; }
+          if (this._strmBusy || this._uploadWorker?.active() || this._projectionBlocked(input)) { reject("文件正在同步或已有移除记录"); continue; }
+          if (!currentGroup(groupKey,input)) { reject("分组已变化，请重新扫描"); continue; }
+          const entry = entries.get(input);
+          if (this._dupDiskId(stat) !== entry.diskId) { reject("文件状态已变化，请重新扫描"); continue; }
+          const ledger = this._dupLedgerSnapshot(input);
+          if (JSON.stringify(ledger.map(([,r])=>r)) !== JSON.stringify(entry.records)) { reject("账本条目变化，请重新扫描"); continue; }
+          const coords = this._dupUnambiguousCoords(ledger.map(([,r])=>r),config,input);
+          results.push(await this._dupExecuteApply({path:input,groupKey,coords,diskId:entry.diskId,reverse:config.strm_reverse_delete === true}));
+        } catch (err) { reject(err.code === "ENOENT" ? "文件不存在" : (err.message || "无法读取文件状态")); }
       }
-      if (preview) {
-        const confirmToken = claims.size && items.length <= limit ? this._dupIssueToken(requestKey, claims) : "";
-        return ok({ dryRun: true, ok: okCount, rejected, totalBytes, confirmToken, recomputed }, message);
-      }
-      if (report.ledgerMtime !== this._dupLedgerMtime() || JSON.stringify(raw) !== JSON.stringify(this._dupReadLedger())) {
-        return error("复判后账本变化，未执行，请重新预览");
-      }
-      if (recomputed && accepted.length) fs.writeFileSync(this._dupReportPath(), JSON.stringify(report) + "\n");
-      const result = await this._dupExecuteApply(accepted, "", stamp);
-      return ok({ dryRun: false, ok: result.ok, rejected: rejected.concat(result.rejected), totalBytes: result.totalBytes,
-        trashPath: result.trashPath, recomputed }, message);
-    } catch (err) {
-      return error((preview ? "查重预览失败: " : "查重处理失败: ") + err.message);
-    } finally { this._dupBusy = false; }
+      return ok({results});
+    } catch (err) { return error("查重处理失败："+err.message); }
+    finally { this._dupBusy = false; }
   }
   async dupReport() {
     if (this.store.getConfig().dup_enabled === false) return error("查重功能未启用");
     const report = this._dupReadReport();
-    try {
-      if (report && Date.now() - Date.parse(report.scannedAt) < DUP_REPORT_TTL && report.ledgerMtime === this._dupLedgerMtime()) return ok(report);
-      if (!fs.existsSync(this._dupReportPath())) return error("尚未查重，请先扫描");
-      const refreshed = await this.dupScan({ force: true });
-      if (refreshed.success) refreshed.message = "已按当前盘面重算";
-      return refreshed;
-    } catch (err) { return error("查重报告读取失败: " + err.message); }
+    if (report) return ok(report);
+    if (!fs.existsSync(this._dupReportPath())) return error("尚未查重，请先扫描");
+    return this.dupScan();
   }
 
   _getStrmRecords() {
@@ -6865,58 +6479,6 @@ class Server {
   }
 
   // ── 查重第 3 批：处理（回收区）、还原、审计 ──
-  _dupPathExists(filePath) {
-    try { fs.lstatSync(filePath); return true; } catch { return false; }
-  }
-  _dupStamp(date) {
-    const d = date || new Date();
-    const p2 = (n) => String(n).padStart(2, "0");
-    return String(d.getFullYear()) + p2(d.getMonth() + 1) + p2(d.getDate()) + "-" + p2(d.getHours()) + p2(d.getMinutes()) + p2(d.getSeconds());
-  }
-  _dupTrashRoot() {
-    const dir = this.store.dir || this.store._dir || "";
-    return dir ? path.join(dir, "trash") : "";
-  }
-  _dupTrashRel(filePath) {
-    const p = path.resolve(String(filePath));
-    const roots = this._accessibleRoots().slice().sort((a, b) => b.length - a.length);
-    for (const root of roots) {
-      if (p === root || p.startsWith(root + path.sep)) return path.relative(root, p);
-    }
-    return path.basename(p);
-  }
-  _dupTrashTarget(filePath, stamp) {
-    const root = this._dupTrashRoot();
-    if (!root) throw new Error("数据目录不可用");
-    return path.join(root, "dup-" + (stamp || this._dupStamp()), this._dupTrashRel(filePath));
-  }
-  async _dupSha1(filePath) {
-    return await new Promise((resolve, reject) => {
-      const hash = crypto.createHash("sha1");
-      const stream = fs.createReadStream(filePath);
-      stream.on("error", reject);
-      stream.on("data", (chunk) => hash.update(chunk));
-      stream.on("end", () => resolve(hash.digest("hex")));
-    });
-  }
-  /** 第 3 步：移入回收区。同盘 rename；跨盘 copy + sha1 校验后删源。 */
-  async _dupMoveToTrash(source, target) {
-    await fs.promises.mkdir(path.dirname(target), { recursive: true });
-    try {
-      await fs.promises.rename(source, target);
-      return "rename";
-    } catch (err) {
-      if (!err || err.code !== "EXDEV") throw err;
-    }
-    await fs.promises.copyFile(source, target);
-    const [srcHash, dstHash] = await Promise.all([this._dupSha1(source), this._dupSha1(target)]);
-    if (srcHash !== dstHash) {
-      try { await fs.promises.unlink(target); } catch { /* 清理残片失败不覆盖主错误 */ }
-      throw new Error("跨盘复制校验失败（sha1 不一致）");
-    }
-    await fs.promises.unlink(source);
-    return "copy";
-  }
   _dupSuppressFile() {
     const dir = this.store.dir || this.store._dir || "";
     return dir ? path.join(dir, "strm_projection_suppress.json") : "";
@@ -6949,11 +6511,11 @@ class Server {
     return true;
   }
   /** 第 1 步：写抑制清单（投影侧据此不再重建）。 */
-  _dupSuppressAdd(filePath, groupKey) {
+  _dupSuppressAdd(filePath, groupKey, handoff) {
     const key = path.resolve(String(filePath));
     const data = this._dupSuppressRead();
     const entries = data.entries.filter((e) => path.resolve(e.path) !== key);
-    entries.push({ path: key, reason: "dup_execute_trash", at: new Date().toISOString(), groupKey: String(groupKey || "") });
+    entries.push({ path: key, reason: "dup_execute_trash", at: new Date().toISOString(), groupKey: String(groupKey || ""), ...handoff });
     if (!this._dupSuppressWrite({ entries })) throw new Error("抑制清单不可写");
   }
   _dupSuppressRemove(filePath) {
@@ -6961,6 +6523,10 @@ class Server {
     const data = this._dupSuppressRead();
     const entries = data.entries.filter((e) => path.resolve(e.path) !== key);
     if (entries.length !== data.entries.length) this._dupSuppressWrite({ entries });
+  }
+  _dupSuppressedEntry(filePath) {
+    const key = path.resolve(String(filePath));
+    return this._dupSuppressRead().entries.find(e => path.resolve(e.path) === key) || null;
   }
   _dupSuppressCheck(filePath) {
     const key = path.resolve(String(filePath));
@@ -6976,22 +6542,6 @@ class Server {
       }
     }
     return pairs;
-  }
-  _dupLedgerRestore(pairs) {
-    if (!Array.isArray(pairs) || !pairs.length) return;
-    try {
-      const records = this._getStrmRecords() || {};
-      let changed = false;
-      for (const pair of pairs) {
-        const key = String(pair[0]);
-        if (Object.prototype.hasOwnProperty.call(records, key)) continue;
-        records[key] = pair[1];
-        changed = true;
-      }
-      if (changed) this._saveStrmRecords(records);
-    } catch (err) {
-      console.warn("[DUP] 账本还原失败：" + err.message);
-    }
   }
   _dupAuditFile() {
     const dir = this.store.dir || this.store._dir || "";
@@ -7016,174 +6566,99 @@ class Server {
       return error("读取查重审计失败: " + err.message);
     }
   }
-  /** 逐条执行：固定顺序 ①抑制清单 ②账本删除 ③移入回收区。 */
-  async _dupExecuteApply(accepted, fallbackGroupKey, stamp) {
-    const results = { ok: 0, rejected: [], totalBytes: 0, trashPath: "" };
-    const manifest = {};
-    let batchDir = "";
-    for (const item of accepted) {
-      const p = item.path;
-      const target = item.target;
-      const rel = item.rel;
-      const groupKey = item.groupKey || fallbackGroupKey;
-      if (item.diskId) {
-        try {
-          const liveLedger = this._dupReadLedger();
-          const identity = file => JSON.stringify(Object.entries(liveLedger).filter(([,r]) => r?.path && path.resolve(r.path) === file).sort());
-          if (identity(p) !== item.ledgerIdentity || identity(item.keeper) !== item.keeperLedgerIdentity ||
-              fs.realpathSync(p) !== p || fs.realpathSync(item.keeper) !== item.keeper || this._strmBusy || (this._uploadWorker && this._uploadWorker.active()) || this._projectionBlocked(p) ||
-              this._dupDiskId(fs.lstatSync(p)) !== item.diskId || this._dupDiskId(fs.lstatSync(item.keeper)) !== item.keeperId) {
-            throw new Error("文件或保留副本状态变化");
-          }
-        } catch (err) {
-          results.rejected.push({ path: p, reason: "执行前复判失败：" + err.message });
-          continue;
-        }
-      }
-      if (!target || this._dupPathExists(target)) {
-        results.rejected.push({ path: p, reason: "回收区已有同名文件" });
-        continue;
-      }
-      const ledger = this._dupLedgerSnapshot(p);
-      try {
-        this._strmDeleteWatcher.noteSelfUnlink(p); // M1：登记自身移动，避免 watcher 误判为用户删除
-        this._dupSuppressAdd(p, groupKey); // ①
-      } catch (err) {
-        this._strmDeleteWatcher.clearSelfUnlink(p);
-        results.rejected.push({ path: p, reason: "抑制清单写入失败" });
-        this._dupAuditAppend({ at: new Date().toISOString(), action: "execute", path: p, trashPath: target, groupKey: String(groupKey || ""), ok: false, error: err.message });
-        continue;
-      }
-      try {
-        this._strmDeleteWatcher._removeRecordByPath(p); // ②
-        const stillThere = Object.values(this._getStrmRecords() || {}).some(
-          (record) => record && String(record.path || "") === p
-        );
-        if (stillThere) throw new Error("账本条目删除失败");
-        await this._dupMoveToTrash(p, target); // ③
-      } catch (err) {
-        this._dupLedgerRestore(ledger);
-        try { this._dupSuppressRemove(p); } catch { /* 回滚失败不覆盖主错误 */ }
-        this._strmDeleteWatcher.clearSelfUnlink(p);
-        results.rejected.push({ path: p, reason: "处理失败: " + err.message });
-        this._dupAuditAppend({ at: new Date().toISOString(), action: "execute", path: p, trashPath: target, groupKey: String(groupKey || ""), ok: false, error: err.message });
-        continue;
-      }
-      results.ok += 1;
-      results.totalBytes += Number(item.size) || 0;
-      if (!batchDir) batchDir = path.dirname(target);
-      manifest[rel] = { original: p, groupKey: String(groupKey || ""), at: new Date().toISOString(), ledger };
-      this._dupAuditAppend({ at: new Date().toISOString(), action: "execute", path: p, trashPath: target, groupKey: String(groupKey || ""), ok: true, error: "" });
+  dupCloudStatus(payload) {
+    const paths = payload?.paths;
+    if (!Array.isArray(paths) || paths.length < 1 || paths.length > 50 ||
+        paths.some(p => typeof p !== "string" || !path.isAbsolute(p) || path.resolve(p) !== p ||
+          p.length > 4096 || p.includes("\0") || !/\.strm$/i.test(p))) {
+      return error("paths 必须是 1–50 项绝对 .strm 路径");
     }
-    if (batchDir) {
-      results.trashPath = batchDir;
+    // 只读落盘快照：正常台账加载遇到损坏文件会重命名，这里不能产生该副作用。
+    const read = name => {
       try {
-        fs.writeFileSync(path.join(batchDir, "manifest.json"), JSON.stringify({ items: manifest }, null, 2) + "\n");
-      } catch (err) {
-        console.warn("[DUP] 回收清单写入失败：" + err.message);
+        const raw = JSON.parse(fs.readFileSync(path.join(this.store.dir,name),"utf8"));
+        return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+      } catch { return {}; }
+    };
+    const intents = read("strm_delete_intents.json").entries || {};
+    const tombstones = read("strm_delete_tombstones.json");
+    const items = [...new Set(paths)].map(file => {
+      const intent = intents[file], tombstone = tombstones[file];
+      const state = intent?.state;
+      if (state === "deleted") return {path:file,cloud:"done"};
+      if (state === "absent") return {path:file,cloud:"done",reason:"云端文件已不存在"};
+      const reason = String(tombstone?.last_error || intent?.last_error || "")
+        .replace(/https?:\/\/\S+/gi,"[链接]").replace(/[\r\n]+/g," ").slice(0,240);
+      if (["failed","unresolved"].includes(state) || tombstone?.state === "failed") {
+        return {path:file,cloud:"failed",reason:reason || "反向删除未完成"};
       }
-    }
-    return results;
-  }
-  async dupRestore(payload) {
-    if (this._dupBusy) return error("查重任务正在执行，请稍候");
-    const params = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : {};
-    const trashPath = String(params.trashPath || "");
-    if (!trashPath) return error("缺少 trashPath");
-    const root = this._dupTrashRoot();
-    if (!root) return error("数据目录不可用");
-    const resolved = path.resolve(trashPath);
-    if (resolved !== root && !resolved.startsWith(root + path.sep)) return error("回收路径不合法");
-    if (!this._dupPathExists(resolved)) return error("回收文件不存在");
-    const rel = path.relative(root, resolved);
-    const parts = rel.split(path.sep);
-    if (parts.length < 2) return error("回收路径不合法");
-    const batchDir = path.join(root, parts[0]);
-    const itemRel = parts.slice(1).join(path.sep);
-    let entry = null;
-    try {
-      const manifest = JSON.parse(fs.readFileSync(path.join(batchDir, "manifest.json"), "utf8"));
-      entry = manifest && manifest.items ? manifest.items[itemRel] : null;
-    } catch { /* 清单缺失按错误处理 */ }
-    if (!entry || !entry.original) return error("回收清单缺少原路径，无法还原");
-    const original = path.resolve(String(entry.original));
-    const allowed = this._authorizedLocalPath(path.dirname(original));
-    if (allowed[0] === null) return error(allowed[1]);
-    if (this._dupPathExists(original)) return error("原位置已有同名文件，拒绝覆盖");
-    this._dupBusy = true;
-    try {
-      await fs.promises.mkdir(path.dirname(original), { recursive: true });
-      await this._dupMoveToTrash(resolved, original); // ① 移回原位置
-      this._dupSuppressRemove(original); // ② 移除抑制清单条目
-      this._dupLedgerRestore(entry.ledger); // ③ 恢复账本条目
-      this._dupAuditAppend({ at: new Date().toISOString(), action: "restore", path: original, trashPath: resolved, groupKey: String(entry.groupKey || ""), ok: true, error: "" });
-      try {
-        const manifestFile = path.join(batchDir, "manifest.json");
-        const manifest = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
-        if (manifest && manifest.items) {
-          delete manifest.items[itemRel];
-          if (Object.keys(manifest.items).length) fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + "\n");
-          else { fs.unlinkSync(manifestFile); try { fs.rmdirSync(batchDir); } catch { /* 目录非空则保留 */ } }
-        }
-      } catch { /* 清单更新失败不影响还原结果 */ }
-      return ok({ restored: true, path: original, trashPath: resolved });
-    } catch (err) {
-      this._dupAuditAppend({ at: new Date().toISOString(), action: "restore", path: original, trashPath: resolved, groupKey: String(entry.groupKey || ""), ok: false, error: err.message });
-      return error("还原失败: " + err.message);
-    } finally {
-      this._dupBusy = false;
-    }
-  }
-  async _dupPurgeCandidates(root) {
-    const cutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
-    const dirs = [];
-    for (const ent of await fs.promises.readdir(root, { withFileTypes: true })) {
-      if (!ent.isDirectory() || !/^dup-\d{8}-\d{6}$/.test(ent.name)) continue;
-      const dir = path.join(root, ent.name);
-      let at = 0;
-      const m = /^dup-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})$/.exec(ent.name);
-      if (m) at = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6])).getTime();
-      if (!at) { try { at = (await fs.promises.stat(dir)).mtimeMs; } catch { continue; } }
-      if (at >= cutoff) continue;
-      dirs.push(dir);
-    }
-    return dirs;
+      if (state === "pending" || ["pending","pending_confirm"].includes(tombstone?.state)) {
+        return {path:file,cloud:"pending",...(reason ? {reason} : {})};
+      }
+      return {path:file,cloud:"unknown"};
+    });
+    return ok({items});
   }
 
-  async dupPurge(payload) {
-    const params = payload && typeof payload === "object" ? payload : {};
-    const root = this._dupTrashRoot();
-    if (!root || !this._dupPathExists(root)) {
-      return params.dryRun === true ? ok({ dryRun: true, count: 0, dirs: [] }) : ok({ purged: [] });
-    }
-    let candidates;
+  /** 逐条执行：先抑制，确认本地文件删除成功后再清账本并回读。 */
+  _dupExecuteApply(item) {
+    const {path:p,groupKey,coords,diskId,reverse} = item;
+    const watcher = this._strmDeleteWatcher;
+    const handoff = reverse && coords;
+    const self = !handoff;
+    let suppressed = false;
     try {
-      candidates = await this._dupPurgeCandidates(root);
+      if (self) watcher.noteSelfUnlink(p);
+      this._dupSuppressAdd(p,groupKey,{cloudDelete:handoff ? "staged" : "skipped",coords:null}); // ①
+      suppressed = true;
+      // 在不可逆操作前紧邻复核文件身份，不跟随符号链接或删除新替换的文件。
+      if (fs.realpathSync(p) !== p || this._dupDiskId(fs.lstatSync(p)) !== diskId) throw new Error("文件状态已变化，请重新扫描");
+      fs.unlinkSync(p); // ② 仅删除已复核的本地 .strm
     } catch (err) {
-      return error("清理回收区失败: " + err.message);
+      const reason = err.message;
+      if (suppressed) try { this._dupSuppressRemove(p); } catch { /* 保留主错误 */ }
+      if (self) watcher.clearSelfUnlink(p);
+      this._dupAuditAppend({at:new Date().toISOString(),action:"execute",path:p,groupKey,ok:false,error:reason,cloud:"n/a",cloudDelete:"skipped"});
+      return {path:p,ok:false,local:"failed",cloud:"n/a",reason:"处理失败："+reason};
     }
-    if (params.dryRun === true) {
-      return ok({ dryRun: true, count: candidates.length, dirs: candidates });
-    }
-    if (candidates.length === 0) return ok({ purged: [] }, "回收区没有超过 14 天的批次");
-    const expect = "彻底删除" + candidates.length;
-    if (String(params.confirm || "") !== expect) {
-      return error('confirm 必须精确等于 "' + expect + '"（彻底删除不可还原）');
-    }
-    if (this._dupBusy) return error("查重任务正在执行，请稍候");
-    this._dupBusy = true;
+    // ③ 文件已经删掉：沿用既有的账本写入，严格读回（整个账本不见也不算成功）。
+    let ledgerFailure;
     try {
-      const purged = [];
-      for (const dir of candidates) {
-        await fs.promises.rm(dir, { recursive: true, force: true });
-        purged.push(dir);
+      watcher._removeRecordByPath(p);
+      if (Object.values(this._dupReadLedger(true)).some(r=>r?.path===p)) {
+        ledgerFailure = "文件已删，账本未删：对应条目仍在 strm_records";
       }
-      return ok({ purged });
     } catch (err) {
-      return error("清理回收区失败: " + err.message);
-    } finally {
-      this._dupBusy = false;
+      ledgerFailure = "文件已删，但未能确认账本已删：" + err.message;
     }
+    if (ledgerFailure) {
+      // 保留投影抑制，不重建本地文件；staged/skipped 抑制项不允许 watcher 猜测云端删除。
+      const reason = ledgerFailure + "；已保留投影抑制，未触发云端删除";
+      this._dupAuditAppend({at:new Date().toISOString(),action:"execute",path:p,groupKey,ok:false,error:reason,deleted:"unlinked",ledger:"failed",cloud:"skipped",cloudDelete:"skipped"});
+      return {path:p,ok:false,local:"deleted",ledger:"failed",cloud:"skipped",reason};
+    }
+    // 只交给监听器已确定的本地消失事件；它负责落意图并异步排队。
+    // 正常 fs.watch 的重复事件会由监听器去重。
+    let cloud = coords && !reverse ? "n/a" : "skipped", reason;
+    if (handoff) {
+      try {
+        this._dupSuppressAdd(p,groupKey,{cloudDelete:"pending",coords});
+        if (watcher._handleSettledPath(p)) cloud = "pending";
+      } catch { /* 本地已完成，不能误报云端已排队 */ }
+      if (cloud !== "pending") {
+        try { this._dupSuppressAdd(p,groupKey,{cloudDelete:"skipped",coords:null}); } catch { /* 保持现有抑制 */ }
+        reason = "本地已删除，未确认反向删除已排队";
+      }
+    } else if (!coords) reason = "缺少唯一的云端坐标，仅移除本地文件";
+    this._dupAuditAppend({at:new Date().toISOString(),action:"execute",path:p,groupKey,ok:true,error:"",deleted:"unlinked",cloud,cloudDelete:cloud === "pending" ? "pending" : "skipped"});
+    return {path:p,ok:true,local:"deleted",cloud,...(reason ? {reason} : {})};
+  }
+  // 兼容旧客户端入口；不触碰历史回收文件，历史操作仍可走 dup_audit 查看。
+  dupRestore() {
+    return error("本功能不再提供本地还原；已删除的本地文件不可恢复");
+  }
+  dupPurge() {
+    return error("查重不再创建或清理本地回收目录；历史文件未改动");
   }
 
   // ── 1.6.8 清理安全阀状态（<DATA>/strm_cleanup_guard.json，按映射记忆最近三次候选数）──
@@ -7373,7 +6848,7 @@ class Server {
       const [source, sourceErr] = this._authorizedLocalPath(data.source);
       if (source === null) return error(`本地目录不可用：${sourceErr}`);
       const targetCid = String(data.target_cid || "").trim() || "0";
-      const targetPath = String(data.target_path || "").trim();
+      const targetPath = Object.hasOwn(data, "target_path") ? normalizeUploadOnceTargetPath(data.target_path) : "";
       const mapping = {
         id: `once-upload:${hashString(`${source}|${targetCid}`)}`,
         name: `一次性上传 ${path.basename(source)}`,
@@ -7382,7 +6857,7 @@ class Server {
         target_path: targetPath || "/",
         enabled: true,
       };
-      this._uploadWorker.submit({ kind: "upload-once", mapping });
+      this._uploadWorker.submit({ kind: "upload-once", mapping, targetPath });
       return ok(
         { queued: true, source, target_cid: targetCid },
         `已开始把 ${source} 上传到 ${targetPath || "115 根目录"}，完成后可在「历史」查看结果`
@@ -7410,7 +6885,7 @@ class Server {
         const limitClient = this._getClient();
         return await limitClient.runWithAccessLimitState(
           limitClient.newAccessLimitState(),
-          () => this._runUploadMapping(job.mapping)
+          () => this._runUploadMapping(job.mapping, undefined, job.targetPath)
         );
       }
       return `未知任务: ${JSON.stringify(job)}`;
@@ -8745,6 +8220,14 @@ function extensionSet(value) {
     );
   }
   return new Set();
+}
+
+function normalizeUploadOnceTargetPath(value) {
+  if (typeof value !== "string" || !value.trim().startsWith("/") ||
+      /[\x00-\x1f\x7f\\]/.test(value) || value.trim().split("/").some(part => part === "." || part === "..")) {
+    throw new Error("target_path 必须为 115 绝对目录，不得含控制字符、反斜线或 . / .. 段");
+  }
+  return U115Client._normalizeCloudPath(value.trim()).replace(/\/+$/, "") || "/";
 }
 
 function remapRelativePath(filePath, source, target) {

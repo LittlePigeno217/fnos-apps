@@ -48,8 +48,9 @@ test('PL5 STRM 生成和反向删除归在同卡，原互斥判断保留', () =>
 });
 test('PL6 查重预览和结果空时没有布局盒', () => {
   const h = page('dup');
-  for (const id of ['dupPreview','dupResult']) assert.match(h, new RegExp(`id="${id}" hidden></div>`));
-  assert.match(html, /#dupPreview:empty, #dupResult:empty \{ display: none; \}/);
+  assert.match(h,/class="dup-recent" id="dupRecent" aria-live="polite"><\/div>/);
+  assert.match(html,/\.dup-recent:empty \{ display: none; \}/);
+  assert.doesNotMatch(h,/dupPreview|dupResult/);
 });
 test('PL7 日志操作和全部筛选控件共用一个工具栏', () => {
   const h = page('records');

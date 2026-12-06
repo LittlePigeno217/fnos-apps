@@ -1,8 +1,8 @@
 "use strict";
 
 /**
- * 查重第 3 批：真正处理 .strm（移到回收 + 还原 + 审计）。
- * 安全顺序：①抑制清单 → ②账本删除 → ③移入回收区；还原严格逆序。
+ * 查重执行：直接删除 .strm、清账本及审计。
+ * 安全顺序：①抑制清单 → ②直接 unlink → ③删除并回读账本。
  * 全部在 os.tmpdir() 内构造，不触碰真实媒体目录，不调用 115。
  */
 
@@ -52,41 +52,36 @@ function makeFixture(count, tag) {
   for (let i = 0; i < count; i += 1) {
     const p = path.resolve(path.join(media, "f" + i + ".strm"));
     fs.writeFileSync(p, "https://x/p?pickcode=pc" + i + "&sign=" + i + "\n");
-    records["k" + i] = { path: p, pickcode: i < 8 ? "shared-source" : "pc" + i, size: fs.statSync(p).size, mtime: fs.statSync(p).mtimeMs };
+    records["k" + i] = { path: p, pickcode: i < 8 ? "sharedsource" : "pc" + i, source_cid:"42", mapping_id:"m1", target_dir:media, cloud_dir:"/cloud", size: fs.statSync(p).size, mtime: fs.statSync(p).mtimeMs };
     files.push(p);
   }
   new Store(dir).saveStrmRecords(records);
+  new Store(dir).saveConfig({strm_reverse_delete:false,strm_mappings:[{id:"m1",target_dir:media,source_cid:"42",source_path:"/cloud",enabled:true}]});
   const server = new Server(new Store(dir));
   LIVE.push(server);
   return { dir, media, files, server };
 }
 
 async function prepareBatch(server, paths) {
-  const scan = await server.dupScan({ force: true });
+  const scan = await server.dupScan();
   assert.equal(scan.success, true, scan.message);
-  const items = paths.map(p => {
-    const g = scan.data.groups.find(g => g.mode === "T3" && g.members.some(m => m.path === p));
-    return { path: p, kind: p.endsWith(".strm") ? "strm" : "txt", groupKey: g?.groupId || "" };
-  });
-  const preview = await server.dupExecute({ dryRun: true, items });
-  assert.equal(preview.success, true, preview.message);
-  assert.ok(preview.data.confirmToken, JSON.stringify(preview.data.rejected));
-  return { dryRun: false, confirm: "处理" + items.length, confirmToken: preview.data.confirmToken, items };
+  return {items:paths.map(p => ({path:p,groupKey:scan.data.groups.find(g=>g.files.some(f=>f.path===p))?.groupKey || ""}))};
+}
+// 保持原回收、审计断言；旧汇总字段由测试适配器从 V2 逐项结果及审计路径计算。
+async function summarize(server, payload){
+  const r = await server.dupExecute(payload);
+  if (r.success) {
+    const rows = r.data.results;
+    r.data = {...r.data,ok:rows.filter(x=>x.ok).length,rejected:rows.filter(x=>!x.ok)};
+  }
+  return r;
 }
 async function executeOne(server, filePath) {
   const payload = await prepareBatch(server, [filePath]);
-  return Object.assign(await server.dupExecute(payload), { groupKey: payload.items[0].groupKey });
+  return Object.assign(await summarize(server,payload), {groupKey:payload.items[0].groupKey});
 }
 
-function readManifest(batchDir) {
-  return JSON.parse(fs.readFileSync(path.join(batchDir, "manifest.json"), "utf8"));
-}
-
-function manifestKey(manifest) {
-  return Object.keys(manifest.items)[0];
-}
-
-test("E1 执行顺序严格为 ①抑制清单 → ②账本删除 → ③移入回收", async () => {
+test("E1 执行顺序严格为 ①抑制清单 → ②unlink → ③删账本 → ④回读", async () => {
   const { dir, media, files, server } = makeFixture(60, "e1");
   const restoreEnv = allowDir(media);
   try {
@@ -96,13 +91,15 @@ test("E1 执行顺序严格为 ①抑制清单 → ②账本删除 → ③移入
     server._dupSuppressAdd = (fp, gk) => { order.push("suppress"); return oAdd(fp, gk); };
     const oDel = server._strmDeleteWatcher._removeRecordByPath.bind(server._strmDeleteWatcher);
     server._strmDeleteWatcher._removeRecordByPath = (fp) => { order.push("ledger"); return oDel(fp); };
-    const oMove = server._dupMoveToTrash.bind(server);
-    server._dupMoveToTrash = async (s, t) => { order.push("move"); return await oMove(s, t); };
-
-    const res = await executeOne(server, p);
+    const readLedger = server._dupReadLedger.bind(server);
+    server._dupReadLedger = function(requirePresent){ if (requirePresent) order.push("readback"); return readLedger(requirePresent); };
+    const originalUnlink = fs.unlinkSync;
+    fs.unlinkSync = function(target){ if (target === p) order.push("unlink"); return originalUnlink.apply(this,arguments); };
+    let res;
+    try { res = await executeOne(server, p); } finally { fs.unlinkSync = originalUnlink; }
     assert.equal(res.success, true);
     assert.equal(res.data.ok, 1);
-    assert.deepEqual(order, ["suppress", "ledger", "move"], "三步顺序不可换");
+    assert.deepEqual(order, ["suppress", "unlink", "ledger", "readback"], "文件删除成功后才清账并回读");
 
     const sup = JSON.parse(fs.readFileSync(path.join(dir, "strm_projection_suppress.json"), "utf8"));
     assert.equal(Array.isArray(sup.entries), true);
@@ -139,77 +136,30 @@ test("E2 搬移后 _projectionBlocked 为 true，且未借助墓碑/删除意图
   }
 });
 
-test("E3 文件在回收区、原文件消失、账本条目删除", async () => {
-  const { dir, media, files, server } = makeFixture(60, "e3");
-  const restoreEnv = allowDir(media);
+test("E3 直接删除文件，账本条目清除且不产生回收目录", async () => {
+  const {dir,media,files,server} = makeFixture(60,"e3");
+  const done = allowDir(media);
   try {
     const p = files[2];
-    const before = new Store(dir).getStrmRecords();
-    assert.ok(Object.values(before).some((r) => r.path === p));
-
-    const res = await executeOne(server, p);
-    assert.equal(res.success, true);
-    assert.equal(fs.existsSync(p), false, "原文件必须消失");
-    assert.ok(res.data.trashPath.startsWith(path.join(dir, "trash") + path.sep));
-    assert.match(path.basename(res.data.trashPath), /^dup-\d{8}-\d{6}$/);
-
-    const manifest = readManifest(res.data.trashPath);
-    const rel = manifestKey(manifest);
-    const trashFile = path.join(res.data.trashPath, rel);
-    assert.equal(fs.existsSync(trashFile), true, "文件必须在回收区");
-    assert.equal(manifest.items[rel].original, p);
-    assert.equal(manifest.items[rel].groupKey, res.groupKey);
-    assert.ok(Array.isArray(manifest.items[rel].ledger) && manifest.items[rel].ledger.length >= 1, "清单需保留账本快照");
-
-    const after = new Store(dir).getStrmRecords();
-    assert.equal(Object.values(after).some((r) => r.path === p), false, "账本条目删除");
-    assert.equal(Object.keys(after).length, Object.keys(before).length - 1);
-  } finally {
-    restoreEnv();
-  }
+    const r = await executeOne(server,p);
+    assert.equal(r.success,true,r.message);
+    assert.equal(r.data.results[0].local,"deleted");
+    assert.throws(()=>fs.statSync(p),{code:"ENOENT"});
+    assert.equal(Object.values(new Store(dir).getStrmRecords()).some(row=>row.path===p),false);
+    assert.equal(fs.existsSync(path.join(dir,"trash")),false);
+    assert.equal(server._projectionBlocked(p),true);
+  } finally { done(); }
 });
 
-test("E4 dup_restore 严逆序：移回原位置 → 移除抑制 → 恢复账本", async () => {
-  const { dir, media, files, server } = makeFixture(60, "e4");
-  const restoreEnv = allowDir(media);
-  try {
-    const p = files[3];
-    const content = fs.readFileSync(p, "utf8");
-    const beforeRec = new Store(dir).getStrmRecords();
-    const keyOf = Object.keys(beforeRec).find((k) => beforeRec[k].path === p);
-
-    const res = await executeOne(server, p);
-    assert.equal(res.success, true);
-    const manifest = readManifest(res.data.trashPath);
-    const rel = manifestKey(manifest);
-    const trashFile = path.join(res.data.trashPath, rel);
-
-    const order = [];
-    const oMove = server._dupMoveToTrash.bind(server);
-    server._dupMoveToTrash = async (s, t) => { order.push("move-back"); return await oMove(s, t); };
-    const oRm = server._dupSuppressRemove.bind(server);
-    server._dupSuppressRemove = (fp) => { order.push("suppress-remove"); return oRm(fp); };
-    const oRes = server._dupLedgerRestore.bind(server);
-    server._dupLedgerRestore = (pairs) => { order.push("ledger-restore"); return oRes(pairs); };
-
-    const rr = await server.dupRestore({ trashPath: trashFile });
-    assert.equal(rr.success, true);
-    assert.equal(rr.data.restored, true);
-    assert.equal(rr.data.path, p);
-    assert.deepEqual(order, ["move-back", "suppress-remove", "ledger-restore"], "还原必须逆序");
-
-    assert.equal(fs.existsSync(p), true);
-    assert.equal(fs.readFileSync(p, "utf8"), content, "内容原样");
-    assert.equal(server._dupSuppressCheck(p), false);
-    const sup = JSON.parse(fs.readFileSync(path.join(dir, "strm_projection_suppress.json"), "utf8"));
-    assert.equal(sup.entries.length, 0);
-    const afterRec = new Store(dir).getStrmRecords();
-    assert.ok(Object.prototype.hasOwnProperty.call(afterRec, keyOf), "账本键恢复");
-    assert.deepEqual(afterRec[keyOf], beforeRec[keyOf], "账本条目逐字段一致");
-    assert.equal(fs.existsSync(path.join(res.data.trashPath, "manifest.json")), false, "还原后清单清理");
-  } finally {
-    restoreEnv();
-  }
+test("E4 旧还原入口明确拒绝，不移动历史文件或制造新文件", async () => {
+  const {dir,files,server} = makeFixture(3,"e4");
+  const old = path.join(dir,"trash","dup-20200101-000000","old.strm");
+  fs.mkdirSync(path.dirname(old),{recursive:true});fs.writeFileSync(old,"historical body");
+  const r = await server.dupRestore({trashPath:old});
+  assert.equal(r.success,false); assert.match(r.message,/不再提供本地还原/);
+  assert.equal(fs.readFileSync(old,"utf8"),"historical body");
+  assert.ok(files.every(f=>fs.existsSync(f)));
+  assert.equal(server.dupAudit().data.items.length,0);
 });
 
 test("E5 单条被拒不影响同批其它条目", async () => {
@@ -219,11 +169,11 @@ test("E5 单条被拒不影响同批其它条目", async () => {
     const note = path.join(media, "note.txt");
     fs.writeFileSync(note, "hello");
     const p = files[1];
-    const res = await server.dupExecute(await prepareBatch(server, [p, note]));
+    const res = await summarize(server, await prepareBatch(server, [p, note]));
     assert.equal(res.success, true);
     assert.equal(res.data.ok, 1);
     assert.equal(res.data.rejected.length, 1);
-    assert.match(res.data.rejected[0].reason, /本版只处理 \.strm/);
+    assert.match(res.data.rejected[0].reason, /仅支持绝对路径的 \.strm/);
     assert.equal(fs.existsSync(p), false, "合法条目照常搬移");
     assert.equal(fs.existsSync(note), true, "被拒条目不动");
     assert.equal(fs.readFileSync(note, "utf8"), "hello");
@@ -240,7 +190,7 @@ test("E6 超批量上限整批拒绝且零写入", async () => {
   const restoreEnv = allowDir(media);
   try {
     const items = files.slice(0, 3).map((p) => ({ path: p, kind: "strm" }));
-    const res = await server.dupExecute({ dryRun: false, confirm: "处理3", groupKey: "g6", items });
+    const res = await server.dupExecute({ items });
     assert.equal(res.success, false, "超限必须整批拒绝");
     assert.match(res.message, /单次最多 2 个/);
     assert.equal(fs.existsSync(path.join(dir, "strm_projection_suppress.json")), false, "零抑制清单");
@@ -254,18 +204,18 @@ test("E6 超批量上限整批拒绝且零写入", async () => {
   }
 });
 
-test("E7 缺 confirm 拒绝且零写入", async () => {
+test("E7 旧确认与预览请求拒绝且零写入", async () => {
   const { dir, media, files, server } = makeFixture(60, "e7");
   const restoreEnv = allowDir(media);
   try {
     const p = files[0];
     const noConfirm = await server.dupExecute({ dryRun: false, groupKey: "g7", items: [{ path: p, kind: "strm" }] });
     assert.equal(noConfirm.success, false);
-    assert.match(noConfirm.message, /confirm 必须精确等于 "处理1"/);
+    assert.match(noConfirm.message, /仅接收 items/);
 
-    const noFlag = await server.dupExecute({ items: [{ path: p, kind: "strm" }] });
-    assert.equal(noFlag.success, false);
-    assert.match(noFlag.message, /dryRun/);
+    const oldPreview = await server.dupExecute({ dryRun:true, items:[{path:p}] });
+    assert.equal(oldPreview.success, false);
+    assert.match(oldPreview.message, /仅接收 items/);
 
     assert.equal(fs.existsSync(p), true);
     assert.equal(fs.existsSync(path.join(dir, "strm_projection_suppress.json")), false);
@@ -277,73 +227,33 @@ test("E7 缺 confirm 拒绝且零写入", async () => {
   }
 });
 
-test("E8 审计：execute/restore 字段正确，dup_audit 取最近 50 条", async () => {
-  const { dir, media, files, server } = makeFixture(60, "e8");
-  const restoreEnv = allowDir(media);
+test("E8 成功审计标注 unlinked、cloud，仍只返回最近 50 条", async () => {
+  const {dir,media,files,server}=makeFixture(60,"e8"); const done=allowDir(media);
   try {
-    const p = files[4];
-    const res = await executeOne(server, p);
-    assert.equal(res.success, true);
-    const manifest = readManifest(res.data.trashPath);
-    const rel = manifestKey(manifest);
-    const trashFile = path.join(res.data.trashPath, rel);
-    const rr = await server.dupRestore({ trashPath: trashFile });
-    assert.equal(rr.success, true);
-
-    const auditFile = path.join(dir, "dup_audit.ndjson");
-    const lines = fs.readFileSync(auditFile, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
-    assert.equal(lines.length, 2);
-    const exec = lines[0];
-    assert.equal(exec.action, "execute");
-    assert.equal(exec.path, p);
-    assert.equal(exec.trashPath, trashFile);
-    assert.equal(exec.groupKey, res.groupKey);
-    assert.equal(exec.ok, true);
-    assert.equal(exec.error, "");
-    assert.ok(!Number.isNaN(Date.parse(exec.at)));
-    const rest = lines[1];
-    assert.equal(rest.action, "restore");
-    assert.equal(rest.path, p);
-    assert.equal(rest.trashPath, trashFile);
-    assert.equal(rest.groupKey, res.groupKey);
-    assert.equal(rest.ok, true);
-    assert.equal(rest.error, "");
-    assert.ok(!Number.isNaN(Date.parse(rest.at)));
-
-    // dup_audit GET 只返回最近 50 条。
-    const extra = [];
-    for (let i = 0; i < 60; i += 1) extra.push(JSON.stringify({ at: new Date().toISOString(), action: "noop", n: i }));
-    fs.appendFileSync(auditFile, extra.join("\n") + "\n");
-    const audit = server.dupAudit();
-    assert.equal(audit.success, true);
-    assert.equal(audit.data.items.length, 50);
-    assert.equal(audit.data.items[49].n, 59);
-  } finally {
-    restoreEnv();
-  }
+    const p=files[4], r=await executeOne(server,p);
+    assert.equal(r.data.ok,1);
+    const auditFile=path.join(dir,"dup_audit.ndjson");
+    const entries=fs.readFileSync(auditFile,"utf8").trim().split("\n").map(JSON.parse);
+    assert.equal(entries.length,1);
+    const a=entries[0];
+    assert.equal(a.action,"execute");assert.equal(a.path,p);assert.equal(a.groupKey,r.groupKey);
+    assert.equal(a.ok,true);assert.equal(a.error,"");assert.ok(Number.isFinite(Date.parse(a.at)));
+    assert.equal(a.deleted,"unlinked");assert.equal(a.cloud,"n/a");assert.equal(a.trashPath,undefined);
+    const extra=Array.from({length:60},(_,n)=>JSON.stringify({action:"noop",n}));
+    fs.appendFileSync(auditFile,extra.join("\n")+"\n");
+    const page=server.dupAudit();assert.equal(page.success,true);assert.equal(page.data.items.length,50);assert.equal(page.data.items[49].n,59);
+  } finally { done(); }
 });
 
-test("E9 执行与还原全程零 115 调用", async () => {
-  const { dir: _dir, media, files, server } = makeFixture(60, "e9");
-  const restoreEnv = allowDir(media);
-  let calls = 0;
-  const orig = server._getClient;
-  server._getClient = () => { calls += 1; throw new Error("不应调用 115"); };
+test("E9 直接删除及废弃的还原请求全程零 115 调用", async () => {
+  const {media,files,server}=makeFixture(60,"e9");const done=allowDir(media);
+  let calls=0;server._getClient=()=>{calls++;throw Error("不应访问 115");};
   try {
-    const p = files[5];
-    const res = await executeOne(server, p);
-    assert.equal(res.success, true);
-    const manifest = readManifest(res.data.trashPath);
-    const rel = manifestKey(manifest);
-    const rr = await server.dupRestore({ trashPath: path.join(res.data.trashPath, rel) });
-    assert.equal(rr.success, true);
-    assert.equal(calls, 0, "执行与还原不得调用 115 客户端");
-  } finally {
-    server._getClient = orig;
-    restoreEnv();
-  }
+    assert.equal((await executeOne(server,files[5])).data.ok,1);
+    assert.equal((await server.dupRestore({})).success,false);
+    assert.equal(calls,0);
+  } finally { done(); }
 });
-
 
 test("E10 M1：处理移动后 watcher 不产生 unresolved 意图", async () => {
   const{  dir, media, files, server } = makeFixture(60, "e10");
@@ -376,179 +286,87 @@ test("E10 M1：处理移动后 watcher 不产生 unresolved 意图", async () =>
   }
 });
 
-test("E11 M2：账本删除静默失败 → 整条回滚且不留 self-unlink", async () => {
-  const{  dir, media, files, server } = makeFixture(60, "e11");
-  const restoreEnv = allowDir(media);
-  const watcher = server._strmDeleteWatcher;
-  const origRemove = watcher._removeRecordByPath;
-  watcher._removeRecordByPath = () =>{  /* 模拟静默吞异常：什么都没做 */ };
+test("E11 清账静默失败返回部分失败，保留抑制和审计且不触发云端", async () => {
+  const {dir,media,files,server} = makeFixture(60,"e11");
+  const done = allowDir(media), store = new Store(dir), p = files[5];
+  const watcher=server._strmDeleteWatcher, before=store.getStrmRecords();
+  let handoffs=0;
+  watcher._removeRecordByPath = () => { assert.equal(fs.existsSync(p),false); /* 模拟内部写入失败静默 */ };
+  watcher._handleSettledPath = () => { handoffs++; return true; };
   try {
-    const p = files[5];
-    const before = new Store(dir).getStrmRecords();
-    assert.equal(Object.values(before).filter((r) => r && r.path === p).length, 1);
-    const res = await executeOne(server, p);
-    assert.equal(res.success, true);
-    assert.equal(res.data.ok, 0);
-    assert.equal(res.data.rejected.length, 1);
-    assert.equal(res.data.rejected[0].path, p);
-    assert.match(res.data.rejected[0].reason, /账本条目删除失败/);
+    store.updateConfig({strm_reverse_delete:true});
+    const res = await executeOne(server,p);
+    assert.equal(res.success,true,res.message);
+    assert.equal(res.data.ok,0);
+    const result = res.data.rejected[0];
+    assert.equal(result.path,p); assert.equal(result.ok,false); assert.equal(result.local,"deleted");
+    assert.equal(result.ledger,"failed"); assert.equal(result.cloud,"skipped");
+    assert.match(result.reason,/文件已删，账本未删.*未触发云端删除/);
+    assert.throws(()=>fs.statSync(p),{code:"ENOENT"});
+    assert.deepEqual(store.getStrmRecords(),before);
+    assert.equal(server._projectionBlocked(p),true);
+    assert.equal(server._dupSuppressedEntry(p).cloudDelete,"staged");
+    assert.equal(handoffs,0);assert.equal(server._intents().stats().total,0);
+    assert.equal(fs.existsSync(path.join(dir,"trash")),false);
+    const [audit] = server.dupAudit().data.items;
+    assert.equal(audit.path,p);assert.equal(audit.ok,false);assert.equal(audit.deleted,"unlinked");
+    assert.equal(audit.ledger,"failed");assert.equal(audit.error,result.reason);
+  } finally { done(); }
+});
 
-    // 文件未移动、账本条目仍在、抑制清单无残留、self-unlink 已清除。
-    assert.equal(fs.existsSync(p), true);
-    const after = new Store(dir).getStrmRecords();
-    assert.equal(Object.values(after).filter((r) => r && r.path === p).length, 1);
-    assert.equal(server._dupSuppressRead().entries.length, 0);
-    assert.equal(watcher._selfUnlinks.has(p), false);
-    assert.equal(fs.existsSync(path.join(dir, "trash")), false, "不应创建回收批次");
-
-    const auditFile = path.join(dir, "dup_audit.ndjson");
-    const lines = fs.readFileSync(auditFile, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
-    assert.equal(lines.length, 1);
-    assert.equal(lines[0].ok, false);
-    assert.match(lines[0].error, /账本条目删除失败/);
-  } finally {
-    watcher._removeRecordByPath = origRemove;
-    restoreEnv();
+test("E12 旧 purge 请求无论预览还是确认都不触碰历史目录", async () => {
+  const {dir,server}=makeFixture(3,"purge-legacy");
+  const old=path.join(dir,"trash","dup-20200101-000000","old.strm");
+  fs.mkdirSync(path.dirname(old),{recursive:true});fs.writeFileSync(old,"legacy");
+  for(const params of [{},{dryRun:true},{confirm:"彻底删除1"}]){
+    const r=await server.dupPurge(params);assert.equal(r.success,false);assert.match(r.message,/不再创建或清理/);
+    assert.equal(fs.readFileSync(old,"utf8"),"legacy");
   }
 });
 
-test("E12 M3：dup_purge 无确认串拒绝且不删任何回收项", async () => {
-  const{  dir, server } = makeFixture(1, "e12");
-  const trashRoot = path.join(dir, "trash");
-  const old1 = path.join(trashRoot, "dup-20200101-000000");
-  const old2 = path.join(trashRoot, "dup-20200102-000000");
-  const fresh = path.join(trashRoot, "dup-" + server._dupStamp());
-  for (const d of [old1, old2, fresh]) {
-    fs.mkdirSync(d,{  recursive: true });
-    fs.writeFileSync(path.join(d, "x.strm"), "x\n");
-  }
-  const preview = await server.dupPurge({ dryRun: true });
-  assert.equal(preview.success, true);
-  assert.equal(preview.data.count, 2);
-  assert.equal(preview.data.dirs.length, 2);
-  assert.equal(fs.existsSync(old1), true);
-  assert.equal(fs.existsSync(old2), true);
-
-  const noConfirm = await server.dupPurge({});
-  assert.equal(noConfirm.success, false);
-  assert.match(noConfirm.message, /彻底删除2/);
-  assert.equal(fs.existsSync(old1), true);
-  assert.equal(fs.existsSync(old2), true);
-  assert.equal(fs.existsSync(fresh), true);
-
-  const wrong = await server.dupPurge({ confirm: "彻底删除3" });
-  assert.equal(wrong.success, false);
-  assert.equal(fs.existsSync(old1), true);
-
-  const good = await server.dupPurge({ confirm: "彻底删除2" });
-  assert.equal(good.success, true);
-  assert.equal(good.data.purged.length, 2);
-  assert.equal(fs.existsSync(old1), false);
-  assert.equal(fs.existsSync(old2), false);
-  assert.equal(fs.existsSync(fresh), true);
-  assert.equal(server._dupBusy, false);
+test("E13 旧只读类别进入新组，但非组成员、库外路径仍拒绝且零写入", async () => {
+  const {dir,media,files,server}=makeFixture(60,"former-readonly");
+  const done=allowDir(media);
+  try {
+    const store=new Store(dir), ledger=store.getStrmRecords();
+    Object.assign(ledger.k15,{name:"CAWB-040",pickcode:"other15"});
+    Object.assign(ledger.k16,{name:"CAWB-040",pickcode:"other16"});
+    store.saveStrmRecords(ledger);
+    const orphan=path.join(media,"orphan.strm"); fs.writeFileSync(orphan,"orphan");
+    const payload=await prepareBatch(server,[files[15]]);
+    assert.ok(payload.items[0].groupKey);
+    const rejected=await server.dupExecute({items:[{path:orphan,groupKey:payload.items[0].groupKey}]});
+    assert.equal(rejected.data.results[0].ok,false);
+    assert.equal(fs.existsSync(orphan),true);
+    assert.equal(fs.existsSync(path.join(dir,"trash")),false);
+    assert.equal(fs.existsSync(path.join(dir,"strm_projection_suppress.json")),false);
+    assert.equal(fs.existsSync(path.join(dir,"dup_audit.ndjson")),false);
+    assert.deepEqual(store.getStrmRecords(),ledger);
+    assert.equal((await summarize(server,payload)).data.ok,1);
+  } finally { done(); }
 });
 
-test("E13 只读组拦截：T5b/T9 在 dup_execute 被后端拒绝且零写入", async () => {
-  const root = path.join(os.tmpdir(), "p115-dupexec-e13-" + process.pid);
-  try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* 无旧目录 */ }
-  fs.mkdirSync(root, { recursive: true });
-  DIRS.push(root);
-  const data = path.join(root, "data");
-  const media = path.join(root, "media");
-  fs.mkdirSync(data, { recursive: true });
-  const writeStrm = (rel) => {
-    const p = path.join(media, rel);
-    fs.mkdirSync(path.dirname(p), { recursive: true });
-    fs.writeFileSync(p, "body:" + rel + "\n");
-    return p;
-  };
-  const a1 = writeStrm("a/CAWB-040.strm");
-  const a2 = writeStrm("b/CAWB-040.strm");
-  const orphan = writeStrm("orphan-one.strm");
-  const rec = (p, name, pickcode, cloudDir) => ({
-    path: p, name, pickcode, cloud_dir: cloudDir,
-    size: fs.statSync(p).size, mtime: fs.statSync(p).mtimeMs,
-  });
-  new Store(data).saveStrmRecords({
-    "m1:a/CAWB-040.strm": rec(a1, "CAWB-040", "pcA1", "/cloud/a"),
-    "m1:b/CAWB-040.strm": rec(a2, "CAWB-040", "pcB2", "/cloud/b"),
-  });
-  new Store(data).saveConfig({
-    strm_mappings: [{ id: "m1", name: "media", target_dir: media, enabled: true }],
-  });
-  const server = new Server(new Store(data));
-  LIVE.push(server);
-  const restoreEnv = allowDir(media);
+test("L2-E1 旧 schema 重算、组键稳定、错误组键或重复执行均不再次移动", async () => {
+  const {dir,media,files,server}=makeFixture(120,"schema");
+  const done=allowDir(media);
   try {
-    const scan = await server.dupScan({ force: true });
-    assert.equal(scan.success, true);
-    const t5b = scan.data.groups.find((g) => g.mode === "T5b");
-    assert.ok(t5b, "应扫出 T5b 组");
-    const t9 = scan.data.groups.find((g) => g.mode === "T9");
-    assert.ok(t9, "应扫出 T9 组");
-
-    const ledgerFile = server.store.strmRecordsFilePath
-      ? server.store.strmRecordsFilePath() : path.join(data, "strm_records.json");
-    const ledgerBefore = fs.readFileSync(ledgerFile, "utf8");
-    const suppressFile = path.join(data, "strm_projection_suppress.json");
-    const auditFile = path.join(data, "dup_audit.ndjson");
-    const trashDir = path.join(data, "trash");
-
-    const r1 = await server.dupExecute({ dryRun: true, groupKey: t5b.groupId,
-      items: [{ path: a1, kind: "strm" }] });
-    assert.equal(r1.success, true);
-    assert.equal(r1.data.ok, 0);
-    assert.match(r1.data.rejected[0].reason, /只读.*T5b\/T6\/T7\/T9/);
-    assert.equal(r1.data.confirmToken, "");
-    const r2 = await server.dupExecute({ dryRun: true, items: [{ path: orphan, kind: "strm" }] });
-    assert.equal(r2.success, true);
-    assert.equal(r2.data.ok, 0);
-    assert.match(r2.data.rejected[0].reason, /只读/);
-    assert.equal(r2.data.confirmToken, "");
-
-    assert.equal(fs.readFileSync(ledgerFile, "utf8"), ledgerBefore, "账本不得改动");
-    assert.equal(fs.existsSync(suppressFile), false, "不得写抑制清单");
-    assert.equal(fs.existsSync(auditFile), false, "不得写审计");
-    assert.equal(fs.existsSync(trashDir), false, "不得创建回收区");
-    assert.equal(fs.existsSync(a1) && fs.existsSync(a2) && fs.existsSync(orphan), true, "文件不得移动");
-  } finally {
-    restoreEnv();
-  }
-});
-
-test("L2-E1 旧 schema 自动按当前盘面重算；组键与排序无关、令牌一次性且绑定组与数量", async () => {
-  const { dir, media, files, server } = makeFixture(120, "schema");
-  const unbind = allowDir(media);
-  try {
-    const payload = await prepareBatch(server, [files[1]]);
-    const reportFile = path.join(dir, "dup_report.json");
-    const report = JSON.parse(fs.readFileSync(reportFile, "utf8"));
-    assert.equal(report.schemaVersion, 1);
-    assert.equal(report.generatedBy, "p115assistant/dup");
+    const payload=await prepareBatch(server,[files[1]]);
+    const reportFile=path.join(dir,"dup_report.json");
+    const report=JSON.parse(fs.readFileSync(reportFile,"utf8"));
+    assert.equal(report.schemaVersion,2);
     assert.ok(Number.isFinite(Date.parse(report.scannedAt)) && Number.isFinite(report.ledgerMtime));
-    assert.match(report.diskFingerprint, /^[0-9a-f]{64}$/);
-    const group = report.groups.find(g => g.groupId === payload.items[0].groupKey);
-    assert.match(group.groupId, /^T3-[0-9a-f]{40}$/);
-    assert.equal(server._dupGroupId(group.mode, group.members.slice().reverse()), group.groupId);
-    const swapped = await server.dupExecute({ ...payload, items: [{ ...payload.items[0], groupKey: "fake" }] });
-    assert.match(swapped.message, /confirmToken/);
-    const added = await server.dupExecute({ ...payload, confirm: "处理2", items: payload.items.concat({ ...payload.items[0], path: files[2] }) });
-    assert.match(added.message, /confirmToken/);
-    const absent = await server.dupExecute({ ...payload, confirmToken: undefined });
-    assert.match(absent.message, /confirmToken/);
-    assert.equal(fs.existsSync(files[1]), true);
-    fs.writeFileSync(reportFile, JSON.stringify({ ...report, schemaVersion: -1 }));
-    assert.equal(server._dupReadReport(), null);
-    const result = await server.dupExecute(payload);
-    assert.equal(result.success, true, result.message);
-    assert.equal(result.data.ok, 1);
-    assert.match(result.message, /已按当前盘面重算/);
-    assert.equal(JSON.parse(fs.readFileSync(reportFile, "utf8")).schemaVersion, 1);
-    const replay = await server.dupExecute(payload);
-    assert.equal(replay.success, false);
-    assert.match(replay.message, /confirmToken/);
-  } finally { unbind(); }
+    const group=report.groups.find(g=>g.groupKey===payload.items[0].groupKey);
+    assert.match(group.groupKey,/^[0-9a-f]{40}$/);
+    assert.equal(server._dupGroupId(group.files.slice().reverse()),group.groupKey);
+    const swapped=await server.dupExecute({items:[{...payload.items[0],groupKey:"fake"}]});
+    assert.match(swapped.data.results[0].reason,/分组已变化/);
+    assert.equal(fs.existsSync(files[1]),true);
+    fs.writeFileSync(reportFile,JSON.stringify({...report,schemaVersion:1}));
+    assert.equal(server._dupReadReport(),null);
+    assert.equal((await server.dupReport()).data.schemaVersion,2);
+    assert.equal((await summarize(server,payload)).data.ok,1);
+    assert.match((await server.dupExecute(payload)).data.results[0].reason,/文件不存在/);
+  } finally { done(); }
 });
 
 test("L2-E2 扫描后缺失一个已选成员：该项拒绝，未变且有保留副本的同组项照常移动", async () => {
@@ -559,32 +377,25 @@ test("L2-E2 扫描后缺失一个已选成员：该项拒绝，未变且有保�
     fs.unlinkSync(files[1]);
     const changed = new Store(dir).getStrmRecords(); delete changed.k1;
     new Store(dir).saveStrmRecords(changed);
-    const res = await server.dupExecute(payload);
+    const res = await summarize(server,payload);
     assert.equal(res.success, true, res.message);
-    assert.equal(res.data.recomputed, true);
     assert.equal(res.data.ok, 1);
-    assert.deepEqual(res.data.rejected, [{ path: files[1], reason: "文件不存在" }]);
+    assert.deepEqual(res.data.rejected, [{ path:files[1],ok:false,local:"failed",cloud:"n/a",reason:"文件不存在" }]);
     assert.equal(fs.existsSync(files[2]), false);
     assert.equal(fs.existsSync(files[0]), true, "保留副本不能被移动");
   } finally { unbind(); }
 });
 
-test("L2-E3 实际清理过期回收批次后仍保留投影抑制", async () => {
-  const { dir, media, files, server } = makeFixture(60, "purge-suppress");
-  const unbind = allowDir(media);
+test("L2-E3 直接删除后抑制持久，废弃清理不解除抑制", async () => {
+  const {dir,media,files,server}=makeFixture(60,"suppress");const done=allowDir(media);
   try {
-    server._dupStamp = () => "20200101-000000";
-    const moved = await executeOne(server, files[1]);
-    assert.equal(moved.data.ok, 1, moved.message);
-    const projection = path.join(dir, "strm_projection_suppress.json");
-    const before = fs.readFileSync(projection, "utf8");
-    const purge = await server.dupPurge({ confirm: "彻底删除1" });
-    assert.equal(purge.success, true, purge.message);
-    assert.equal(purge.data.purged.length, 1);
-    assert.equal(fs.existsSync(moved.data.trashPath), false);
-    assert.equal(fs.readFileSync(projection, "utf8"), before);
-    assert.equal(server._projectionBlocked(files[1]), true);
-  } finally { unbind(); }
+    assert.equal((await executeOne(server,files[1])).data.ok,1);
+    const projection=path.join(dir,"strm_projection_suppress.json");const before=fs.readFileSync(projection,"utf8");
+    assert.equal((await server.dupPurge({confirm:"彻底删除1"})).success,false);
+    assert.equal(fs.readFileSync(projection,"utf8"),before);
+    assert.equal(server._projectionBlocked(files[1]),true);
+    assert.equal(fs.existsSync(path.join(dir,"trash")),false);
+  } finally { done(); }
 });
 
 test("L2-E4 账本有、磁盘无不得移动；重算失败也不得继续", async () => {
@@ -595,10 +406,9 @@ test("L2-E4 账本有、磁盘无不得移动；重算失败也不得继续", as
     fs.unlinkSync(files[1]);
     const ledgerFile = server.store.strmRecordsFilePath();
     const before = fs.readFileSync(ledgerFile, "utf8");
-    const res = await server.dupExecute(payload);
+    const res = await summarize(server,payload);
     assert.equal(res.success, true, res.message);
     assert.equal(res.data.ok, 0);
-    assert.equal(res.data.recomputed, true);
     assert.match(res.data.rejected[0].reason, /文件不存在/);
     assert.equal(fs.readFileSync(ledgerFile, "utf8"), before);
     const next = await prepareBatch(server, [files[2]]);
@@ -613,67 +423,170 @@ test("L2-E4 账本有、磁盘无不得移动；重算失败也不得继续", as
   } finally { unbind(); }
 });
 
-test("L2-E5 已预览的组成员被当前账本复判为跨组只读时逐条拒绝", async () => {
-  const { dir, media, files, server } = makeFixture(120, "became-readonly");
-  const unbind = allowDir(media);
+test("L2-E5 分组扩大后旧组键逐条拒绝，不把新分组当旧选择执行", async () => {
+  const {dir,media,files,server}=makeFixture(120,"grew");
+  const done=allowDir(media);
   try {
-    const payload = await prepareBatch(server, [files[1], files[2]]);
-    const store = new Store(dir);
-    const ledger = store.getStrmRecords();
-    Object.assign(ledger.k1, { name:"CAWB-040", cloud_dir:"/cloud/a" });
-    Object.assign(ledger.k9, { name:"CAWB-040", cloud_dir:"/cloud/b" });
+    const payload=await prepareBatch(server,[files[1],files[2]]);
+    const store=new Store(dir), ledger=store.getStrmRecords();
+    ledger.k9.pickcode=ledger.k1.pickcode;
     store.saveStrmRecords(ledger);
-    const res = await server.dupExecute(payload);
-    assert.equal(res.success, true, res.message);
-    assert.equal(res.data.ok, 1);
-    assert.match(res.data.rejected.find(r => r.path === files[1]).reason, /只读/);
-    assert.equal(fs.existsSync(files[1]), true);
-    assert.equal(fs.existsSync(files[2]), false);
-  } finally { unbind(); }
+    const r=await summarize(server,payload);
+    assert.equal(r.success,true);
+    assert.equal(r.data.ok,0);
+    assert.equal(r.data.rejected.length,2);
+    for (const result of r.data.rejected) assert.match(result.reason,/分组已变化/);
+    assert.ok(fs.existsSync(files[1]) && fs.existsSync(files[2]));
+  } finally { done(); }
 });
 
-test("L1 小库上限有下限：总数 10 条时上限=1，单条不被上限拦、两条整批拒绝", async () => {
-  const fixture = makeFixture(10, "l1");
-  const files = fixture.files;
-  const server = fixture.server;
-  const unbind = allowDir(fixture.media);
-  try {
-    // 上限 = max(1, min(50, floor(10*0.02))) = 1。
-    // 若上限算成 0，单条请求会在上限检查处直接 error（success:false）；算出 1 时能进入逐条校验。
-    const oneItems = [{ path: files[0], kind: "strm" }];
-    const oneOpts = { dryRun: true, items: oneItems };
-    const one = await server.dupExecute(oneOpts);
-    assert.equal(one.success, true, "总数 10 条时单条不得被上限拒：" + one.message);
-    assert.equal(one.data.rejected.some(r => /单次最多/.test(r.reason)), false, "单条不得报上限");
+for (const [number,total] of [[1,10],[2,3]]) {
+  test(`L${number} 小库 ${total} 条：单条允许、两条整批拒绝`, async () => {
+    const {files,media,server}=makeFixture(total,"small"+total);
+    const done=allowDir(media);
+    try {
+      const payload=await prepareBatch(server,files.slice(0,2));
+      const bigger=await server.dupExecute(payload);
+      assert.equal(bigger.success,false);
+      assert.match(bigger.message,/单次最多 1 个/);
+      assert.ok(files.slice(0,2).every(p=>fs.existsSync(p)));
+      const single=await server.dupExecute({items:payload.items.slice(0,1)});
+      assert.equal(single.success,true);
+      assert.equal(single.data.results[0].ok,true);
+      assert.equal(fs.existsSync(files[0]),false);
+    } finally { done(); }
+  });
+}
 
-    // 两条 → 超上限 → 整批拒绝，且提示里的数字必须是 1（不是 0）。
-    const twoItems = [{ path: files[0], kind: "strm" }, { path: files[1], kind: "strm" }];
-    const twoOpts = { dryRun: false, confirm: "处理2", items: twoItems };
-    const two = await server.dupExecute(twoOpts);
-    assert.equal(two.success, false);
-    assert.match(two.message, /单次最多 1 个/);
-    assert.equal(fs.existsSync(files[0]), true, "拒绝时不得移动任何文件");
-    assert.equal(fs.existsSync(files[1]), true, "拒绝时不得移动任何文件");
-  } finally { unbind(); }
+for (const [tag, reverse, missing, expected] of [["off",false,false,"n/a"],["on",true,false,"pending"],["no-coords",true,true,"skipped"]]) {
+  test(`V2-${tag} 回收和监听器边界`, async () => {
+    const {dir,media,files,server} = makeFixture(60, tag);
+    const done = allowDir(media), watcher = server._strmDeleteWatcher, selected = files[1];
+    let direct = 0, queued = 0;
+    server._getClient = () => { direct++; throw Error("不得在查重调用栈访问 115"); };
+    watcher._scheduleDrain = () => { queued++; };
+    try {
+      const store = new Store(dir), config = store.getConfig(), records = store.getStrmRecords();
+      if (missing) delete records.k1.source_cid;
+      store.saveStrmRecords(records);
+      store.saveConfig({...config,strm_reverse_delete:reverse});
+      const payload = await prepareBatch(server,[selected]);
+      assert.ok(payload.items[0].groupKey);
+      const result = await server.dupExecute(payload);
+      assert.equal(result.success,true,result.message);
+      assert.equal(result.data.results[0].local,"deleted");
+      assert.equal(result.data.results[0].cloud,expected);
+      assert.equal(fs.existsSync(selected),false);
+      watcher._handleSettledPath(selected);
+      assert.equal(direct,0);
+      assert.equal(server._intents().stats().total,expected==="pending"?1:0);
+      assert.equal(watcher._selfUnlinks.has(selected),expected!=="pending");
+      assert.equal(server.dupAudit().data.items[0].cloudDelete,expected==="pending"?"pending":"skipped");
+      assert.equal(server.dupAudit().data.items[0].cloud,expected);
+      assert.equal(server.dupAudit().data.items[0].deleted,"unlinked");
+      assert.equal(fs.existsSync(path.join(dir,"trash")),false);
+      if (expected==="pending") {
+        const intent = server._intents().get(selected);
+        assert.equal(intent.pickcode,"sharedsource");
+        assert.equal(intent.source_cid,"42");
+        assert.equal(intent.cloud_dir,"/cloud");
+        const tombstone = watcher.tombstoneFor(selected);
+        assert.ok(tombstone?.dup_exact);
+        assert.equal(tombstone.name, "", "不得给查重来源保留文件名回退");
+        assert.ok(queued<=1,"重复事件不得重复排队");
+      } else assert.equal(watcher.tombstoneFor(selected),null);
+    } finally { done(); }
+  });
+}
+
+test("V2 查重墓碑找不到明确 pickcode 时不回退到同名文件", async () => {
+  const {dir,media,files,server}=makeFixture(60,"exact");
+  const config=new Store(dir).getConfig();
+  let listing=0, deleted=0;
+  server._getClient=()=>({
+    async getDirList(){ listing++;return [{fid:"77",n:"same.mkv",pc:"different"}]; },
+    async deleteFile(){ deleted++;throw Error("不能按名字删"); },
+  });
+  const res=await server._strmDeleteWatcher._deleteTrackedEntry(files[1],{
+    mapping_id:"m1",cloud_dir:"/cloud",source_cid:"42",pickcode:"expected",name:"same.mkv",dup_exact:true
+  },config);
+  assert.equal(res,"absent");assert.equal(listing,1);assert.equal(deleted,0);
 });
 
-test("L2 小库上限有下限：总数 3 条时仍允许处理 1 个", async () => {
-  const fixture = makeFixture(3, "l2");
-  const files = fixture.files;
-  const server = fixture.server;
-  const unbind = allowDir(fixture.media);
+test("V2 没有保留副本闸门，整组可以直接删除", async () => {
+  const {dir,media,files,server}=makeFixture(110,"whole");
+  const done=allowDir(media);
   try {
-    // 上限 = max(1, min(50, floor(3*0.02))) = 1（没有下限时为 0 → 任何执行都被拒）。
-    const oneItems = [{ path: files[0], kind: "strm" }];
-    const oneOpts = { dryRun: true, items: oneItems };
-    const one = await server.dupExecute(oneOpts);
-    assert.equal(one.success, true, "总数 3 条时单条不得被上限拒：" + one.message);
-    assert.equal(one.data.rejected.some(r => /单次最多/.test(r.reason)), false, "单条不得报上限");
+    const store=new Store(dir),ledger=store.getStrmRecords();
+    for(let i=2;i<8;i++)ledger["k"+i].pickcode="pc"+i;
+    store.saveStrmRecords(ledger);
+    const payload=await prepareBatch(server,files.slice(0,2));
+    assert.equal(payload.items[0].groupKey,payload.items[1].groupKey);
+    const r=await server.dupExecute(payload);
+    assert.equal(r.success,true,r.message);
+    assert.equal(r.data.results.length,2);
+    assert.ok(r.data.results.every(x=>x.ok && x.local==="deleted"));
+    assert.ok(files.slice(0,2).every(x=>!fs.existsSync(x)));
+    assert.equal(server._intents().stats().total,0);
+  } finally { done(); }
+});
 
-    const twoItems = [ { path: files[0], kind: "strm" },  { path: files[1], kind: "strm" }];
-    const twoOpts = { dryRun: false, confirm: "处理2", items: twoItems };
-    const two = await server.dupExecute(twoOpts);
-    assert.equal(two.success, false);
-    assert.match(two.message, /单次最多 1 个/);
-  } finally { unbind(); }
+test("直接 unlink 失败时回滚账本及抑制，不交给反向删除", async () => {
+  const {dir,media,files,server}=makeFixture(60,"unlink-error"); const done=allowDir(media);
+  const selected=files[1], realUnlink=fs.unlinkSync;
+  let attempted=0, handoffs=0;
+  server._strmDeleteWatcher._handleSettledPath=()=>{handoffs++;return true;};
+  try {
+    const store=new Store(dir),before=store.getStrmRecords();
+    store.saveConfig({...store.getConfig(),strm_reverse_delete:true});
+    fs.unlinkSync=function(file){
+      if(file===selected){attempted++;throw Object.assign(Error("模拟失败"),{code:"EPERM"});}
+      return realUnlink.apply(this,arguments);
+    };
+    const result=await executeOne(server,selected);
+    assert.equal(attempted,1);assert.equal(result.data.results[0].local,"failed");
+    assert.match(result.data.results[0].reason,/模拟失败/);
+    assert.ok(fs.statSync(selected).isFile());assert.deepEqual(store.getStrmRecords(),before);
+    assert.equal(server._projectionBlocked(selected),false);
+    assert.equal(handoffs,0);assert.equal(server._intents().stats().total,0);
+    assert.equal(fs.existsSync(path.join(dir,"trash")),false);
+    assert.equal(server.dupAudit().data.items[0].deleted,undefined);
+  } finally {fs.unlinkSync=realUnlink;done();}
+});
+
+test("dup_cloud_status 按路径返回意图/墓碑状态，缺失或损坏只读且不动文件", () => {
+  const {dir,files,server}=makeFixture(7,"cloud-status");
+  const [a,b,c,d,e,f,g]=files;
+  const intent=path.join(dir,"strm_delete_intents.json"), tomb=path.join(dir,"strm_delete_tombstones.json");
+  const i=JSON.stringify({entries:{[a]:{state:"deleted"},[b]:{state:"pending"},[c]:{state:"unresolved",last_error:"坐标不足"},[e]:{state:"absent"}}});
+  const t=JSON.stringify({[b]:{state:"pending_confirm",last_error:"需人工确认"},[d]:{state:"failed",last_error:"配额不足"},[f]:{state:"pending"}});
+  fs.writeFileSync(intent,i); fs.writeFileSync(tomb,t);
+  server._getClient=()=>{throw Error("查询不得访问客户端");};
+  assert.deepEqual(server.dupCloudStatus({paths:[a,b,c,d,e,f,g,b]}).data.items,[
+    {path:a,cloud:"done"},{path:b,cloud:"pending",reason:"需人工确认"},
+    {path:c,cloud:"failed",reason:"坐标不足"},{path:d,cloud:"failed",reason:"配额不足"},
+    {path:e,cloud:"done",reason:"云端文件已不存在"},{path:f,cloud:"pending"},{path:g,cloud:"unknown"},
+  ]);
+  assert.equal(fs.readFileSync(intent,"utf8"),i); assert.equal(fs.readFileSync(tomb,"utf8"),t);
+  fs.writeFileSync(intent,"{bad");const entries=fs.readdirSync(dir).sort();
+  assert.deepEqual(server.dupCloudStatus({paths:[a]}).data.items,[{path:a,cloud:"unknown"}]);
+  assert.deepEqual(fs.readdirSync(dir).sort(),entries);assert.equal(fs.readFileSync(intent,"utf8"),"{bad");
+  for(const payload of [{paths:[]},{paths:["x.strm"]},{paths:Array(51).fill(a)}]) assert.equal(server.dupCloudStatus(payload).success,false);
+});
+
+test("批量删三个文件：三条 path 的账本记录全部清理、其它条目保留", async () => {
+  const {dir,media,files,server}=makeFixture(150,"ledger-batch");
+  const done=allowDir(media);
+  try {
+    const selected=files.slice(0,3),store=new Store(dir),before=store.getStrmRecords();
+    const payload=await prepareBatch(server,selected);
+    assert.equal(new Set(payload.items.map(x=>x.groupKey)).size,1);
+    const res=await server.dupExecute(payload);
+    assert.equal(res.success,true,res.message);
+    assert.deepEqual(res.data.results.map(row=>[row.path,row.ok,row.local]),selected.map(path=>[path,true,"deleted"]));
+    for (const path of selected) assert.throws(()=>fs.statSync(path),{code:"ENOENT"});
+    const after=store.getStrmRecords();
+    assert.deepEqual(after,Object.fromEntries(Object.entries(before).filter(([,rec])=>!selected.includes(rec.path))));
+    assert.equal(server.dupAudit().data.items.filter(row=>row.ok && row.deleted==="unlinked").length,3);
+  } finally { done(); }
 });

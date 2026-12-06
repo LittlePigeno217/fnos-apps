@@ -5,7 +5,7 @@
  *   S1 设置页危险项一律描边 danger，且有输入确认短语入口
  *   S2 查重页三段区块存在且标题正确（可处理 / 仅供参考 / 已排除）
  *   S3 只读档组内零可操作控件（无 checkbox、无删除按钮）
- *   S4 T5b 组带警示：这些是不同的云端文件，删本地只隐藏入口，云端仍占空间
+ *   S4 T5b 组带区别说明与动态反向删除提示
  *   S5 「建议保留」项勾选框 disabled
  *
  * 运行：node --test tests/redesign-batch3.test.js
@@ -42,67 +42,6 @@ function sliceBetween(src, a, b) {
   return src.slice(i, j);
 }
 
-// 在隔离沙箱里跑真实的 renderDupReport，捕获其生成的 HTML。
-function renderWith(report) {
-  const src = fnSourceFor(html, "renderDupReport");
-  const els = Object.create(null);
-  const el = (id) => (els[id] = els[id] || { id, innerHTML: "", textContent: "" });
-  const esc = (v) => String(v == null ? "" : v);
-  const escAttr = esc;
-  const fmtDupSize = (n) => String(n) + "B";
-  const fmtDupTime = () => "t";
-  const updateDupBadge = () => {};
-  const updateDupSelectionSummary = () => {};
-  const dupSelection = { clear() {}, set() {}, has() { return false; }, get() {}, delete() {} };
-  const make = new Function(
-    "el", "esc", "escAttr", "fmtDupSize", "fmtDupTime", "updateDupBadge",
-    "updateDupSelectionSummary", "dupSelection",
-    "var dupCurrentReport = null; function resetDupApproval(){} function syncDupSingleControls(){}\n" + fnSourceFor(html, "dupTypeName") + "\n" + src + "\nreturn renderDupReport;"
-  );
-  make(el, esc, escAttr, fmtDupSize, fmtDupTime, updateDupBadge, updateDupSelectionSummary, dupSelection)(report);
-  return {
-    html: els.dupGroups ? els.dupGroups.innerHTML : "",
-    status: els.dupStatus ? els.dupStatus.textContent : "",
-    counts: els.dupCounts ? els.dupCounts.textContent : "",
-    coverage: els.dupCoverage ? els.dupCoverage.textContent : "",
-    els,
-  };
-}
-
-function fixture() {
-  return {
-    scannedAt: 1700000000000,
-    groups: [
-      {
-        groupId: "g1", mode: "T5a", semantic: false, readonly: false, canProcess: true, idBody: "ABC-123",
-        keepSuggestion: "/tv/A.strm", reclaimBytes: 4096,
-        note: "同号同源：多份 .strm 指向同一个云端文件",
-        members: [
-          { path: "/tv/A.strm", size: 2048, mtime: 1700000000000, pickcode: "pickaaaabbbb" },
-          { path: "/tv/B.strm", canProcess: true, size: 2048, mtime: 1700000000001, pickcode: "pickccccdddd" },
-        ],
-      },
-      {
-        groupId: "g2", mode: "T5b", semantic: true, readonly: true, canProcess: false, idBody: "ABC-123",
-        keepSuggestion: "/tv/C.strm", reclaimBytes: 0,
-        note: "这些是不同的云端文件，删本地只隐藏入口，云端仍占空间",
-        members: [
-          { path: "/tv/C.strm", size: 1000, mtime: 0, pickcode: "x" },
-          { path: "/tv/D.strm", size: 2000, mtime: 0, pickcode: "y" },
-        ],
-      },
-    ],
-    counts: {
-      byMode: {
-        "T5a": { groups: 1, files: 2, reclaimBytes: 4096 },
-        "T5b": { groups: 1, files: 2, reclaimBytes: 0 },
-      },
-      excludedT8: { groups: 3, files: 7 },
-    },
-    coverage: { totalFiles: 100, withId: 80, withIdRate: 0.8, excludedT8: 3 },
-  };
-}
-
 test("S1 设置页危险项均为描边 danger，且含输入确认短语", () => {
   const settings = sliceBetween(html, 'id="tab-settings"', "</section>");
   assert.ok(settings.includes("settings-group danger-zone"), "危险区应独立成卡");
@@ -113,9 +52,8 @@ test("S1 设置页危险项均为描边 danger，且含输入确认短语", () =
   assert.doesNotMatch(records, /clearLogsBtn|clearLogs\(\)/, "日志页不得保留重复清空按钮");
   assert.doesNotMatch(settings, /runDupPurge\(\)/, "设置页只指向查重回收区，不再直接处理");
   const dup = sliceBetween(html, 'id="tab-dup"', "</section>");
-  const trashActions = sliceBetween(dup, 'id="dupTrashBox"', 'id="dupTrashList"');
-  assert.match(trashActions, /<button[^>]*class="btn btn-sm btn-danger"[^\n]*runDupPurge\(\)/, "彻底删除在查重回收区，仍使用描边危险按钮");
-  assert.equal((html.match(/<button[^\n]*runDupPurge\(\)/g) || []).length, 1, "彻底删除按钮全页唯一");
+  assert.match(dup,/id="dupAuditBox"/);
+  assert.doesNotMatch(dup,/runDupPurge|restoreDupItem/);
   for (const b of btns) {
     assert.match(b, /class="btn btn-danger"/, "危险项必须是描边 danger 变体：" + b);
     assert.ok(!/class="btn danger"/.test(b), "旧 danger 类名已并入 btn-danger：" + b);
@@ -127,164 +65,368 @@ test("S1 设置页危险项均为描边 danger，且含输入确认短语", () =
   assert.match(clear, /phrase:\s*"清空日志"/, "清空日志确认短语必须校验");
   assert.match(clear, /call\("records_clear", "POST", \{ scope: "log" \}\)/, "保留原提交调用");
 
-  const purge = fnSourceFor(html, "runDupPurge");
-  assert.match(purge, /openPhraseDialog\(\{/, "彻底删除需弹确认框");
-  assert.match(purge, /phrase:\s*"彻底删除" \+ count/, "彻底删除确认短语必须校验");
+
 });
 
-test("S2 查重页三段区块存在且标题正确", () => {
-  const out = renderWith(fixture());
-  const h = out.html;
-  assert.ok(h.includes('id="dupSecActionable"'), "缺少可处理区块");
-  assert.ok(h.includes('id="dupSecReadonly"'), "缺少仅供参考区块");
-  assert.ok(h.includes('id="dupSecExcluded"'), "缺少已排区块");
-  assert.ok(h.includes('<span class="dup-sec-title">可处理</span>'), "可处理标题错误");
-  assert.ok(h.includes('<span class="dup-sec-title">仅供参考</span>'), "仅供参考标题错误");
-  assert.ok(h.includes('<span class="dup-sec-title">已排除</span>'), "已排除标题错误");
-  assert.ok(h.includes("同号同源"), "可处理档应标注 T1–T5a");
-  assert.ok(h.includes("同号异源（云端不同文件）"), "仅供参考档应标注 T5b–T9");
-  assert.ok(h.includes("3 组 / 7 个文件"), "已排除应显示 T8 计数说明");
-  assert.ok(h.indexOf('id="dupSecActionable"') < h.indexOf('id="dupSecReadonly"'), "三段顺序应为可处理、仅供参考、已排除");
-  assert.ok(h.indexOf('id="dupSecReadonly"') < h.indexOf('id="dupSecExcluded"'), "三段顺序应为可处理、仅供参考、已排除");
-  assert.ok(out.coverage.includes("80/100"), "应显示覆盖率");
-  assert.ok(out.coverage.includes("80.0%"), "应显示番号覆盖率");
+const begin = html.indexOf('function fmtDupSize('), end = html.indexOf('/* 加载更早：', begin);
+const source = html.slice(begin,end);
+const file = (name, hasCoords = false) => ({path:`/tmp/v2/${name}.strm`,size:1024,mtime:Date.now(),hasCoords});
+const group = (groupKey, files) => ({groupKey, files, note:'这些文件可能重复', totalBytes:files.reduce((s,f)=>s+f.size,0)});
+const report = (groups, scannedFiles = 12) => ({schemaVersion:2, scannedFiles, groups});
+const esc = text => String(text).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+function dupFakeClock(){
+  let now=Date.now(), id=0; const tasks=new Map();
+  const add=(fn,ms,period)=>{ const key=++id; tasks.set(key,{fn,at:now+ms,period});return key; };
+  const clear=i=>tasks.delete(i);
+  return {
+    Date:class extends Date {static now(){return now;}},
+    setInterval:(fn,ms)=>add(fn,ms,ms),setTimeout:(fn,ms)=>add(fn,ms,0),clear,
+    size:()=>tasks.size,
+    async advance(ms){
+      const end=now+ms;
+      while(true){
+        const next=[...tasks.entries()].sort((a,b)=>a[1].at-b[1].at)[0];
+        if(!next || next[1].at>end)break;
+        const [key,t]=next; now=t.at;
+        if(t.period)t.at+=t.period;else tasks.delete(key);
+        t.fn();await Promise.resolve();await Promise.resolve();
+      }
+      now=end;
+    },
+  };
+}
+function harness({call=async()=>({success:false}), confirm=async()=>true, nodes=[], statuses=[]}={}){
+  const clock=dupFakeClock(), els=Object.create(null), doc={activeElement:null};
+  const el=id=>els[id] ||= {innerHTML:'',textContent:'',isConnected:true,hidden:id==='dupDetailDialog',dataset:{},inert:false,events:{},
+    addEventListener(name,fn){this.events[name]=fn;},focus(){doc.activeElement=this;},contains:()=>false,
+    querySelectorAll:sel=>sel==='.dup-card[data-group]'?nodes:sel==='[data-cloud-path]'?statuses:[],getAttribute:()=>null};
+  const init=new Function('call','el','document','esc','escAttr','openPhraseDialog','Date','setInterval','setTimeout','clearInterval','clearTimeout',
+    'function showToast(){} function showErrorBar(){} function hideErrorBar(){} function friendlyError(r){return r?.message||"网络错误";} function matchMedia(){return {matches:false}} function getComputedStyle(){return {getPropertyValue:()=>"160ms"}}\n' +
+    fnSourceFor(html, 'histDateKey') + '\n' + source + '\nreturn {renderDupReport,runDupScan,runDupSingleDelete,readDupReverseDelete,dupDeleteCopy,loadDupAudit,dupRemoveFile,dupFadeGroup,openDupGroupDialog,closeDupGroupDialog,stopDupCloudPolls, readCloud:path=>dupRowResults.get(path)?.cloud};');
+  return {els,clock,doc,...init(call,el,doc,esc,esc,confirm,clock.Date,clock.setInterval,clock.setTimeout,clock.clear,clock.clear)};
+}
+const g = () => group('g1',[file('A',true),file('B')]);
+const scan = data => ({success:true,data});
+const moved = (path, cloud='n/a',reason) => ({success:true,data:{results:[{path,ok:true,local:'deleted',cloud,reason}]}});
+
+test('V2-1 媒体名去后缀、异名带数量，note 为小字且无旧分类',()=>{
+  const h=harness(); h.renderDupReport(report([g()]));const out=h.els.dupGroups.innerHTML;
+  assert.match(out,/<button class="dup-card".*class="dup-card-name" title="A 等 2 个">A 等 2 个</);
+  assert.match(out,/class="dup-card-note"[^>]*>这些文件可能重复<.*2 个文件/);
+  assert.doesNotMatch(out,/T5b|可处理|只读|仅供参考|同号异源|dup-sec-/);
+  const same=group('same',[file('Film'),{...file('Film'),path:'/tmp/other/Film.STRM'}]);
+  h.renderDupReport(report([same]));assert.match(h.els.dupGroups.innerHTML,/class="dup-card-name" title="Film">Film</);
+});
+test('V2-2 成员四列、每行删除、坐标标记与路径 title',()=>{
+  const h=harness();h.renderDupReport(report([g()]));
+  h.openDupGroupDialog("g1"); const out=h.els.dupDetailRows.innerHTML;
+  assert.equal((out.match(/>删除<\/button>/g)||[]).length,2);
+  assert.match(out,/云端坐标 ✓/);assert.match(out,/云端坐标 —/);
+  assert.match(out,/title="\/tmp\/v2\/A.strm"/);
+  assert.match(html,/grid-template-columns: minmax\(0,1fr\) 88px 96px 96px/);
+});
+test('V2-3 开关两态各显示一次无口令确认，取消不执行',async()=>{
+  for(const enabled of [true,false]){
+    const dialogs=[],routes=[];
+    const h=harness({call:async name=>{routes.push(name);return scan({strm_reverse_delete:enabled});},confirm:async o=>{dialogs.push(o);return false;}});
+    h.renderDupReport(report([g()]));await h.runDupSingleDelete('/tmp/v2/A.strm','g1');
+    assert.deepEqual(routes,['get_config']);assert.equal(dialogs.length,1);assert.equal(dialogs[0].phrase,undefined);
+    assert.match(dialogs[0].desc,/直接删除，不可还原/);
+    assert.match(dialogs[0].desc,enabled ? /云端对应文件 1 个.*115 回收站/ : /仅删除本地 1 个，云端文件保留/);
+  }
+});
+test('V2-4 pending 显示已删除及待删除，不提供本地还原',async()=>{
+  const f=file('A',true),calls=[];
+  const h=harness({call:async (name,method,payload)=>{
+    calls.push({name,method,payload}); if(name==='get_config')return scan({strm_reverse_delete:true});
+    if(name==='dup_execute')return moved(f.path,'pending');
+    return scan({items:[{path:f.path,ok:true,action:'execute',groupKey:'g1',at:new Date().toISOString(),trashPath:'/tmp/trash/A.strm'}]});
+  }});
+  h.renderDupReport(report([group('g1',[f,file('B'),file('C')])]));h.openDupGroupDialog('g1');await h.runDupSingleDelete(f.path,'g1');
+  assert.deepEqual(calls.find(c=>c.name==='dup_execute'),{name:'dup_execute',method:'POST',payload:{items:[{path:f.path,groupKey:'g1'}]}});
+  assert.match(h.els.dupDetailRows.innerHTML,/已删除.*云端处理中…/s);
+  assert.doesNotMatch(h.els.dupDetailRows.innerHTML,/data-trash|>还原</);
+});
+test('V2-5 skipped 显示缺坐标且云端未触发，n/a 不显示云端反馈',async()=>{
+  for(const cloud of ['skipped','n/a']){
+    const h=harness({call:async name=>name==='get_config'?scan({strm_reverse_delete:true}):name==='dup_execute'?moved('/tmp/v2/B.strm',cloud):scan({items:[]})});
+    h.renderDupReport(report([g()]));await h.runDupSingleDelete('/tmp/v2/B.strm','g1');
+    assert.match(h.els.dupRecent.innerHTML,/已删除/);
+    if(cloud==='skipped')assert.match(h.els.dupRecent.innerHTML,/无云端坐标，未触发云端删除/);
+    else assert.doesNotMatch(h.els.dupRecent.innerHTML,/云端待删除|未触发云端删除/);
+  }
+});
+test('V2-6 2→1 先淡出，再移除当组、保留其他组',async()=>{
+  const anim=[];const node={dataset:{group:'g1'},style:{},getBoundingClientRect:()=>({height:90}),animate:(a)=>{anim.push(a);return {finished:Promise.resolve()};}};
+  const h=harness({nodes:[node],call:async name=>name==='get_config'?scan({strm_reverse_delete:false}):name==='dup_execute'?moved('/tmp/v2/A.strm'):scan({items:[]})});
+  h.renderDupReport(report([g(),group('g2',[file('C'),file('D')])]));h.openDupGroupDialog('g1');await h.runDupSingleDelete('/tmp/v2/A.strm','g1');
+  assert.equal(anim.length,1);assert.equal(anim[0][1].opacity,0);assert.equal(h.els.dupDetailDialog.hidden,true);
+  assert.doesNotMatch(h.els.dupGroups.innerHTML,/data-group="g1"/);assert.match(h.els.dupGroups.innerHTML,/data-group="g2"/);
+});
+test('V2-7 整组删空或 V2 仅剩一个成员，不画组并报检查量',()=>{
+  const h=harness(), src=report([group('solo',[file('A')])]);
+  const next=h.dupRemoveFile(src,'solo','/tmp/v2/A.strm');assert.deepEqual(next.groups,[]);
+  for (const data of [src,next]) {h.renderDupReport(data);assert.doesNotMatch(h.els.dupGroups.innerHTML,/class="dup-card"/);assert.match(h.els.dupGroups.innerHTML,/没有发现重复的 .strm（共检查 12 个）/);}
+});
+test('V2-8 操作日志可读历史和新删除事件，但无还原或清理入口',async()=>{
+  const h=harness({call:async()=>scan({items:[{path:'/tmp/old.strm',ok:true,action:'restore'},{path:'/tmp/new.strm',ok:true,action:'execute',deleted:'unlinked',cloud:'n/a'}]})});
+  await h.loadDupAudit();const out=h.els.dupAuditList.innerHTML;
+  assert.match(out,/历史记录/);assert.match(out,/已删除/);assert.doesNotMatch(out,/data-trash|<button|还原/);
+});
+test('V2-9 失败原因转义并就地提供重试，列表不消失',async()=>{
+  const h=harness({call:async name=>name==='get_config'?scan({strm_reverse_delete:false}):scan({results:[{path:'/tmp/v2/A.strm',ok:false,reason:'<unsafe>'}]})});
+  h.renderDupReport(report([g()]));h.openDupGroupDialog('g1');await h.runDupSingleDelete('/tmp/v2/A.strm','g1');
+  const out=h.els.dupDetailRows.innerHTML;
+  assert.match(out,/>重试<\/button>/);assert.match(out,/失败：&lt;unsafe>/);assert.doesNotMatch(out,/<unsafe>/);assert.match(h.els.dupDetailMetric.textContent,/2 个文件/);
+});
+test('V2-10 未知开关有后果警示，无坐标明确说只删本地',()=>{
+  const h=harness();assert.match(h.dupDeleteCopy(null,true),/状态未知.*可能同时删除/);assert.match(h.dupDeleteCopy(true,false),/无云端坐标/);
+});
+test('V2-11 旧 schema 不能展示成可执行组',async()=>{
+  const routes=[];const h=harness({call:async name=>{routes.push(name);return scan({});}});
+  h.renderDupReport({schemaVersion:1,groups:[g()]});await h.runDupSingleDelete('/tmp/v2/A.strm','g1');
+  assert.doesNotMatch(h.els.dupGroups.innerHTML,/>删除/);assert.deepEqual(routes,[]);
+});
+test('V2-12 审计仅最新执行项有还原入口，失败记录还可查看',async()=>{
+  const path='/tmp/v2/A.strm';const h=harness({call:async()=>scan({items:[{path,action:'execute',ok:true,trashPath:'/tmp/trash/A.strm'},{path,action:'restore',ok:true},{path,action:'execute',ok:false,error:'移动失败'}]})});
+  await h.loadDupAudit();assert.doesNotMatch(h.els.dupAuditList.innerHTML,/data-trash=/);assert.match(h.els.dupAuditList.innerHTML,/移动失败/);
+});
+test('V2-13 路径和后端 note 都作为纯文本渲染',()=>{
+  const h=harness();const f=file('<bad"');h.renderDupReport(report([{...g(),note:'<tag>',files:[f,file('C')]}]));
+  const out=h.els.dupGroups.innerHTML;assert.match(out,/&lt;tag>/);assert.match(out,/&lt;bad&quot;/);assert.doesNotMatch(out,/<tag>|<bad/);
+});
+test('V2-14 没有旧入口，原审计保留，清理入口取消',()=>{
+  const p=sliceBetween(html,'id="tab-dup"','</section>');assert.doesNotMatch(p,/T5b|可处理|只读|仅供参考|同号异源|dupPreview|dupSelectAll/);
+  assert.match(p,/dupScanBtn/);assert.match(p,/dupAuditBox/);assert.doesNotMatch(p,/runDupPurge|restoreDupItem/);
 });
 
-test("S3 只读档组内零可操作控件，保留路径文本", () => {
-  const h = renderWith(fixture()).html;
-  const ro = h.slice(h.indexOf('id="dupSecReadonly"'), h.indexOf('id="dupSecExcluded"'));
-  assert.ok(ro.includes('>同号异源（云端不同文件）<'), "只读档应渲染 T5b 组");
-  assert.ok(!/<input/i.test(ro), "只读档不得有勾选框");
-  assert.ok(!/checkbox/i.test(ro), "只读档不得有 checkbox");
-  assert.ok(!/toggleDupSelection/.test(ro), "只读档不得绑定选择逻辑");
-  assert.ok(!/删除/.test(ro), "只读档不得有删除按钮");
-  assert.match(ro, /class="dup-path" title="\/tv\/C\.strm"/);
-  assert.doesNotMatch(ro, /<button\b/);
-  // 反证：可处理档确实有勾选框
-  const act = h.slice(h.indexOf('id="dupSecActionable"'), h.indexOf('id="dupSecReadonly"'));
-  assert.ok(/<input type="checkbox"/.test(act), "可处理档应有勾选框");
+
+test('V2-15 列表紧凑数值走已有间距令牌，删除按钮等高',()=>{
+  assert.match(html,/\.dup-body \{[^}]*gap: var\(--sp-2\)/);
+  assert.match(html,/\.dup-card \{[^}]*padding: var\(--sp-1\) var\(--sp-2\)/);
+  assert.match(html,/\.dup-file-row \{[^}]*padding-block: calc\(var\(--sp-1\) \/ 2\)/);
+  assert.match(html,/\.dup-file-actions \.btn \{ height: 24px/);
 });
 
-test("S4 T5b 组带明确警示文案", () => {
-  const h = renderWith(fixture()).html;
-  const ro = h.slice(h.indexOf('id="dupSecReadonly"'), h.indexOf('id="dupSecExcluded"'));
-  assert.ok(ro.includes("这些是不同的云端文件，删本地只隐藏入口，云端仍占空间"), "T5b 必须有云端占用警示");
-  assert.ok(html.includes("这些是不同的云端文件，删本地只隐藏入口，云端仍占空间"), "警示文案应写入源码");
+test('卡片点击打开 Dialog：完整成员，默认关闭焦点，Tab 环绕和 Esc 回焦',()=>{
+  const h=harness();h.renderDupReport(report([g()]));
+  const htmlOf=h.els.dupGroups.innerHTML;
+  assert.match(htmlOf,/tabindex="0" aria-haspopup="dialog".*onclick="openDupGroupDialog/);
+  assert.doesNotMatch(htmlOf,/<details|>删除<\/button>/);
+  h.openDupGroupDialog('g1');const overlay=h.els.dupDetailDialog, close=h.els.dupDetailClose;
+  assert.equal(overlay.hidden,false);assert.equal(h.doc.activeElement,close);
+  assert.equal(h.els.dupDetailTitle.textContent,'A 等 2 个');
+  assert.match(h.els.dupDetailMetric.textContent,/2 个文件/);
+  assert.equal((h.els.dupDetailRows.innerHTML.match(/>删除<\/button>/g)||[]).length,2);
+  assert.match(h.els.dupDetailRows.innerHTML,/云端坐标 ✓/);assert.match(h.els.dupDetailRows.innerHTML,/云端坐标 —/);
+  const first={focus(){h.doc.activeElement=this;}};overlay.querySelectorAll=()=>[first,close];
+  let prevented=0;
+  overlay.events.keydown({key:'Tab',preventDefault:()=>prevented++});assert.equal(h.doc.activeElement,first);
+  overlay.events.keydown({key:'Tab',shiftKey:true,preventDefault:()=>prevented++});assert.equal(h.doc.activeElement,close);
+  overlay.events.keydown({key:'Escape',preventDefault:()=>prevented++});
+  assert.equal(prevented,3);assert.equal(overlay.hidden,true);assert.equal(h.doc.activeElement,h.els.dupScanBtn);
 });
 
-test("S5 「建议保留」项勾选框 disabled", () => {
-  const h = renderWith(fixture()).html;
-  const act = h.slice(h.indexOf('id="dupSecActionable"'), h.indexOf('id="dupSecReadonly"'));
-  assert.ok(
-    act.includes('<input type="checkbox" data-path="/tv/A.strm" data-group="g1" disabled aria-label='),
-    "建议保留项勾选框必须 disabled"
-  );
-  assert.ok(act.includes('data-path="/tv/B.strm" data-group="g1" data-dup-select aria-label='), "非建议保留项可勾选");
-  assert.equal((act.match(/ disabled /g) || []).length, 1, "只有建议保留项被禁用");
-  assert.ok(act.includes('<span class="pill ok">建议保留</span>'), "建议保留应有 Badge");
+test('云端 UI 3：卡片累计已删数量',async()=>{
+  const h=harness({call:async(name,_method,p)=>name==='get_config'?scan({strm_reverse_delete:false}):name==='dup_execute'?moved(p.items[0].path):scan({items:[]})});
+  h.renderDupReport(report([group('four',['A','B','C','D'].map(n=>file(n)))]));
+  await h.runDupSingleDelete('/tmp/v2/A.strm','four'); await h.runDupSingleDelete('/tmp/v2/B.strm','four');
+  assert.doesNotMatch(h.els.dupGroups.innerHTML,/<details/);
+  assert.match(h.els.dupGroups.innerHTML,/<button class="dup-card".*已删 2<\/small>/s);
 });
 
-test("H1 全部只读时解释为何没有可选项，只读组数来自报告", () => {
-  const report = fixture();
-  const readOnly = report.groups[1];
-  report.groups = [readOnly, { ...readOnly, groupId: "g3" }, { ...readOnly, groupId: "g4" },
-    { ...readOnly, groupId: "g5", readonly: undefined }];
-  const { html: rendered } = renderWith(report);
-  const hint = rendered.match(/<span class="muted dup-sec-tip" id="dupReadonlyHint" title="([^"]+)">([^<]+)<\/span>/);
-  assert.ok(hint);
-  assert.match(hint[2], /其中 3 组只读.*删本地不会释放云端空间/);
-  assert.equal(hint[1], hint[2]);
-  assert.doesNotMatch(rendered, /type="checkbox"/);
+function cloudHarness(get, withStatus=true){
+  const path='/tmp/v2/A.strm', statuses=withStatus?[{dataset:{cloudPath:path},textContent:''}]:[];
+  let hits=0,lastSignal;
+  const h=harness({statuses,call:async(name,_method,p,signal)=>{
+    if(name==='get_config')return scan({strm_reverse_delete:true});
+    if(name==='dup_execute')return moved(path,'pending');
+    if(name==='dup_cloud_status'){
+      assert.deepEqual(p,{paths:[path]});++hits;lastSignal=signal;
+      return get(hits,path);
+    }
+    return scan({items:[]});
+  }});
+  h.renderDupReport(report([g()]));
+  return {...h,path,status:statuses[0],hits:()=>hits,signal:()=>lastSignal};
+}
+const cloudReply=(path,cloud,reason)=>scan({items:[{path,cloud,reason}]});
+
+test('云端 UI 4：pending 开始，1 秒后 done 停止，只改反馈且终态保留',async()=>{
+  const h=cloudHarness((count,path)=>cloudReply(path,count===1?'pending':'done'));
+  await h.runDupSingleDelete(h.path,'g1');
+  assert.equal(h.hits(),1);assert.match(h.els.dupRecent.innerHTML,/云端处理中/);
+  const rendered=h.els.dupGroups.innerHTML;
+  await h.clock.advance(1000);assert.equal(h.hits(),2);assert.equal(h.clock.size(),0);
+  assert.match(h.status.textContent,/云端已删除/);assert.equal(h.els.dupGroups.innerHTML,rendered);
+  await h.clock.advance(10000);assert.equal(h.hits(),2);
+  h.renderDupReport(report([]));assert.match(h.els.dupRecent.innerHTML,/云端已删除/);
 });
 
-test("H2 有可处理组、无只读组或报告无效时不显示说明", () => {
-  const report = fixture();
-  for (const data of [report, { ...report, groups: [] }, null]) {
-    assert.doesNotMatch(renderWith(data).html, /id="dupReadonlyHint"/);
+test('云端 UI 5：failed 停止并保留服务端原因',async()=>{
+  const h=cloudHarness((_count,path)=>cloudReply(path,'failed','目录不可用'));
+  await h.runDupSingleDelete(h.path,'g1');await h.clock.advance(0);
+  assert.equal(h.clock.size(),0);assert.match(h.status.textContent,/本地已删除，云端仍在：目录不可用/);
+});
+
+test('云端 UI 6：超时最多六次，未知结果停止；挂起请求也被截止取消',async()=>{
+  const pending=cloudHarness((_count,path)=>cloudReply(path,'pending'));
+  await pending.runDupSingleDelete(pending.path,'g1');await pending.clock.advance(6000);
+  assert.equal(pending.hits(),6);assert.equal(pending.clock.size(),0);assert.match(pending.status.textContent,/云端状态未知，去同步页查看/);
+  const missing=cloudHarness((_count,path)=>cloudReply(path,'unknown'));
+  await missing.runDupSingleDelete(missing.path,'g1');await missing.clock.advance(6000);
+  assert.equal(missing.hits(),1);assert.equal(missing.clock.size(),0);
+  const stalled=cloudHarness(()=>new Promise(()=>{}));
+  await stalled.runDupSingleDelete(stalled.path,'g1');await stalled.clock.advance(6000);
+  assert.equal(stalled.hits(),1);assert.equal(stalled.signal().aborted,true);assert.equal(stalled.clock.size(),0);
+});
+
+test('云端 UI 7：组删空从列表消失，切页取消轮询并防止晚到响应覆盖',async()=>{
+  let release;
+  const h=cloudHarness(()=>new Promise(resolve=>{release=resolve;}));
+  await h.runDupSingleDelete(h.path,'g1');
+  const all=h.dupRemoveFile(report([group('solo',[file('A')])]),'solo',h.path);h.renderDupReport(all);
+  assert.doesNotMatch(h.els.dupGroups.innerHTML,/class="dup-card"/);assert.match(h.els.dupGroups.innerHTML,/没有发现重复/);
+  h.stopDupCloudPolls();assert.equal(h.signal().aborted,true);assert.equal(h.clock.size(),0);
+  release(cloudReply(h.path,'done'));await h.clock.advance(6000);
+  assert.equal(h.hits(),1);assert.equal(h.readCloud(h.path),'unknown');
+  assert.match(html,/else \{ stopDupCloudPolls\(\); closeDupGroupDialog/);assert.match(html,/addEventListener\("pagehide", stopDupCloudPolls\)/);
+});
+
+test('查重工具栏仅保留扫描按钮，扫描后组头仍显示文件数', async () => {
+  const page = sliceBetween(html, '<section id="tab-dup"', '</section>');
+  const toolbar = sliceBetween(page, '<div class="seg seg-actions">', '<div class="ui-errorbar"');
+  assert.match(toolbar, /id="dupScanBtn" onclick="withBusy\(this,\(\)=>runDupScan\(\)\)">开始扫描<\/button>/);
+  assert.doesNotMatch(toolbar, /dupCounts|dupStatus|组数|文件数|共扫描|\b\d+\s*(组|个文件)|class="grow"/);
+  const calls=[];
+  const h=harness({call:async (...args)=>{calls.push(args);return scan(report([g()]));}});
+  await h.runDupScan();
+  assert.deepEqual(calls, [['dup_scan','POST',{force:true}]]);
+  assert.match(h.els.dupGroups.innerHTML, /class="dup-metric">2 个文件/);
+  assert.doesNotMatch(fnSourceFor(html,'renderDupReport'), /dupCounts|dupStatus/);
+});
+
+test('卡片三档列数、等高、无折叠状态变量',()=>{
+  assert.match(html,/\.dup-body \{[^}]*display: grid; grid-template-columns: minmax\(0,1fr\)[^}]*align-items: stretch/);
+  assert.match(html,/@media \(min-width: 768px\) \{ \.dup-body \{ grid-template-columns: repeat\(3,minmax\(0,1fr\)\)/);
+  assert.match(html,/@media \(min-width: 1280px\) \{ \.dup-body \{ grid-template-columns: repeat\(4,minmax\(0,1fr\)\)/);
+  assert.match(html,/\.dup-card:hover \{/);assert.match(html,/\.dup-card:focus-visible \{/);
+  assert.doesNotMatch(html,/dupExpandedGroups|dupRememberGroup/);
+});
+
+test('列表替换为空时弹窗自动关闭、去掉卡片并显示空态',()=>{
+  const h=harness(); h.renderDupReport(report([g()]));h.openDupGroupDialog('g1');
+  assert.equal(h.els.dupDetailDialog.hidden,false);
+  h.renderDupReport(report([]));
+  assert.equal(h.els.dupDetailDialog.hidden,true);assert.equal(h.doc.activeElement,h.els.dupScanBtn);
+  assert.doesNotMatch(h.els.dupGroups.innerHTML,/class="dup-card"/);assert.match(h.els.dupGroups.innerHTML,/没有发现重复/);
+});
+
+test('行按钮复用同一确认层与单条删除，底层暂停焦点',async()=>{
+  let h;const seen=[];
+  h=harness({confirm:async opts=>{seen.push(opts);assert.equal(h.els.dupDetailDialog.inert,true);return false;},
+    call:async name=>{assert.equal(name,'get_config');return scan({strm_reverse_delete:false});}});
+  h.renderDupReport(report([g()]));h.openDupGroupDialog('g1');
+  const rows=h.els.dupDetailRows.innerHTML;
+  assert.match(rows,/withBusy\(this,\(\)=>runDupSingleDelete/);
+  await h.runDupSingleDelete('/tmp/v2/A.strm','g1');
+  assert.equal(seen.length,1);assert.match(seen[0].desc,/不可还原/);assert.equal(h.els.dupDetailDialog.inert,false);
+  assert.equal(h.els.dupDetailDialog.hidden,false);assert.equal(h.doc.activeElement,h.els.dupDetailClose);
+  assert.ok(html.indexOf('id="dupDetailDialog"')<html.indexOf('id="uiDialog"'), '确认位于同层级 DOM 后方');
+});
+
+function floatingFixture(){
+  const card={dataset:{group:'g1'},focus(){h.doc.activeElement=this;}};
+  const h=harness({nodes:[card]});
+  h.renderDupReport(report([g()]));h.openDupGroupDialog('g1');
+  return {...h,card,backdrop:h.els.dupDetailDialog,panel:h.els.dupDetailRows};
+}
+function pointerClick(backdrop, down, up, target){
+  backdrop.events.pointerdown({target:down});
+  backdrop.events.pointerup({target:up});
+  backdrop.events.click({target});
+}
+test('悬浮 1：原遮罩固定覆盖全屏，居中且半透明',()=>{
+  assert.match(html, /id="dupDetailDialog" class="qr-overlay"/);
+  assert.match(html, /\.qr-overlay\s*\{[^}]*position: fixed; inset: 0;[^}]*place-items: center;[^}]*background: rgba\(0, 0, 0, \.62\)/);
+});
+test('悬浮 2：窗口限宽限高，内部滚动，背景锁定',()=>{
+  assert.match(html, /\.qr-card\.dup-detail-dialog \{[^}]*max-width: 720px; max-height: 80vh;[^}]*overflow: auto/);
+  assert.match(html, /\.dup-dialog-list \{[^}]*overflow-y: auto/);
+  assert.match(html, /html:has\(#dupDetailDialog:not\(\[hidden\]\)\) \{ overflow: hidden; \}/);
+});
+test('悬浮 3：直接点遮罩可关',()=>{
+  const {backdrop}=floatingFixture();pointerClick(backdrop,backdrop,backdrop,backdrop);assert.equal(backdrop.hidden,true);
+});
+test('悬浮 4：内容点击不关，从内拖到外或从外拖到内也不关',()=>{
+  const {backdrop,panel}=floatingFixture();
+  for(const [down,up,target] of [[panel,panel,panel],[panel,backdrop,backdrop],[backdrop,panel,backdrop]]){
+    pointerClick(backdrop,down,up,target);assert.equal(backdrop.hidden,false);
+  }
+});
+test('悬浮 5：关闭按钮可关',()=>{
+  const {els,backdrop}=floatingFixture();els.dupDetailClose.events.click();assert.equal(backdrop.hidden,true);
+});
+test('悬浮 6：Esc 关闭并阻止默认动作',()=>{
+  const {backdrop}=floatingFixture();let prevented=false;
+  backdrop.events.keydown({key:'Escape',preventDefault(){prevented=true;}});
+  assert.equal(prevented,true);assert.equal(backdrop.hidden,true);
+});
+test('悬浮 7：120ms 淡出结束才隐藏，焦点返回原卡片',async()=>{
+  const {backdrop,card,doc,els}=floatingFixture();let finish, call;
+  backdrop.animate=(frames,opts)=>{call={frames,opts};return {finished:new Promise(resolve=>{finish=resolve;}),cancel(){}};};
+  els.dupDetailClose.events.click();
+  assert.deepEqual(call.frames,[{opacity:1},{opacity:0}]);assert.equal(call.opts.duration,120);
+  assert.equal(backdrop.hidden,false);assert.equal(backdrop.inert,true);assert.notEqual(doc.activeElement,card);
+  finish();await Promise.resolve();assert.equal(backdrop.hidden,true);assert.equal(backdrop.inert,false);assert.equal(doc.activeElement,card);
+});
+
+test('收窄 1/4：4／3／2 列，420px 以下单列，同排拉伸等高',()=>{
+  assert.match(html,/\.dup-body \{[^}]*grid-template-columns: minmax\(0,1fr\)[^}]*align-items: stretch/);
+  for (const [width,count] of [[420,2],[768,3],[1280,4]]) {
+    assert.ok(html.includes(`@media (min-width: ${width}px) { .dup-body { grid-template-columns: repeat(${count},minmax(0,1fr)); } }`));
+  }
+});
+test('收窄 2/3：卡片及弹窗不渲染合计或 GB，但仍显示文件数',()=>{
+  const h=harness();h.renderDupReport(report([{...g(),totalBytes:8*1024**3}]));h.openDupGroupDialog('g1');
+  assert.match(h.els.dupGroups.innerHTML,/class="dup-metric">2 个文件</);
+  assert.doesNotMatch(h.els.dupGroups.innerHTML,/合计|\bGB\b/);
+  assert.equal(h.els.dupDetailMetric.textContent,'2 个文件');
+});
+test('收窄 5：媒体名最多显示两行且 title 保留完整文本',()=>{
+  const media='长媒体名称'.repeat(20),h=harness();h.renderDupReport(report([group('long',[file(media),file(media)])]));
+  assert.match(html,/\.dup-card-name \{[^}]*-webkit-line-clamp: 2; overflow: hidden/);
+  assert.ok(h.els.dupGroups.innerHTML.includes(`title="${media}">${media}</span>`));
+});
+
+test('账本孤儿提示只在正数显示，可展开三条完整转义样本，零条或旧报告隐藏',()=>{
+  const h=harness(), path='/tmp/fixture/"<film>.strm';
+  h.renderDupReport({...report([g()]),orphanLedger:{count:9,samples:[path,'/tmp/b.strm','/tmp/c.strm','/tmp/d.strm']}});
+  const box=h.els.dupOrphanLedger, note=h.els.dupOrphanLedgerNote, list=h.els.dupOrphanLedgerSamples;
+  assert.equal(box.hidden,false);
+  assert.equal(note.textContent,'另有 9 条账本记录对应的文件已不存在（可能是已删除），不参与查重');
+  assert.match(html,/<details class="dup-orphans" id="dupOrphanLedger" hidden>\s*<summary>[^\n]+查看<\/span><\/summary>\s*<ul[^>]*id="dupOrphanLedgerSamples"/);
+  assert.match(html,/\.dup-orphans-samples \{ position: absolute;/);
+  assert.match(list.innerHTML, /title="\/tmp\/fixture\/&quot;&lt;film>\.strm"/);
+  assert.doesNotMatch(list.innerHTML, /<film>|\/tmp\/d\.strm/);
+  assert.equal((list.innerHTML.match(/<li /g)||[]).length,3);
+  assert.match(h.els.dupGroups.innerHTML,/class="dup-card"/);
+  box.open=true;
+  for (const empty of [{...report([]),orphanLedger:{count:0,samples:[path]}},report([]),null]) {
+    h.renderDupReport(empty);
+    assert.equal(box.hidden,true);assert.equal(box.open,false);assert.equal(note.textContent,'');assert.equal(list.innerHTML,'');
   }
 });
 
-test("H3 说明只用次要色，固定单行与计数概览分离", () => {
-  const data = fixture(); data.groups.shift();
-  const rendered = renderWith(data).html;
-  assert.match(rendered, /id="dupSecReadonly"[^>]*><div class="dup-sec-head">[^\n]+id="dupReadonlyHint" title=/);
-  assert.match(html, /\.dup-sec-tip[^{}]*\{[^}]*white-space:\s*nowrap;\s*text-overflow:\s*ellipsis/);
-  assert.match(html, /\.dup-sec-tip\s*\{[^}]*color:\s*var\(--muted\)/);
-});
-
-test("C1 折叠卡与说明收紧，成员六列和 22px 行高", () => {
-  assert.match(html, /\.dup-group \{[^}]*padding: 6px 8px/);
-  assert.match(html, /\.dup-body, \.dup-section \{[^}]*gap: var\(--sp-1\)/);
-  assert.match(html, /\.dup-note, \.dup-warn \{ margin: 2px 0 0/);
-  assert.match(html, /\.dup-file-row \{ display: grid; grid-template-columns: 20px minmax\(0,1fr\) 68px 88px 56px 92px;[^}]*padding: 2px 0; line-height: 17px/);
-  assert.match(html, /\.dup-member \{[^}]*border-top: 1px/);
-});
-
-test("C2 组标题单行省略，title 保留完整信息", () => {
-  const rendered = renderWith(fixture()).html;
-  assert.match(html, /\.dup-group-head[^{}]*\{[^}]*white-space: nowrap; text-overflow: ellipsis/);
-  assert.match(rendered, /<summary title="同号同源 · g1 · ABC-123 · 2 项 · 可回收 [^"]+">/);
-  assert.match(rendered, /<\/summary><div class="dup-note">/, "说明留在展开内容中");
-});
-
-test("C3 三段用不同既有语义色的左侧 3px 条区分", () => {
-  assert.match(html, /\.dup-sec-head \{[^}]*border-inline-start: 3px solid var\(--ok\)/);
-  assert.match(html, /\.dup-sec-readonly > \.dup-sec-head \{ border-inline-start-color: var\(--accent\)/);
-  assert.match(html, /\.dup-sec-excluded > \.dup-sec-head \{ border-inline-start-color: var\(--muted\)/);
-});
-
-test("C4 仅可处理成员有描边删除按钮，不给建议保留项或只读组", () => {
-  const rendered = renderWith(fixture()).html;
-  const act = sliceBetween(rendered, 'id="dupSecActionable"', 'id="dupSecReadonly"');
-  const ro = sliceBetween(rendered, 'id="dupSecReadonly"', 'id="dupSecExcluded"');
-  assert.equal((act.match(/data-dup-delete/g) || []).length, 1);
-  assert.match(act, /<button class="btn btn-sm btn-danger"[^>]*data-dup-delete data-path="\/tv\/B\.strm"/);
-  assert.doesNotMatch(ro, /<button\b|<input\b/);
-});
-
-test("C5 勾选禁用单条并解释原因，单条忙时禁用勾选", () => {
-  const button = {}, cb = {dataset:{path:"/tv/B.strm"}}, all = {};
-  const doc = { querySelectorAll: selector => [selector.includes("-delete") ? button : cb] };
-  const select = new Map();
-  const sync = new Function("document", "el", "dupSelection", "dupSingleBusy",
-    fnSourceFor(html, "syncDupSingleControls") + "\nreturn syncDupSingleControls;");
-  const idle = sync(doc, () => all, select, false);
-  idle(); assert.equal(button.disabled, false);
-  select.set(cb.dataset.path, {}); idle();
-  assert.equal(button.disabled, true); assert.match(button.title, /取消勾选/); assert.equal(cb.checked, true);
-  select.clear(); sync(doc, () => all, select, true)();
-  assert.equal(button.disabled, true); assert.equal(cb.disabled, true); assert.equal(all.disabled, true);
-  idle(); assert.equal(button.disabled, false); assert.equal(cb.disabled, false);
-});
-
-test("C6 查重页不再提供复制路径和事件", () => {
-  assert.doesNotMatch(html, /复制路径|copyDupPath/);
-  assert.match(renderWith(fixture()).html, /class="dup-path" title="\/tv\/B\.strm"/);
-});
-
-test("C7 单条先预览和确认短语，再携绑定令牌执行；拒绝、取消、勾选时无写入", async () => {
-  const item = {path:"/tv/B.strm", groupKey:"g1", kind:"strm", size:42};
-  async function run({answer=true, accepted=true, selected=false} = {}) {
-    const events=[];
-    const sel=selected ? new Map([[item.path,item]]) : new Map();
-    const call=async (route, method, payload)=>{
-      events.push({route,method,payload});
-      return {success:true,data:payload.dryRun ? (accepted ? {ok:1,confirmToken:"preview-fixture"} : {ok:0,rejected:[{reason:"只读"}]}) : {ok:1}};
-    };
-    const dialog=async opts=>{events.push(opts); return answer;};
-    const bind=new Function("dupSelection","dupPickItem","call","openPhraseDialog", `
-      let dupSingleBusy=false,dupCurrentReport={}; function el(){} function syncDupSingleControls(){} function syncDupChecks(){}
-      function hideErrorBar(){} function showErrorBar(){} function showToast(){} function fmtDupSize(){return "42 B";}
-      async function loadDupPage(){} async function loadDupAudit(){}
-      ${fnSourceFor(html,"runDupSingleDelete")}\nreturn runDupSingleDelete;`);
-    await bind(sel, () => item, call, dialog)(item.path,item.groupKey);
-    return events;
-  }
-  const [preview, dialog, execute] = await run();
-  assert.deepEqual(preview, {route:"dup_execute",method:"POST",payload:{dryRun:true,items:[item]}});
-  assert.equal(dialog.phrase,"处理1"); assert.match(dialog.desc,/移入回收区并从账本移除/);
-  assert.deepEqual(execute, {route:"dup_execute",method:"POST",payload:{dryRun:false,confirm:"处理1",confirmToken:"preview-fixture",items:[item]}});
-  assert.equal((await run({answer:false})).length,2);
-  assert.equal((await run({accepted:false})).length,1);
-  assert.equal((await run({selected:true})).length,0);
+test('清账部分失败：已删除成员仍从组中移除，失败原因留在反馈且没有重试按钮',async()=>{
+  const path='/tmp/v2/A.strm';
+  const h=harness({call:async name=>name==='get_config'?scan({strm_reverse_delete:true}):name==='dup_execute'
+    ? scan({results:[{path,ok:false,local:'deleted',ledger:'failed',cloud:'skipped',reason:'文件已删，账本未删'}]})
+    : scan({items:[]})});
+  h.renderDupReport(report([g()]));h.openDupGroupDialog('g1');
+  await h.runDupSingleDelete(path,'g1');
+  assert.equal(h.els.dupDetailDialog.hidden,true);
+  assert.match(h.els.dupGroups.innerHTML,/没有发现重复/);
+  assert.match(h.els.dupRecent.innerHTML,/部分失败：文件已删，账本未删/);
+  assert.doesNotMatch(h.els.dupRecent.innerHTML,/runDupSingleDelete|>重试|无云端坐标/);
 });
