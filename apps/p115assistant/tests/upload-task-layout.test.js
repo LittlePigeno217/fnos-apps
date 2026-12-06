@@ -173,7 +173,7 @@ test("T4 配对管理位于设置页上传组内部且默认折叠", () => {
   const manager = sliceBetween(uploadGroup, details[0], "</details>");
   const summary = sliceBetween(manager, "<summary>", "</summary>");
   assert.match(summary, /配对管理/);
-  assert.match(summary, /低频/, "摘要标注低频操作");
+  assert.match(summary, /新增、修改或移除/, "摘要说明可新增/修改/移除配对");
   assert.match(manager, /id="mappingTable"/, "配对表收进折叠体");
   assert.match(manager, /onclick="addMappingCard\(\)"/, "添加配对仍在折叠体内");
   assert.doesNotMatch(uploadSection, /id="(?:mappingManager|mappingTable|mappingList)"|onclick="addMappingCard\(\)"/, "上传页不留配对编辑入口");

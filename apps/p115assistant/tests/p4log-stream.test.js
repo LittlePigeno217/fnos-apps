@@ -129,7 +129,7 @@ test("L7 legacy 记录不渲染，整页旧记录提示", () => {
   assert.equal(legacy({ originId: undefined, id: "1796394086487-m1" }), false);
   assert.match(fnSource("logStreamItems"), /filter\(x => x && !isLegacyRecord\(x\)\)/);
   assert.match(fnSource("loadEarlierLogs"), /logEarlierLegacyOnly/);
-  assert.ok(html.includes("更早仅旧日志"));
+  assert.ok(html.includes("更早记录已归档，无法继续加载"));
 });
 
 test("L8 新样式只用既有令牌（ui-tokens 6/6）", () => {

@@ -2939,7 +2939,7 @@ class Server {
       });
     } catch (err) {
       console.error(`获取二维码失败：${err.message}`);
-      return error(`获取二维码失败: ${err.message}`);
+      return error(`获取二维码失败：${err.message}`);
     }
   }
 
@@ -3018,7 +3018,7 @@ class Server {
       return ok({ cid: target, items });
     } catch (err) {
       console.error(`列目录失败：${err.message}`);
-      return error(`列目录失败: ${err.message}`);
+      return error(`列目录失败：${err.message}`);
     }
   }
 
@@ -3034,7 +3034,7 @@ class Server {
       return ok({ cid: target, items });
     } catch (err) {
       console.error(`浏览目录失败：${err.message}`);
-      return error(`浏览目录失败: ${err.message}`);
+      return error(`浏览目录失败：${err.message}`);
     }
   }
 
@@ -3052,7 +3052,7 @@ class Server {
     } catch (err) {
       this._invalidateBrowseCache();   // 1.6.6：失败也刷（否则"已存在→失败→列表仍旧→再失败"死锁）
       console.error(`新建目录失败：${err.message}`);
-      return error(`新建目录失败: ${err.message}`);
+      return error(`新建目录失败：${err.message}`);
     }
     this._invalidateBrowseCache();
     return ok(undefined, `已新建目录 ${name}`);
@@ -3062,14 +3062,14 @@ class Server {
     const data = payload || {};
     const fileId = String(data.file_id || "").trim();
     const name = String(data.name || "").trim();
-    if (!fileId) return error("缺少要改名的文件 ID");
+    if (!fileId) return error("请先选择要重命名的文件");
     if (!name) return error("新名字不能为空");
     try {
       await this._getClient().renameItem(fileId, name);
     } catch (err) {
       this._invalidateBrowseCache();   // 1.6.6：失败也刷（可能与云端实际状态不一致）
       console.error(`改名失败：${err.message}`);
-      return error(`改名失败: ${err.message}`);
+      return error(`改名失败：${err.message}`);
     }
     this._invalidateBrowseCache();
     return ok(undefined, `已改名为 ${name}`);
@@ -3091,7 +3091,7 @@ class Server {
     } catch (err) {
       this._invalidateBrowseCache();   // 1.6.6：失败也刷（部分成功/超时都可能不一致）
       console.error(`删除失败：${err.message}`);
-      return error(`删除失败: ${err.message}`);
+      return error(`删除失败：${err.message}`);
     }
     this._invalidateBrowseCache();
     return ok(undefined, `已删除 ${ids.length} 项`);
@@ -3151,7 +3151,7 @@ class Server {
       });
     } catch (err) {
       console.error(`浏览本地目录失败：${err.message}`);
-      return error(`浏览本地目录失败: ${err.message}`);
+      return error(`浏览本地目录失败：${err.message}`);
     }
   }
 
@@ -3262,7 +3262,7 @@ class Server {
 
   deleteUploadMapping(payload) {
     const mappingId = String((payload || {}).id || "").trim();
-    if (!mappingId) return error("缺少配对 ID");
+    if (!mappingId) return error("请先选择要删除的上传配对");
     try {
       const config = this.store.getConfig();
       const mappings = (config.upload_mappings || []).filter(
@@ -3933,7 +3933,7 @@ class Server {
       return ok({ mappings: status.mappings.length }, "文件监听已启动，新增文件将自动上传");
     } catch (err) {
       console.error(`启动文件监听失败：${err.message}`);
-      return error(`启动文件监听失败: ${err.message}`);
+      return error(`启动文件监听失败：${err.message}`);
     }
   }
 
@@ -3945,7 +3945,7 @@ class Server {
       return ok(undefined, "文件监听已停止");
     } catch (err) {
       console.error(`停止文件监听失败：${err.message}`);
-      return error(`停止文件监听失败: ${err.message}`);
+      return error(`停止文件监听失败：${err.message}`);
     }
   }
 
@@ -3963,7 +3963,7 @@ class Server {
       });
     } catch (err) {
       console.error(`读取文件监听状态失败：${err.message}`);
-      return error(`读取文件监听状态失败: ${err.message}`);
+      return error(`读取文件监听状态失败：${err.message}`);
     }
   }
 
@@ -4007,7 +4007,7 @@ class Server {
       return ok({ queued: enabled.length }, "上传扫描已开始");
     } catch (err) {
       console.error(`开始上传扫描失败：${err.message}`);
-      return error(`开始上传扫描失败: ${err.message}`);
+      return error(`开始上传扫描失败：${err.message}`);
     }
   }
 
@@ -4285,7 +4285,7 @@ class Server {
       });
     } catch (err) {
       console.error(`读取上传冲突失败：${err.message}`);
-      return error(`读取上传冲突失败: ${err.message}`);
+      return error(`读取上传冲突失败：${err.message}`);
     }
   }
 
@@ -4303,7 +4303,7 @@ class Server {
     try {
       records = this.store.getUploadRecords();
     } catch (err) {
-      return error(`读取上传记录失败: ${err.message}`);
+      return error(`读取上传记录失败：${err.message}`);
     }
     // 单个动作完成后再统一写回（插件语义：先处理完每个路径再持久化）。
     const processPath = async (p) => {
@@ -4357,7 +4357,7 @@ class Server {
       }
       return ok({ resolved, failed: [] }, `${label}完成 ${resolved.length} 个`);
     };
-    return run().catch((err) => error(`处理上传冲突失败: ${String(err.message || err)}`));
+    return run().catch((err) => error(`处理上传冲突失败：${String(err.message || err)}`));
   }
 
   // 记录一条身份冲突（本地路径 → 冲突详情）；新发现返回 true。
@@ -4471,7 +4471,7 @@ class Server {
       return ok(res);
     } catch (err) {
       console.error(`检查功能更新失败：${err.message}`);
-      return error(`检查功能更新失败: ${err.message}`);
+      return error(`检查功能更新失败：${err.message}`);
     }
   }
 
@@ -4501,7 +4501,7 @@ class Server {
       return ok(res, (res && res.message) || "");
     } catch (err) {
       console.error(`功能热更新失败：${err.message}`);
-      return error(`功能热更新失败: ${err.message}`);
+      return error(`功能热更新失败：${err.message}`);
     } finally {
       this._hotfixBusy = false;
     }
@@ -4559,7 +4559,7 @@ class Server {
         detail: err.message,
         ok: false,
       });
-      return error(`签到失败: ${err.message}`);
+      return error(`签到失败：${err.message}`);
     } finally {
       this._checkinBusy = false;
     }
@@ -4616,7 +4616,7 @@ class Server {
   deleteStrmMapping(payload) {
     payload = payload || {};
     const entryId = String(payload.id || "").trim();
-    if (!entryId) return error("缺少配对 ID");
+    if (!entryId) return error("请先选择要删除的 STRM 配对");
     try {
       const config = this.store.getConfig();
       const mappings = Array.isArray(config.strm_mappings) ? config.strm_mappings : [];
@@ -6563,7 +6563,7 @@ class Server {
       }
       return ok({ items });
     } catch (err) {
-      return error("读取查重审计失败: " + err.message);
+      return error("读取查重审计失败：" + err.message);
     }
   }
   dupCloudStatus(payload) {
@@ -6655,10 +6655,10 @@ class Server {
   }
   // 兼容旧客户端入口；不触碰历史回收文件，历史操作仍可走 dup_audit 查看。
   dupRestore() {
-    return error("本功能不再提供本地还原；已删除的本地文件不可恢复");
+    return error("已删除的本地文件无法还原");
   }
   dupPurge() {
-    return error("查重不再创建或清理本地回收目录；历史文件未改动");
+    return error("历史删除记录不受影响");
   }
 
   // ── 1.6.8 清理安全阀状态（<DATA>/strm_cleanup_guard.json，按映射记忆最近三次候选数）──
@@ -6831,7 +6831,7 @@ class Server {
         ts: Date.now(), type: "strm", title: "STRM 一次性生成",
         detail: err.message, ok: false,
       });
-      return error(`一次性 STRM 生成失败: ${err.message}`);
+      return error(`一次性 STRM 生成失败：${err.message}`);
     } finally {
       this._strmBusy = false;
     }
@@ -6864,7 +6864,7 @@ class Server {
       );
     } catch (err) {
       console.error(`一次性上传启动失败：${err.message}`);
-      return error(`一次性上传启动失败: ${err.message}`);
+      return error(`一次性上传启动失败：${err.message}`);
     }
   }
 
@@ -7086,7 +7086,7 @@ class Server {
       return ok({ url, pickcode, redirect_url: redirectUrl });
     } catch (err) {
       console.error(`取链失败：${err.message}`);
-      return error(`取链失败: ${err.message}`);
+      return error(`取链失败：${err.message}`);
     }
   }
 
@@ -7192,7 +7192,7 @@ class Server {
         const url = await this._redirectInflight.get(cacheKey);
         return { code: 302, url, file_name: String(file_name || "").trim() };
       } catch (err) {
-        return { code: 502, message: `取链失败: ${err.message}` };
+        return { code: 502, message: `取链失败：${err.message}` };
       }
     }
     const inflightPromise = this._fetchRedirectUrlWithRetry(normalized, ua)
@@ -7224,7 +7224,7 @@ class Server {
       return { code: 302, url, file_name: String(file_name || "").trim() };
     } catch (err) {
       console.error(`匿名取链失败：${err.message}`);
-      return { code: 502, message: `取链失败: ${err.message}` };
+      return { code: 502, message: `取链失败：${err.message}` };
     }
   }
 
@@ -7303,7 +7303,7 @@ class Server {
     } catch (err) {
       linkErr = err;
     }
-    if (!url) return { code: 502, message: linkErr ? `取链失败: ${linkErr.message}` : "取链失败，115 未返回下载地址" };
+    if (!url) return { code: 502, message: linkErr ? `取链失败：${linkErr.message}` : "取链失败，115 未返回下载地址" };
     try {
       const proxyRes = await this._proxyHttpRequest(url, rangeHeader, ua);
       const outHeaders = {};
@@ -7314,7 +7314,7 @@ class Server {
       return { code: 200, status: proxyRes.statusCode || 200, headers: outHeaders, body: proxyRes };
     } catch (err) {
       console.error(`stream 代理转发失败：${err.message}`);
-      return { code: 502, message: `代理转发失败: ${err.message}` };
+      return { code: 502, message: `代理转发失败：${err.message}` };
     }
   }
 
@@ -7355,7 +7355,7 @@ class Server {
       return ok({ items });
     } catch (err) {
       console.error(`读取执行历史失败：${err.message}`);
-      return error(`读取执行历史失败: ${err.message}`);
+      return error(`读取执行历史失败：${err.message}`);
     }
   }
 
@@ -7479,7 +7479,7 @@ class Server {
       return ok({ removed });
     } catch (err) {
       console.error(`清空执行历史失败：${err.message}`);
-      return error(`清空执行历史失败: ${err.message}`);
+      return error(`清空执行历史失败：${err.message}`);
     }
   }
 
@@ -7724,7 +7724,7 @@ class Server {
       if (scope === "task") data.total = list.length;
       return ok(data);
     } catch (err) {
-      return error(`读取记录失败: ${(err && err.message) || err}`);
+      return error(`读取记录失败：${(err && err.message) || err}`);
     }
   }
 
@@ -7793,7 +7793,7 @@ class Server {
       }
       return ok({ cleared, kept: keptCheckin, scope });
     } catch (err) {
-      return error(`清空记录失败: ${(err && err.message) || err}`);
+      return error(`清空记录失败：${(err && err.message) || err}`);
     }
   }
 
@@ -7824,7 +7824,7 @@ class Server {
         records_migration: this.recordsMigrationStatus(),
       });
     } catch (err) {
-      return error(`读取运行日志失败: ${(err && err.message) || err}`);
+      return error(`读取运行日志失败：${(err && err.message) || err}`);
     }
   }
 
@@ -8050,7 +8050,7 @@ class Server {
       const message = await this._notifier.test();
       return ok(undefined, message);
     } catch (err) {
-      return error(err.message);
+      return error("测试通知发送失败：请检查机器人地址和网络后重试");
     }
   }
 

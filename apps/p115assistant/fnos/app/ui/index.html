@@ -1389,7 +1389,7 @@
 
       <div id="dupDetailDialog" class="qr-overlay" hidden>
         <div class="qr-card ui-dialog dup-detail-dialog" role="dialog" aria-modal="true" aria-labelledby="dupDetailTitle" aria-describedby="dupDetailMetric">
-          <h3 id="dupDetailTitle">查重成员</h3>
+          <h3 id="dupDetailTitle">重复文件</h3>
           <p class="ui-dialog-desc" id="dupDetailMetric"></p>
           <div class="dup-dialog-list" id="dupDetailRows"></div>
           <div class="ui-dialog-actions"><button type="button" class="btn" id="dupDetailClose">关闭</button></div>
@@ -1721,7 +1721,7 @@
             <div class="setting-row">
               <div class="setting-main">
                 <div class="setting-label">签到结果通知</div>
-                <div class="setting-desc">签到结束后推送结果，需先启用飞书通知并填好 Webhook</div>
+                <div class="setting-desc">签到结束后推送结果，需先打开「飞书通知」并填好机器人地址</div>
               </div>
               <div class="setting-control">
                 <label class="switch" title="签到结果通知">
@@ -1758,7 +1758,7 @@
             <div class="setting-row">
               <div class="setting-main">
                 <div class="setting-label">身份冲突</div>
-                <div class="setting-desc">「重传覆盖」与下方「反向删除」不可同开：重传会更换云端文件身份，反向删除按文件名兜底匹配时会误删刚重传的新文件，保存会被拒绝。</div>
+                <div class="setting-desc">不能和「反向删除」同时打开：重传会换掉云端文件身份，反向删除可能误删刚重传的文件</div>
               </div>
               <div class="setting-control">
                 <select id="upConflict" onchange="markDirty('upload')">
@@ -1770,11 +1770,11 @@
             </div>
             <div class="setting-row">
               <div class="setting-main">
-                <div class="setting-label" title="文件间隔 / 批大小 / 批间暂停，用于防风控">上传节奏</div>
-                <div class="setting-desc">文件间隔 / 批大小 / 批间暂停，用于防风控</div>
+                <div class="setting-label" title="每传一个文件停多久、每批传几个，用来降低被限速的风险">上传节奏</div>
+                <div class="setting-desc">每传一个文件停多久、每批传几个，用来降低被限速的风险</div>
               </div>
               <div class="setting-control">
-                <select id="upRisk" onchange="markDirty('upload')" title="文件间隔 / 批大小 / 批间暂停，用于防风控">
+                <select id="upRisk" onchange="markDirty('upload')" title="每传一个文件停多久、每批传几个，用来降低被限速的风险">
                   <option value="conservative">保守（6 秒/个 · 5 个/批）</option>
                   <option value="balanced">平衡（3 秒/个 · 10 个/批）</option>
                   <option value="aggressive">激进（1.5 秒/个 · 20 个/批）</option>
@@ -1822,7 +1822,7 @@
             <details class="mapping-manager" id="mappingManager">
               <summary>
                 <span class="mm-title">配对管理</span>
-                <span class="muted mm-hint">新增 / 修改 / 移除（低频）</span>
+                <span class="muted mm-hint">新增、修改或移除</span>
               </summary>
               <div class="mapping-manager-body">
                 <div class="toolbar mapping-toolbar">
@@ -1857,7 +1857,7 @@
             <div class="setting-row">
               <div class="setting-main">
                 <div class="setting-label">播放地址</div>
-                <div class="setting-desc">STRM 里写入的播放地址；不填会自动认，填的话只填地址，端口用「播放代理端口」。</div>
+                <div class="setting-desc">播放文件里用的地址，不填会自动检测。只需填地址，端口沿用「播放代理端口」</div>
               </div>
               <div class="setting-control" style="flex:0 1 320px;min-width:0;flex-wrap:wrap">
                 <input class="input mono" type="text" id="strmBaseUrl" placeholder="留空自动检测" title="留空自动检测；公网播放填外网可访问地址，如 https://nas.example.com" autofocus onchange="markDirty('strm')" style="width:100%">
@@ -1880,7 +1880,7 @@
             <div class="setting-row">
               <div class="setting-main">
                 <div class="setting-label">上传后删除本地文件</div>
-                <div class="setting-desc">删的是本地文件，删了就找不回来。本地目录和输出目录不能重叠，否则片子会被反复上传，保存时会告诉你哪个目录重叠了。</div>
+                <div class="setting-desc">删掉本地源文件且无法找回。本地目录不能与输出目录重叠，否则会反复上传</div>
               </div>
               <div class="setting-control">
                 <label class="switch" title="上传后删除本地文件">
@@ -6526,7 +6526,7 @@ function updateLogChrome(all, items, atBottom){
   if (earlierBtn){
     earlierBtn.hidden = !(logHasEarlier || logEarlierLegacyOnly);
     earlierBtn.disabled = logEarlierLegacyOnly;
-    earlierBtn.textContent = logEarlierLegacyOnly ? "更早仅旧日志" : "加载更早";
+    earlierBtn.textContent = logEarlierLegacyOnly ? "更早记录已归档，无法继续加载" : "加载更早";
   }
   logFollowBtn();
   const warnBtn = el("warnPlusBtn");

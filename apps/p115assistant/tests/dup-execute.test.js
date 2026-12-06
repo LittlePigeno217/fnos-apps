@@ -156,7 +156,7 @@ test("E4 旧还原入口明确拒绝，不移动历史文件或制造新文件",
   const old = path.join(dir,"trash","dup-20200101-000000","old.strm");
   fs.mkdirSync(path.dirname(old),{recursive:true});fs.writeFileSync(old,"historical body");
   const r = await server.dupRestore({trashPath:old});
-  assert.equal(r.success,false); assert.match(r.message,/不再提供本地还原/);
+  assert.equal(r.success,false); assert.match(r.message,/无法还原/);
   assert.equal(fs.readFileSync(old,"utf8"),"historical body");
   assert.ok(files.every(f=>fs.existsSync(f)));
   assert.equal(server.dupAudit().data.items.length,0);
@@ -319,7 +319,7 @@ test("E12 旧 purge 请求无论预览还是确认都不触碰历史目录", asy
   const old=path.join(dir,"trash","dup-20200101-000000","old.strm");
   fs.mkdirSync(path.dirname(old),{recursive:true});fs.writeFileSync(old,"legacy");
   for(const params of [{},{dryRun:true},{confirm:"彻底删除1"}]){
-    const r=await server.dupPurge(params);assert.equal(r.success,false);assert.match(r.message,/不再创建或清理/);
+    const r=await server.dupPurge(params);assert.equal(r.success,false);assert.match(r.message,/历史删除记录不受影响/);
     assert.equal(fs.readFileSync(old,"utf8"),"legacy");
   }
 });
