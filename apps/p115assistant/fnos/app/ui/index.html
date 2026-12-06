@@ -1676,7 +1676,7 @@
             <div class="setting-row">
               <div class="setting-main">
                 <div class="setting-label">应用启用</div>
-                <div class="setting-desc">关闭后停止登录、上传、签到与文件监听</div>
+                <div class="setting-desc">关闭后不再自动登录、上传、签到和同步文件</div>
               </div>
               <div class="setting-control">
                 <label class="switch" title="应用启用">
@@ -1688,7 +1688,7 @@
             <div class="setting-row">
               <div class="setting-main">
                 <div class="setting-label">播放代理端口</div>
-                <div class="setting-desc">STRM 播放经本机代理的端口，1–65535，默认 3667。保存后立即重新监听；端口被占用则重启才生效，外网播放还要在路由器上放行这个端口。</div>
+                <div class="setting-desc">播放地址对外使用的端口，默认 3667。外网播放需在路由器上放行该端口。</div>
               </div>
               <div class="setting-control">
                 <input class="input mono" type="text" id="relayPortInput" placeholder="3667" style="width:96px" onchange="markDirty('settings')">
@@ -1711,8 +1711,8 @@
             </div>
             <div class="setting-row">
               <div class="setting-main">
-                <div class="setting-label">飞书 Webhook</div>
-                <div class="setting-desc">机器人 Webhook 地址，已配置则留空不改</div>
+                <div class="setting-label">飞书机器人地址</div>
+                <div class="setting-desc">机器人地址，已配置就留空不改</div>
               </div>
               <div class="setting-control" style="flex:0 1 260px;min-width:0">
                 <input class="input" type="password" id="feishuWebhook" placeholder="已配置请留空" style="width:100%" autofocus onchange="markDirty('settings')">
@@ -1783,11 +1783,11 @@
             </div>
             <div class="setting-row">
               <div class="setting-main">
-                <div class="setting-label" title="115 接口访问频率，与上方上传节奏相互独立">115 接口频率</div>
-                <div class="setting-desc">115 接口访问频率，与上方上传节奏相互独立</div>
+                <div class="setting-label" title="与「上传节奏」分开设置，互不影响">115 访问频率</div>
+                <div class="setting-desc">与「上传节奏」分开设置，互不影响</div>
               </div>
               <div class="setting-control">
-                <select id="rateLimit" onchange="markDirty('upload')" title="115 接口访问频率，与上方上传节奏相互独立">
+                <select id="rateLimit" onchange="markDirty('upload')" title="与「上传节奏」分开设置，互不影响">
                   <option value="conservative">保守（最慢）</option>
                   <option value="balanced">均衡（推荐）</option>
                   <option value="fast">激进（最快）</option>
@@ -1797,7 +1797,7 @@
             <div class="setting-row">
               <div class="setting-main">
                 <div class="setting-label">媒体扩展名</div>
-                <div class="setting-desc">决定哪些后缀会进入上传队列并参与 STRM 生成，英文逗号分隔。</div>
+                <div class="setting-desc">哪些后缀的文件会上传并生成播放文件，用英文逗号分隔</div>
               </div>
               <div class="setting-control" style="flex:0 1 260px;min-width:0">
                 <input class="input mono" type="text" id="mediaExtensions" placeholder=".mp4,.mkv,.ts,.iso,…" autofocus onchange="markDirty('upload')" style="width:100%">
@@ -1806,7 +1806,7 @@
             <div class="setting-row">
               <div class="setting-main">
                 <div class="setting-label">附属文件扩展名</div>
-                <div class="setting-desc">这里填的后缀决定哪些文件会上传或生成 STRM。下面那行只在开了附属文件上传后才管用。</div>
+                <div class="setting-desc">配合「附属文件」开关生效：这些后缀会一起上传、一起生成播放文件</div>
               </div>
               <div class="setting-control" style="flex:0 1 260px;min-width:0">
                 <input class="input mono" type="text" id="sidecarExtensions" placeholder=".nfo,.jpg,.jpeg,.png,.srt,.ass,…" autofocus onchange="markDirty('upload')" style="width:100%">
@@ -1925,7 +1925,7 @@
             <div class="setting-row strm-risk-row">
               <div class="setting-main">
                 <div class="setting-label">反向删除 <span class="pill" id="strmReverseBadge" title="反向删除当前状态">未启用</span></div>
-                <div class="setting-desc">开启后，删掉本地播放文件，1–2 秒后云端的片子和字幕也会删除，进 115 回收站能找回；删到剧集最后一个片子时，空目录会一起删。只认本应用生成的播放文件。盘没挂上或路径变了会暂停等你确认，云端不动。与「重传覆盖」不可同开，同时启用会被保存拒绝。<br>注意：关闭这个开关会同时停止同步监听（不再实时感知本地目录的删除），关闭期间删掉的本地文件只记删除意图、不会处理，重新开启也不会追溯删除。</div>
+                <div class="setting-desc">开启后，删掉本地播放文件，云端对应片子和字幕也会删除，可从 115 回收站找回；剧集删空时空目录一并删除。不能和「重传覆盖」同时打开。<br>注意：关闭后不再跟随本地删除，关闭期间删掉的文件不会被处理，重新开启也不补做。</div>
               </div>
               <div class="setting-control" style="display:flex;align-items:center;gap:10px">
                 <label class="switch" title="启用反向删除">
