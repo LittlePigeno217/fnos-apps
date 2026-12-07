@@ -65,7 +65,7 @@ function makeFixture(count, tag) {
 async function prepareBatch(server, paths) {
   const scan = await server.dupScan();
   assert.equal(scan.success, true, scan.message);
-  return {items:paths.map(p => ({path:p,groupKey:scan.data.groups.find(g=>g.files.some(f=>f.path===p))?.groupKey || ""}))};
+  return {scope:"local",items:paths.map(p => ({path:p,groupKey:scan.data.groups.find(g=>g.files.some(f=>f.path===p))?.groupKey || ""}))};
 }
 // 保持原回收、审计断言；旧汇总字段由测试适配器从 V2 逐项结果及审计路径计算。
 async function summarize(server, payload){
@@ -78,7 +78,8 @@ async function summarize(server, payload){
 }
 async function executeOne(server, filePath) {
   const payload = await prepareBatch(server, [filePath]);
-  return Object.assign(await summarize(server,payload), {groupKey:payload.items[0].groupKey});
+  const legacyPayload = { items: payload.items };   // 单条走旧契约（不带 scope），保持既有语义
+  return Object.assign(await summarize(server,legacyPayload), {groupKey:payload.items[0].groupKey});
 }
 
 test("E1 执行顺序严格为 ①抑制清单 → ②unlink → ③删账本 → ④回读", async () => {
@@ -472,7 +473,7 @@ for (const [tag, reverse, missing, expected] of [["off",false,false,"n/a"],["on"
       store.saveConfig({...config,strm_reverse_delete:reverse});
       const payload = await prepareBatch(server,[selected]);
       assert.ok(payload.items[0].groupKey);
-      const result = await server.dupExecute(payload);
+      const result = await server.dupExecute({ items: payload.items });   // 单条旧契约（不带 scope）
       assert.equal(result.success,true,result.message);
       assert.equal(result.data.results[0].local,"deleted");
       assert.equal(result.data.results[0].cloud,expected);
@@ -678,12 +679,15 @@ test("N4 混批：noCloud 与缺省各自按自己的语义执行，逐条可区
   server.store.updateConfig({ strm_reverse_delete: true });
   const scan = await server.dupScan();
   const gk = scan.data.groups.find((g) => g.files.some((f) => f.path === files[0])).groupKey;
-  const r = await server.dupExecute({ items: [{ path: files[0], groupKey: gk, noCloud: true }, { path: files[1], groupKey: gk }] });
+  const r = await server.dupExecute({ scope: "local", items: [{ path: files[0], groupKey: gk, noCloud: true }, { path: files[1], groupKey: gk }] });
   assert.equal(r.success, true, r.message);
   const a = r.data.results[0]; const b = r.data.results[1];
   assert.equal(a.ok, true);
   assert.match(String(a.reason || ""), /按用户要求仅删本地/);
-  assert.doesNotMatch(String(b.reason || ""), /按用户要求仅删本地/);
+  assert.match(String(b.reason || ""), /按用户要求仅删本地/);   // 整批 scope=local：两条都仅删本地
+  assert.equal(r.data.scope, "local");
+  assert.equal(r.data.summary.localDeleted, 2);
+  assert.equal(r.data.summary.cloudQueued, 0);
   assert.equal(fs.existsSync(files[0]), false);
   assert.equal(fs.existsSync(files[1]), false);
 });
@@ -693,11 +697,85 @@ test("N5 被拦截的 item 不影响同批其它 item，且失败原因可区分
   const files = fixture.files; const server = fixture.server;
   const scan = await server.dupScan();
   const gk = scan.data.groups.find((g) => g.files.some((f) => f.path === files[0])).groupKey;
-  const r = await server.dupExecute({ items: [{ path: "relative/x.strm", groupKey: gk }, { path: files[0], groupKey: gk }] });
+  const r = await server.dupExecute({ scope: "local", items: [{ path: "relative/x.strm", groupKey: gk }, { path: files[0], groupKey: gk }] });
   assert.equal(r.success, true, r.message);
   const bad = r.data.results[0]; const good = r.data.results[1];
   assert.equal(bad.ok, false);
   assert.equal(bad.code, "invalid_path", "失败要给出机器可读的原因码");
   assert.equal(good.ok, true);
   assert.equal(fs.existsSync(files[0]), false, "同批合法条目应照常执行");
+});
+
+
+// ── 显式 scope（批量必选）：local / cloud / 缺失与非法一律拒绝 ──
+test("S1 批量缺 scope → 被拒且零变更", async () => {
+  const fixture = makeFixture(120, "scope-missing");
+  const files = fixture.files; const server = fixture.server;
+  server.store.updateConfig({ strm_reverse_delete: true });
+  const scan = await server.dupScan();
+  const gk = scan.data.groups.find((g) => g.files.some((f) => f.path === files[0])).groupKey;
+  const before = files.map((f) => fs.existsSync(f));
+  const r = await server.dupExecute({ items: [{ path: files[0], groupKey: gk }, { path: files[1], groupKey: gk }] });
+  assert.equal(r.success, false);
+  assert.match(r.message, /请先选择删除范围/);
+  assert.deepEqual(files.map((f) => fs.existsSync(f)), before, "被拒时不得改动任何文件");
+});
+
+test("S2 scope=local + 全局反向删除开启 → 云端零删除、台账留仅本地记录", async () => {
+  const fixture = makeFixture(120, "scope-local");
+  const files = fixture.files; const server = fixture.server;
+  server.store.updateConfig({ strm_reverse_delete: true });
+  const scan = await server.dupScan();
+  const gk = scan.data.groups.find((g) => g.files.some((f) => f.path === files[0])).groupKey;
+  const r = await server.dupExecute({ scope: "local", items: [{ path: files[0], groupKey: gk }, { path: files[1], groupKey: gk }] });
+  assert.equal(r.success, true, r.message);
+  assert.equal(r.data.scope, "local");
+  assert.equal(r.data.summary.localDeleted, 2);
+  assert.equal(r.data.summary.cloudQueued, 0, "仅本地不得排队云端删除");
+  for (const row of r.data.results) { assert.match(String(row.reason || ""), /按用户要求仅删本地/); }
+  for (const p of [files[0], files[1]]) {
+    const sup = server._dupSuppressedEntry(p);
+    assert.ok(sup);
+    assert.equal(sup.cloudDelete, "skipped");
+  }
+});
+
+test("S3 scope=cloud + 全局反向删除关闭 → 被拒且零变更", async () => {
+  const fixture = makeFixture(120, "scope-cloud-off");
+  const files = fixture.files; const server = fixture.server;
+  server.store.updateConfig({ strm_reverse_delete: false });
+  const scan = await server.dupScan();
+  const gk = scan.data.groups.find((g) => g.files.some((f) => f.path === files[0])).groupKey;
+  const before = files.map((f) => fs.existsSync(f));
+  const r = await server.dupExecute({ scope: "cloud", items: [{ path: files[0], groupKey: gk }, { path: files[1], groupKey: gk }] });
+  assert.equal(r.success, false);
+  assert.match(r.message, /当前未开启反向删除/);
+  assert.deepEqual(files.map((f) => fs.existsSync(f)), before);
+});
+
+test("S4 scope=cloud + 全局开启 → 按原语义连带删云端（回归）", async () => {
+  const fixture = makeFixture(120, "scope-cloud-on");
+  const files = fixture.files; const server = fixture.server;
+  server.store.updateConfig({ strm_reverse_delete: true });
+  const scan = await server.dupScan();
+  const gk = scan.data.groups.find((g) => g.files.some((f) => f.path === files[0])).groupKey;
+  const r = await server.dupExecute({ scope: "cloud", items: [{ path: files[0], groupKey: gk }, { path: files[1], groupKey: gk }] });
+  assert.equal(r.success, true, r.message);
+  assert.equal(r.data.scope, "cloud");
+  for (const row of r.data.results) { assert.doesNotMatch(String(row.reason || ""), /按用户要求仅删本地/); }
+});
+
+test("S5 scope 非法值（both / 空串 / 数字）→ 被拒且零变更", async () => {
+  const fixture = makeFixture(120, "scope-bad");
+  const files = fixture.files; const server = fixture.server;
+  const scan = await server.dupScan();
+  const gk = scan.data.groups.find((g) => g.files.some((f) => f.path === files[0])).groupKey;
+  const before = files.map((f) => fs.existsSync(f));
+  const bads = ["both", "", 1, null, false];
+  for (const bad of bads) {
+    const r = await server.dupExecute({ scope: bad, items: [{ path: files[0], groupKey: gk }, { path: files[1], groupKey: gk }] });
+    assert.equal(r.success, false, "非法 scope 必须拒绝：" + JSON.stringify(bad));
+    assert.match(r.message, /删除范围/);
+  }
+  assert.deepEqual(files.map((f) => fs.existsSync(f)), before, "被拒时不得改动任何文件");
 });

@@ -6467,7 +6467,10 @@ class Server {
     if (this._dupBusy) return error("查重任务正在执行，请稍候");
     if (this.store.getConfig().dup_enabled === false) return error("查重功能未启用");
     // 严格拒绝旧请求契约，旧页面的预览请求绝不能变成实际移动。
-    if (!payload || Object.keys(payload).length !== 1 || !Array.isArray(payload.items) || !payload.items.length) {
+    // 契约：只接受 items（必填）与 scope（批量必填）；其它键（dryRun/confirm 等旧契约）一律拒绝
+    const payloadKeys = payload && typeof payload === "object" ? Object.keys(payload) : [];
+    const unknownKey = payloadKeys.some((k) => k !== "items" && k !== "scope");
+    if (!payload || unknownKey || !Array.isArray(payload.items) || !payload.items.length) {
       return error("页面版本过旧，请刷新后再试");
     }
     const items = payload.items;
@@ -6477,6 +6480,15 @@ class Server {
       const {report,entries,raw} = await this._dupScanCurrent();
       const limit = Math.max(1,Math.min(50,Math.floor(Object.keys(raw).length * 0.02)));
       if (items.length > limit) return error(`单次最多 ${limit} 个，请分批处理`);
+      // 2026-12-08：批量必须由用户当面选择作用范围，缺省/非法一律拒绝（不允许默认继承全局反向删除开关）
+      const rawScope = payload && typeof payload === "object" ? payload.scope : undefined;
+      if (items.length > 1 && rawScope !== "local" && rawScope !== "cloud")
+        return error("请先选择删除范围：仅本地，或本地+云端");
+      if (rawScope !== undefined && rawScope !== "local" && rawScope !== "cloud")
+        return error("删除范围取值非法，请选择「仅本地」或「本地+云端」");
+      if (rawScope === "cloud" && this.store.getConfig().strm_reverse_delete !== true)
+        return error("当前未开启反向删除，无法连带删除云端；请改为仅删本地");
+      const scopeLocalOnly = rawScope === "local";
       const groups = new Map(report.groups.map(g=>[g.groupKey,new Set(g.files.map(f=>f.path))]));
       const previous = new Map((this._dupReadReport()?.groups || []).filter(g=>Array.isArray(g?.files))
         .map(g=>[g.groupKey,new Set(g.files.map(f=>f?.path))]));
@@ -6516,11 +6528,16 @@ class Server {
           const ledger = this._dupLedgerSnapshot(input);
           if (JSON.stringify(ledger.map(([,r])=>r)) !== JSON.stringify(entry.records)) { reject("账本条目变化，请重新扫描"); continue; }
           const coords = this._dupUnambiguousCoords(ledger.map(([,r])=>r),config,input);
-          const noCloud = item?.noCloud === true;
+          const noCloud = (scopeLocalOnly === true) || item?.noCloud === true;
           results.push(await this._dupExecuteApply({path:input,groupKey,coords,diskId:entry.diskId,reverse:config.strm_reverse_delete === true,noCloud }));
         } catch (err) { reject(err.code === "ENOENT" ? "文件不存在" : (err.message || "无法读取文件状态")); }
       }
-      return ok({results});
+      const summary = {
+        localDeleted: results.filter((r) => r.local === "deleted").length,
+        cloudQueued: results.filter((r) => r.cloud === "pending").length,
+        failed: results.filter((r) => r.ok === false).length,
+      };
+      return ok({ results, scope: scopeLocalOnly ? "local" : (rawScope === "cloud" ? "cloud" : "default"), summary });
     } catch (err) { return error("查重处理失败："+err.message); }
     finally { this._dupBusy = false; }
   }
