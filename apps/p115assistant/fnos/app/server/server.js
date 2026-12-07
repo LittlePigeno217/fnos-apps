@@ -2243,7 +2243,7 @@ class StrmDeleteWatcher {
     } catch (err) {
       console.warn(`[STRM] 反向删除历史写入失败：${err.message}`);
     }
-    this._server.recordLog(`反向删除：${detail}（${path.basename(filePath)}）`, "WARN", "STRM");
+    this._server.recordLog(`反向删除：${detail}（${path.basename(filePath)}）`, "INFO", "STRM");
     return "deleted";
   }
 
