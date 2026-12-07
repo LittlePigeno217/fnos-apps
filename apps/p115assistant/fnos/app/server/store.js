@@ -70,6 +70,8 @@ const DEFAULT_CONFIG = {
   strm_base_url: "",
   // STRM 播放模式（1.4.2）：redirect=302 直链（115 CDN，默认，等价 1.4.0）；
   // stream=由应用本地流代理（3668 https）转发 115 流，消除「115 直链完整 GET 单次有效 → 首播 403」。
+  // ⚠ 预留键，暂未生效：全仓无任何读取点（stream 代理路由 main.js:428 → server.js:streamProxy 只能靠手工 URL 访问），
+  //   界面也没有对应选项；保留键与默认值仅为兼容既有配置文件，勿据此判断线上播放行为。
   strm_play_mode: "redirect",
   relay_port: 3667,
   checkin_enabled: false,
