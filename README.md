@@ -1,15 +1,15 @@
 # fnos-apps
 
 面向飞牛 fnOS 的第三方应用统一维护仓库。本仓库为 115网盘助手（p115assistant）与签到工具（checkin）的
-统一维护落点（原 FnOS-APP 仓库已并入；旧版归档 `Projects/archive/fnos-apps-20260920-184738/`，
-只读参考不可修改），由**一份统一更新引擎** `scripts/update.sh` 维护所有应用的构建与热更清单。
+统一维护落点（原 FnOS-APP 仓库已并入；旧仓归档已清理，如需追溯见 git 历史），由**一份统一更新引擎**
+`scripts/update.sh` 维护所有应用的构建与热更清单。
 
 ## 应用一览
 
 | App | slug | 功能版本 | 类型 | 说明 |
 |---|---|---|---|---|
-| [115网盘助手](apps/p115assistant/) | `p115assistant` | 1.2.7 | micro_app（原生） | 115 网盘浏览/上传/STRM/签到/302取链 |
-| [自用签到](apps/checkin/) | `checkin` | 1.8.6 | micro_app（原生） | 多站点自动签到工具 |
+| [115网盘助手](apps/p115assistant/) | `p115assistant` | 1.7.3 | micro_app（原生） | 115 网盘浏览/上传/STRM/签到/302取链 |
+| [自用签到](apps/checkin/) | `checkin` | 2.1.6 | micro_app（原生） | 多站点自动签到工具 |
 
 功能版本单一事实源 = `apps/<slug>/VERSION`；FPK 安装包版本当前 `1.0.1`（发布模型=纯热更，不走 fpk 升级；若未来启用 fpk 升级通道按官方语义随发布递增）。
 
@@ -23,9 +23,11 @@ fnos-apps/
 │   ├── update.sh       # ★ 统一更新引擎（<app> | all | list）
 │   ├── build-fpk.sh    # 通用 fpk 打包器
 │   ├── gen_runtime_manifest.py  # 统一热更清单生成器（--app 参数化）
+│   ├── new-app.sh               # 新应用脚手架
 │   ├── lib/build-app.sh         # 公共 app.tgz 构建函数
 │   └── apps/<slug>/meta.env     # 各应用构建合约（唯一差异承载点）
-├── docs/               # architecture.md（权威结构） / migration-baseline.md / add-app.md
+├── docs/               # 规范：README（索引）/ architecture / add-app / fnnas-app-requirements
+│                       # + 两份 STRM 文档；待办：audit-open-items.md；历史：archive/（4 份）
 └── dist/               # 构建产物（.fpk，不入 Git）
 ```
 
@@ -70,7 +72,12 @@ python3 scripts/gen_runtime_manifest.py --app p115assistant --check
 
 ## 项目结构权威文档
 
+- [`docs/README.md`](docs/README.md)：docs 索引（当前规范 / 待办 / 历史）。
 - [`docs/architecture.md`](docs/architecture.md)：仓库结构唯一权威文档。
-- [`docs/migration-baseline.md`](docs/migration-baseline.md)：从 fnos-apps 迁移的基线与结果。
+- [`docs/fnnas-app-requirements.md`](docs/fnnas-app-requirements.md)：fnOS 官方开发要求归纳（冲突时以官方为准）。
+- [`docs/audit-open-items.md`](docs/audit-open-items.md)：当前未修问题清单（待办）。
+- [`docs/p115assistant-strm-play-chain.md`](docs/p115assistant-strm-play-chain.md)：STRM 播放链权威说明。
+- [`docs/p115assistant-strm-remote-guide.md`](docs/p115assistant-strm-remote-guide.md)：外网自建反代播放指引。
+- [`docs/archive/migration-baseline.md`](docs/archive/migration-baseline.md)：从 fnos-apps 迁移的基线与结果（已归档）。
 - [`AGENTS.md`](AGENTS.md)：AI 协作规范与项目强制规则。
 - [`CONTRIBUTING.md`](CONTRIBUTING.md)：贡献指南。
