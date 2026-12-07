@@ -1,5 +1,12 @@
 # FnOS-APP 迁移基线快照
 
+> **归档说明（2026-12-08）**：本文是 **2026-09-20 迁移当日**的基线快照。迁移本身已完成——
+> 统一仓库就是本仓库，`apps/`、`shared/`、`scripts/update.sh` 与公共构建函数全部在位，
+> 文档承诺删除的 per-app `update_*.sh` / `build.sh` / `gen_runtime_manifest.py` 也已不存在。
+> 文中数字均为快照值且已失效（文件数 114 → 现 206、FPK 1.0.0 → 现 1.0.1、`dist/` 两个包 → 现四个），
+> 提到的 `CLAUDE.md` 也已不在仓库。**保留仅为存档，不要按本文核对现状**；现状见
+> [`docs/architecture.md`](../architecture.md) 与 [`docs/README.md`](../README.md)。
+
 > 本文件是 **2026-09-20 迁移当时** 的历史快照：记录从只读源仓库 `fnos-apps` 迁移到
 > 新仓库 `FnOS-APP` 前的源快照，以及迁移完成后的对比结果。**最终落点：2026-09-20 起
 > 统一维护仓库即本仓库（`fnos-apps`，GitHub `LittlePigeno217/fnos-apps`）**，原

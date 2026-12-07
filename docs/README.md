@@ -18,11 +18,13 @@
 |---|---|
 | [`audit-open-items.md`](audit-open-items.md) | 2026-09-21 审计复核后的未修/待确认项（修一项删一条） |
 
-## 参考与历史
+## 参考与历史（全部在 `archive/`，只作留存，不要按它们核对现状或施工）
 
 | 文件 | 状态 |
 |---|---|
-| [`checkin-center-redesign.md`](checkin-center-redesign.md) | 方案稿，主体已落地（路由分组 / 积分 / 交互登录 / 账号运维）；保留作设计依据 |
-| [`checkin-ux-design.md`](checkin-ux-design.md) | 交互设计稿，部分落地（台账行、徽标、历史 tab）；主题方向后续有调整 |
-| [`migration-baseline.md`](migration-baseline.md) | 2026-09-20 迁移基线快照，迁移已完成，仅作留存 |
-| [`archive/audit-20260921.md`](archive/audit-20260921.md) | 2026-09-21 全量审计快照（只读证据，未修项见 `audit-open-items.md`） |
+| [`archive/checkin-center-redesign.md`](archive/checkin-center-redesign.md) | 2026-09-22 重构方案稿，主体已落地（路由分组 / 积分 / 交互登录 / 账号运维）；`auth.js` 已放弃 |
+| [`archive/checkin-ux-design.md`](archive/checkin-ux-design.md) | 2026-09-20 交互设计稿，P0 大部分落地、P2 扩展性已达成；朱印视觉方案后被推翻（现为绿色主题） |
+| [`archive/migration-baseline.md`](archive/migration-baseline.md) | 2026-09-20 迁移基线快照，迁移已完成，文中数字均已失效 |
+| [`archive/audit-20260921.md`](archive/audit-20260921.md) | 2026-09-21 全量审计快照（只读证据；未修项见 [`audit-open-items.md`](audit-open-items.md)） |
+
+> 历史文档一律放 `archive/`；`docs/` 根只保留当前规范与当前待办，避免旧稿被当成现行规范。
