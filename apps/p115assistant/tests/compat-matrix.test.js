@@ -265,7 +265,7 @@ test("W3 F2×F8 上传进行中：查重删除被拒绝，文件与云端都不�
     const r = await server.dupExecute({ items: [{ path: p, groupKey: "whatever" }] });
     assert.equal(r.success, true, r.message);
     assert.equal(r.data.results[0].ok, false, "上传进行中不得执行删除");
-    assert.match(r.data.results[0].reason, /文件正在同步或已有移除记录/);
+    assert.match(r.data.results[0].reason, /当前有上传任务在运行/);   // 文案已拆分：该用例 stub 的是 uploadWorker.active()
     assert.equal(fs.existsSync(p), true, "文件必须原样保留");
     assert.equal(fs.readFileSync(p, "utf8"), original, "文件内容不得变化");
     assert.equal(calls.del, 0, "云端删除调用次数必须为 0");

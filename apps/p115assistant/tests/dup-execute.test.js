@@ -590,3 +590,33 @@ test("批量删三个文件：三条 path 的账本记录全部清理、其它�
     assert.equal(server.dupAudit().data.items.filter(row=>row.ok && row.deleted==="unlinked").length,3);
   } finally { done(); }
 });
+
+// ── 卡片：拒绝文案拆分（同步中 / 上传中 / 有历史记录），拦截行为不变 ──
+test("拒绝原因分三条：同步中、上传中、历史记录各不相同，且文件均未被删除", async () => {
+  const{  files, server } = makeFixture(3, "blkmsg");
+  const p = files[0];
+
+  // A) 同步在跑
+  server._strmBusy = true;
+  const a = await server.dupExecute({ items: [{ path: p, groupKey: "" }] });
+  assert.equal(a.success, true, a.message);
+  assert.match(a.data.results[0].reason, /当前有同步任务在运行/);
+  server._strmBusy = false;
+
+  // B) 上传在跑
+  const origActive = server._uploadWorker.active;
+  server._uploadWorker.active = () => true;
+  const b = await server.dupExecute({ items: [{ path: p, groupKey: "" }] });
+  assert.match(b.data.results[0].reason, /当前有上传任务在运行/);
+  server._uploadWorker.active = origActive;
+
+  // C) 该路径有历史移除记录（抑制清单）
+  server._dupSuppressAdd(p, "g1",{  cloudDelete: "skipped", coords: null });
+  const c = await server.dupExecute({ items: [{ path: p, groupKey: "" }] });
+  assert.match(c.data.results[0].reason, /历史删除记录/);
+  assert.match(c.data.results[0].reason, /抑制清单/, "要指到用户能操作的入口");
+
+  // 拦截行为不变：三次都被拒，文件始终在
+  for (const r of [a, b, c]) assert.equal(r.data.results[0].ok, false);
+  assert.equal(fs.existsSync(p), true, "被拒时不得删除文件");
+});

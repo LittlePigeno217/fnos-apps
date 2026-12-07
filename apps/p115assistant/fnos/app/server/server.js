@@ -6452,7 +6452,9 @@ class Server {
           if (!stat.isFile() || stat.nlink !== 1 || fs.realpathSync(input) !== input) { reject("不是可移除的普通文件（符号链接或硬链接）"); continue; }
           const config = this.store.getConfig();
           if (config.dup_enabled === false || !this._dupTrackedFile(input,this._dupRoots(config))) { reject("不在启用的 STRM 输出目录"); continue; }
-          if (this._strmBusy || this._uploadWorker?.active() || this._projectionBlocked(input)) { reject("文件正在同步或已有移除记录"); continue; }
+          if (this._strmBusy) { reject("当前有同步任务在运行，等它结束后再试"); continue; }
+          if (this._uploadWorker?.active()) { reject("当前有上传任务在运行，等它结束后再试"); continue; }
+          if (this._projectionBlocked(input)) { reject("该文件有历史删除记录，先到查重页「抑制清单」里移除对应记录再试"); continue; }
           if (!currentGroup(groupKey,input)) { reject("分组已变化，请重新扫描"); continue; }
           const entry = entries.get(input);
           if (this._dupDiskId(stat) !== entry.diskId) { reject("文件状态已变化，请重新扫描"); continue; }
