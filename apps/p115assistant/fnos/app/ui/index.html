@@ -623,6 +623,10 @@
   .dup-orphans-samples { position: absolute; inset-inline-start: 0; z-index: 2; width: min(100%, 40rem); max-height: 30vh; overflow-y: auto; margin: var(--sp-1) 0 0; padding: var(--sp-2); list-style: none; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); box-shadow: var(--shadow); }
   .dup-orphans-samples > li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dup-card .dup-metric { margin-inline-start: 0; margin-block-start: auto; }
+  .dup-global-card.is-sel{  border-color: var(--accent); background: var(--surface); box-shadow: var(--focus); }
+  .dup-global-card.is-open{  border-color: var(--border-hover); }
+  .dup-global-head{  display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
+  .dup-global-badges{  display: flex; flex-wrap: wrap; gap: var(--sp-2); font-size: var(--fs-11); }
   html:has(#dupDetailDialog:not([hidden])) { overflow: hidden; }
   .qr-card.dup-detail-dialog { width: min(92vw, 720px, 100%); max-width: 720px; max-height: 80vh; display: flex; flex-direction: column; overflow: auto; overscroll-behavior: contain; }
   .dup-dialog-list { min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
@@ -1433,7 +1437,7 @@
             <button class="btn btn-sm" type="button" id="dupGlobalFilterClear" onclick="dupGlobalSetFilter('clear')">只看建议明确</button>
             <button class="btn btn-sm" type="button" id="dupGlobalTrimBtn" hidden onclick="dupGlobalTrimToLimit()">按顺序取前 50 条</button>
           </div>
-          <div class="dup-dialog-list" id="dupGlobalRows"></div>
+          <div class="dup-dialog-list dup-body" id="dupGlobalRows"></div>
           <div class="dup-batch-scope">
             <label><input type="radio" name="dupGlobalScope" value="local" onchange="dupGlobalScopeChanged()"> 仅删本地（云端文件保留）</label>
             <label id="dupGlobalCloudLabel"><input type="radio" name="dupGlobalScope" value="cloud" onchange="dupGlobalScopeChanged()"> 本地和云端都删（走反向删除）</label>
@@ -6850,7 +6854,7 @@ function closeDupGroupDialog(restoreFocus = true){
 }
 // ── 全局批量处理：先预览所有组，再由用户勾选 ──
 var dupGlobalPlans = [], dupGlobalSel = new Map();
-var dupGlobalScope = null, dupGlobalReverseOn = false, dupGlobalBusy = false, dupGlobalLimit = 50, dupGlobalFilter = "all";
+var dupGlobalScope = null, dupGlobalReverseOn = false, dupGlobalBusy = false, dupGlobalLimit = 50, dupGlobalFilter = "all", dupGlobalOpen = null;
 function dupGlobalPlanFor(group) {
   var rec = dupBatchRecommend(group);
   var files = (group && group.files) || [];
@@ -6937,35 +6941,52 @@ function dupGlobalRender() {
     if (sel && !over) budget += p.delCount;
     if (!dupGlobalMatchesFilter(p, dupGlobalFilter)) return;
     var name = dupMediaName(p.group.files);
-    var keepFile = p.group.files.filter(function (x) { return x.path === p.keep; })[0] || {};
-    var keepTag = dupBatchVariant(keepFile) || "";
+    var keepFile = p.group.files.filter(function (x){  return x.path === p.keep; })[0] || {};
+    var keepTag = dupBatchVariant(keepFile);
     var keepName = String(p.keep || "").split("/").pop();
-    var dirName = String(p.keep || "").split("/").slice(-2, -1)[0] || "";
-    var reason = p.manual ? "需人工判断：组内文件无明显差异" : ("建议保留 " + keepName + (keepTag ? "（" + keepTag + "）" : ""));
-    var detail = p.group.files.map(function (ff) {
-      var isKeep = ff.path === p.keep;
-      var tag = dupBatchVariant(ff);
-      return '<div class="dup-member dup-file-row" style="padding-left:18px;flex-wrap:wrap">' +
-        '<span class="dup-path" title="' + escAttr(ff.path) + '">' + (isKeep ? "✓ " : "✕ ") + esc(ff.path) + '</span>' +
-        '<span class="muted dup-file-size">' + esc(fmtDupSize(ff.size)) + (tag ? " · " + esc(tag) : "") + '</span>' +
-        '<span class="muted" style="font-size:12px">' + esc(isKeep ? "保留" : (p.reasons[ff.path] || "建议删除")) + '</span>' +
-        (isKeep ? "" : '<button class="btn btn-sm" type="button" data-keep-path="' + escAttr(ff.path) + '" onclick="dupGlobalSetKeep(this.dataset.keepPath)">设为保留</button>') +
-        '</div>';
-    }).join("");
-    html.push('<div class="dup-global-row' + (over ? " dup-row-warn" : "") + '" data-dup-global-key="' + escAttr(key) + '">' +
-      '<label class="dup-global-head"><input type="checkbox"' + (sel ? " checked" : "") + ' onchange="dupGlobalToggle(this)">' +
-      '<span class="dup-path">' + esc(name) + '</span>' +
-      '<span class="muted">' + p.group.files.length + " 个文件</span>" +
-      (dirName ? '<span class="muted" style="font-size:12px" title="' + escAttr(dirName) + '">' + esc(dirName) + '</span>' : "") +
-      '<span class="muted" style="font-size:12px">' + esc(reason) + '</span>' +
-      '<span class="muted">建议删除 ' + p.delCount + " 个</span>" +
-      (over ? '<span class="err" style="font-size:12px">超出上限</span>' : "") +
-      '</label><details><summary class="muted" style="font-size:12px">明细</summary>' + detail + "</details></div>");
+    var tags = [];
+    p.group.files.forEach(function (f){  var t = dupBatchVariant(f); if (t && tags.indexOf(t) < 0) tags.push(t); });
+    var tagText = tags.slice(0, 2).join(" + ") + (tags.length > 2 ? " +…" : "");
+    var cloud = dupGlobalScope === "cloud" ? p.cloudCount : 0;
+    var open = dupGlobalOpen === key;
+    var detail = "";
+    if (open) {
+      detail = p.group.files.map(function (ff) {
+        var isKeep = ff.path === p.keep;
+        var tag = dupBatchVariant(ff);
+        return '<div class="dup-member dup-file-row" style="padding-left:18px;flex-wrap:wrap">' +
+          '<span class="dup-path" title="' + escAttr(ff.path) + '">' + (isKeep ? "✓ " : "✕ ") + esc(ff.path) + '</span>' +
+          '<span class="muted dup-file-size">' + esc(fmtDupSize(ff.size)) + (tag ? " · " + esc(tag) : "") + '</span>' +
+          '<span class="muted" style="font-size:12px">' + esc(isKeep ? "保留" : (p.reasons[ff.path] || "建议删除")) + '</span>' +
+          (isKeep ? "" : '<button class="btn btn-sm" type="button" data-keep-path="' + escAttr(ff.path) + '" onclick="event.stopPropagation();dupGlobalSetKeep(this.dataset.keepPath)">设为保留</button>') +
+          '</div>';
+      }).join("");
+    }
+    html.push('<div class="dup-card dup-global-card' + (sel ? " is-sel" : "") + (open ? " is-open" : "") + '" data-dup-global-key="' + escAttr(key) + '" onclick="dupGlobalExpand(this.dataset.dupGlobalKey)">' +
+      '<div class="dup-global-head" onclick="event.stopPropagation()">' +
+      '<input type="checkbox"' + (sel ? " checked" : "") + ' onchange="dupGlobalToggle(this)" aria-label="选择该组">' +
+      '<span class="dup-card-name" title="' + escAttr(name) + '">' + esc(name) + '</span>' +
+      '</div>' +
+      '<span class="dup-card-note">' + p.group.files.length + " 个文件 · 建议删 " + p.delCount + '</span>' +
+      (tagText ? '<span class="dup-card-note" title="' + escAttr(tagText) + '">' + esc(tagText) + '</span>' : "") +
+      '<span class="dup-card-note" title="' + escAttr(String(p.keep || "")) + '">保留：' + esc(keepName) + (keepTag ? "（" + esc(keepTag) + "）" : "") + '</span>' +
+      '<div class="dup-global-badges">' +
+      '<span style="color:' + (p.manual ? "var(--warn-text)" : "var(--ok-text)") + '">' + (p.manual ? "需人工判断" : "建议明确") + '</span>' +
+      (cloud ? '<span class="muted">云端 ' + cloud + '</span>' : "") +
+      (over ? '<span class="err">超出上限</span>' : "") +
+      '</div>' +
+      (open ? '<div class="dup-dialog-list" style="max-height:40vh">' + detail + '</div>' : "") +
+      '</div>');
   });
   rows.innerHTML = html.join("") || '<p class="empty-state">当前筛选下没有需要处理的组</p>';
   dupGlobalUpdateSummary();
   dupGlobalUpdateFilterButtons();
 }
+function dupGlobalExpand(key) {
+  dupGlobalOpen = dupGlobalOpen === key ? null : key;
+  dupGlobalRender();
+}
+
 function dupGlobalSetKeep(path) {
   var plan = dupGlobalPlans.filter(function (p) { return p.group.files.some(function (f) { return f.path === path; }); })[0];
   if (!plan) return;
@@ -6978,6 +6999,7 @@ function dupGlobalSetKeep(path) {
   plan.reasons = {};
   plan.dels.forEach(function (dp) { plan.reasons[dp] = "已手动改为保留 " + String(path).split("/").pop(); });
   plan.manual = false;
+  dupGlobalOpen = plan.group.groupKey;
   dupGlobalRender();
   dupGlobalValidate();
 }

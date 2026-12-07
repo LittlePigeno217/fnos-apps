@@ -147,3 +147,35 @@ test("G11 逻辑：筛选函数按人工/明确分类", () => {
   assert.equal(matchFn(c, "clear"), true);
   assert.equal(matchFn(m, "all"), true);
 });
+
+test("G12 预览容器是卡片墙（复用 .dup-body 网格），有 0 组空态", () => {
+  assert.match(markup, /class="dup-dialog-list dup-body" id="dupGlobalRows"/);
+  assert.ok(html.includes(".dup-body") && html.includes("display: grid"), "复用既有 .dup-body 网格");
+  assert.ok(html.includes("min-width: 420px") && html.includes("repeat(2,minmax(0,1fr))"), "中屏两列");
+  assert.ok(html.includes("min-width: 768px") && html.includes("repeat(3,minmax(0,1fr))"), "宽屏三列");
+  assert.match(script, /当前筛选下没有需要处理的组/);
+});
+
+test("G13 每张卡是 .dup-card，含勾选框（stopPropagation）、指标行、保留行、徽章", () => {
+  assert.match(script, /dup-card dup-global-card/);
+  assert.match(script, /dup-global-head" onclick="event\.stopPropagation\(\)"/);
+  assert.match(script, /个文件 · 建议删 /);
+  assert.match(script, /保留：/);
+  assert.match(script, /dup-global-badges/);
+  assert.match(script, /建议明确/);
+  assert.match(script, /需人工判断/);
+});
+
+test("G14 点卡片展开、同一时刻只展开一个、选中态类名 is-sel", () => {
+  assert.match(script, /onclick="dupGlobalExpand\(this\.dataset\.dupGlobalKey\)"/);
+  assert.match(script, /dupGlobalOpen === key \? null : key/);
+  assert.match(script, /is-sel/);
+  assert.match(html, /\.dup-global-card\.is-sel/);
+  assert.match(script, /设为保留/);
+});
+
+test("G15 汇总只在整次渲染后算一次（不在每卡内调用）", () => {
+  const render = extractFn(script, "dupGlobalRender");
+  const calls = (render.match(/dupGlobalUpdateSummary\(\)/g) || []).length;
+  assert.equal(calls, 1, "渲染函数内只调用一次汇总更新");
+});
