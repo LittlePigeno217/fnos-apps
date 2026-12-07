@@ -94,3 +94,34 @@ test("版本标签可读且不参与分组", () => {
   assert.equal(s._dupVariantLabel("/x/Show.S01E01.1080p.mkv.strm"), "1080p/mkv");
   assert.equal(s._dupVariantLabel("/x/Show.S01E01.2160p.mp4.strm"), "2160p/mp4");
 });
+
+// ── 2026-12-08 形态调查结论：库中 EP01/裸 E01/[01]/N话 均为 0 命中，故不加规则；以下用例锁定"不加"的行为与多集连播语义 ──
+test("EP01 简写：按调查结论不加规则 → 不参与分组（null）", () => {
+  const s = makeServer();
+  assert.equal(id(s, "Show.EP01.1080p.mkv"), null, "EP01 未加入规则；若将来库中出现需先调查再加");
+});
+
+test("裸 E01：不作为集号（避免 x264-E01 / 发布组等误匹配）", () => {
+  const s = makeServer();
+  assert.equal(id(s, "Show.x264-E01.mkv"), null);
+  assert.equal(id(s, "Show - E01.mkv"), null, "当前不加裸 E 标记（仅 10 条命中且均为多集连播的第二段）");
+});
+
+test("多集连播 S01E01-E02：取起始集 S01E01", () => {
+  const s = makeServer();
+  const a = id(s, "Show.S01E01-E02.mkv");
+  assert.ok(a, "多集连播应可解析");
+  assert.equal(a.epSuffix, "S01E01");
+  const b = id(s, "Show.S01E01.mkv");
+  assert.deepEqual([a.idBody, a.epSuffix], [b.idBody, b.epSuffix], "与单集版应同组");
+});
+
+test("纯数字/番号数字不被当集号：t3-01、IPX-219、LUXU-940 … 932", () => {
+  const s = makeServer();
+  for (const n of ["t3-01.mp4", "IPX-219 BEAUTY VENUS 5.mp4", "LUXU-940 ラグジュTV 932.mp4"]) {
+    const r = id(s, n);
+    if (r) assert.equal(r.epSuffix.indexOf("E") === 0 && r.epSuffix.length <= 4, false, n + " 不应被当作剧集（拿到 " + JSON.stringify(r) + "）");
+    else assert.equal(r, null);
+  }
+  assert.notEqual(s._dupNormalizePath("/x/t3-01.strm"), s._dupNormalizePath("/x/t3-02.strm"), "t3-01 与 t3-02 不能被合并");
+});
