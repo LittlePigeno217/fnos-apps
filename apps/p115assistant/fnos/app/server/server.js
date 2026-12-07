@@ -6957,6 +6957,7 @@ class Server {
   _maybeAutoStrmForFile(uploadMapping, cloudRelPath, fileInfo) {
     // outName 提到 try 外：catch 里写可见性日志要用它，块级 const 在 catch 中不可见。
     let outName = "";
+    let tmpPath = "";   // 写盘失败时用于清理临时文件（见 catch）
     try {
       if (this.store.getConfig().upload_generate_strm !== true) return;
       const config = this.store.getConfig();
@@ -7056,11 +7057,15 @@ class Server {
       if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
       // TOP7：原子写（临时文件 + rename），避免半截 .strm 被播放器读到
       const tmp = `${outPath}.${process.pid}.tmp`;
+      tmpPath = tmp;
       fs.writeFileSync(tmp, content);
       fs.renameSync(tmp, outPath);
+      tmpPath = "";   // rename 成功：无需清理
       accountStrm();
       this.recordLog(`上传完成，生成 STRM：${outName}`, "INFO", "STRM");
     } catch (err) {
+      // 失败时清掉写盘留下的临时文件：独立 try，清理失败不影响原始错误与日志行为
+      if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { /* 清理失败忽略 */ } }
       // B2：失败不能只留在控制台。此处原本只有 console.warn，但 Server 构造时已把
       // console.warn 挂到 recordLog（server.js:2432），二者并存会在界面重复记一条；
       // 因此改为单条显式 WARN，既保留文件名+原因，又不双写。

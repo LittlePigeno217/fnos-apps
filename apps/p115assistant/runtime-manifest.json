@@ -1,6 +1,6 @@
 {
   "version": "1.7.1",
-  "generated_at": "2026-12-07T01:55:31Z",
+  "generated_at": "2026-12-07T02:26:44Z",
   "files": {
     "server/client.js": {
       "sha256": "dac0bb271613d718bfd0b5c0087d4d20e3977d14688521d07f3a30528ec69f43",
@@ -43,8 +43,8 @@
       "size": 5086
     },
     "server/server.js": {
-      "sha256": "7a4fc62b5e20609cc12e0da2d09ddb6a67deba9103e448dd46649555ef5decc0",
-      "size": 391715
+      "sha256": "f284d0c51a8eb89a1e30ba07292a61d0d59902084e35f88f011bb948e5514263",
+      "size": 392078
     },
     "server/shadow.js": {
       "sha256": "e4e3ed37e07d7bad5617e41dbb1b69ba36e398288855963823071eec192b7d28",
