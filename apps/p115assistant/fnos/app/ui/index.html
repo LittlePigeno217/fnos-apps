@@ -1392,7 +1392,29 @@
           <h3 id="dupDetailTitle">重复文件</h3>
           <p class="ui-dialog-desc" id="dupDetailMetric"></p>
           <div class="dup-dialog-list" id="dupDetailRows"></div>
-          <div class="ui-dialog-actions"><button type="button" class="btn" id="dupDetailClose">关闭</button></div>
+          <div class="ui-dialog-actions"><button type="button" class="btn btn-sm" id="dupBatchBtn" onclick="openDupBatchDialog()">批量整理</button><button type="button" class="btn" id="dupDetailClose">关闭</button></div>
+        </div>
+      </div>
+
+      <div id="dupBatchDialog" class="qr-overlay" hidden>
+        <div class="qr-card ui-dialog dup-batch-dialog" role="dialog" aria-modal="true" aria-labelledby="dupBatchTitle">
+          <h3 id="dupBatchTitle">批量整理</h3>
+          <p class="ui-dialog-desc" id="dupBatchMetric"></p>
+          <label class="muted" for="dupBatchStrategy" style="font-size:12px">保留策略</label>
+          <select class="input" id="dupBatchStrategy" onchange="dupBatchRecompute()"></select>
+          <div class="dup-dialog-list" id="dupBatchRows"></div>
+          <div class="dup-batch-scope">
+            <label><input type="radio" name="dupBatchScope" value="local" onchange="dupBatchScopeChanged()"> 仅删本地（云端文件保留）</label>
+            <label id="dupBatchCloudLabel"><input type="radio" name="dupBatchScope" value="cloud" onchange="dupBatchScopeChanged()"> 本地和云端都删（走反向删除）</label>
+            <p class="muted" id="dupBatchCloudNote" hidden style="font-size:12px">当前未开启反向删除，无法连带删除云端</p>
+          </div>
+          <label class="muted" for="dupBatchPhrase" style="font-size:12px">请输入「确认删除」以继续</label>
+          <input class="input" id="dupBatchPhrase" style="width:100%;margin-top:6px" autocomplete="off" oninput="dupBatchValidate()">
+          <p class="err" id="dupBatchHint" hidden></p>
+          <div class="ui-dialog-actions">
+            <button class="btn" id="dupBatchCancel">取消</button>
+            <button class="btn btn-danger" id="dupBatchOk" disabled>执行删除</button>
+          </div>
         </div>
       </div>
 
@@ -6793,6 +6815,192 @@ function closeDupGroupDialog(restoreFocus = true){
     exit.cancel();
   };
   exit.finished.then(finish,finish);
+}
+// ── 批量整理（第 2 批）：保留最优 → 预览 → 显式范围 → 口令确认 → 执行 ──
+var DUP_BATCH_STRATEGIES = [
+  ["resolution", "按清晰度优先（保留最高）"],
+  ["size", "按文件体积最大"],
+  ["pathDepth", "按路径更浅 / 更规整"],
+  ["mtime", "按加入时间最早"],
+];
+var dupBatchGroup = null, dupBatchStrategy = "resolution", dupBatchSelection = new Map();
+var dupBatchScope = null, dupBatchReverseOn = false, dupBatchLimit = 50, dupBatchBusy = false;
+function dupBatchVariant(file) {
+  var v = String((file && file.variant) || "");
+  if (v) return v;
+  var base = String((file && file.path) || "").split("/").pop().replace(/\.strm$/i, "");
+  var m = /(2160p|1080p|720p|480p|4k|8k)/i.exec(base);
+  var ext = (/\.([a-z0-9]{1,5})$/i.exec(base) || [])[1] || "";
+  return [m ? m[1].toLowerCase() : "", ext.toLowerCase()].filter(Boolean).join("/");
+}
+function dupBatchResScore(v) {
+  var m = /(8k|4k|2160p|1080p|720p|480p)/i.exec(String(v || ""));
+  var map = { "8k": 6, "4k": 5, "2160p": 4, "1080p": 3, "720p": 2, "480p": 1 };
+  return m ? (map[m[1].toLowerCase()] || 0) : 0;
+}
+function dupBatchDepth(p) { return String(p || "").split("/").filter(Boolean).length; }
+function dupBatchRecommend(group) {
+  var files = (group && group.files) || [];
+  var scored = files.map(function (f) {
+    return { file: f, res: dupBatchResScore(dupBatchVariant(f)), size: Number(f.size) || 0, depth: dupBatchDepth(f.path), mtime: Number(f.mtime) || 0 };
+  });
+  var best;
+  if (dupBatchStrategy === "size") best = scored.slice().sort(function (a, b) { return (b.size - a.size) || (b.res - a.res); })[0];
+  else if (dupBatchStrategy === "pathDepth") best = scored.slice().sort(function (a, b) { return (a.depth - b.depth) || (b.res - a.res); })[0];
+  else if (dupBatchStrategy === "mtime") best = scored.slice().sort(function (a, b) { return a.mtime - b.mtime; })[0];
+  else best = scored.slice().sort(function (a, b) { return (b.res - a.res) || (b.size - a.size) || (a.depth - b.depth); })[0];
+  return { keep: best, scored: scored };
+}
+function dupBatchReason(best, row) {
+  var parts = [];
+  if (row.res !== best.res) parts.push(dupBatchVariant(row.file) + (row.res < best.res ? " 清晰度更低" : " 清晰度更高"));
+  else if (row.size < best.size) parts.push("体积更小");
+  else if (row.depth > best.depth) parts.push("路径层级更深");
+  else parts.push("不是最优先的版本");
+  if (String(row.file.path).indexOf(".") >= 0 && /-[0-9]+\.strm$/i.test(String(row.file.path))) parts.push("疑似重复下载");
+  return parts.join("；");
+}
+function dupBatchSelectedPaths() {
+  var out = [];
+  dupBatchSelection.forEach(function (del, p) { if (del) out.push(p); });
+  return out;
+}
+function dupBatchRender(rec) {
+  var rows = el("dupBatchRows"), metric = el("dupBatchMetric");
+  if (!rows) return;
+  var keepPath = rec && rec.keep ? rec.keep.file.path : "";
+  var scoredByPath = {};
+  (rec ? rec.scored : []).forEach(function (r) { scoredByPath[r.file.path] = r; });
+  rows.innerHTML = dupBatchGroup.files.map(function (f) {
+    var del = dupBatchSelection.get(f.path) === true;
+    var isKeep = f.path === keepPath;
+    var reason = isKeep ? "推荐保留" : dupBatchReason(rec.keep, scoredByPath[f.path] || { file: f, res: 0, size: 0, depth: 0 });
+    return '<label class="dup-member dup-file-row">' +
+      '<input type="checkbox" data-dup-batch-path="' + escAttr(f.path) + '"' + (del ? " checked" : "") + ' onchange="dupBatchToggle(this)">' +
+      '<span class="dup-path" title="' + escAttr(f.path) + '">' + esc(f.path) + '</span>' +
+      '<span class="muted dup-file-size">' + esc(fmtDupSize(f.size)) + '</span>' +
+      '<span class="muted">' + esc(dupBatchVariant(f) || "—") + '</span>' +
+      '<span class="muted" style="font-size:12px">' + esc(reason) + '</span>' +
+      '</label>';
+  }).join("");
+  dupBatchUpdateMetric();
+}
+function dupBatchUpdateMetric() {
+  var metric = el("dupBatchMetric");
+  if (!metric) return;
+  var paths = dupBatchSelectedPaths();
+  var cloud = 0;
+  if (dupBatchScope === "cloud") {
+    (dupBatchGroup ? dupBatchGroup.files : []).forEach(function (f) { if (paths.indexOf(f.path) >= 0 && f.hasCoords) cloud += 1; });
+  }
+  var scopeText = dupBatchScope === "local" ? "仅删本地" : (dupBatchScope === "cloud" ? "本地 + 云端" : "未选择范围");
+  metric.textContent = "将删除本地 " + paths.length + " 个；其中云端也会被删 " + cloud + " 个（范围：" + scopeText + "；单次上限 " + dupBatchLimit + " 条）";
+}
+function dupBatchToggle(input) {
+  dupBatchSelection.set(input.dataset.dupBatchPath, !!input.checked);
+  dupBatchUpdateMetric();
+  dupBatchValidate();
+}
+function dupBatchRecompute() {
+  if (!dupBatchGroup) return;
+  if (el("dupBatchStrategy")) dupBatchStrategy = el("dupBatchStrategy").value || "resolution";
+  dupBatchSelection = new Map();
+  var rec = dupBatchRecommend(dupBatchGroup);
+  dupBatchGroup.files.forEach(function (f) { dupBatchSelection.set(f.path, f.path !== rec.keep.file.path); });
+  dupBatchRender(rec);
+  dupBatchValidate();
+}
+function dupBatchScopeChanged() {
+  var picked = document.querySelector('#dupBatchDialog input[name="dupBatchScope"]:checked');
+  dupBatchScope = picked ? picked.value : null;
+  dupBatchUpdateMetric();
+  dupBatchValidate();
+}
+function dupBatchValidate() {
+  var ok = el("dupBatchOk"), hint = el("dupBatchHint");
+  if (!ok || !hint) return;
+  var paths = dupBatchSelectedPaths();
+  var phrase = String((el("dupBatchPhrase") && el("dupBatchPhrase").value) || "").trim();
+  var msg = "";
+  if (!paths.length) msg = "没有勾选要删除的文件";
+  else if (!dupBatchScope) msg = "请先选择删除范围";
+  else if (paths.length > dupBatchLimit) msg = "本次超出单次上限（" + dupBatchLimit + " 条），请分批操作";
+  else if (phrase !== "确认删除") msg = "请输入「确认删除」";
+  hint.textContent = msg;
+  hint.hidden = !msg;
+  ok.disabled = !!msg;
+}
+async function openDupBatchDialog() {
+  var group = dupRenderableGroups(dupCurrentReport).find(function (g) { return g.groupKey === dupDialogGroup; });
+  if (!group) return;
+  dupBatchGroup = group;
+  bindDupBatchDialog();
+  dupBatchStrategy = "resolution";
+  dupBatchScope = null;
+  var cfg = null;
+  try { cfg = await call("get_config"); } catch (e) { cfg = null; }
+  dupBatchReverseOn = !!(cfg && cfg.success && cfg.data && cfg.data.strm_reverse_delete === true);
+  var sel = el("dupBatchStrategy");
+  if (sel) {
+    sel.innerHTML = DUP_BATCH_STRATEGIES.map(function (it) { return '<option value="' + it[0] + '">' + esc(it[1]) + '</option>'; }).join("");
+    sel.value = dupBatchStrategy;
+  }
+  var cloudInput = document.querySelector('#dupBatchDialog input[name="dupBatchScope"][value="cloud"]');
+  if (cloudInput) { cloudInput.disabled = !dupBatchReverseOn; cloudInput.checked = false; }
+  var localInput = document.querySelector('#dupBatchDialog input[name="dupBatchScope"][value="local"]');
+  if (localInput) localInput.checked = false;
+  var note = el("dupBatchCloudNote");
+  if (note) note.hidden = dupBatchReverseOn;
+  if (el("dupBatchPhrase")) el("dupBatchPhrase").value = "";
+  dupBatchRecompute();
+  var dlg = el("dupBatchDialog");
+  if (dlg) dlg.hidden = false;
+  el("dupBatchCancel")?.focus();
+}
+function closeDupBatchDialog() {
+  var dlg = el("dupBatchDialog");
+  if (dlg) dlg.hidden = true;
+  dupBatchGroup = null; dupBatchScope = null; dupBatchSelection = new Map();
+}
+async function dupBatchExecute() {
+  if (!dupBatchGroup || dupBatchBusy) return;
+  var paths = dupBatchSelectedPaths();
+  if (!paths.length || !dupBatchScope) return;
+  dupBatchBusy = true;
+  var btn = el("dupBatchOk");
+  if (btn) btn.disabled = true;
+  try {
+    var items = paths.map(function (p) { return { path: p, groupKey: dupBatchGroup.groupKey }; });
+    var r = await call("dup_execute", "POST", { scope: dupBatchScope, items: items });
+    hideErrorBar("dupBatch");
+    if (!r || !r.success) {
+      if (el("dupBatchHint")) { el("dupBatchHint").textContent = "批量删除失败：" + friendlyError(r, "请稍后重试"); el("dupBatchHint").hidden = false; }
+      return;
+    }
+    var sum = (r.data && r.data.summary) || {};
+    var failed = Array.isArray(r.data && r.data.results) ? r.data.results.filter(function (x) { return !x.ok; }) : [];
+    var lines = ["成功 " + ((sum.localDeleted || 0) + (sum.cloudQueued || 0)) + " 条（本地 " + (sum.localDeleted || 0) + " / 云端 " + (sum.cloudQueued || 0) + "）", "失败 " + failed.length + " 条"];
+    failed.slice(0, 5).forEach(function (x) { lines.push("· " + dupBatchCodeText(x.code) + "：" + x.path); });
+    if (el("dupBatchRows")) el("dupBatchRows").innerHTML = '<p class="muted" style="padding:6px 0">' + esc(lines.join("\n")) + '</p>';
+    showToast("批量删除完成：成功 " + ((sum.localDeleted || 0) + (sum.cloudQueued || 0)) + " / 失败 " + failed.length, failed.length === 0);
+    dupCurrentReport = null;
+    await loadDupPage();
+  } finally {
+    dupBatchBusy = false;
+    if (btn) btn.disabled = false;
+  }
+}
+function dupBatchCodeText(code) {
+  var map = { invalid_path: "路径不合法", busy: "有任务在运行", blocked_history: "有历史删除记录", not_tracked: "不在查重目录", rejected: "被拦截" };
+  return map[String(code || "")] || "失败";
+}
+function bindDupBatchDialog() {
+  var dlg = el("dupBatchDialog"), cancel = el("dupBatchCancel"), ok = el("dupBatchOk");
+  if (!dlg || dlg.dataset.bound === "1") return;
+  dlg.dataset.bound = "1";
+  cancel.addEventListener("click", function () { closeDupBatchDialog(); });
+  ok.addEventListener("click", function () { dupBatchExecute(); });
+  dlg.addEventListener("keydown", function (ev) { if (ev.key === "Escape") { ev.preventDefault(); closeDupBatchDialog(); } });
 }
 function bindDupGroupDialog(){
   const overlay = el("dupDetailDialog"), close = el("dupDetailClose");
