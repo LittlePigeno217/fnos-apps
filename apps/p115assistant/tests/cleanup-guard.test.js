@@ -409,3 +409,55 @@ test("B3 未触发阀门时：删除顺序/计数与 1.6.7 实现逐条一致", 
   assert.ok(fs.existsSync(path.join(a.outDir, "fresh/e.strm")), "grace 内的新文件不能被删");
   assert.ok(fs.existsSync(path.join(a.outDir, "stale/note.txt")), "非 .strm 不能碰");
 });
+
+// ── A11–A15：V3 绝对下限（2026-12-07：cv 闸补 removed > ABS_FLOOR 前置）──
+
+test("A11 极小候选（1 条）+ 历史高波动（8/0）→ 放行，不再被 CV 牵连", () => {
+  const { server } = makeServer();
+  server._cleanupGuard("m1", { candidateCount: 8, expectedCount: 3000, errors: 0 });
+  server._cleanupGuard("m1", { candidateCount: 0, expectedCount: 3000, errors: 0 });
+  const v = server._cleanupGuard("m1", { candidateCount: 1, expectedCount: 10491, errors: 0 });
+  assert.equal(v.trip, false, "1 条候选不得被历史 CV 牵连（修复前此处 trip=true, reason=cv）");
+  assert.equal(v.reason, "");
+});
+
+test("A12 历史极值 60/0 + 候选 1 条 → 仍放行（绝对下限优先于 CV）", () => {
+  const { server } = makeServer();
+  server._cleanupGuard("m1", { candidateCount: 60, expectedCount: 3000, errors: 0 });
+  server._cleanupGuard("m1", { candidateCount: 0, expectedCount: 3000, errors: 0 });
+  const v = server._cleanupGuard("m1", { candidateCount: 1, expectedCount: 10491, errors: 0 });
+  assert.equal(v.trip, false, "候选 1 条 ≤ ABS_FLOOR，V3 不参与判定");
+});
+
+test("A13 候选超过绝对下限（12）+ CV 异常 → 仍被 V3 拦下（拦截能力未丢）", () => {
+  const { server } = makeServer();
+  server._cleanupGuard("m1", { candidateCount: 60, expectedCount: 3000, errors: 0 });
+  server._cleanupGuard("m1", { candidateCount: 0, expectedCount: 3000, errors: 0 });
+  const v = server._cleanupGuard("m1", { candidateCount: 12, expectedCount: 3000, errors: 0 });
+  assert.ok(v.ratio < 0.02, `V2 本不该触发，ratio=${v.ratio}`);
+  assert.equal(v.trip, true, "超过下限时 CV 仍要生效");
+  assert.equal(v.reason, "cv");
+  assert.ok(v.cv > 1.0, `cv=${v.cv}`);
+});
+
+test("A14 历史基线缺失（窗口不足 3 条）+ 候选 15 → 放行（无历史不定罪）", () => {
+  const { server } = makeServer();
+  const v = server._cleanupGuard("m1", { candidateCount: 15, expectedCount: 3000, errors: 0 });
+  assert.equal(v.trip, false, "没有 3 轮历史时不得触发 CV");
+});
+
+test("A15 strm_cleanup_force：无参数也强制放行；带 mapping_id 时透传（接口语义如此，无「缺参被拒」）", async () => {
+  const { server } = makeServer();
+  let seen = null;
+  const orig = server.strmSync.bind(server);
+  server.strmSync = async (p) => { seen = p; return { success: true, data: { queued: true, job_id: "j1" } }; };
+  const r1 = await server.strmCleanupForce();
+  assert.equal(r1.success, true);
+  assert.equal(seen.force_cleanup, true, "必须强制放行");
+  assert.equal(seen.mapping_id, "", "无参数时映射为空 → 全部映射");
+  const r2 = await server.strmCleanupForce({ mapping_id: "m1" });
+  assert.equal(r2.success, true);
+  assert.equal(seen.mapping_id, "m1");
+  assert.equal(seen.force_cleanup, true);
+  server.strmSync = orig;
+});

@@ -6826,7 +6826,7 @@ class Server {
         // V3：把本次并入窗口，满 3 条才判；均值 < MIN_MEAN 一律放行（CV 在均值趋零时必然爆炸）
         const series = windowPrev.map((w) => Math.max(0, parseInt(w.removed, 10) || 0))
           .concat([removed]).slice(-STRM_CLEANUP_WINDOW);
-        if (series.length >= STRM_CLEANUP_WINDOW) {
+        if (removed > STRM_CLEANUP_ABS_FLOOR && series.length >= STRM_CLEANUP_WINDOW) {
           mean = series.reduce((a, b) => a + b, 0) / series.length;
           if (mean >= STRM_CLEANUP_CV_MIN_MEAN) {
             const variance = series.reduce((a, b) => a + (b - mean) * (b - mean), 0) / series.length;

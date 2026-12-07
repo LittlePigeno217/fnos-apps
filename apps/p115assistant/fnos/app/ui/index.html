@@ -1939,6 +1939,7 @@
               <div class="strm-guard-line">
                 <span class="lbl">运行状态</span>
                 <span class="muted" id="strmDeleteStatusLine" style="font-size:12px"></span>
+                <button class="btn btn-sm" id="strmForceCleanupBtn" onclick="forceStrmCleanup()" title="跳过清理安全阀，只删本地失效的播放文件">强制清理孤儿</button>
               </div>
               <div class="strm-guard-confirm" id="strmConfirmBox" hidden>
                 <div class="strm-guard-line">
@@ -6175,6 +6176,20 @@ function renderStrmJob(job, queue){
   card.classList.toggle("card-danger", !!(job && (job.state === "error" || job.state === "cancelled")));
   if (job && strmJobTerminal(job.state)) renderStrmOverview(job);
 }
+async function forceStrmCleanup(){
+  const ok = await openPhraseDialog({
+    title: "强制清理孤儿文件",
+    desc: "只删除本地失效的播放文件，不动云端任何文件。\n被清理的条目可能在下次同步时重新生成。\n操作不可撤销，确定继续？",
+    okText: "强制清理",
+  });
+  if (!ok) return;
+  const r = await call("strm_cleanup_force", "POST", { force_cleanup: true });
+  if (!r || !r.success){ showErrorBar("strm", "强制清理失败：" + friendlyError(r, "请稍后重试"), "strmForce"); return; }
+  hideErrorBar("strm");
+  showToast(r.data && r.data.queued ? "强制清理已加入同步队列" : "强制清理已触发", true);
+  pollStrmJob();
+}
+
 async function pollStrmJob(){
   if (!strmJobTimer) return;
   const r = await call("strm_job");
