@@ -677,11 +677,15 @@ class StrmDeleteWatcher {
   _saveBaseline(payload) {
     const file = this._baselineFilePath();
     if (!file) return;
+    let tmpPath = "";   // 写盘失败时清理临时文件
     try {
       const tmp = `${file}.tmp`;
+      tmpPath = tmp;
       fs.writeFileSync(tmp, JSON.stringify(payload));
       fs.renameSync(tmp, file);
+      tmpPath = "";
     } catch (err) {
+      if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { /* 清理失败忽略 */ } }
       console.warn(`[STRM] 反向删除基准保存失败：${err.message}`);
     }
   }
@@ -783,12 +787,16 @@ class StrmDeleteWatcher {
   _saveSnapshot() {
     const file = this._snapshotPath();
     if (!file) return;
+    let tmpPath = "";   // 写盘失败时清理临时文件
     const tPerf = PERF.on ? Date.now() : 0;
     try {
       const tmp = `${file}.tmp`;
+      tmpPath = tmp;
       fs.writeFileSync(tmp, JSON.stringify(this._snapshot || {}));
       fs.renameSync(tmp, file);
+      tmpPath = "";
     } catch (err) {
+      if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { /* 清理失败忽略 */ } }
       console.warn(`[STRM] 反向删除快照保存失败：${err.message}`);
     } finally {
       if (tPerf) perfAdd("snapWriteMs", "snapWriteN", tPerf);
@@ -810,11 +818,15 @@ class StrmDeleteWatcher {
   _saveTombstones() {
     const file = this._tombstonePath();
     if (!file) return;
+    let tmpPath = "";   // 写盘失败时清理临时文件
     try {
       const tmp = `${file}.tmp`;
+      tmpPath = tmp;
       fs.writeFileSync(tmp, JSON.stringify(this._tombstones || {}));
       fs.renameSync(tmp, file);
+      tmpPath = "";
     } catch (err) {
+      if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { /* 清理失败忽略 */ } }
       console.warn(`[STRM] 反向删除墓碑保存失败：${err.message}`);
     }
   }
@@ -5451,8 +5463,13 @@ class Server {
             if (report) report({ phase: "write", added: 1 });
           }
           const tmp = `${target.outputPath}.${process.pid}.tmp`;
-          fs.writeFileSync(tmp, target.content);
-          fs.renameSync(tmp, target.outputPath);
+          try {
+            fs.writeFileSync(tmp, target.content);
+            fs.renameSync(tmp, target.outputPath);
+          } catch (writeErr) {
+            try { fs.unlinkSync(tmp); } catch { /* 清理失败忽略 */ }
+            throw writeErr;
+          }
         }
         // 附带云端 sidecar（字幕 + 刮削）：同目录匹配 → 下载/跳过/计数，播放器自动加载。
         // 无论 .strm 本次是否重写（内容一致跳过）都会检查 sidecar 自身状态：
@@ -6505,8 +6522,13 @@ class Server {
     if (!file) return false;
     const payload = { entries: data.entries, updatedAt: new Date().toISOString() };
     const tmp = file + ".tmp-" + process.pid;
-    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2) + "\n");
-    fs.renameSync(tmp, file);
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(payload, null, 2) + "\n");
+      fs.renameSync(tmp, file);
+    } catch (writeErr) {
+      try { fs.unlinkSync(tmp); } catch { /* 清理失败忽略 */ }
+      throw writeErr;
+    }
     this._dupSuppressCache = null;
     return true;
   }
@@ -6752,12 +6774,16 @@ class Server {
   _writeCleanupGuard(data) {
     const file = this._cleanupGuardFile();
     if (!file) return;
+    let tmpPath = "";   // 写盘失败时清理临时文件
     const payload = Object.assign({ schema: 1 }, data, { updated_at: Date.now() });
     const tmp = `${file}.tmp`;
+    tmpPath = tmp;
     try {
       fs.writeFileSync(tmp, JSON.stringify(payload));
       fs.renameSync(tmp, file);
+    tmpPath = "";
     } catch (err) {
+    if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { /* 清理失败忽略 */ } }
       console.warn(`[STRM] 清理安全阀状态写入失败（本轮结论不落盘）：${err.message}`);
     }
   }
@@ -7579,8 +7605,13 @@ class Server {
         const body = kept.map((rec) => JSON.stringify(rec)).join("\n");
         const file = path.join(this.store.dir, "records.ndjson");
         const tmp = file + ".tmp";
-        fs.writeFileSync(tmp, body ? body + "\n" : "");
-        fs.renameSync(tmp, file);
+        try {
+          fs.writeFileSync(tmp, body ? body + "\n" : "");
+          fs.renameSync(tmp, file);
+        } catch (writeErr) {
+          try { fs.unlinkSync(tmp); } catch { /* 清理失败忽略 */ }
+          throw writeErr;
+        }
       }
       return removed;
     } catch (err) {
@@ -7849,8 +7880,13 @@ class Server {
         const body = kept.map((rec) => JSON.stringify(rec)).join("\n");
         const file = path.join(this.store.dir, "records.ndjson");
         const tmp = file + ".tmp";
-        fs.writeFileSync(tmp, body ? body + "\n" : "");
-        fs.renameSync(tmp, file);
+        try {
+          fs.writeFileSync(tmp, body ? body + "\n" : "");
+          fs.renameSync(tmp, file);
+        } catch (writeErr) {
+          try { fs.unlinkSync(tmp); } catch { /* 清理失败忽略 */ }
+          throw writeErr;
+        }
       }
       return ok({ cleared, kept: keptCheckin, scope });
     } catch (err) {
@@ -8063,13 +8099,16 @@ class Server {
 
   _compactLog() {
     if (!this._logFile) return;
+    let tmpPath = "";   // 写盘失败时清理临时文件
     try {
       const body = this._logTail.filter((e) => e.l !== "DEBUG").map((e) => JSON.stringify(e)).join("\n");
       const tmp = this._logFile + ".tmp";
       fs.writeFileSync(tmp, body ? body + "\n" : "");
       fs.renameSync(tmp, this._logFile);
+      tmpPath = "";
       this._logAppendCount = 0;
     } catch {
+      if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { /* 清理失败忽略 */ } }
       /* 压实失败下次达阈值再试，不影响运行 */
     }
   }
@@ -8135,11 +8174,15 @@ class Server {
   _writeCheckinState(state) {
     try {
       const file = this._checkinStatePath();
+      let tmpPath = "";   // 写盘失败时清理临时文件
       const tmp = file + ".tmp";
+      tmpPath = tmp;
       fs.writeFileSync(tmp, JSON.stringify(state) + "\n");
       fs.renameSync(tmp, file);
+      tmpPath = "";
       return true;
     } catch (err) {
+      if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { /* 清理失败忽略 */ } }
       console.warn(`签到状态写入失败：${err.message}`);
       return false;
     }
