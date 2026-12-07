@@ -629,6 +629,13 @@
   .dup-global-badges{  display: flex; flex-wrap: wrap; gap: var(--sp-2); font-size: var(--fs-11); }
   html:has(#dupDetailDialog:not([hidden])) { overflow: hidden; }
   .qr-card.dup-detail-dialog { width: min(92vw, 720px, 100%); max-width: 720px; max-height: 80vh; display: flex; flex-direction: column; overflow: auto; overscroll-behavior: contain; }
+  .qr-card.dup-global-dialog{  width: min(1200px, 94vw); max-width: 94vw; max-height: 90vh; height: auto; display: flex; flex-direction: column; overflow: hidden; padding-bottom: var(--sp-2); }
+  .dup-global-top{  flex: 0 0 auto; display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+  .qr-card.dup-global-dialog #dupGlobalRows{  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding-right: 2px; }
+  .dup-global-foot{  flex: 0 0 auto; display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; border-top: 1px solid var(--border); padding-top: var(--sp-1); }
+  .dup-global-foot .ui-dialog-actions{  flex-wrap: wrap; gap: var(--sp-1); }
+  .dup-global-tools{  display: flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center; }
+  html:has(#dupGlobalDialog:not([hidden])){  overflow: hidden; }
   .dup-dialog-list { min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
   #dupDetailTitle { overflow-wrap: anywhere; }
   .dup-metric { margin-inline-start: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -1424,6 +1431,7 @@
 
       <div id="dupGlobalDialog" class="qr-overlay" hidden>
         <div class="qr-card ui-dialog dup-global-dialog" role="dialog" aria-modal="true" aria-labelledby="dupGlobalTitle">
+          <div class="dup-global-top">
           <h3 id="dupGlobalTitle">批量处理（全局）</h3>
           <p class="ui-dialog-desc" id="dupGlobalSummary"></p>
           <p class="err" id="dupGlobalDanger" hidden style="font-size:12px;margin:0"></p>
@@ -1437,7 +1445,9 @@
             <button class="btn btn-sm" type="button" id="dupGlobalFilterClear" onclick="dupGlobalSetFilter('clear')">只看建议明确</button>
             <button class="btn btn-sm" type="button" id="dupGlobalTrimBtn" hidden onclick="dupGlobalTrimToLimit()">按顺序取前 50 条</button>
           </div>
+          </div>
           <div class="dup-dialog-list dup-body" id="dupGlobalRows"></div>
+          <div class="dup-global-foot">
           <div class="dup-batch-scope">
             <label><input type="radio" name="dupGlobalScope" value="local" onchange="dupGlobalScopeChanged()"> 仅删本地（云端文件保留）</label>
             <label id="dupGlobalCloudLabel"><input type="radio" name="dupGlobalScope" value="cloud" onchange="dupGlobalScopeChanged()"> 本地和云端都删（走反向删除）</label>
@@ -1449,6 +1459,7 @@
           <div class="ui-dialog-actions">
             <button class="btn" id="dupGlobalCancel">取消</button>
             <button class="btn btn-danger" id="dupGlobalOk" disabled>执行删除</button>
+          </div>
           </div>
         </div>
       </div>

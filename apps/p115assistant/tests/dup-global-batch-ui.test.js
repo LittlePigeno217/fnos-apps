@@ -179,3 +179,15 @@ test("G15 汇总只在整次渲染后算一次（不在每卡内调用）", () =
   const calls = (render.match(/dupGlobalUpdateSummary\(\)/g) || []).length;
   assert.equal(calls, 1, "渲染函数内只调用一次汇总更新");
 });
+
+test("G16 弹窗限制在视口内：三段布局 + 卡片区独立滚动 + 背景不滚", () => {
+  assert.ok(html.includes(".qr-card.dup-global-dialog") && html.includes("max-height: 90vh"), "弹窗高度受限");
+  assert.ok(html.includes("max-width: 94vw"), "弹窗宽度受限");
+  assert.ok(html.includes("overflow: hidden"), "弹窗自身不溢出");
+  assert.ok(html.includes(".dup-global-top"), "有顶部固定段");
+  assert.ok(html.includes(".dup-global-foot"), "有底部固定段");
+  assert.ok(html.includes("overscroll-behavior: contain"), "卡片区滚动不带动背景");
+  assert.ok(html.includes("scrollbar-gutter: stable"), "滚动条不遮挡内容");
+  assert.ok(html.includes("html:has(#dupGlobalDialog:not([hidden]))"), "弹窗打开时锁定页面滚动");
+  assert.match(markup, /class="dup-global-top"[\s\S]*class="dup-dialog-list dup-body" id="dupGlobalRows"[\s\S]*class="dup-global-foot"/, "顶/中/底顺序正确");
+});
