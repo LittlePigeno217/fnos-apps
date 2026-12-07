@@ -6664,6 +6664,7 @@ class Server {
   // ── 抑制清单（查重删除留下的"禁止重建"记录）只读列表 + 移除单条 ──
   // 文件路径固定为 <DATA>/strm_projection_suppress.json（_dupSuppressFile），不接受任何客户端传入的路径。
   dupSuppress() {
+    if (this.store.getConfig().dup_enabled === false) return error("查重功能未启用");
     try {
       const entries = this._dupSuppressRead().entries
         .slice()
@@ -6683,6 +6684,7 @@ class Server {
   /** 移除单条抑制记录：按规范化绝对路径精确匹配。
    *  只改抑制清单，不动本地文件、不动云端文件；移除后该路径可能被下次同步重新生成。 */
   dupSuppressRemove(payload) {
+    if (this.store.getConfig().dup_enabled === false) return error("查重功能未启用");
     const raw = payload && typeof payload === "object" ? payload.path : "";
     if (typeof raw !== "string" || !raw || raw.length > 4096 || raw.includes("\0") || !path.isAbsolute(raw)) {
       return error("要移除的抑制条目无效（需要完整的绝对路径）");

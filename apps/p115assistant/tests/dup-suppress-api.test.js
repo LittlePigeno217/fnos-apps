@@ -28,11 +28,12 @@ test.after(() => {
   }
 });
 
-function makeServer() {
+function makeServer(extraConfig) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "p115-suppress-"));
   DIRS.push(dir);
   const store = new Store(dir);
   store.updateConfig({ dup_enabled: true, strm_reverse_delete: false });
+  if (extraConfig) store.updateConfig(extraConfig);
   const server = new Server(store);
   LIVE.push({ server, dir });
   return { dir, store, server };
@@ -180,4 +181,50 @@ test("S6 路由已注册：main.js 同时存在 GET/POST 两条抑制清单端�
   const src = fs.readFileSync(path.join(__dirname, "..", "fnos", "app", "server", "main.js"), "utf8");
   assert.match(src, /\["dup_suppress", \["GET", "dupSuppress"\]\]/);
   assert.match(src, /\["dup_suppress_remove", \["POST", "dupSuppressRemove"\]\]/);
+});
+
+// ── Z2：查重总开关关闭时，抑制清单接口也必须被拦住 ──
+
+test("S7 dup_enabled=false：读取抑制清单被拒，错误结构与既有接口一致", () => {
+  const off ={  dup_enabled: false };
+  const setup = makeServer(off);
+  writeSuppress(setup.dir, [entry(path.join(setup.dir, "out", "a.strm"))]);
+
+  const r = setup.server.dupSuppress();
+  assert.equal(r.success, false, "关查重时不得读取抑制清单");
+  assert.equal(r.message, "查重功能未启用", "错误文案必须与 dupScan/dupExecute/dupReport 完全一致");
+  assert.deepEqual(Object.keys(r).sort(), ["data", "message", "success"], "错误结构与既有接口一致（error() 统一结构）");
+  assert.deepEqual(r.data, {}, "错误返回的 data 必须是空对象");
+});
+
+test("S8 dup_enabled=false：移除抑制条目被拒，且清单文件字节不变", () => {
+  const off ={  dup_enabled: false };
+  const setup = makeServer(off);
+  const target = path.join(setup.dir, "out", "a.strm");
+  writeSuppress(setup.dir, [entry(target)]);
+  const before = fs.readFileSync(suppressPath(setup.dir), "utf8");
+
+  const payload ={  path: target };
+  const r = setup.server.dupSuppressRemove(payload);
+  assert.equal(r.success, false, "关查重时不得移除抑制条目");
+  assert.equal(r.message, "查重功能未启用");
+  assert.equal(fs.readFileSync(suppressPath(setup.dir), "utf8"), before, "被拒时不得改动清单文件");
+  assert.equal(readSuppress(setup.dir).entries.length, 1, "条目必须原样保留");
+});
+
+test("S9 dup_enabled=true：两个接口行为与之前一致（防回归）", () => {
+  const setup = makeServer();
+  const target = path.join(setup.dir, "out", "a.strm");
+  const other = path.join(setup.dir, "out", "b.strm");
+  writeSuppress(setup.dir, [entry(target), entry(other)]);
+
+  const list = setup.server.dupSuppress();
+  assert.equal(list.success, true, list.message);
+  assert.equal(list.data.total, 2);
+
+  const payload ={  path: target };
+  const removed = setup.server.dupSuppressRemove(payload);
+  assert.equal(removed.success, true, removed.message);
+  assert.equal(removed.data.remaining, 1);
+  assert.equal(setup.server.dupSuppress().data.total, 1, "移除后列表只剩 1 条");
 });
