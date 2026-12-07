@@ -25,8 +25,10 @@ python3 scripts/gen_runtime_manifest.py --app <slug> --bump   # 递增功能版�
 python3 scripts/gen_runtime_manifest.py --app <slug> --check  # 校验
 ```
 
+改完代码先跑该应用目录下的测试文件：`scripts/apps/<slug>/*.test.js`（当前 p115assistant 5 个、
+checkin 4 个，共 9 个应用级测试），再进发布流程。
+
 ## 提交纪律
 
 - 不得提交：`dist/`、`app.tgz`、`*.fpk`、`*.env`、`Backups/`、`backups/`。
-- 提交信息末尾附真实署名行（由开发会话指定）。
 - 未经明确要求，不创建提交、不推送远程仓库。

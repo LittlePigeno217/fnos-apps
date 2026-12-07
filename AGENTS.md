@@ -13,7 +13,7 @@
 ## 仓库边界
 
 - **本仓库是活跃统一开发仓库**（115网盘助手 p115assistant + 签到工具 checkin 的统一维护点），可正常修改、提交、推送。
-- 旧版/归档仓库位于 `Projects/archive/fnos-apps-20260920-184738/`（含 .git），**该归档目录只读参考，不得修改**。
+- 旧仓归档已清理；如需追溯旧版本，见 git 历史。
 - GitHub 远端：`LittlePigeno217/fnos-apps`（默认分支 main）。发布需用户显式确认。
 
 ## 目录架构（与 fnos-apps 的关键差异）
@@ -34,6 +34,7 @@ fnos-apps/
 │   ├── update.sh           # ★ 统一更新引擎（<app> | all | list）
 │   ├── build-fpk.sh        # 通用 fpk 打包器
 │   ├── gen_runtime_manifest.py  # ★ 统一热更清单生成器（--app <slug> 参数化）
+│   ├── new-app.sh          # 新应用脚手架
 │   ├── lib/build-app.sh    # 公共 app.tgz 构建函数
 │   └── apps/<slug>/meta.env    # 构建合约（唯一差异承载点）
 └── dist/                   # 构建产物（.fpk），不入 Git
@@ -58,9 +59,12 @@ fnos-apps/
 | FPK 版本 | `fnos/manifest` `version` | fnOS 安装/升级包版本 | 当前 1.0.1；发布模型=纯热更（不走 fpk 升级）。若未来启用 fpk 升级通道，按官方语义随发布递增（勿降级） |
 | 功能版本 | `apps/<app>/VERSION` + 热更清单 `version` | 前端左下角显示的功能版本 | **每次功能热更发布递增** |
 
-- 版本号永不出现 `.10+`：patch 达 9 进位 minor（1.0.9 → 1.1.0）。
-- 运行时源码中 store.js 的 `version` 与 update.js 的 `CURRENT_VERSION` 默认值
-  必须与 VERSION 一致（`--bump` 自动同步，保证热更下载 sha 校验通过）。
+- 版本号不接受 `.10+` 段：`gen_runtime_manifest.py` 直接拒绝 patch ≥10；超标时应进位到
+  下一个 minor（如 1.6.9 之后是 1.7.0，而非 1.6.10）。历史上曾出现 `1.6.12`，正是靠跳到
+  `1.7.0` 才回到合规版本线。
+- 运行时源码中 `store.js` 的 `version` 与 `ui/index.html` 的版本徽标必须与 VERSION 一致
+  （`--bump` 自动同步，保证热更下载 sha 校验通过）。`update.js` 已无版本字面量（自更新下线），
+  无需同步。
 - 构建流程**不向源码注入版本**（保证清单 sha 与源码一致）。
 
 ## 统一引擎用法
