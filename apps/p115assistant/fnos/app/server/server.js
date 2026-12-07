@@ -2448,6 +2448,8 @@ class Server {
     this._recordsMigrateMs = 0;      // 首次迁移耗时（records_migration.ms）
     this._strmBusy = false;          // STRM 生成的并发闸（同步与一次性任务共用）
     this._dupBusy = false;           // 查重扫描/处理互斥闸
+    this._dupQueueJob = null;        // 查重处理队列（内存打点，仅供 dup_queue 轮询；不落盘）
+    this._dupQueueSeq = 0;           // 队列任务 id 自增序号
     this._dupSuppressCache = null;   // 投影抑制清单内存缓存（mtime+size 失效）
     this._strmJob = null;            // 当前/最近一次后台 STRM 任务（保留供前端轮询）
     this._strmQueue = [];            // 等待执行的 STRM 任务（严格串行）
@@ -6489,6 +6491,7 @@ class Server {
       if (rawScope === "cloud" && this.store.getConfig().strm_reverse_delete !== true)
         return error("当前未开启反向删除，无法连带删除云端；请改为仅删本地");
       const scopeLocalOnly = rawScope === "local";
+      this._dupQueueBegin(items);
       const groups = new Map(report.groups.map(g=>[g.groupKey,new Set(g.files.map(f=>f.path))]));
       const previous = new Map((this._dupReadReport()?.groups || []).filter(g=>Array.isArray(g?.files))
         .map(g=>[g.groupKey,new Set(g.files.map(f=>f?.path))]));
@@ -6508,6 +6511,7 @@ class Server {
           : "rejected";
         const reject = reason => {
           results.push({path:input,ok:false,local:"failed",cloud:"n/a",reason,code:codeOf(String(reason)) });
+          this._dupQueueSettle(results[results.length - 1]);
           // 拦截（条件不满足放弃删除）不得静默：复用既有运行日志留一条 WARN，日志失败不影响本次结果。
           try { this.recordLog(`查重拦截：未删除 ${input || "(空路径)"}（${reason}）；组 ${groupKey || "(空)"}`, "WARN", "SYSTEM"); } catch { /* 忽略日志异常 */ }
         };
@@ -6529,7 +6533,10 @@ class Server {
           if (JSON.stringify(ledger.map(([,r])=>r)) !== JSON.stringify(entry.records)) { reject("账本条目变化，请重新扫描"); continue; }
           const coords = this._dupUnambiguousCoords(ledger.map(([,r])=>r),config,input);
           const noCloud = (scopeLocalOnly === true) || item?.noCloud === true;
-          results.push(await this._dupExecuteApply({path:input,groupKey,coords,diskId:entry.diskId,reverse:config.strm_reverse_delete === true,noCloud }));
+          this._dupQueueMark(input, "deleting_local");
+          const applied = await this._dupExecuteApply({path:input,groupKey,coords,diskId:entry.diskId,reverse:config.strm_reverse_delete === true,noCloud });
+          results.push(applied);
+          this._dupQueueSettle(applied);
         } catch (err) { reject(err.code === "ENOENT" ? "文件不存在" : (err.message || "无法读取文件状态")); }
       }
       const summary = {
@@ -6539,7 +6546,7 @@ class Server {
       };
       return ok({ results, scope: scopeLocalOnly ? "local" : (rawScope === "cloud" ? "cloud" : "default"), summary });
     } catch (err) { return error("查重处理失败："+err.message); }
-    finally { this._dupBusy = false; }
+    finally { this._dupQueueEnd(); this._dupBusy = false; }
   }
   async dupReport() {
     if (this.store.getConfig().dup_enabled === false) return error("查重功能未启用");
@@ -6651,18 +6658,187 @@ class Server {
     if (!file) return;
     try { fs.appendFileSync(file, JSON.stringify(entry) + "\n"); } catch (err) { console.warn("[DUP] 审计写入失败：" + err.message); }
   }
+  _dupAuditEntries(limit) {
+    const file = this._dupAuditFile();
+    if (!file || !fs.existsSync(file)) return [];
+    const lines = fs.readFileSync(file, "utf8").split("\n").filter((line) => line.trim());
+    const items = [];
+    for (const line of lines.slice(-Math.max(1, limit || 50))) {
+      try { items.push(JSON.parse(line)); } catch { /* 坏行跳过 */ }
+    }
+    return items;
+  }
   dupAudit() {
     try {
-      const file = this._dupAuditFile();
-      if (!file || !fs.existsSync(file)) return ok({ items: [] });
-      const lines = fs.readFileSync(file, "utf8").split("\n").filter((line) => line.trim());
-      const items = [];
-      for (const line of lines.slice(-50)) {
-        try { items.push(JSON.parse(line)); } catch { /* 坏行跳过 */ }
-      }
-      return ok({ items });
+      return ok({ items: this._dupAuditEntries(50) });
     } catch (err) {
       return error("读取查重审计失败：" + err.message);
+    }
+  }
+
+  // ── 查重处理队列（实时视图；状态真值一律取意图台账，不取执行瞬间快照）──
+  /** 只读快照：与 dupCloudStatus 同款，不触发 _intents().get() 的坏文件改名副作用。 */
+  _dupIntentSnapshot() {
+    const read = name => {
+      try {
+        const raw = JSON.parse(fs.readFileSync(path.join(this.store.dir, name), "utf8"));
+        return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+      } catch { return {}; }
+    };
+    return {
+      intents: read("strm_delete_intents.json").entries || {},
+      tombstones: read("strm_delete_tombstones.json"),
+    };
+  }
+  _dupQueueBegin(items) {
+    this._dupQueueSeq = (this._dupQueueSeq || 0) + 1;
+    const job = {
+      id: `dq-${Date.now()}-${this._dupQueueSeq}`,
+      started_at: Date.now(),
+      finished_at: 0,
+      total: Array.isArray(items) ? items.length : 0,
+      done: 0,
+      items: new Map(),
+    };
+    for (const item of Array.isArray(items) ? items : []) {
+      const p = typeof item?.path === "string" ? item.path : "";
+      if (!p) continue;
+      job.items.set(p, {
+        path: p,
+        groupKey: typeof item?.groupKey === "string" ? item.groupKey : "",
+        phase: "queued",
+        reason: "",
+        at: Date.now(),
+      });
+    }
+    this._dupQueueJob = job;
+  }
+  _dupQueueMark(filePath, phase) {
+    const job = this._dupQueueJob;
+    const item = job && job.items ? job.items.get(filePath) : null;
+    if (!item) return;
+    item.phase = phase;
+    item.at = Date.now();
+  }
+  _dupQueueSettle(result) {
+    const job = this._dupQueueJob;
+    const item = job && job.items && result ? job.items.get(result.path) : null;
+    if (!item) return;
+    item.phase = result.ok ? (result.cloud === "pending" ? "waiting_cloud" : "done_local") : "failed";
+    item.cloud = String(result.cloud || "");
+    item.reason = String(result.reason || "");
+    item.at = Date.now();
+    job.done += 1;
+  }
+  _dupQueueEnd() {
+    const job = this._dupQueueJob;
+    if (!job) return;
+    for (const item of job.items.values()) {
+      if (item.phase === "queued") { item.phase = "failed"; item.reason = "任务中断"; }
+    }
+    job.finished_at = Date.now();
+  }
+  _dupQueueText(state, reason) {
+    const detail = String(reason || "");
+    switch (state) {
+      case "queued": return "排队中";
+      case "deleting_local": return "正在删除本地";
+      case "waiting_cloud": return "等待云端删除…";
+      case "done_both": return detail ? `完成（本地+云端已删）· ${detail}` : "完成（本地+云端已删）";
+      case "done_local": return detail ? `完成（仅删本地）· ${detail}` : "完成（仅删本地）";
+      case "failed": return detail ? `失败：${detail}` : "失败";
+      default: return detail ? `状态未知（${detail}）` : "状态未知";
+    }
+  }
+  /** 单条状态推导：台账 > 墓碑 > 审计快照。返回 {state, reason}。 */
+  _dupQueueState(filePath, snapshot, auditEntry) {
+    const key = path.resolve(String(filePath));
+    const intent = snapshot && snapshot.intents ? snapshot.intents[key] : null;
+    const tombstone = snapshot && snapshot.tombstones ? snapshot.tombstones[key] : null;
+    const state = intent && intent.state;
+    const clean = value => String(value || "")
+      .replace(/https?:\/\/\S+/gi, "[链接]").replace(/[\r\n]+/g, " ").slice(0, 240);
+    if (state === "deleted") return { state: "done_both", reason: "" };
+    if (state === "absent") return { state: "done_both", reason: "云端文件已不存在" };
+    if (state === "failed" || state === "unresolved") {
+      return {
+        state: "failed",
+        reason: clean(intent.last_error) || (state === "unresolved" ? "云端坐标无法解析，未执行删除" : "反向删除未完成"),
+      };
+    }
+    if (state === "pending") {
+      if (tombstone && ["pending", "pending_confirm"].includes(tombstone.state)) {
+        return { state: "waiting_cloud", reason: clean(tombstone.last_error || intent.last_error) };
+      }
+      let reverse = false;
+      try { reverse = this.store.getConfig().strm_reverse_delete === true; } catch { reverse = false; }
+      return { state: "unknown", reason: reverse ? "已排队但未建立云端任务" : "反向删除已关闭，云端状态未确认" };
+    }
+    // 台账没有该路径：只能退回审计快照（写时状态），并对 pending 降级，避免永久“处理中”。
+    const cloud = String(auditEntry?.cloud || "");
+    if (cloud === "pending") return { state: "unknown", reason: "未找到删除意图，云端状态未确认" };
+    if (auditEntry && auditEntry.ok === false) return { state: "failed", reason: clean(auditEntry.error) || "处理失败" };
+    if (auditEntry && auditEntry.deleted === "unlinked") return { state: "done_local", reason: clean(auditEntry.reason) };
+    return { state: "unknown", reason: "" };
+  }
+  async dupQueue() {
+    try {
+      if (this.store.getConfig().dup_enabled === false) return error("查重功能未启用");
+      const snapshot = this._dupIntentSnapshot();
+      const latest = new Map();
+      for (const entry of this._dupAuditEntries(50)) {
+        if (!entry || typeof entry !== "object") continue;
+        const p = typeof entry.path === "string" ? entry.path : "";
+        if (!p) continue;
+        latest.set(p, entry);   // 同一路径多次执行：后写覆盖 = 最新
+      }
+      const job = this._dupQueueJob;
+      const jobItems = job ? job.items : new Map();
+      const paths = new Set([...latest.keys(), ...jobItems.keys()]);
+      const active = [];
+      const history = [];
+      for (const p of paths) {
+        const live = jobItems.get(p) || null;
+        const auditEntry = latest.get(p) || null;
+        let state, reason = "", at = 0, groupKey = "";
+        if (live && (live.phase === "queued" || live.phase === "deleting_local")) {
+          state = live.phase;
+          at = live.at || 0;
+          groupKey = live.groupKey || "";
+        } else if (!auditEntry && live && live.phase === "failed") {
+          state = "failed";
+          reason = live.reason || "";
+          at = live.at || 0;
+          groupKey = live.groupKey || "";
+        } else {
+          const mapped = this._dupQueueState(p, snapshot, auditEntry);
+          state = mapped.state;
+          reason = mapped.reason || "";
+          at = (auditEntry && Date.parse(auditEntry.at)) || (live && live.at) || 0;
+          groupKey = String((auditEntry && auditEntry.groupKey) || (live && live.groupKey) || "");
+        }
+        const text = this._dupQueueText(state, reason);
+        const row = {
+          path: p, groupKey, state, text, reason, at,
+          ok: state === "done_both" || state === "done_local",
+        };
+        if (state === "queued" || state === "deleting_local" || state === "waiting_cloud") active.push(row);
+        else history.push(row);
+      }
+      active.sort((a, b) => a.at - b.at);
+      history.sort((a, b) => b.at - a.at);
+      return ok({
+        active: Boolean(job && !job.finished_at) || active.length > 0,
+        job: job ? {
+          id: job.id, started_at: job.started_at, finished_at: job.finished_at,
+          total: job.total, done: job.done, running: !job.finished_at,
+        } : null,
+        items: active,
+        history: history.slice(0, 20),
+        poll_after_ms: 2000,
+      });
+    } catch (err) {
+      return error("读取处理队列失败：" + err.message);
     }
   }
   dupCloudStatus(payload) {

@@ -654,6 +654,17 @@
   .dup-row-status { grid-column: 1/-1; overflow-wrap: anywhere; }
   .dup-recent:empty { display: none; }
   .dup-row-moved .dup-path { color: var(--muted); }
+  /* 处理队列：活跃项置顶 + 脉冲点；历史项灰化 */
+  .dup-queue-active:empty, .dup-queue-history:empty { display: none; }
+  .dup-queue-row { display: flex; gap: var(--sp-2); align-items: center; padding: var(--sp-1) 0; border-top: 1px solid var(--border); font-size: var(--fs-12); }
+  .dup-queue-row .dup-queue-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; animation: dup-queue-pulse 1.2s ease-in-out infinite; }
+  .dup-queue-row.is-failed .dup-queue-dot { background: var(--danger); animation: none; }
+  .dup-queue-row.is-done .dup-queue-dot { background: var(--ok); animation: none; }
+  .dup-queue-state { flex: none; font-weight: 600; }
+  .dup-queue-row.is-done, .dup-queue-row.is-done .dup-path { color: var(--muted); }
+  .dup-queue-reason { color: var(--muted); overflow-wrap: anywhere; }
+  .dup-queue-note { margin-top: var(--sp-2); font-size: var(--fs-12); color: var(--warn-text); }
+  @keyframes dup-queue-pulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.8); } }
 
   /* ---------- 历史 ---------- */
   .stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-3); margin-bottom: var(--sp-4); }
@@ -1284,7 +1295,7 @@
       </button>
     </nav>
     <div class="sidebar-foot">
-      <span class="ver" id="appVersion">v1.7.1</span>
+      <span class="ver" id="appVersion">v1.7.2</span>
       <button class="btn btn-sm" id="hotfixMiniBtn" onclick="hotfixMiniClick()" title="检查并应用功能更新（免 fpk）">检查功能更新</button>
     </div>
     <div class="sidebar-foot-status" id="hotfixMiniStatus" hidden></div>
@@ -2132,10 +2143,12 @@
           <div class="dup-recent" id="dupRecent" aria-live="polite"></div>
           <div class="seg seg-flat" id="dupAuditBox" hidden>
             <div class="dup-actions">
-              <b>操作日志</b><span class="muted">最近 50 条记录</span><span class="grow"></span>
-              <button class="btn btn-sm" onclick="loadDupAudit()">刷新</button>
+              <b>处理队列</b><span class="muted" id="dupQueueMeta">每 2 秒自动刷新</span><span class="grow"></span>
+              <button class="btn btn-sm" onclick="loadDupQueue()">刷新</button>
             </div>
-            <div id="dupAuditList"><p class="empty-state">暂无记录。</p></div>
+            <div id="dupQueueActive" class="dup-queue-active"></div>
+            <div id="dupQueueNote" class="dup-queue-note" hidden></div>
+            <div id="dupAuditList" class="dup-queue-history"><p class="empty-state">暂无记录。</p></div>
           </div>
         </div>
       </section>
@@ -4757,6 +4770,11 @@ async function boot(){
   initLogFollow();
   pollLog();
   setInterval(pollLog, 4000);
+  // 页面隐藏时停止处理队列轮询；回到前台且仍在查重页时立即拉一次再恢复。
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden){ stopDupQueuePoll(); return; }
+    if (dupTabVisible()) void loadDupQueue();
+  });
 }
 document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{
   const prevTabBtn = document.querySelector("#tabs button.active");
@@ -4774,8 +4792,8 @@ document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{
   el("tab-"+b.dataset.tab).hidden=false;
   // 日志页：进入时只拉当前子页签需要的数据（日志=多拉一次；历史=2 个请求），另一子页切过去时再拉
   if (b.dataset.tab === "records"){ enterRecords(); }
-  if (b.dataset.tab === "dup"){ loadDupPage(); loadDupAudit(); }
-  else { stopDupCloudPolls(); closeDupGroupDialog(false); }
+  if (b.dataset.tab === "dup"){ loadDupPage(); loadDupQueue(); }
+  else { stopDupQueuePoll(); stopDupCloudPolls(); closeDupGroupDialog(false); }
   if (b.dataset.tab === "upload"){ loadMappings(); loadExtensions(); startWatchPolling(); uploadStatus(); }
   if (b.dataset.tab === "settings"){ loadMappings(); loadExtensions(); loadStrmMappings(); startStrmDeletePoll(); }
   if (b.dataset.tab === "link"){ loadStrmMappings(); startStrmDeletePoll(); }
@@ -7697,24 +7715,83 @@ async function runDupScan(afterRestore = false){
     showErrorBar("dup", "扫描失败："+(e?.message || "网络错误"), "dup");
   }
 }
-async function loadDupAudit(){
-  const box = el("dupAuditBox"), list = el("dupAuditList");
-  if (!list) return;
-  try {
-    const r = await call("dup_audit");
-    if (!r?.success) return;
-    const items = Array.isArray(r.data?.items) ? r.data.items : [];
-    if (box) box.hidden = false;
-    list.innerHTML = [...items].reverse().map(it => {
-      const when = it.at ? new Date(it.at).toLocaleString() : "—";
-      const label = it.ok ? it.deleted === "unlinked" ? "已删除" : "历史记录" : it.deleted === "unlinked" ? "部分失败" : "失败";
-      const detail = it.error || dupCloudFeedback(it.cloud, "");
-      return '<div class="dup-member"><span>' + (it.ok ? "✓" : "✗") + '</span><span class="muted">' + label +
-        '</span><span class="dup-path" title="' + escAttr(it.path || "") + '">' + esc(it.path || "") + '</span><span class="muted">' + esc(when) +
-        '</span><span class="muted">' + esc(detail) + '</span></div>';
-    }).join("") || '<p class="empty-state">暂无记录。</p>';
-  } catch { /* 审计暂时不可用时保留已有显示 */ }
+/* ---- 查重处理队列：活跃项实时轮询；历史项状态一律以意图台账为准 ---- */
+const DUP_QUEUE_INTERVAL = 2000;
+let dupQueueTimer = null, dupQueueBusy = false, dupQueueLast = null, dupQueueError = "";
+function dupQueueStateText(state, reason){
+  const detail = String(reason || "");
+  if (state === "queued") return "排队中";
+  if (state === "deleting_local") return "正在删除本地";
+  if (state === "waiting_cloud") return "等待云端删除…";
+  if (state === "done_both") return detail ? "完成（本地+云端已删）· " + detail : "完成（本地+云端已删）";
+  if (state === "done_local") return detail ? "完成（仅删本地）· " + detail : "完成（仅删本地）";
+  if (state === "failed") return detail ? "失败：" + detail : "失败";
+  return detail ? "状态未知（" + detail + "）" : "状态未知";
 }
+function dupQueueShouldPoll(data){
+  return !!data && data.active === true && dupTabVisible() &&
+    !(typeof document !== "undefined" && document.hidden === true);
+}
+function stopDupQueuePoll(){
+  if (dupQueueTimer){ clearInterval(dupQueueTimer); dupQueueTimer = null; }
+}
+function startDupQueuePoll(){
+  if (dupQueueTimer) return;
+  dupQueueTimer = setInterval(() => {
+    if (!dupQueueShouldPoll(dupQueueLast)){ stopDupQueuePoll(); return; }
+    void loadDupQueue();
+  }, DUP_QUEUE_INTERVAL);
+}
+function dupQueueRow(it, done){
+  const state = it && it.state ? it.state : "unknown";
+  const cls = "dup-queue-row" + (done ? (it.ok === false || state === "failed" ? " is-failed" : " is-done") : "");
+  const text = (it && it.text) || dupQueueStateText(state, it && it.reason);
+  const when = it && it.at ? new Date(it.at).toLocaleTimeString() : "";
+  return '<div class="' + cls + '"><span class="dup-queue-dot"></span><span class="dup-queue-state">' + esc(text) + '</span>' +
+    '<span class="dup-path" title="' + escAttr((it && it.path) || "") + '">' + esc((it && it.path) || "") + '</span>' +
+    '<span class="muted">' + esc(when) + '</span></div>';
+}
+function renderDupQueue(data){
+  const box = el("dupAuditBox"), activeBox = el("dupQueueActive"), list = el("dupAuditList"),
+    meta = el("dupQueueMeta"), note = el("dupQueueNote");
+  if (!box) return;
+  if (data) dupQueueLast = data;
+  const view = dupQueueLast;
+  box.hidden = false;
+  if (activeBox){
+    const items = view && Array.isArray(view.items) ? view.items : [];
+    activeBox.innerHTML = items.length ? items.map(it => dupQueueRow(it, false)).join("")
+      : '<p class="empty-state">当前没有正在处理的文件。</p>';
+  }
+  if (list){
+    const rows = view && Array.isArray(view.history) ? view.history : [];
+    list.innerHTML = rows.length ? rows.map(it => dupQueueRow(it, true)).join("")
+      : '<p class="empty-state">暂无已完成记录。</p>';
+  }
+  if (meta) meta.textContent = !view ? "刷新失败" : (view.active ? "处理中 · 每 2 秒自动刷新" : "已完成 · 已停止自动刷新");
+  if (note){
+    note.hidden = !dupQueueError;
+    note.textContent = dupQueueError ? "队列刷新失败：" + dupQueueError + "（列表保留上次状态，不会误报完成）" : "";
+  }
+}
+async function loadDupQueue(){
+  if (dupQueueBusy) return;
+  dupQueueBusy = true;
+  try {
+    const r = await call("dup_queue");
+    if (!r?.success){ dupQueueError = friendlyError(r); renderDupQueue(null); return; }
+    dupQueueError = "";
+    renderDupQueue(r.data || {});
+    if (dupQueueShouldPoll(dupQueueLast)) startDupQueuePoll(); else stopDupQueuePoll();
+  } catch(e) {
+    dupQueueError = e?.message || "网络错误";
+    renderDupQueue(null);   // 保留上次列表与状态，绝不改成完成
+  } finally {
+    dupQueueBusy = false;
+  }
+}
+/* 兼容旧调用点：原「操作日志」入口已并入处理队列（loadDupAudit 不再读审计快照）。 */
+async function loadDupAudit(){ return loadDupQueue(); }
 async function runDupSingleDelete(path, groupKey){
   if (dupActionBusy || el("dupScanBtn")?.getAttribute("aria-busy") === "true") return;
   const report = dupCurrentReport;

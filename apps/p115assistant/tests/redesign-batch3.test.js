@@ -102,7 +102,7 @@ function harness({call=async()=>({success:false}), confirm=async()=>true, nodes=
     querySelectorAll:sel=>sel==='.dup-card[data-group]'?nodes:sel==='[data-cloud-path]'?statuses:[],getAttribute:()=>null};
   const init=new Function('call','el','document','esc','escAttr','openPhraseDialog','Date','setInterval','setTimeout','clearInterval','clearTimeout',
     'function showToast(){} function showErrorBar(){} function hideErrorBar(){} function friendlyError(r){return r?.message||"网络错误";} function matchMedia(){return {matches:false}} function getComputedStyle(){return {getPropertyValue:()=>"160ms"}}\n' +
-    fnSourceFor(html, 'histDateKey') + '\n' + source + '\nreturn {renderDupReport,runDupScan,runDupSingleDelete,readDupReverseDelete,dupDeleteCopy,loadDupAudit,dupRemoveFile,dupFadeGroup,openDupGroupDialog,closeDupGroupDialog,stopDupCloudPolls, readCloud:path=>dupRowResults.get(path)?.cloud};');
+    fnSourceFor(html, 'histDateKey') + '\n' + source + '\nreturn {renderDupReport,runDupScan,runDupSingleDelete,readDupReverseDelete,dupDeleteCopy,loadDupAudit,loadDupQueue,renderDupQueue,dupQueueStateText,dupQueueShouldPoll,startDupQueuePoll,stopDupQueuePoll,getDupQueueLast:()=>dupQueueLast,dupRemoveFile,dupFadeGroup,openDupGroupDialog,closeDupGroupDialog,stopDupCloudPolls, readCloud:path=>dupRowResults.get(path)?.cloud};');
   return {els,clock,doc,...init(call,el,doc,esc,esc,confirm,clock.Date,clock.setInterval,clock.setTimeout,clock.clear,clock.clear)};
 }
 const g = () => group('g1',[file('A',true),file('B')]);
@@ -168,10 +168,13 @@ test('V2-7 整组删空或 V2 仅剩一个成员，不画组并报检查量',()=
   const next=h.dupRemoveFile(src,'solo','/tmp/v2/A.strm');assert.deepEqual(next.groups,[]);
   for (const data of [src,next]) {h.renderDupReport(data);assert.doesNotMatch(h.els.dupGroups.innerHTML,/class="dup-card"/);assert.match(h.els.dupGroups.innerHTML,/没有发现重复的播放文件（共检查 12 个）/);}
 });
-test('V2-8 操作日志可读历史和新删除事件，但无还原或清理入口',async()=>{
-  const h=harness({call:async()=>scan({items:[{path:'/tmp/old.strm',ok:true,action:'restore'},{path:'/tmp/new.strm',ok:true,action:'execute',deleted:'unlinked',cloud:'n/a'}]})});
-  await h.loadDupAudit();const out=h.els.dupAuditList.innerHTML;
-  assert.match(out,/历史记录/);assert.match(out,/已删除/);assert.doesNotMatch(out,/data-trash|<button|还原/);
+test('V2-8 处理队列可读历史和新删除事件，但无还原或清理入口',async()=>{
+  const h=harness({call:async()=>scan({active:false,items:[],history:[
+    {path:'/tmp/old.strm',ok:true,state:'done_local',text:'完成（仅删本地）',at:Date.now()},
+    {path:'/tmp/new.strm',ok:true,state:'done_both',text:'完成（本地+云端已删）',at:Date.now()}]})});
+  await h.loadDupQueue();const out=h.els.dupAuditList.innerHTML;
+  assert.match(out,/完成（仅删本地）/);assert.match(out,/完成（本地\+云端已删）/);assert.doesNotMatch(out,/data-trash|<button|还原/);
+  assert.match(h.els.dupQueueMeta.textContent,/已停止自动刷新/);
 });
 test('V2-9 失败原因转义并就地提供重试，列表不消失',async()=>{
   const h=harness({call:async name=>name==='get_config'?scan({strm_reverse_delete:false}):scan({results:[{path:'/tmp/v2/A.strm',ok:false,reason:'<unsafe>'}]})});
@@ -187,9 +190,11 @@ test('V2-11 旧 schema 不能展示成可执行组',async()=>{
   h.renderDupReport({schemaVersion:1,groups:[g()]});await h.runDupSingleDelete('/tmp/v2/A.strm','g1');
   assert.doesNotMatch(h.els.dupGroups.innerHTML,/>删除/);assert.deepEqual(routes,[]);
 });
-test('V2-12 审计仅最新执行项有还原入口，失败记录还可查看',async()=>{
-  const path='/tmp/v2/A.strm';const h=harness({call:async()=>scan({items:[{path,action:'execute',ok:true,trashPath:'/tmp/trash/A.strm'},{path,action:'restore',ok:true},{path,action:'execute',ok:false,error:'移动失败'}]})});
-  await h.loadDupAudit();assert.doesNotMatch(h.els.dupAuditList.innerHTML,/data-trash=/);assert.match(h.els.dupAuditList.innerHTML,/移动失败/);
+test('V2-12 历史区无还原入口，失败记录仍可查看',async()=>{
+  const path='/tmp/v2/A.strm';const h=harness({call:async()=>scan({active:false,items:[],history:[
+    {path,ok:true,state:'done_local',text:'完成（仅删本地）',at:Date.now()},
+    {path:'/tmp/v2/B.strm',ok:false,state:'failed',text:'失败：移动失败',reason:'移动失败',at:Date.now()}]})});
+  await h.loadDupQueue();assert.doesNotMatch(h.els.dupAuditList.innerHTML,/data-trash=/);assert.match(h.els.dupAuditList.innerHTML,/移动失败/);
 });
 test('V2-13 路径和后端 note 都作为纯文本渲染',()=>{
   const h=harness();const f=file('<bad"');h.renderDupReport(report([{...g(),note:'<tag>',files:[f,file('C')]}]));
@@ -290,7 +295,7 @@ test('云端 UI 7：组删空从列表消失，切页取消轮询并防止晚到
   h.stopDupCloudPolls();assert.equal(h.signal().aborted,true);assert.equal(h.clock.size(),0);
   release(cloudReply(h.path,'done'));await h.clock.advance(6000);
   assert.equal(h.hits(),1);assert.equal(h.readCloud(h.path),'unknown');
-  assert.match(html,/else \{ stopDupCloudPolls\(\); closeDupGroupDialog/);assert.match(html,/addEventListener\("pagehide", stopDupCloudPolls\)/);
+  assert.match(html,/else \{ stopDupQueuePoll\(\); stopDupCloudPolls\(\); closeDupGroupDialog/);assert.match(html,/addEventListener\("pagehide", stopDupCloudPolls\)/);
 });
 
 test('查重工具栏仅保留扫描按钮，扫描后组头仍显示文件数', async () => {
@@ -429,4 +434,59 @@ test('清账部分失败：已删除成员仍从组中移除，失败原因留�
   assert.match(h.els.dupGroups.innerHTML,/没有发现重复/);
   assert.match(h.els.dupRecent.innerHTML,/部分失败：文件已删，账本未删/);
   assert.doesNotMatch(h.els.dupRecent.innerHTML,/runDupSingleDelete|>重试|未记录云端位置/);
+});
+
+/* ---- 处理队列（dup_queue）：状态文案、轮询启停、失败不误报完成 ---- */
+test('Q-UI1 状态文案覆盖 7 种状态且原因可读',()=>{
+  const h=harness();
+  assert.equal(h.dupQueueStateText('queued'),'排队中');
+  assert.equal(h.dupQueueStateText('deleting_local'),'正在删除本地');
+  assert.equal(h.dupQueueStateText('waiting_cloud'),'等待云端删除…');
+  assert.equal(h.dupQueueStateText('done_both'),'完成（本地+云端已删）');
+  assert.equal(h.dupQueueStateText('done_local'),'完成（仅删本地）');
+  assert.equal(h.dupQueueStateText('failed','x'),'失败：x');
+  assert.equal(h.dupQueueStateText('unknown','y'),'状态未知（y）');
+});
+
+test('Q-UI2 无活跃项不轮询；活跃项每 2 秒轮询，停止后清零',async()=>{
+  const idle=harness({call:async()=>scan({active:false,items:[],history:[]})});
+  await idle.loadDupQueue();
+  assert.equal(idle.clock.size(),0,'active=false 不得起轮询');
+  let n=0;
+  const busy=harness({call:async name=>{n+=1;return scan({active:n<2,items:[{path:'/a.strm',state:'waiting_cloud',text:'等待云端删除…',at:Date.now()}],history:[]});}});
+  await busy.loadDupQueue();
+  assert.equal(busy.clock.size(),1,'active=true 必须起轮询');
+  await busy.clock.advance(2000);
+  assert.ok(n>=2,'2 秒后应再次请求 dup_queue');
+  busy.stopDupQueuePoll();
+  assert.equal(busy.clock.size(),0);
+});
+
+test('Q-UI3 轮询失败保留等待状态与原因，绝不显示完成',async()=>{
+  let fail=false;
+  const h=harness({call:async name=>{
+    if(name!=='dup_queue') return scan({});
+    if(fail) throw new Error('offline');
+    return scan({active:true,items:[{path:'/a.strm',state:'waiting_cloud',text:'等待云端删除…',at:Date.now()}],history:[]});
+  }});
+  await h.loadDupQueue();
+  assert.match(h.els.dupQueueActive.innerHTML,/等待云端删除/);
+  const before=h.els.dupQueueActive.innerHTML;
+  fail=true;
+  await h.clock.advance(2000);
+  assert.equal(h.els.dupQueueActive.innerHTML,before,'失败后状态必须原样保留');
+  assert.match(h.els.dupQueueNote.textContent,/队列刷新失败/);
+  assert.doesNotMatch(h.els.dupQueueActive.innerHTML,/完成/);
+});
+
+test('Q-UI4 历史项按台账状态渲染，完成与失败用不同样式',()=>{
+  const h=harness();
+  h.renderDupQueue({active:false,items:[],history:[
+    {path:'/a.strm',state:'done_both',ok:true,text:'完成（本地+云端已删）',at:Date.now()},
+    {path:'/b.strm',state:'failed',ok:false,text:'失败：云端仍在',at:Date.now()}]});
+  const out=h.els.dupAuditList.innerHTML;
+  assert.match(out,/class="dup-queue-row is-done"/);
+  assert.match(out,/class="dup-queue-row is-failed"/);
+  assert.match(out,/完成（本地\+云端已删）/);
+  assert.match(out,/失败：云端仍在/);
 });
