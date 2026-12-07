@@ -2044,6 +2044,12 @@
           <details class="dup-orphans" id="dupSuppress" hidden ontoggle="onDupSuppressToggle(this)">
             <summary><span id="dupSuppressNote">抑制清单</span> <span class="dup-orphans-toggle">查看</span></summary>
             <p class="muted" id="dupSuppressIntro" style="margin:6px 0 0 0;font-size:12px">这里是被删除过的播放文件记录：有它在，同步时不会再把这些文件生成回来，也不会再出现在查重提示里。移除记录不会删除云端文件。</p>
+            <div class="field-row" id="dupSuppressTools" style="margin-top:6px;gap:8px;align-items:center">
+              <input class="input" id="dupSuppressSearch" type="search" placeholder="按路径筛选…" oninput="renderDupSuppressList()" style="flex:1 1 220px;min-width:0">
+              <span class="muted" id="dupSuppressCount" style="font-size:12px"></span>
+              <span class="grow"></span>
+              <button class="btn btn-sm btn-danger" id="dupSuppressClearBtn" type="button" onclick="clearDupSuppress()" disabled>全部清空</button>
+            </div>
             <ul id="dupSuppressList" style="margin:6px 0 0 0;padding:0;list-style:none"></ul>
           </details>
           <div class="seg seg-flat">
@@ -6975,17 +6981,34 @@ function dupSuppressShortPath(p){
   return s.length <= 44 ? s : s.slice(0, 22) + "…" + s.slice(-21);
 }
 function renderDupSuppress(data){
-  const box = el("dupSuppress"), note = el("dupSuppressNote"), list = el("dupSuppressList");
-  if (!box || !note || !list) return;
+  const box = el("dupSuppress"), note = el("dupSuppressNote");
+  if (!box || !note) return;
   const items = Array.isArray(data && data.items) ? data.items : [];
   const total = Number.isFinite(Number(data && data.total)) ? Number(data.total) : items.length;
+  dupSuppressItems = items;
   box.hidden = false;
   note.textContent = total > 0 ? "抑制清单（" + total + " 条）" : "抑制清单";
-  if (!items.length){
+  const btn = el("dupSuppressClearBtn");
+  if (btn) btn.disabled = items.length === 0;
+  renderDupSuppressList();
+
+}
+function renderDupSuppressList(){
+  const list = el("dupSuppressList"), count = el("dupSuppressCount");
+  if (!list) return;
+  const q = String((el("dupSuppressSearch") && el("dupSuppressSearch").value) || "").trim().toLowerCase();
+  const all = Array.isArray(dupSuppressItems) ? dupSuppressItems : [];
+  const shown = q ? all.filter((it) => String((it && it.path) || "").toLowerCase().indexOf(q) >= 0) : all;
+  if (count) count.textContent = q ? ("匹配 " + shown.length + " / " + all.length + " 条") : "";
+  if (!all.length){
     list.innerHTML = '<li class="muted" style="padding:4px 0">暂无抑制记录</li>';
     return;
   }
-  list.innerHTML = items.map(it => {
+  if (!shown.length){
+    list.innerHTML = '<li class="muted" style="padding:4px 0">没有符合条件的记录</li>';
+    return;
+  }
+  list.innerHTML = shown.map((it) => {
     const p = String((it && it.path) || "");
     const when = it && it.at ? fmtDupTime(Date.parse(it.at)) : "—";
     const state = dupSuppressStateText(it && it.cloudDelete);
@@ -7014,6 +7037,24 @@ async function onDupSuppressToggle(node){
     if (list) list.innerHTML = '<li class="err" style="padding:4px 0">读取失败：' + esc((e && e.message) || "网络错误") + '（收起后再展开可重试）</li>';
   }
 }
+async function clearDupSuppress(){
+  if (!Array.isArray(dupSuppressItems) || dupSuppressItems.length === 0) return;
+  const ok = await openPhraseDialog({
+    title: "清空抑制清单",
+    desc: "不会删除云端文件。\n清空后这些文件可能在下次查重时重新出现并被提示删除。\n操作不可撤销。\n请输入「清空」确认。",
+    phrase: "清空",
+    okText: "清空",
+  });
+  if (!ok) return;
+  const r = await call("dup_suppress_clear", "POST", {});
+  if (!r || !r.success){ showErrorBar("dup", "清空失败：" + friendlyError(r, "请稍后重试"), "dupSuppressClear"); return; }
+  hideErrorBar("dup");
+  dupSuppressItems = [];
+  const search = el("dupSuppressSearch"); if (search) search.value = "";
+  renderDupSuppress({ total: 0, items: [] });
+  showToast("已清空 " + ((r.data && r.data.cleared) || 0) + " 条抑制记录", true);
+}
+
 async function removeDupSuppressEntry(path, btn){
   if (!path) return;
   const ok = await openPhraseDialog({

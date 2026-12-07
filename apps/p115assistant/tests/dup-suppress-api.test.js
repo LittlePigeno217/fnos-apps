@@ -228,3 +228,63 @@ test("S9 dup_enabled=true：两个接口行为与之前一致（防回归）", (
   assert.equal(removed.data.remaining, 1);
   assert.equal(setup.server.dupSuppress().data.total, 1, "移除后列表只剩 1 条");
 });
+
+// ── 二期：批量清空 dup_suppress_clear ──
+
+test("S10 dup_enabled=false：清空被拒，且清单文件字节不变", () => {
+  const off ={  dup_enabled: false };
+  const setup = makeServer(off);
+  writeSuppress(setup.dir, [entry(path.join(setup.dir, "out", "a.strm")), entry(path.join(setup.dir, "out", "b.strm"))]);
+  const before = fs.readFileSync(suppressPath(setup.dir), "utf8");
+
+  const r = setup.server.dupSuppressClear({});
+  assert.equal(r.success, false, "关查重时不得清空");
+  assert.equal(r.message, "查重功能未启用");
+  assert.equal(fs.readFileSync(suppressPath(setup.dir), "utf8"), before, "被拒时不得改动文件");
+});
+
+test("S11 正常清空：返回 cleared 条数、文件变空数组、留有审计", () => {
+  const setup = makeServer();
+  writeSuppress(setup.dir, [entry(path.join(setup.dir, "out", "a.strm")), entry(path.join(setup.dir, "out", "b.strm"))]);
+
+  const r = setup.server.dupSuppressClear({});
+  assert.equal(r.success, true, r.message);
+  assert.equal(r.data.cleared, 2, "应返回清掉的条数");
+  const after = readSuppress(setup.dir);
+  assert.deepEqual(after.entries, [], "清单应变成空数组");
+  assert.equal(setup.server.dupSuppress().data.total, 0, "再读应为 0 条");
+  const audit = setup.server.dupAudit();
+  assert.ok(audit.data.items.some((it) => it.action === "suppress_clear"), "审计应留 suppress_clear");
+});
+
+test("S12 空清单调用：返回 cleared:0，不报错", () => {
+  const setup = makeServer();
+  const r = setup.server.dupSuppressClear({});
+  assert.equal(r.success, true, "空清单不应报错");
+  assert.equal(r.data.cleared, 0);
+});
+
+test("S13 非法入参（任何客户端参数）被拒，且不改文件", () => {
+  const setup = makeServer();
+  const target = path.join(setup.dir, "out", "a.strm");
+  writeSuppress(setup.dir, [entry(target)]);
+  const before = fs.readFileSync(suppressPath(setup.dir), "utf8");
+  for (const payload of [{ path: target }, { ids: ["x"] }, { force: true }]){
+    const r = setup.server.dupSuppressClear(payload);
+    assert.equal(r.success, false, "不接受任何参数：" + JSON.stringify(payload));
+    assert.match(r.message, /不需要任何参数/);
+  }
+  assert.equal(fs.readFileSync(suppressPath(setup.dir), "utf8"), before);
+});
+
+test("S14 前端结构：折叠区有搜索框与「全部清空」按钮，且清空需输入口令", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "fnos", "app", "ui", "index.html"), "utf8");
+  assert.match(html, /id="dupSuppressSearch"[^>]*oninput="renderDupSuppressList\(\)"/, "搜索框存在且实时过滤");
+  assert.match(html, /id="dupSuppressClearBtn"[^>]*disabled[^>]*>全部清空</, "清空按钮存在且默认禁用（空清单不可点）");
+  assert.match(html, /async function clearDupSuppress\(\)/, "清空处理函数存在");
+  assert.match(html, /phrase:\s*"清空"/, "必须输入「清空」才能提交");
+  assert.match(html, /不会删除云端文件/, "确认文案要说明不删云端");
+  assert.match(html, /重新出现并被提示删除/, "确认文案要说明可能重新出现");
+  assert.match(html, /不可撤销/, "确认文案要说明不可撤销");
+  assert.match(html, /没有符合条件的记录/, "无匹配时给人话提示");
+});

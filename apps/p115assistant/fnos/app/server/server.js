@@ -6707,6 +6707,22 @@ class Server {
     }
   }
 
+  /** 清空整份抑制清单（二期）：不接受任何客户端路径参数；空清单返回 cleared:0，不报错。 */
+  dupSuppressClear(payload) {
+    if (this.store.getConfig().dup_enabled === false) return error("查重功能未启用");
+    const data = payload && typeof payload === "object" ? payload : {};
+    if (Object.keys(data).length > 0) return error("该操作不需要任何参数，请刷新页面后重试");
+    try {
+      const cleared = this._dupSuppressRead().entries.length;
+      if (!this._dupSuppressWrite({ entries: [] })) return error("抑制清单不可写，未做任何修改");
+      try { this.recordLog(`清空了 ${cleared} 条抑制记录`, "INFO", "SYSTEM"); } catch { /* 日志失败不影响结果 */ }
+      try { this._dupAuditAppend({ at: new Date().toISOString(), action: "suppress_clear", path: "", groupKey: "", cloudDelete: "", ok: true, error: "", cloud: "n/a" }); } catch { /* 审计失败不影响结果 */ }
+      return ok({ cleared });
+    } catch (err) {
+      return error("清空抑制记录失败：" + err.message);
+    }
+  }
+
   /** 移除单条抑制记录：按规范化绝对路径精确匹配。
    *  只改抑制清单，不动本地文件、不动云端文件；移除后该路径可能被下次同步重新生成。 */
   dupSuppressRemove(payload) {
