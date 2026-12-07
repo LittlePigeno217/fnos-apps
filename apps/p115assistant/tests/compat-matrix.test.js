@@ -242,3 +242,277 @@ test("R3 上传后生成 STRM × 查重删除：抑制期间不重建，移除�
     restore2();
   }
 });
+
+// ═════════════════ 第二批：⚠️ 格子的显式化用例 W1–W9 ═════════════════
+
+test("W3 F2×F8 上传进行中：查重删除被拒绝，文件与云端都不动", async () => {
+  const dir = tempDir("w3");
+  const outDir = path.join(dir, "out");
+  fs.mkdirSync(outDir, { recursive: true });
+  const restore = allowDir(outDir);
+  try {
+    const { server, calls } = makeServer(dir, {
+      dup_enabled: true,
+      strm_reverse_delete: false,
+      strm_mappings: [{ id: "m1", name: "m1", enabled: true, source_cid: "42", source_path: "/cloud", target_dir: outDir }],
+    });
+    const p = path.join(outDir, "busy.strm");
+    fs.writeFileSync(p, "https://x/p?pickcode=pcA\n");
+    const original = fs.readFileSync(p, "utf8");
+    // 前置：上传队列忙（dupExecute 内 `_uploadWorker.active()` 分支）
+    server._uploadWorker.active = () => true;
+
+    const r = await server.dupExecute({ items: [{ path: p, groupKey: "whatever" }] });
+    assert.equal(r.success, true, r.message);
+    assert.equal(r.data.results[0].ok, false, "上传进行中不得执行删除");
+    assert.match(r.data.results[0].reason, /文件正在同步或已有移除记录/);
+    assert.equal(fs.existsSync(p), true, "文件必须原样保留");
+    assert.equal(fs.readFileSync(p, "utf8"), original, "文件内容不得变化");
+    assert.equal(calls.del, 0, "云端删除调用次数必须为 0");
+    assert.equal(server._dupSuppressedEntry(p), null, "被拒时不得留下抑制项");
+  } finally {
+    restore();
+  }
+});
+
+test("W6 F5×F13 播放地址/端口参与「是否重写」判定：基址、端口、pickcode、剩余期任一变化都必须重写", async () => {
+  const dir = tempDir("w6");
+  const { server } = makeServer(dir, { strm_base_url: "http://127.0.0.1:3667" });
+  const now = Math.floor(Date.now() / 1000);
+  const mk = (base, exp, pc) =>
+    `${base}/api/v1/plugin/P115LiteAssistant/redirect?pickcode=${pc || "pcA"}&file_name=a.mkv&expires=${exp}&sign=x\n`;
+  const base = "http://127.0.0.1:3667";
+
+  assert.equal(server._strmContentFresh(mk(base, now + 10 * 86400), "pcA", base), true, "同基址同端口且余期充足 → 视为新鲜");
+  assert.equal(server._strmContentFresh(mk("http://127.0.0.1:3668", now + 10 * 86400), "pcA", base), false, "端口变了必须重写");
+  assert.equal(server._strmContentFresh(mk("https://nas.example.com", now + 10 * 86400), "pcA", base), false, "基址变了必须重写");
+  assert.equal(server._strmContentFresh(mk(base, now + 86400), "pcA", base), false, "剩余不足 3 天必须重写");
+  assert.equal(server._strmContentFresh(mk(base, now + 10 * 86400, "pcB"), "pcA", base), false, "pickcode 变了必须重写");
+});
+
+test("W8 F7×F9 意图与抑制双闸：任一存在即拦，两者都清才放行", async () => {
+  const dir = tempDir("w8");
+  const outDir = path.join(dir, "out");
+  fs.mkdirSync(outDir, { recursive: true });
+  const restore = allowDir(outDir);
+  try {
+    const { server } = makeServer(dir, {
+      strm_reverse_delete: false,
+      strm_mappings: [{ id: "m1", name: "m1", enabled: true, source_cid: "42", source_path: "/cloud", target_dir: outDir }],
+    });
+    const target = path.join(outDir, "dual.strm");
+    // 前置：同一路径既有删除意图（pending）又有查重抑制项（skipped）
+    server._recordDeleteIntent(target, { name: "dual.mkv", pickcode: "pcA", cloud_dir: "/cloud" }, "watch");
+    server._dupSuppressAdd(target, "g1", { cloudDelete: "skipped", coords: null });
+    assert.equal(server._intents().blocking(target), true, "前置：意图层否决");
+    assert.equal(server._dupSuppressCheck(target), true, "前置：抑制层否决");
+    assert.equal(server._projectionBlocked(target), true, "双闸同时生效");
+
+    // 只移除抑制：仍被意图拦住（不允许一键把两个闸都放掉）
+    const removed = server.dupSuppressRemove({ path: target });
+    assert.equal(removed.success, true, removed.message);
+    assert.equal(server._dupSuppressCheck(target), false);
+    assert.equal(server._projectionBlocked(target), true, "移除抑制后仍必须被意图拦住");
+
+    // 再解除意图：两闸都清才放行
+    server._reviveDeleteIntent(target);
+    assert.equal(server._intents().blocking(target), false, "意图已解除");
+    assert.equal(server._projectionBlocked(target), false, "两闸都清除后才允许重建");
+  } finally {
+    restore();
+  }
+});
+
+test("W1 F1×F2 总开关关闭：上传扫描与监听启动都被拒绝，且不留下任何运行态", async () => {
+  const dir = tempDir("w1");
+  const outDir = path.join(dir, "out");
+  const uploadSrc = path.join(dir, "incoming");
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.mkdirSync(uploadSrc, { recursive: true });
+  const restore = allowDir(outDir);
+  const restore2 = allowDir(uploadSrc);
+  try {
+    const { server, calls } = makeServer(dir, {
+      enabled: false,
+      upload_mappings: [{ id: "u1", name: "u1", enabled: true, source: uploadSrc, target_cid: "42" }],
+      strm_mappings: [{ id: "m1", name: "m1", enabled: true, source_cid: "42", source_path: "/cloud", target_dir: outDir }],
+    });
+
+    const sweep = await server.uploadSweep({});
+    assert.equal(sweep.success, false, "总开关关闭时上传扫描必须被拒绝");
+    assert.match(sweep.message, /应用未启用/);
+
+    const start = await server.watcherStart({});
+    assert.equal(start.success, false, "总开关关闭时监听启动必须被拒绝");
+    assert.match(start.message, /应用未启用/);
+
+    // 可观察后果：队列未启动、云端零调用
+    assert.equal(server._uploadWorker.active(), false, "上传队列不得启动");
+    assert.equal(calls.del, 0, "云端删除调用次数必须为 0");
+  } finally {
+    restore();
+    restore2();
+  }
+});
+
+test("W2 F2×F3 上传完成 → 生成 .strm 并记账（正向链路）", async () => {
+  const dir = tempDir("w2");
+  const outDir = path.join(dir, "out");
+  const uploadSrc = path.join(dir, "incoming");
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.mkdirSync(uploadSrc, { recursive: true });
+  const restore = allowDir(outDir);
+  const restore2 = allowDir(uploadSrc);
+  try {
+    const { server } = makeServer(dir, {
+      enabled: true,
+      upload_generate_strm: true,
+      strm_base_url: "http://127.0.0.1:3667",
+      upload_mappings: [{ id: "u1", name: "u1", enabled: true, source: uploadSrc, target_cid: "42" }],
+      strm_mappings: [{ id: "m1", name: "m1", enabled: true, source_cid: "42", source_path: "/cloud", target_dir: outDir }],
+    });
+    const outPath = path.join(outDir, strmOutName("movie.mkv", false));
+    assert.equal(fs.existsSync(outPath), false, "前置：输出文件还不存在");
+
+    server._maybeAutoStrmForFile({ id: "u1", target_cid: "42" }, "movie.mkv", { name: "movie.mkv", pickcode: "pcA" });
+
+    assert.equal(fs.existsSync(outPath), true, "上传完成后必须真的生成 .strm");
+    const content = fs.readFileSync(outPath, "utf8");
+    assert.match(content, /pickcode=pcA/, "内容应带上云端 pickcode");
+    assert.match(content, /127\.0\.0\.1:3667/, "内容应使用配置的播放地址");
+    const records = server._getStrmRecords();
+    const rec = Object.values(records).find((r) => r && r.path === outPath);
+    assert.ok(rec, "生成后必须记账，否则反向删除拿不到云端坐标");
+    assert.equal(rec.pickcode, "pcA");
+    assert.equal(rec.cloud_path, "/cloud/movie.mkv");
+  } finally {
+    restore();
+    restore2();
+  }
+});
+
+test("W4 F3×F9 抑制项存在时，上传即时生成被拦住且不记账", async () => {
+  const dir = tempDir("w4");
+  const outDir = path.join(dir, "out");
+  const uploadSrc = path.join(dir, "incoming");
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.mkdirSync(uploadSrc, { recursive: true });
+  const restore = allowDir(outDir);
+  const restore2 = allowDir(uploadSrc);
+  try {
+    const { server } = makeServer(dir, {
+      enabled: true,
+      upload_generate_strm: true,
+      strm_base_url: "http://127.0.0.1:3667",
+      upload_mappings: [{ id: "u1", name: "u1", enabled: true, source: uploadSrc, target_cid: "42" }],
+      strm_mappings: [{ id: "m1", name: "m1", enabled: true, source_cid: "42", source_path: "/cloud", target_dir: outDir }],
+    });
+    const outPath = path.join(outDir, strmOutName("movie.mkv", false));
+    // 前置：该路径有"被查重删过"的抑制记录（staged = 云端未处理）
+    server._dupSuppressAdd(outPath, "g1", { cloudDelete: "staged", coords: null });
+    assert.equal(server._projectionBlocked(outPath), true, "前置：抑制项否决重建");
+    const before = Object.keys(server._getStrmRecords()).length;
+
+    server._maybeAutoStrmForFile({ id: "u1", target_cid: "42" }, "movie.mkv", { name: "movie.mkv", pickcode: "pcA" });
+
+    assert.equal(fs.existsSync(outPath), false, "抑制期间不得重建 .strm");
+    assert.equal(Object.keys(server._getStrmRecords()).length, before, "被拦时不得写入账本");
+  } finally {
+    restore();
+    restore2();
+  }
+});
+
+test("W5 F5×F9 同步链路 × 抑制清单：抑制期间不写回，移除抑制后同一映射会写回", async () => {
+  const dir = tempDir("w5");
+  const outDir = path.join(dir, "out");
+  fs.mkdirSync(outDir, { recursive: true });
+  const restore = allowDir(outDir);
+  try {
+    const { server, store } = makeServer(dir, {
+      strm_reverse_delete: false,
+      strm_mappings: [{ id: "m1", name: "m1", enabled: true, source_cid: "1", source_path: "/cloud", target_dir: outDir }],
+    }, {
+      async getDirList(cid) {
+        if (String(cid) === "1") return [{ fid: "9", fn: "a.mkv", pc: "pc1", fc: "1", fs: 100 }];
+        return [];
+      },
+    });
+    const target = path.join(outDir, "a.strm");
+    seedRecord(store, target, { pickcode: "pc1", cloud_dir: "/cloud", cloud_path: "/cloud/a.mkv", source_cid: "1" });
+    assert.equal(fs.existsSync(target), false, "前置：用户已经删掉了 .strm");
+    server._dupSuppressAdd(target, "g1", { cloudDelete: "skipped", coords: null });
+
+    const mapping = store.getConfig().strm_mappings[0];
+    const exts = new Set([".mkv", ".mp4"]);
+    const counts1 = await server._runStrmMapping(
+      server._getClient(), mapping, "1", outDir, "http://127.0.0.1:3667", false, exts, null
+    );
+    assert.equal(fs.existsSync(target), false, "抑制期间同步不得把 .strm 写回来");
+    assert.ok(counts1.skipped >= 1, "被拦的写入必须计入 skipped");
+
+    // 移除抑制后再跑同一映射：**仍不放行** —— 同步路径在上一轮已补记了删除意图（P0-4 一票否决）
+    const removed = server.dupSuppressRemove({ path: target });
+    assert.equal(removed.success, true, removed.message);
+    assert.equal(server._dupSuppressCheck(target), false, "抑制项已移除");
+    assert.equal(server._intents().blocking(target), true, "同步路径已补记删除意图（这是设计行为）");
+    assert.equal(server._projectionBlocked(target), true, "只剩意图一闸时仍必须拦住");
+    await server._runStrmMapping(
+      server._getClient(), mapping, "1", outDir, "http://127.0.0.1:3667", false, exts, null
+    );
+    assert.equal(fs.existsSync(target), false, "只移除抑制、未解除意图时不得写回");
+
+    // 解除意图后才真正放行
+    server._reviveDeleteIntent(target);
+    assert.equal(server._projectionBlocked(target), false, "两闸都清后才允许重建");
+    await server._runStrmMapping(
+      server._getClient(), mapping, "1", outDir, "http://127.0.0.1:3667", false, exts, null
+    );
+    assert.equal(fs.existsSync(target), true, "解除意图后同步应把 .strm 写回来");
+    assert.match(fs.readFileSync(target, "utf8"), /pickcode=pc1/, "写回内容应带云端坐标");
+  } finally {
+    restore();
+  }
+});
+
+test("W7 F6×F12 反向删除 × 侧车清理：删云端媒体时连带同名字幕，不误删无关文件", async () => {
+  const dir = tempDir("w7");
+  const outDir = path.join(dir, "out");
+  fs.mkdirSync(outDir, { recursive: true });
+  const restore = allowDir(outDir);
+  try {
+    const { server, store, calls } = makeServer(dir, {
+      strm_reverse_delete: true,
+      strm_cleanup_sidecars: true,
+      strm_mappings: [{ id: "m1", name: "m1", enabled: true, source_cid: "1", source_path: "/Media", target_dir: outDir }],
+    }, {
+      async getDirList(cid) {
+        if (String(cid) === "1") {
+          return [
+            { fid: "9", fn: "a.mkv", pc: "pc1", fc: "1", fs: 100 },
+            { fid: "10", fn: "a.srt", pc: "pc2", fc: "1", fs: 10 },
+            { fid: "11", fn: "other.mkv", pc: "pcX", fc: "1", fs: 100 },
+          ];
+        }
+        return [];
+      },
+    });
+    const target = path.join(outDir, "a.strm"); // 本地已删，仅剩云端
+    seedRecord(store, target, { pickcode: "pc1", cloud_dir: "/Media", cloud_path: "/Media/a.mkv", name: "a.mkv", source_cid: "1" });
+    const watcher = server._strmDeleteWatcher;
+    watcher._rememberRootIdentities([outDir]);   // 1.6.3 守卫需要身份基线
+    const entry = { mapping_id: "m1", name: "a.mkv", pickcode: "pc1", cloud_dir: "/Media", target_dir: outDir };
+    const tombstone = watcher._addTombstone(target, entry, { origin: "watch", armed: true });
+    assert.equal(fs.existsSync(target), false, "前置：本地文件不存在");
+
+    const result = await watcher._processTombstone(target, tombstone);
+    assert.equal(result, "deleted", "云端删除应成功");
+    assert.ok(calls.del >= 1, "必须真的调用云端删除");
+    const ids = calls.deleted[0] || [];
+    assert.ok(ids.includes("9"), "必须删掉云端媒体本身");
+    assert.ok(ids.includes("10"), "必须连带删掉同名字幕（侧车）");
+    assert.equal(ids.includes("11"), false, "不得误删无关文件");
+  } finally {
+    restore();
+  }
+});
