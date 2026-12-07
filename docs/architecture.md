@@ -9,21 +9,21 @@
 > （fnos-apps）**，原 FnOS-APP 内容已并入，旧版归档 `Projects/archive/fnos-apps-20260920-184738/`
 > （只读）。正文中「FnOS-APP」「并存」「只读参考源」表述按历史背景理解；结构/引擎/发布流程设计
 > 部分仍为当前有效规范。开发/打包须同时符合 `docs/fnnas-app-requirements.md`（官方要求归纳，
-> 冲突时以官方为准）。当前功能版本：p115assistant 1.2.x、checkin 1.8.x（单一事实源=apps/<slug>/VERSION）。
+> 冲突时以官方为准）。当前功能版本：p115assistant 1.7.3、checkin 2.1.6（单一事实源=apps/<slug>/VERSION）。
 
 ## 0. 背景与目标
 
 参照 `fnos-apps` 现有应用更新机制，建立统一维护与更新 fnOS 应用功能的新仓库。
-两个已确认决策（不可改）：
+两条已确认的架构决策：
 
-1. **全新独立仓库**：`FnOS-APP` 与 `fnos-apps` 并存；应用代码整体复制过去；
-   `fnos-apps` 保持现状完全不动（只读参考源）。
+1. **单仓库落点**：统一维护仓库即本仓库 `fnos-apps`（GitHub `LittlePigeno217/fnos-apps`）；
+   原计划的独立仓库 `FnOS-APP` 已并入本仓库，不再并存。
 2. **统一单一更新引擎**：一份 `scripts/update.sh` 管所有应用（单应用 + all 两种模式），
    各应用仅保留 meta/配置差异（单一事实源），不再每应用一份重复的 update/build 脚本。
 
-迁移的存量应用：
-- `p115assistant`（115网盘助手，功能版本 1.0.3）
-- `checkin`（自用签到，功能版本 1.0.5）
+存量应用：
+- `p115assistant`（115网盘助手，功能版本 1.7.3）
+- `checkin`（自用签到，功能版本 2.1.6）
 
 ## 1. 顶层目录树
 
@@ -52,13 +52,24 @@ fnos-apps/
 │       ├── p115assistant/
 │       │   ├── meta.env         # 构建合约（唯一差异承载点）
 │       │   ├── get-latest-version.sh   # 保留参考（旧式上游解析；统一引擎不使用）
-│       │   └── release-notes.tpl       # 保留参考（旧式发布模板；统一引擎不使用）
+│       │   ├── release-notes.tpl       # 保留参考（旧式发布模板；统一引擎不使用）
+│       │   └── *.test.js        # 应用级测试（STRM 作业/播放回退/反向删除/侧车、上传事件循环）
 │       └── checkin/
-│           └── meta.env         # 构建合约
-├── docs/                        # 规划与记录
+│           ├── meta.env         # 构建合约
+│           └── *.test.js        # 应用级测试（编辑器往返、NewAPI 上游/供应商、存储迁移）
+├── docs/                        # 规范、待办与历史归档
+│   ├── README.md                # docs 索引（当前规范 / 待办 / 历史）
 │   ├── architecture.md          # ★ 本文件
-│   ├── migration-baseline.md    # 迁移基线快照 + 迁移结果对比
-│   └── add-app.md               # 新增应用操作指南
+│   ├── add-app.md               # 新增应用操作指南
+│   ├── fnnas-app-requirements.md    # fnOS 官方开发要求归纳（冲突时以官方为准）
+│   ├── p115assistant-strm-play-chain.md    # STRM 播放链权威说明
+│   ├── p115assistant-strm-remote-guide.md  # 外网自建反代播放指引
+│   ├── audit-open-items.md      # 未修问题清单（当前待办）
+│   └── archive/                 # 历史归档（只作留存，不按它核对现状）
+│       ├── migration-baseline.md        # 迁移基线快照（迁移已完成，数字失效）
+│       ├── checkin-center-redesign.md   # 签到中心重构方案（主体已落地）
+│       ├── checkin-ux-design.md         # 签到页交互设计稿（视觉方案已推翻）
+│       └── audit-20260921.md            # 2026-09-21 全量审计快照
 ├── dist/                        # 构建产物（.fpk），不入 Git
 ├── README.md                    # 仓库总览 + 快速开始
 ├── AGENTS.md                    # AI 协作规范与项目强制规则
@@ -102,7 +113,7 @@ fnos-apps/
 | 文件 | 职责 |
 |---|---|
 | `docs/architecture.md` | 仓库结构唯一权威文档（本文件） |
-| `docs/migration-baseline.md` | 迁移基线快照 + 迁移后对比结果 |
+| `docs/archive/migration-baseline.md` | 迁移基线快照 + 迁移后对比结果（已归档） |
 | `docs/add-app.md` | 新增应用操作指南 |
 | `README.md` | 仓库总览、目录布局、快速开始（构建/更新/新增应用/发布流程） |
 | `AGENTS.md` | AI 协作规范与项目强制规则 |
