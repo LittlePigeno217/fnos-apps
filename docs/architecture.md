@@ -156,15 +156,19 @@ fnos-apps/
 ### 3.4 热更 tag 前缀模式（未来 GitHub Release 约定）
 
 - 格式：`<slug>/v<feature_version>`，例如 `p115assistant/v1.0.4`、`checkin/v1.0.6`。
-- 应用内 `update.js` 的 `UPDATE_REPO` 与 tag 前缀由应用自身维护，**本轮严禁改动**。
+- 应用内 `update.js` 的 `UPDATE_REPO` 与 tag 前缀由应用自身维护；当前**仅 checkin 还保留**
+  `UPDATE_REPO`（`apps/checkin/fnos/app/server/update.js`）。**p115assistant 的 `update.js` 已无
+  `UPDATE_REPO`**（FPK 自更新 2026-09-21 下线，仅剩 trim-cli 会话能力），其 FPK 升级只走应用中心。
+- 上述 tag 前缀是启用 GitHub Release 时才生效的约定，当前未接入发布通道。
 
 ### 3.5 VERSION 与 runtime-manifest.json 约定
 
 - `apps/<slug>/VERSION`：功能版本单一事实源（热更发布 `--bump` 递增）。
 - `apps/<slug>/runtime-manifest.json`：热更清单，`version` 字段与 VERSION 一致，
   由 `gen_runtime_manifest.py` 生成与校验。
-- 运行时源码字面量：`store.js` 的 `version` 与 `update.js` 的 `CURRENT_VERSION`
-  必须与 VERSION 一致（`--bump`/显式版本自动同步，保证热更 sha 校验收敛）。
+- 运行时源码字面量：`store.js` 的 `version` 与 `ui/index.html` 的版本徽标必须与 VERSION 一致
+  （`--bump`/显式版本自动同步，保证热更 sha 校验收敛）。`update.js` 已无版本字面量——
+  `gen_runtime_manifest.py` 里针对 `CURRENT_VERSION` 的替换规则对当前代码永不命中，会静默跳过。
 
 ## 4. 通用模板
 
@@ -213,6 +217,7 @@ maintainer_url  = https://github.com/LittlePigeno217
 distributor     = LittlePigeno
 distributor_url = https://github.com/LittlePigeno217/fnos-apps
 os_min_version  = 1.2.0401
+install_dep_apps = nodejs_v24   # 运行时依赖（: 分隔，> 声明最低版本）；本仓库两应用均声明 nodejs_v24，漏写会导致安装后缺解释器启动失败
 desktop_uidir   = ui
 desktop_applaunchname = <slug>.main
 service_port    = 0
@@ -221,6 +226,7 @@ ctl_stop        = true
 micro_app       = true    # 实测字段：官方文档未收录但装机验证有效（勿盲目移除）
 desc            = <应用描述>
 source          = thirdparty
+changelog       = <面向用户的简洁更新说明>
 checksum        =
 ```
 
@@ -279,19 +285,20 @@ checksum        =
   （`<SLUG_UPPER>_VERSION`），如有个别差异用 meta.env `VERSION_ENV` 覆盖。
 - 其余全部收敛进引擎/公共库，per-app 只留 meta.env（与可选参考脚本）。
 
-### 5.5 脚本收敛边界（保留 per-app 的理由）
+### 5.5 脚本收敛边界（per-app 只剩 meta.env 与参考脚本）
 
-- **build.sh 已完全收敛**：两个应用的 build.sh 差异（p115 固定 1.0.0 强校验 vs checkin
-  可覆盖版本；p115 不注入源码版本 vs checkin 注入）统一为「FPK 版本取 manifest 实值（非强制
-  1.0.0）+ 不注入源码版本」的规范行为（对照 fnos-apps 现有机制要点中「不再向源码注入版本」的
-  既定结论）。
-  注意：这是对 checkin 旧行为的有意修正——旧 checkin build.sh 把 FPK 版本（1.0.0）sed
-  进 store.js/update.js，导致**安装后源码与 runtime-manifest（按源码原样 sha）永久不一致**，
-  热更永远提示「有更新」；统一后以仓库源码字面量（= 功能版本）为准，热更可收敛。
-- **gen_runtime_manifest.py 已收敛为单一公共脚本**（`--app` 参数化）。四个应用私有常量
+- **per-app `build.sh` 已移除**：早期每个应用各有一份 `build.sh`（p115 固定 1.0.0 强校验、
+  checkin 可覆盖版本并注入源码版本），现均已删除；构建统一走 `scripts/lib/build-app.sh` 的
+  `build_app_tgz()`（由 `update.sh` source 后调用），行为规范为「FPK 版本取 manifest 实值
+  （非强制 1.0.0）+ **不向运行时源码注入版本**」。
+  历史结论留此备查：旧 checkin `build.sh` 会把 FPK 版本 sed 进 `store.js`/`update.js`，导致
+  **安装后源码与 runtime-manifest（按源码原样 sha）永久不一致**，热更永远提示「有更新」；
+  统一后以仓库源码字面量（= 功能版本）为准，热更可收敛。
+- **gen_runtime_manifest.py 已收敛为单一公共脚本**（`--app` 参数化）。四个私有常量
   （ROOT / MANIFEST_PATH / VERSION_FILE / VERSION_ENV）均可由 slug 推导，无需 per-app 副本。
 - **保留 per-app 参考脚本**：`scripts/apps/p115assistant/{get-latest-version.sh,
-  release-notes.tpl}` 为旧式上游解析/发布模板参考，统一引擎不使用，仅存档参考（不重复逻辑）。
+  release-notes.tpl}` 为旧式上游解析/发布模板参考，统一引擎不使用，仅存档参考（不重复逻辑）；
+  `scripts/apps/<slug>/` 下另有应用级 `*.test.js`，不参与构建。
 
 ## 6. 统一发布流程设计（`docs/update-flow.md` 并入本文）
 

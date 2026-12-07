@@ -57,7 +57,8 @@ EOF
 
         # 不向运行时源码注入版本：
         #   fpk 版本（manifest 实值）与功能版本分离，功能版本以 apps/<slug>/VERSION 为单一事实源，
-        #   store.js / update.js 的功能版本字面量由 gen_runtime_manifest.py --bump（或显式版本）同步。
+        #   store.js 与 ui/index.html 的功能版本字面量由 gen_runtime_manifest.py --bump（或显式版本）同步
+        #   （update.js 已无版本字面量，无需同步）。
         #   若在此注入 fpk 版本，安装后源码 sha 将与 runtime-manifest（按源码原样计算）永久不一致 →
         #   热更检查永远提示「有更新」，无法收敛。故此处保持源码原样打包。
 
