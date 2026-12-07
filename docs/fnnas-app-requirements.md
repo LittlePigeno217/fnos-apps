@@ -104,7 +104,7 @@
 | 官方要求 | 本仓库落实 |
 |---|---|
 | 功能版本与 FPK 版本分离 | `apps/<slug>/VERSION`（功能热更线，每次热更递增）+ `fnos/manifest version`（当前 1.0.1；纯热更模型下稳定不递增，避免 fpk 版本漂移；若启用 fpk 升级通道按官方语义随发布递增）双版本体系 |
-| 热更清单 | `scripts/gen_runtime_manifest.py --bump/--check`（版本字面量同步 store.js/update.js/ui） |
+| 热更清单 | `scripts/gen_runtime_manifest.py --bump/--check`（版本字面量同步 `store.js` 与 `ui/index.html`；p115assistant 的 `update.js` 已无版本字面量） |
 | 生命周期脚本幂等 | shared/cmd 通用框架 + upgrade 保留 venv/data（PKGHOME） |
 | 不硬编码路径 | 部署脚本统一环境变量；运行时代码禁 IP/端口硬编码（p115assistant 1.2.2 审计） |
 | 运行时依赖声明 | **2026-09-25 已补**：两应用 manifest 声明 `install_dep_apps = nodejs_v24`（NAS `/vol1/@appcenter/nodejs_v24` 实测存在；官方 runtime.md/native.md 示例即以 `install_dep_apps=nodejs_v22` 声明 Node 运行时，同源惯例）。cmd 脚本探测逻辑保留为跨版本 PATH 兜底 |

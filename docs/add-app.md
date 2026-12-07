@@ -7,7 +7,7 @@
 
 - 具备应用的可运行 Node 后端（`fnos/app/server/`）与前端（`fnos/app/ui/`）。
 - 了解双版本体系：FPK 版本（`fnos/manifest` `version`，当前 1.0.1，随 fpk 发布递增；当前发布模型=纯热更不走 fpk 升级）；功能版本（`VERSION` 文件）走热更递增。
-- 仓库为本地仓库，本轮**不配置 remote、不 push**；发布通道约定见 architecture.md §6.2。
+- 仓库已配置远程 `origin`（`https://github.com/LittlePigeno217/fnos-apps`），日常发布走 commit + push 到 `main`；发布通道约定见 architecture.md §6.2。
 
 ## 2. 脚手架
 
@@ -87,7 +87,7 @@ python3 scripts/gen_runtime_manifest.py --app <slug> --check   # 清单一致性
 
 ```bash
 # 1. 改代码
-# 2. 递增功能版本 + 同步 store.js/update.js 字面量
+# 2. 递增功能版本 + 同步 store.js 与页面（ui/index.html）版本字面量
 python3 scripts/gen_runtime_manifest.py --app <slug> --bump
 # 3. 构建
 ./scripts/update.sh <slug>
@@ -100,8 +100,11 @@ git add -A && git commit
 ## 6. 应用内更新 URL 与 tag 前缀（重要）
 
 - 应用内 `update.js` 的 `UPDATE_REPO` 与热更 tag 前缀 `<slug>/v<版本>` 由应用自身维护。
-- **接入本仓库后严禁改动**（本轮发布通道仍指向 `LittlePigeno217/fnos-apps`）。
-- 未来在新仓库启用 GitHub 发布时，需同步更新 `UPDATE_REPO` 与 tag 约定（见 architecture.md §6.2）。
+  当前**仅 checkin 仍保留 `UPDATE_REPO`**（`apps/checkin/fnos/app/server/update.js:25`）；
+  **p115assistant 的 `update.js` 已无 `UPDATE_REPO`**（FPK 自更新 2026-09-21 下线，仅剩 trim-cli
+  会话能力），该应用不适用本条，FPK 升级只走应用中心。
+- **接入本仓库后严禁改动**（发布通道仍指向 `LittlePigeno217/fnos-apps`）。
+- 未来启用 GitHub 发布时，需同步更新仍保留 `UPDATE_REPO` 的应用与 tag 约定（见 architecture.md §6.2）。
 
 ## 7. 安全提醒
 
