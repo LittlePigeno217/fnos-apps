@@ -127,7 +127,8 @@ test("S1 同路径重复账本合组，物理文件只列一次", async () => {
   assert.equal(same.length,1); assert.equal(same[0].files.length,1);
   assert.match(same[0].note,/路径重复入库/);
   assert.deepEqual(Object.keys(same[0]).sort(),["files","groupKey","note","totalBytes"]);
-  assert.deepEqual(Object.keys(same[0].files[0]).sort(),["hasCoords","mtime","path","size"]);
+  // 2026-12-08 有意新增 files[].variant（组内版本标签，只读展示、不参与分组），故期望键集同步加一项
+  assert.deepEqual(Object.keys(same[0].files[0]).sort(),["hasCoords","mtime","path","size","variant"]);
   assert.equal(same[0].totalBytes,same[0].files[0].size);
 });
 

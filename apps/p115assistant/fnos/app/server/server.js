@@ -6131,7 +6131,8 @@ class Server {
 
   // ── 查重（只读）：统一类型 T1–T7/T9（A 批，纯列示；T8 只统计排除）──
   _dupNormalizePath(p) {
-    return path.normalize(String(p || "")).replace(/\\/g, "/").toLowerCase();
+    const n = path.normalize(String(p || "")).replace(/\\/g, "/").toLowerCase();
+    return n.replace(/\.([a-z0-9]{1,5})-(\d+)\.strm$/, ".$1.strm");   // 只剥 .mkv-1.strm 这类重复下载后缀
   }
   _dupNormalizeStrm(text) {
     return String(text || "").replace(/\r\n/g, "\n")
@@ -6211,7 +6212,11 @@ class Server {
       if (st === "ep") epSuffix = "E" + String(parseInt(suffix, 10));
       else if (st === "body") body += "-" + suffix;
     }
-    if (!body) return null;
+    if (!body) {
+      const tv = this._dupParseTvId(s);
+      if (tv) return tv;
+      return null;
+    }
     const matched = m ? m[0] : "";
     // 集数后缀仍从原文（未剔除停用词）计算，保留 CD1 / DISC1 等既有语义。
     const at = matched ? s.indexOf(matched) : -1;
@@ -6219,6 +6224,51 @@ class Server {
     if (!epSuffix) epSuffix = this._dupEpSuffix(rest);
     return { idBody: body, epSuffix };
   }
+  /** 剧集分支：剧名 + SxxExx / 第N集；不把分辨率、容器、发布组带进 key。
+   *  多集连播（S01E01-E02）取**起始集**，一班一集；预告/花絮/SP 等直接不参与分组。 */
+  _dupParseTvId(text) {
+    const s = String(text || "").normalize("NFKC").toUpperCase();
+    if (!s) return null;
+    // 排除清单：出现即不参与剧集分组（避免正片与花絮/预告被合并）
+    if (/(TRAILER|TEASER|PREVIEW|SAMPLE|FEATURETTE|NCOP|NCED|BEHIND[ ._-]?THE[ ._-]?SCENES)/.test(s)) return null;
+    if (/(预告|預告|花絮|样片|樣片|特典|特别篇|特別篇|幕后|幕後|访谈|訪談)/.test(s)) return null;
+    if (/\b(SP|OVA)\b/.test(s)) return null;
+    let season = "", ep = null;
+    let m = /S(\d{1,2})[ ._-]?E(\d{1,3})(?:[ ._-]?E(\d{1,3}))?/.exec(s);
+    if (m) {
+      season = "S" + String(parseInt(m[1], 10)).padStart(2, "0");
+      ep = "E" + String(parseInt(m[2], 10)).padStart(2, "0");
+    }
+    else {
+      m = /第\s*(\d{1,4})\s*[集话話期]/.exec(s);
+      if (m) ep = "E" + String(parseInt(m[1], 10)).padStart(2, "0");
+    }
+    if (!ep) return null;
+    // 剧名：删掉季集片段与括号/年份/清晰度等噪声，只留片名
+    let name = s;
+    if (m) name = name.slice(0, m.index) + " " + name.slice(m.index + m[0].length);
+    name = name.replace(/[(（\[【][^)）\]】]*[)）\]】]/g, " ")
+      // 注：不移除年份——「盲侠大律师2020」这类年份属于剧名，移除会导致不同剧被合并
+      .replace(/\b(2160P|1080P|720P|480P|4K|8K|HDR|SDR|HEVC|X265|X264|AVC|AAC|DDP|AC3|DTS|ATMOS|WEB-DL|WEBRIP|BLURAY|REMUX|HDTV)\b/g, " ")
+      .replace(/第\s*\d+\s*[集话話期]/g, " ")
+      .replace(/\b(MKV|MP4|AVI|TS|RMVB|MOV|FLV|WMV|M2TS)\b/g, " ")
+      .replace(/[-_.]+/g, " ")
+      .replace(/\s+/g, " ").trim();
+    if (!name || name.length < 1) return null;
+    return { idBody: "剧:" + name, epSuffix: season + ep };
+  }
+
+  /** 组内版本标签（只做展示，不参与分组）：例如 1080p/mkv、2160p/mp4。 */
+  _dupVariantLabel(filePath) {
+    const base = String(path.basename(String(filePath || "")) || "");
+    const noStrm = base.replace(/\.strm$/i, "");
+    const mi = /(2160P|1080P|720P|480P|4K|8K)/i.exec(noStrm);
+    const ext = path.extname(noStrm).replace(".", "").toLowerCase();
+    const res = mi ? mi[1].toLowerCase() : "";
+    if (!res && !ext) return "";
+    return [res, ext].filter(Boolean).join("/");
+  }
+
   _dupIdInfo(entry) {
     for (const text of this._dupIdCandidates(entry)) {
       const parsed = this._dupParseId(text);
@@ -6381,7 +6431,7 @@ class Server {
     const groups = [];
     for (const component of components.values()) {
       const files = component.sort((a,b) => a.path.localeCompare(b.path)).map(e => ({
-        path:e.path,size:e.size,mtime:e.mtime,hasCoords:!!this._dupUnambiguousCoords(e.records,config,e.path),
+        path:e.path,size:e.size,mtime:e.mtime,hasCoords:!!this._dupUnambiguousCoords(e.records,config,e.path),variant:this._dupVariantLabel(e.path),
       }));
       const evidence = new Set(component.flatMap(e => [...flags.get(e.path)]));
       const note = files.length === 1 ? "同一个本地路径重复入库" : evidence.size !== 1 ? `${files.length} 个文件可能重复` :
