@@ -1418,6 +1418,32 @@
         </div>
       </div>
 
+      <div id="dupGlobalDialog" class="qr-overlay" hidden>
+        <div class="qr-card ui-dialog dup-global-dialog" role="dialog" aria-modal="true" aria-labelledby="dupGlobalTitle">
+          <h3 id="dupGlobalTitle">批量处理（全局）</h3>
+          <p class="ui-dialog-desc" id="dupGlobalSummary"></p>
+          <div class="dup-global-tools">
+            <button class="btn btn-sm" type="button" onclick="dupGlobalSelectAll(true)">全选</button>
+            <button class="btn btn-sm" type="button" onclick="dupGlobalSelectAll(false)">全不选</button>
+            <button class="btn btn-sm" type="button" onclick="dupGlobalSelectClear()">只选建议明确的组</button>
+            <button class="btn btn-sm" type="button" id="dupGlobalTrimBtn" hidden onclick="dupGlobalTrimToLimit()">按顺序取前 50 条</button>
+          </div>
+          <div class="dup-dialog-list" id="dupGlobalRows"></div>
+          <div class="dup-batch-scope">
+            <label><input type="radio" name="dupGlobalScope" value="local" onchange="dupGlobalScopeChanged()"> 仅删本地（云端文件保留）</label>
+            <label id="dupGlobalCloudLabel"><input type="radio" name="dupGlobalScope" value="cloud" onchange="dupGlobalScopeChanged()"> 本地和云端都删（走反向删除）</label>
+            <p class="muted" id="dupGlobalCloudNote" hidden style="font-size:12px">当前未开启反向删除，无法连带删除云端</p>
+          </div>
+          <label class="muted" for="dupGlobalPhrase" style="font-size:12px">请输入「确认删除」以继续</label>
+          <input class="input" id="dupGlobalPhrase" style="width:100%;margin-top:6px" autocomplete="off" oninput="dupGlobalValidate()">
+          <p class="err" id="dupGlobalHint" hidden></p>
+          <div class="ui-dialog-actions">
+            <button class="btn" id="dupGlobalCancel">取消</button>
+            <button class="btn btn-danger" id="dupGlobalOk" disabled>执行删除</button>
+          </div>
+        </div>
+      </div>
+
       <!-- 自绘确认弹窗：替换浏览器原生 prompt，默认焦点在取消，Esc 取消，Tab 焦点陷阱 -->
       <div id="uiDialog" class="qr-overlay" hidden>
         <div class="qr-card ui-dialog" role="dialog" aria-modal="true" aria-labelledby="uiDialogTitle" aria-describedby="uiDialogDesc">
@@ -2054,6 +2080,7 @@
         <div class="tab-stack dup-list-stack">
           <div class="seg seg-actions">
             <button class="btn primary" id="dupScanBtn" onclick="withBusy(this,()=>runDupScan())">开始扫描</button>
+            <button class="btn" id="dupGlobalBtn" disabled onclick="openDupGlobalDialog()">批量处理</button>
             <div class="ui-errorbar" id="dupErrorBar" role="alert" hidden>
               <span class="ui-errorbar-msg"></span>
               <button class="btn btn-sm" onclick="retryErrorBar(this.dataset.retry)">重试</button>
@@ -6816,6 +6843,219 @@ function closeDupGroupDialog(restoreFocus = true){
   };
   exit.finished.then(finish,finish);
 }
+// ── 全局批量处理：先预览所有组，再由用户勾选 ──
+var dupGlobalPlans = [], dupGlobalSel = new Map();
+var dupGlobalScope = null, dupGlobalReverseOn = false, dupGlobalBusy = false, dupGlobalLimit = 50;
+function dupGlobalPlanFor(group) {
+  var rec = dupBatchRecommend(group);
+  var files = (group && group.files) || [];
+  var keepPath = rec.keep ? rec.keep.file.path : "";
+  var byPath = {};
+  rec.scored.forEach(function (r) { byPath[r.file.path] = r; });
+  var dels = [], reasons = {};
+  files.forEach(function (f) {
+    if (f.path === keepPath) return;
+    dels.push(f.path);
+    reasons[f.path] = dupBatchReason(rec.keep, byPath[f.path] || { file: f, res: 0, size: 0, depth: 0 });
+  });
+  var resEq = files.every(function (f) { return dupBatchResScore(dupBatchVariant(f)) === dupBatchResScore(dupBatchVariant(files[0])); });
+  var sizes = files.map(function (f) { return Number(f.size) || 0; });
+  var maxS = Math.max.apply(null, sizes), minS = Math.min.apply(null, sizes);
+  var sizeEq = maxS === 0 ? true : (maxS - minS) / maxS < 0.02;
+  var hasDupSuffix = files.some(function (f) { return /-[0-9]+\.strm$/i.test(String(f.path)); });
+  var manual = resEq && sizeEq && !hasDupSuffix;
+  var cloud = 0;
+  dels.forEach(function (p) {
+    var hit = files.filter(function (x) { return x.path === p; })[0];
+    if (hit && hit.hasCoords) cloud += 1;
+  });
+  return { group: group, keep: keepPath, dels: dels, reasons: reasons, manual: manual, delCount: dels.length, cloudCount: cloud };
+}
+function dupGlobalSummaryCalc(plans, sel, scope) {
+  var out = { groups: 0, files: 0, del: 0, cloud: 0 };
+  (plans || []).forEach(function (p) {
+    if (!sel || sel.get(p.group.groupKey) !== true) return;
+    out.groups += 1;
+    out.files += p.group.files.length;
+    out.del += p.delCount;
+    if (scope === "cloud") out.cloud += p.cloudCount;
+  });
+  return out;
+}
+function dupGlobalSyncButton() {
+  var btn = el("dupGlobalBtn");
+  if (!btn) return;
+  btn.disabled = dupRenderableGroups(dupCurrentReport).length === 0;
+}
+async function openDupGlobalDialog() {
+  var groups = dupRenderableGroups(dupCurrentReport);
+  if (!groups.length) return;
+  dupGlobalScope = null;
+  dupGlobalSel = new Map();
+  dupGlobalPlans = groups.map(function (g) { return dupGlobalPlanFor(g); });
+  dupGlobalPlans.forEach(function (p) { dupGlobalSel.set(p.group.groupKey, !p.manual); });
+  var cfg = null;
+  try { cfg = await call("get_config"); } catch (e) { cfg = null; }
+  dupGlobalReverseOn = !!(cfg && cfg.success && cfg.data && cfg.data.strm_reverse_delete === true);
+  var cloudInput = document.querySelector('#dupGlobalDialog input[name="dupGlobalScope"][value="cloud"]');
+  if (cloudInput) { cloudInput.disabled = !dupGlobalReverseOn; cloudInput.checked = false; }
+  var localInput = document.querySelector('#dupGlobalDialog input[name="dupGlobalScope"][value="local"]');
+  if (localInput) localInput.checked = false;
+  var note = el("dupGlobalCloudNote");
+  if (note) note.hidden = dupGlobalReverseOn;
+  if (el("dupGlobalPhrase")) el("dupGlobalPhrase").value = "";
+  dupGlobalRender();
+  var dlg = el("dupGlobalDialog");
+  if (dlg) dlg.hidden = false;
+  bindDupGlobalDialog();
+  el("dupGlobalCancel")?.focus();
+}
+function closeDupGlobalDialog() {
+  var dlg = el("dupGlobalDialog");
+  if (dlg) dlg.hidden = true;
+  dupGlobalScope = null;
+}
+function dupGlobalRender()  {
+  var rows = el("dupGlobalRows");
+  if (!rows) return;
+  var budget = 0;
+  var html = [];
+  dupGlobalPlans.forEach(function (p) {
+    var key = p.group.groupKey;
+    var sel = dupGlobalSel.get(key) === true;
+    var over = sel && (budget + p.delCount) > dupGlobalLimit;
+    if (sel && !over) budget += p.delCount;
+    var name = dupMediaName(p.group.files);
+    var keepName = String(p.keep || "").split("/").pop();
+    var reason = p.manual ? "需人工判断：组内文件无明显差异" : ("建议保留 " + keepName);
+    var detail = p.group.files.map(function (ff) {
+      var isKeep = ff.path === p.keep;
+      return '<div class="dup-member dup-file-row" style="padding-left:18px">' +
+        '<span class="dup-path" title="' + escAttr(ff.path) + '">' + esc(ff.path) + '</span>' +
+        '<span class="muted dup-file-size">' + esc(fmtDupSize(ff.size)) + '</span>' +
+        '<span class="muted" style="font-size:12px">' + esc(isKeep ? "保留（推荐）" : (p.reasons[ff.path] || "建议删除")) + '</span>' +
+        '</div>';
+    }).join("");
+    html.push('<div class="dup-global-row' + (over ? " dup-row-warn" : "") + '" data-dup-global-key="' + escAttr(key) + '">' +
+      '<label class="dup-global-head"><input type="checkbox"' + (sel ? " checked" : "") + ' onchange="dupGlobalToggle(this)">' +
+      '<span class="dup-path">' + esc(name) + '</span>' +
+      '<span class="muted">' + p.group.files.length + " 个文件</span>" +
+      '<span class="muted" style="font-size:12px">' + esc(reason) + '</span>' +
+      '<span class="muted">建议删除 ' + p.delCount + " 个</span>" +
+      (over ? '<span class="err" style="font-size:12px">超出上限</span>' : "") +
+      '</label><details><summary class="muted" style="font-size:12px">明细</summary>' + detail + "</details></div>");
+  });
+  rows.innerHTML = html.join("");
+  dupGlobalUpdateSummary();
+}
+function dupGlobalUpdateSummary() {
+  var sum = el("dupGlobalSummary");
+  if (!sum) return;
+  var t = dupGlobalSummaryCalc(dupGlobalPlans, dupGlobalSel, dupGlobalScope);
+  var scopeText = dupGlobalScope === "local" ? "仅删本地" : (dupGlobalScope === "cloud" ? "本地 + 云端" : "未选择范围");
+  sum.textContent = "共 " + dupGlobalPlans.length + " 组 / 涉及 " + t.files + " 个文件 / 建议删除 " + t.del + " 个（其中云端 " + t.cloud + " 个会一并删）；已选 " + t.groups + " 组，将删 " + t.del + " 条（范围：" + scopeText + "；单次上限 " + dupGlobalLimit + " 条）";
+}
+function dupGlobalToggle(input) {
+  var row = input.closest("[data-dup-global-key]");
+  if (row) dupGlobalSel.set(row.dataset.dupGlobalKey, !!input.checked);
+  dupGlobalRender();
+  dupGlobalValidate();
+}
+function dupGlobalSelectAll(v) {
+  dupGlobalPlans.forEach(function (p) { dupGlobalSel.set(p.group.groupKey, !!v); });
+  dupGlobalRender();
+  dupGlobalValidate();
+}
+function dupGlobalSelectClear() {
+  dupGlobalPlans.forEach(function (p) { dupGlobalSel.set(p.group.groupKey, !p.manual); });
+  dupGlobalRender();
+  dupGlobalValidate();
+}
+function dupGlobalTrimToLimit() {
+  var budget = 0;
+  dupGlobalPlans.forEach(function (p) {
+    var key = p.group.groupKey;
+    if (dupGlobalSel.get(key) !== true) return;
+    if (budget + p.delCount > dupGlobalLimit) { dupGlobalSel.set(key, false); return; }
+    budget += p.delCount;
+  });
+  dupGlobalRender();
+  dupGlobalValidate();
+}
+function dupGlobalScopeChanged() {
+  var picked = document.querySelector('#dupGlobalDialog input[name="dupGlobalScope"]:checked');
+  dupGlobalScope = picked ? picked.value : null;
+  dupGlobalUpdateSummary();
+  dupGlobalValidate();
+}
+function dupGlobalSelectedItems() {
+  var out = [];
+  dupGlobalPlans.forEach(function (p) {
+    if (dupGlobalSel.get(p.group.groupKey) !== true) return;
+    p.dels.forEach(function (pp) { out.push({ path: pp, groupKey: p.group.groupKey }); });
+  });
+  return out;
+}
+function dupGlobalValidate() {
+  var ok = el("dupGlobalOk"), hint = el("dupGlobalHint"), trim = el("dupGlobalTrimBtn");
+  if (!ok || !hint) return;
+  var items = dupGlobalSelectedItems();
+  var phrase = String((el("dupGlobalPhrase") && el("dupGlobalPhrase").value) || "").trim();
+  var msg = "";
+  if (!items.length) msg = "没有勾选任何要删除的文件";
+  else if (items.length > dupGlobalLimit) msg = "本次选中 " + items.length + " 条，超过单次上限（" + dupGlobalLimit + " 条），请减少勾选后再执行";
+  else if (!dupGlobalScope) msg = "请先选择删除范围";
+  else if (phrase !== "确认删除") msg = "请输入「确认删除」";
+  if (trim) trim.hidden = items.length <= dupGlobalLimit;
+  hint.textContent = msg;
+  hint.hidden = !msg;
+  ok.disabled = !!msg;
+}
+async function dupGlobalExecute() {
+  if (dupGlobalBusy) return;
+  var items = dupGlobalSelectedItems();
+  if (!items.length || !dupGlobalScope) return;
+  var ok = el("dupGlobalOk");
+  if (ok) ok.disabled = true;
+  dupGlobalBusy = true;
+  try {
+    var r = await call("dup_execute", "POST", { scope: dupGlobalScope, items: items });
+    if (!r || !r.success) {
+      if (el("dupGlobalHint")) { el("dupGlobalHint").textContent = "批量处理失败：" + friendlyError(r, "请稍后重试"); el("dupGlobalHint").hidden = false; }
+      return;
+    }
+    var sum = (r.data && r.data.summary) || {};
+    var results = Array.isArray(r.data && r.data.results) ? r.data.results : [];
+    var failed = results.filter(function (x) { return !x.ok; });
+    var donePaths = {};
+    results.forEach(function (x) { if (x.ok) donePaths[x.path] = true; });
+    if (dupCurrentReport && Array.isArray(dupCurrentReport.groups)) {
+      dupCurrentReport.groups = dupCurrentReport.groups.map(function (g) {
+        var remain = g.files.filter(function (ff) { return !donePaths[ff.path]; });
+        if (remain.length >= 2) return Object.assign({}, g, { files: remain });
+        return null;
+      }).filter(Boolean);
+      renderDupReport(dupCurrentReport);
+    }
+    var lines = ["成功 " + ((sum.localDeleted || 0) + (sum.cloudQueued || 0)) + " 条（本地 " + (sum.localDeleted || 0) + " / 云端 " + (sum.cloudQueued || 0) + "）", "失败 " + failed.length + " 条"];
+    failed.slice(0, 5).forEach(function (x) { lines.push("· " + dupBatchCodeText(x.code) + "：" + x.path); });
+    if (el("dupGlobalRows")) el("dupGlobalRows").innerHTML = '<p class="muted" style="padding:6px 0">' + esc(lines.join("\n")) + "</p>";
+    showToast("批量处理完成：成功 " + ((sum.localDeleted || 0) + (sum.cloudQueued || 0)) + " / 失败 " + failed.length, failed.length === 0);
+    dupGlobalPlans = []; dupGlobalSel = new Map();
+    dupGlobalSyncButton();
+  } finally {
+    dupGlobalBusy = false;
+    if (ok) ok.disabled = false;
+  }
+}
+function bindDupGlobalDialog() {
+  var dlg = el("dupGlobalDialog"), cancel = el("dupGlobalCancel"), ok = el("dupGlobalOk");
+  if (!dlg || dlg.dataset.bound === "1") return;
+  dlg.dataset.bound = "1";
+  cancel.addEventListener("click", function () { closeDupGlobalDialog(); });
+  ok.addEventListener("click", function () { dupGlobalExecute(); });
+  dlg.addEventListener("keydown", function (ev) { if (ev.key === "Escape") { ev.preventDefault(); closeDupGlobalDialog(); } });
+}
 // ── 批量整理（第 2 批）：保留最优 → 预览 → 显式范围 → 口令确认 → 执行 ──
 var DUP_BATCH_STRATEGIES = [
   ["resolution", "按清晰度优先（保留最高）"],
@@ -7298,6 +7538,7 @@ function renderDupReport(report){
     dupCurrentReport = null;
     box.innerHTML = '<p class="empty-state">点击「开始扫描」查找重复的播放文件。</p>';
     closeDupGroupDialog();
+    dupGlobalSyncButton();
     return;
   }
   dupCurrentReport = report;
@@ -7311,6 +7552,7 @@ function renderDupReport(report){
   if (recent) recent.innerHTML = [...dupRowResults.values()].filter(dupLocallyDeleted)
     .map(row => dupRenderFile(row.groupKey,row.file,row)).join("");
   renderDupGroupDialog();
+  dupGlobalSyncButton();
 }
 function dupRemoveFile(report, groupKey, path){
   return { ...report, groups: report.groups.flatMap(g => {
