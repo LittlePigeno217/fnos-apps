@@ -191,3 +191,8 @@ test("G16 弹窗限制在视口内：三段布局 + 卡片区独立滚动 + 背�
   assert.ok(html.includes("html:has(#dupGlobalDialog:not([hidden]))"), "弹窗打开时锁定页面滚动");
   assert.match(markup, /class="dup-global-top"[\s\S]*class="dup-dialog-list dup-body" id="dupGlobalRows"[\s\S]*class="dup-global-foot"/, "顶/中/底顺序正确");
 });
+
+test("G17 窄屏（≤520px）卡片强制一列", () => {
+  assert.ok(html.includes("@media (max-width: 520px)"), "存在窄屏断点");
+  assert.ok(html.includes("grid-template-columns: minmax(0,1fr)"), "窄屏一列");
+});

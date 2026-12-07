@@ -636,6 +636,9 @@
   .dup-global-foot .ui-dialog-actions{  flex-wrap: wrap; gap: var(--sp-1); }
   .dup-global-tools{  display: flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center; }
   html:has(#dupGlobalDialog:not([hidden])){  overflow: hidden; }
+  @media (max-width: 520px){ 
+    .qr-card.dup-global-dialog #dupGlobalRows{  grid-template-columns: minmax(0,1fr); }
+  }
   .dup-dialog-list { min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
   #dupDetailTitle { overflow-wrap: anywhere; }
   .dup-metric { margin-inline-start: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
