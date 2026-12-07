@@ -1422,10 +1422,15 @@
         <div class="qr-card ui-dialog dup-global-dialog" role="dialog" aria-modal="true" aria-labelledby="dupGlobalTitle">
           <h3 id="dupGlobalTitle">批量处理（全局）</h3>
           <p class="ui-dialog-desc" id="dupGlobalSummary"></p>
+          <p class="err" id="dupGlobalDanger" hidden style="font-size:12px;margin:0"></p>
           <div class="dup-global-tools">
             <button class="btn btn-sm" type="button" onclick="dupGlobalSelectAll(true)">全选</button>
             <button class="btn btn-sm" type="button" onclick="dupGlobalSelectAll(false)">全不选</button>
             <button class="btn btn-sm" type="button" onclick="dupGlobalSelectClear()">只选建议明确的组</button>
+            <span class="muted" style="font-size:12px">筛选</span>
+            <button class="btn btn-sm" type="button" id="dupGlobalFilterAll" onclick="dupGlobalSetFilter('all')">全部</button>
+            <button class="btn btn-sm" type="button" id="dupGlobalFilterManual" onclick="dupGlobalSetFilter('manual')">只看需人工判断</button>
+            <button class="btn btn-sm" type="button" id="dupGlobalFilterClear" onclick="dupGlobalSetFilter('clear')">只看建议明确</button>
             <button class="btn btn-sm" type="button" id="dupGlobalTrimBtn" hidden onclick="dupGlobalTrimToLimit()">按顺序取前 50 条</button>
           </div>
           <div class="dup-dialog-list" id="dupGlobalRows"></div>
@@ -6845,7 +6850,7 @@ function closeDupGroupDialog(restoreFocus = true){
 }
 // ── 全局批量处理：先预览所有组，再由用户勾选 ──
 var dupGlobalPlans = [], dupGlobalSel = new Map();
-var dupGlobalScope = null, dupGlobalReverseOn = false, dupGlobalBusy = false, dupGlobalLimit = 50;
+var dupGlobalScope = null, dupGlobalReverseOn = false, dupGlobalBusy = false, dupGlobalLimit = 50, dupGlobalFilter = "all";
 function dupGlobalPlanFor(group) {
   var rec = dupBatchRecommend(group);
   var files = (group && group.files) || [];
@@ -6915,7 +6920,12 @@ function closeDupGlobalDialog() {
   if (dlg) dlg.hidden = true;
   dupGlobalScope = null;
 }
-function dupGlobalRender()  {
+function dupGlobalMatchesFilter(p, filter) {
+  if (filter === "manual") return p.manual === true;
+  if (filter === "clear") return p.manual !== true;
+  return true;
+}
+function dupGlobalRender() {
   var rows = el("dupGlobalRows");
   if (!rows) return;
   var budget = 0;
@@ -6925,34 +6935,78 @@ function dupGlobalRender()  {
     var sel = dupGlobalSel.get(key) === true;
     var over = sel && (budget + p.delCount) > dupGlobalLimit;
     if (sel && !over) budget += p.delCount;
+    if (!dupGlobalMatchesFilter(p, dupGlobalFilter)) return;
     var name = dupMediaName(p.group.files);
+    var keepFile = p.group.files.filter(function (x) { return x.path === p.keep; })[0] || {};
+    var keepTag = dupBatchVariant(keepFile) || "";
     var keepName = String(p.keep || "").split("/").pop();
-    var reason = p.manual ? "需人工判断：组内文件无明显差异" : ("建议保留 " + keepName);
+    var dirName = String(p.keep || "").split("/").slice(-2, -1)[0] || "";
+    var reason = p.manual ? "需人工判断：组内文件无明显差异" : ("建议保留 " + keepName + (keepTag ? "（" + keepTag + "）" : ""));
     var detail = p.group.files.map(function (ff) {
       var isKeep = ff.path === p.keep;
-      return '<div class="dup-member dup-file-row" style="padding-left:18px">' +
-        '<span class="dup-path" title="' + escAttr(ff.path) + '">' + esc(ff.path) + '</span>' +
-        '<span class="muted dup-file-size">' + esc(fmtDupSize(ff.size)) + '</span>' +
-        '<span class="muted" style="font-size:12px">' + esc(isKeep ? "保留（推荐）" : (p.reasons[ff.path] || "建议删除")) + '</span>' +
+      var tag = dupBatchVariant(ff);
+      return '<div class="dup-member dup-file-row" style="padding-left:18px;flex-wrap:wrap">' +
+        '<span class="dup-path" title="' + escAttr(ff.path) + '">' + (isKeep ? "✓ " : "✕ ") + esc(ff.path) + '</span>' +
+        '<span class="muted dup-file-size">' + esc(fmtDupSize(ff.size)) + (tag ? " · " + esc(tag) : "") + '</span>' +
+        '<span class="muted" style="font-size:12px">' + esc(isKeep ? "保留" : (p.reasons[ff.path] || "建议删除")) + '</span>' +
+        (isKeep ? "" : '<button class="btn btn-sm" type="button" data-keep-path="' + escAttr(ff.path) + '" onclick="dupGlobalSetKeep(this.dataset.keepPath)">设为保留</button>') +
         '</div>';
     }).join("");
     html.push('<div class="dup-global-row' + (over ? " dup-row-warn" : "") + '" data-dup-global-key="' + escAttr(key) + '">' +
       '<label class="dup-global-head"><input type="checkbox"' + (sel ? " checked" : "") + ' onchange="dupGlobalToggle(this)">' +
       '<span class="dup-path">' + esc(name) + '</span>' +
       '<span class="muted">' + p.group.files.length + " 个文件</span>" +
+      (dirName ? '<span class="muted" style="font-size:12px" title="' + escAttr(dirName) + '">' + esc(dirName) + '</span>' : "") +
       '<span class="muted" style="font-size:12px">' + esc(reason) + '</span>' +
       '<span class="muted">建议删除 ' + p.delCount + " 个</span>" +
       (over ? '<span class="err" style="font-size:12px">超出上限</span>' : "") +
       '</label><details><summary class="muted" style="font-size:12px">明细</summary>' + detail + "</details></div>");
   });
-  rows.innerHTML = html.join("");
+  rows.innerHTML = html.join("") || '<p class="empty-state">当前筛选下没有需要处理的组</p>';
   dupGlobalUpdateSummary();
+  dupGlobalUpdateFilterButtons();
 }
+function dupGlobalSetKeep(path) {
+  var plan = dupGlobalPlans.filter(function (p) { return p.group.files.some(function (f) { return f.path === path; }); })[0];
+  if (!plan) return;
+  var keepFile = plan.group.files.filter(function (f) { return f.path === path; })[0];
+  plan.keep = path;
+  plan.dels = plan.group.files.filter(function (f) { return f.path !== path; }).map(function (f) { return f.path; });
+  plan.delCount = plan.dels.length;
+  var byPath = {};
+  plan.group.files.forEach(function (f) { byPath[f.path] = f; });
+  plan.reasons = {};
+  plan.dels.forEach(function (dp) { plan.reasons[dp] = "已手动改为保留 " + String(path).split("/").pop(); });
+  plan.manual = false;
+  dupGlobalRender();
+  dupGlobalValidate();
+}
+function dupGlobalSetFilter(f) {
+  dupGlobalFilter = f;
+  dupGlobalRender();
+}
+function dupGlobalUpdateFilterButtons() {
+  var map = { all: "dupGlobalFilterAll", manual: "dupGlobalFilterManual", clear: "dupGlobalFilterClear" };
+  Object.keys(map).forEach(function (k) {
+    var btn = el(map[k]);
+    if (btn) btn.classList.toggle("primary", dupGlobalFilter === k);
+  });
+}
+function dupGlobalUpdateDanger() {
+  var box = el("dupGlobalDanger");
+  if (!box) return;
+  if (dupGlobalScope !== "cloud") { box.hidden = true; box.textContent = ""; return; }
+  var t = dupGlobalSummaryCalc(dupGlobalPlans, dupGlobalSel, "cloud");
+  box.textContent = t.cloud > 0 ? ("注意：本次还会删除 " + t.cloud + " 个云端文件（进 115 回收站）") : "";
+  box.hidden = t.cloud === 0;
+}
+
 function dupGlobalUpdateSummary() {
   var sum = el("dupGlobalSummary");
   if (!sum) return;
   var t = dupGlobalSummaryCalc(dupGlobalPlans, dupGlobalSel, dupGlobalScope);
   var scopeText = dupGlobalScope === "local" ? "仅删本地" : (dupGlobalScope === "cloud" ? "本地 + 云端" : "未选择范围");
+  dupGlobalUpdateDanger();
   sum.textContent = "共 " + dupGlobalPlans.length + " 组 / 涉及 " + t.files + " 个文件 / 建议删除 " + t.del + " 个（其中云端 " + t.cloud + " 个会一并删）；已选 " + t.groups + " 组，将删 " + t.del + " 条（范围：" + scopeText + "；单次上限 " + dupGlobalLimit + " 条）";
 }
 function dupGlobalToggle(input) {
@@ -7055,6 +7109,15 @@ function bindDupGlobalDialog() {
   cancel.addEventListener("click", function () { closeDupGlobalDialog(); });
   ok.addEventListener("click", function () { dupGlobalExecute(); });
   dlg.addEventListener("keydown", function (ev) { if (ev.key === "Escape") { ev.preventDefault(); closeDupGlobalDialog(); } });
+  // 焦点陷阱：Tab / Shift+Tab 在弹层内循环，避免跑到背后的页面
+  dlg.addEventListener("keydown", function (ev) {
+    if (ev.key !== "Tab") return;
+    var items = dlg.querySelectorAll("button:not([disabled]):not([hidden]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex='-1'])");
+    if (!items.length) return;
+    var first = items[0], last = items[items.length - 1];
+    if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
+    else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+  });
 }
 // ── 批量整理（第 2 批）：保留最优 → 预览 → 显式范围 → 口令确认 → 执行 ──
 var DUP_BATCH_STRATEGIES = [
@@ -7231,7 +7294,7 @@ async function dupBatchExecute() {
   }
 }
 function dupBatchCodeText(code) {
-  var map = { invalid_path: "路径不合法", busy: "有任务在运行", blocked_history: "有历史删除记录", not_tracked: "不在查重目录", rejected: "被拦截" };
+  var map = { invalid_path: "路径不合法", busy: "有任务在运行", blocked_history: "有历史删除记录", not_tracked: "不在查重目录", rejected: "被拦截", duplicate_item: "同一路径重复提交", not_regular_file: "不是普通文件", group_changed: "分组已变化，请重新扫描", file_changed: "文件状态已变化，请重新扫描", ledger_changed: "账本条目变化，请重新扫描" };
   return map[String(code || "")] || "失败";
 }
 function bindDupBatchDialog() {

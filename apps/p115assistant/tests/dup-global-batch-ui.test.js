@@ -24,9 +24,9 @@ function extractFn(src, name) {
   throw new Error("unbalanced: " + name);
 }
 
-const NAMES = ["dupBatchVariant", "dupBatchResScore", "dupBatchDepth", "dupBatchReason", "dupBatchRecommend", "dupGlobalPlanFor", "dupGlobalSummaryCalc"];
+const NAMES = ["dupBatchVariant", "dupBatchResScore", "dupBatchDepth", "dupBatchReason", "dupBatchRecommend", "dupGlobalPlanFor", "dupGlobalSummaryCalc", "dupGlobalMatchesFilter"];
 const src = NAMES.map((n) => extractFn(script, n)).join("\n");
-const fnFactory = new Function("dupBatchStrategy", src + "\nreturn { dupGlobalPlanFor, dupGlobalSummaryCalc, dupBatchRecommend };");
+const fnFactory = new Function("dupBatchStrategy", src + "\nreturn { dupGlobalPlanFor, dupGlobalSummaryCalc, dupBatchRecommend, dupGlobalMatchesFilter };");
 
 function makeGroup(files, key) {
   return { groupKey: key || "g1", files: files.map((f) => Object.assign({ hasCoords: true }, f)) };
@@ -100,4 +100,50 @@ test("G6 逻辑：汇总随勾选变化；scope=local 时云端归零", () => {
   const both = api.dupGlobalSummaryCalc(plans, new Map([["g1", true], ["g2", true]]), "local");
   assert.equal(both.groups, 2);
   assert.equal(both.del, 2);
+});
+
+test("G7 面板有筛选（全部/只看需人工判断/只看建议明确）", () => {
+  assert.match(markup, /onclick="dupGlobalSetFilter\('all'\)"/);
+  assert.match(markup, /onclick="dupGlobalSetFilter\('manual'\)"/);
+  assert.match(markup, /onclick="dupGlobalSetFilter\('clear'\)"/);
+  assert.match(html, /当前筛选下没有需要处理的组/);
+});
+
+test("G8 明细行有改选入口「设为保留」，且标注保留/删除与版本标签", () => {
+  assert.match(script, /dupGlobalSetKeep/);
+  assert.match(script, /设为保留/);
+  assert.match(script, /"✓ " : "✕ "/);
+  assert.match(script, /esc\(tag\)/);
+});
+
+test("G9 云端危险提示单独一行，且只在 scope=cloud 且有云端删除时出现", () => {
+  assert.match(markup, /id="dupGlobalDanger"[^>]*hidden/);
+  assert.match(script, /本次还会删除 " \+ t.cloud \+ " 个云端文件/);
+  assert.match(script, /dupGlobalUpdateDanger/);
+});
+
+test("G10 失败原因码覆盖更全 + 键盘焦点陷阱", () => {
+  for (const k of ["duplicate_item", "not_regular_file", "group_changed", "file_changed", "ledger_changed"]) {
+    assert.ok(script.indexOf(k) >= 0, k);
+  }
+  assert.match(script, /ev.shiftKey && document\.activeElement === first/);
+  assert.match(script, /ev.key === "Escape"/);
+});
+
+test("G11 逻辑：筛选函数按人工/明确分类", () => {
+  const api = fnFactory("resolution");
+  const m = api.dupGlobalPlanFor(makeGroup([
+    { path: "/s/A/x.strm", size: 1000, mtime: 1, variant: "1080p/mkv" },
+    { path: "/s/B/x.strm", size: 1000, mtime: 2, variant: "1080p/mkv" },
+  ]));
+  const c = api.dupGlobalPlanFor(makeGroup([
+    { path: "/s/C/1.mkv.strm", size: 100, mtime: 1, variant: "1080p/mkv" },
+    { path: "/s/C/1.mkv-1.strm", size: 100, mtime: 2, variant: "1080p/mkv" },
+  ], "g2"));
+  const matchFn = (p, f) => api.dupGlobalMatchesFilter(p, f);
+  assert.equal(matchFn(m, "manual"), true);
+  assert.equal(matchFn(c, "manual"), false);
+  assert.equal(matchFn(m, "clear"), false);
+  assert.equal(matchFn(c, "clear"), true);
+  assert.equal(matchFn(m, "all"), true);
 });
