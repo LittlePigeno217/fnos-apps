@@ -380,7 +380,7 @@ test("L2-E2 扫描后缺失一个已选成员：该项拒绝，未变且有保�
     const res = await summarize(server,payload);
     assert.equal(res.success, true, res.message);
     assert.equal(res.data.ok, 1);
-    assert.deepEqual(res.data.rejected, [{ path:files[1],ok:false,local:"failed",cloud:"n/a",reason:"文件不存在" }]);
+    assert.deepEqual(res.data.rejected, [{ path:files[1],ok:false,local:"failed",cloud:"n/a",reason:"文件不存在",code:"rejected" }]);
     assert.equal(fs.existsSync(files[2]), false);
     assert.equal(fs.existsSync(files[0]), true, "保留副本不能被移动");
   } finally { unbind(); }
@@ -619,4 +619,85 @@ test("拒绝原因分三条：同步中、上传中、历史记录各不相同�
   // 拦截行为不变：三次都被拒，文件始终在
   for (const r of [a, b, c]) assert.equal(r.data.results[0].ok, false);
   assert.equal(fs.existsSync(p), true, "被拒时不得删除文件");
+});
+
+// ── noCloud（仅删本地）：逐条语义、守卫不绕过、混批可区分 ──
+test("N1 noCloud=true + 反向删除开启 → 只删本地、云端零删除、留痕", async () => {
+  const fixture = makeFixture(3, "nocloud-on");
+  const files = fixture.files; const server = fixture.server;
+  server.store.updateConfig({ strm_reverse_delete: true });
+  const scan = await server.dupScan();
+  const gk = scan.data.groups.find((g) => g.files.some((f) => f.path === files[0])).groupKey;
+  const p = files[0];
+  const r = await server.dupExecute({ items: [{ path: p, groupKey: gk, noCloud: true }] });
+  assert.equal(r.success, true, r.message);
+  const row = r.data.results[0];
+  assert.equal(row.ok, true, row.reason);
+  assert.equal(row.local, "deleted");
+  assert.match(String(row.reason || ""), /按用户要求仅删本地/);
+  assert.equal(fs.existsSync(p), false);
+  assert.notEqual(row.cloud, "pending", "noCloud 不得把云端交给反向删除");
+  const sup = server._dupSuppressedEntry(p);
+  assert.ok(sup, "抑制项仍要写（防止投影重建）");
+  assert.equal(sup.cloudDelete, "skipped", "抑制项必须标 skipped，不能 pending");
+});
+
+test("N2 noCloud 缺省 + 反向删除开启 → 行为与改动前一致（回归）", async () => {
+  const fixture = makeFixture(3, "nocloud-off");
+  const files = fixture.files; const server = fixture.server;
+  server.store.updateConfig({ strm_reverse_delete: true });
+  const scan = await server.dupScan();
+  const gk = scan.data.groups.find((g) => g.files.some((f) => f.path === files[1])).groupKey;
+  const p = files[1];
+  const r = await server.dupExecute({ items: [{ path: p, groupKey: gk }] });
+  assert.equal(r.success, true, r.message);
+  const row = r.data.results[0];
+  assert.equal(row.ok, true, row.reason);
+  assert.equal(fs.existsSync(p), false);
+  assert.doesNotMatch(String(row.reason || ""), /按用户要求仅删本地/, "缺省语义不得出现仅删本地文案");
+});
+
+test("N3 超过单批上限 → 整批被拒且零删除", async () => {
+  const fixture = makeFixture(60, "limit");
+  const files = fixture.files; const server = fixture.server;
+  const scan = await server.dupScan();
+  const gk = scan.data.groups[0].groupKey;
+  const items = [];
+  for (let i = 0; i < 60; i += 1) items.push({ path: files[i], groupKey: gk });
+  const before = files.map((f) => fs.existsSync(f));
+  const r = await server.dupExecute({ items: items });
+  assert.equal(r.success, false);
+  assert.match(r.message, /单次最多/);
+  const after = files.map((f) => fs.existsSync(f));
+  assert.deepEqual(after, before, "被拒时不得删除任何文件");
+});
+
+test("N4 混批：noCloud 与缺省各自按自己的语义执行，逐条可区分", async () => {
+  const fixture = makeFixture(120, "mixed");   // 需 ≥100 条账本，动态上限才 ≥2
+  const files = fixture.files; const server = fixture.server;
+  server.store.updateConfig({ strm_reverse_delete: true });
+  const scan = await server.dupScan();
+  const gk = scan.data.groups.find((g) => g.files.some((f) => f.path === files[0])).groupKey;
+  const r = await server.dupExecute({ items: [{ path: files[0], groupKey: gk, noCloud: true }, { path: files[1], groupKey: gk }] });
+  assert.equal(r.success, true, r.message);
+  const a = r.data.results[0]; const b = r.data.results[1];
+  assert.equal(a.ok, true);
+  assert.match(String(a.reason || ""), /按用户要求仅删本地/);
+  assert.doesNotMatch(String(b.reason || ""), /按用户要求仅删本地/);
+  assert.equal(fs.existsSync(files[0]), false);
+  assert.equal(fs.existsSync(files[1]), false);
+});
+
+test("N5 被拦截的 item 不影响同批其它 item，且失败原因可区分", async () => {
+  const fixture = makeFixture(120, "mixed-bad");
+  const files = fixture.files; const server = fixture.server;
+  const scan = await server.dupScan();
+  const gk = scan.data.groups.find((g) => g.files.some((f) => f.path === files[0])).groupKey;
+  const r = await server.dupExecute({ items: [{ path: "relative/x.strm", groupKey: gk }, { path: files[0], groupKey: gk }] });
+  assert.equal(r.success, true, r.message);
+  const bad = r.data.results[0]; const good = r.data.results[1];
+  assert.equal(bad.ok, false);
+  assert.equal(bad.code, "invalid_path", "失败要给出机器可读的原因码");
+  assert.equal(good.ok, true);
+  assert.equal(fs.existsSync(files[0]), false, "同批合法条目应照常执行");
 });

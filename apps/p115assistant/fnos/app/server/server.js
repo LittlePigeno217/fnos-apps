@@ -6489,8 +6489,13 @@ class Server {
       for (const item of items) {
         const input = typeof item?.path === "string" ? item.path : "";
         const groupKey = typeof item?.groupKey === "string" ? item.groupKey : "";
+        const codeOf = (r) => r.indexOf("仅支持绝对路径") >= 0 ? "invalid_path"
+          : r.indexOf("任务在运行") >= 0 ? "busy"
+          : r.indexOf("历史删除记录") >= 0 ? "blocked_history"
+          : r.indexOf("不在启用的 STRM 输出目录") >= 0 ? "not_tracked"
+          : "rejected";
         const reject = reason => {
-          results.push({path:input,ok:false,local:"failed",cloud:"n/a",reason});
+          results.push({path:input,ok:false,local:"failed",cloud:"n/a",reason,code:codeOf(String(reason)) });
           // 拦截（条件不满足放弃删除）不得静默：复用既有运行日志留一条 WARN，日志失败不影响本次结果。
           try { this.recordLog(`查重拦截：未删除 ${input || "(空路径)"}（${reason}）；组 ${groupKey || "(空)"}`, "WARN", "SYSTEM"); } catch { /* 忽略日志异常 */ }
         };
@@ -6511,7 +6516,8 @@ class Server {
           const ledger = this._dupLedgerSnapshot(input);
           if (JSON.stringify(ledger.map(([,r])=>r)) !== JSON.stringify(entry.records)) { reject("账本条目变化，请重新扫描"); continue; }
           const coords = this._dupUnambiguousCoords(ledger.map(([,r])=>r),config,input);
-          results.push(await this._dupExecuteApply({path:input,groupKey,coords,diskId:entry.diskId,reverse:config.strm_reverse_delete === true}));
+          const noCloud = item?.noCloud === true;
+          results.push(await this._dupExecuteApply({path:input,groupKey,coords,diskId:entry.diskId,reverse:config.strm_reverse_delete === true,noCloud }));
         } catch (err) { reject(err.code === "ENOENT" ? "文件不存在" : (err.message || "无法读取文件状态")); }
       }
       return ok({results});
@@ -6678,9 +6684,9 @@ class Server {
 
   /** 逐条执行：先抑制，确认本地文件删除成功后再清账本并回读。 */
   _dupExecuteApply(item) {
-    const {path:p,groupKey,coords,diskId,reverse} = item;
+    const {path:p,groupKey,coords,diskId,reverse,noCloud} = item;
     const watcher = this._strmDeleteWatcher;
-    const handoff = reverse && coords;
+    const handoff = reverse && coords && noCloud !== true;   // noCloud：用户要求仅删本地，不交反向删除
     const self = !handoff;
     let suppressed = false;
     try {
@@ -6726,6 +6732,11 @@ class Server {
         reason = "本地已删除，未确认反向删除已排队";
       }
     } else if (!coords) reason = "缺少唯一的云端坐标，仅移除本地文件";
+    else if (noCloud === true) {
+      // 用户显式要求"仅删本地"：云端保留，但要留痕（审计 + 运行日志），便于事后解释
+      reason = "按用户要求仅删本地，云端文件保留";
+      try { this.recordLog(`查重删除（仅本地）：${path.basename(p)}，按用户要求未删除云端`, "INFO", "SYSTEM"); } catch { /* 日志失败不影响结果 */ }
+    }
     this._dupAuditAppend({at:new Date().toISOString(),action:"execute",path:p,groupKey,ok:true,error:"",deleted:"unlinked",cloud,cloudDelete:cloud === "pending" ? "pending" : "skipped"});
     return {path:p,ok:true,local:"deleted",cloud,...(reason ? {reason} : {})};
   }
