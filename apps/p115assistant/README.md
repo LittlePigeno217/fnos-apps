@@ -43,7 +43,7 @@ STRM 同目录（开关「复制字幕和海报」，配置项 `strm_copy_sideca
 
 ```bash
 # 1. 修改 fnos/app/server|ui 下运行时文件
-# 2. 递增功能版本 + 同步 store.js/update.js/ui 字面量 + 生成热更清单
+# 2. 递增功能版本 + 同步 store.js/页面版本字面量 + 生成热更清单
 python3 scripts/gen_runtime_manifest.py --app p115assistant --bump
 # 3. 构建（可选；纯热更可不构建 fpk）+ 重生成清单
 ./scripts/update.sh p115assistant
