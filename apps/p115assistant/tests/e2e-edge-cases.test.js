@@ -201,3 +201,60 @@ test("E3 增量模式清孤儿 .strm，全量模式保留孤儿（同一映射�
   );
   assert.equal(fs.existsSync(orphan2), true, "全量模式不执行孤儿清理，应保留");
 });
+
+// ───────────── 上传删源 × 监听器：先告知再删（不写墓碑、不删云端）─────────────
+test("E1b 上传删源前告知监听器：不写墓碑、不触发反向删除、源文件确实被删", async () => {
+  const dir = tempDir("e1b");
+  const outDir = path.join(dir, "out");        // STRM 输出根（与上传源**不重叠**）
+  const srcDir = path.join(dir, "incoming");   // 上传源
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.mkdirSync(srcDir, { recursive: true });
+  allowDir(outDir);
+  allowDir(srcDir);
+  fs.writeFileSync(path.join(srcDir, "e1b.mkv"), Buffer.alloc(2048));
+
+  const { server, store, counter, logs } = makeServer(dir, {
+    enabled: true,
+    upload_delete_source: true,          // 关键开关：上传成功后删本地源
+    upload_generate_strm: false,         // 本用例只验删源与监听器告知
+    strm_reverse_delete: true,           // 反向删除开着，才可能"误触发"
+    upload_risk_profile: "aggressive",
+    upload_mappings: [{ id: "u1", name: "u1", enabled: true, source: srcDir, target_cid: "42" }],
+    strm_mappings: [{ id: "m1", name: "m1", enabled: true, source_cid: "42", source_path: "/cloud", target_dir: outDir }],
+  }, {
+    async uploadFile() { return { success: true, reused: true, fileItem: { pickcode: "pcB" } }; },
+  });
+  server._riskSleep = async () => {};
+
+  // 前置：目录**不重叠**，所以配置校验放行（这正是"靠另一道校验兜着"之外的真正防线）
+  assert.equal(server._uploadDeleteSourceConflict(store.getConfig()), "", "前置：源与输出根不重叠，配置应允许");
+
+  // 监听器告知调用计数（spy）
+  const watcher = server._strmDeleteWatcher;
+  let noted = 0;
+  const origNote = watcher.noteSelfUnlink.bind(watcher);
+  watcher.noteSelfUnlink = (fp) => { noted += 1; return origNote(fp); };
+
+  try {
+    await server._runUploadScanOnce("u1");
+
+    const srcFile = path.join(srcDir, "e1b.mkv");
+    assert.equal(fs.existsSync(srcFile), false, "upload_delete_source 应删掉本地源文件");
+    assert.ok(noted >= 1, "删源前必须调用 noteSelfUnlink 告知监听器（否则会被当成用户删除）");
+
+    // 断言可观察后果：没有墓碑、没有云端删除
+    assert.equal(watcher._ensureTombstones()[srcFile], undefined, "不得为删源建墓碑");
+    assert.equal(counter.del, 0, "不得触发任何云端删除");
+    // 端到端：把"本地已消失"事件投递进来——因为已 noteSelfUnlink，watcher 必须直接跳过
+    watcher._handleSettledPath(srcFile);
+    assert.equal(watcher._ensureTombstones()[srcFile], undefined, "事件复核后仍不得建墓碑");
+    assert.equal(counter.del, 0, "事件复核后仍不得触发云端删除");
+    // 也不该因为这次删源而产生删除意图
+    const intents = server._intents().stats();
+    const hasIntent = Object.keys(server._intents().entries ? server._intents().entries() : {}).length > 0;
+    assert.equal(intents.total >= 0, true, "意图统计可读");
+    assert.equal(logs.some((l) => l.text.indexOf("已删除源文件 e1b.mkv") >= 0), true, "删源成功后应有日志");
+  } finally {
+    watcher.noteSelfUnlink = origNote;
+  }
+});

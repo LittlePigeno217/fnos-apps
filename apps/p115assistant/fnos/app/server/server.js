@@ -4199,6 +4199,8 @@ class Server {
             // 此处执行时账本已落盘，删源后即便崩溃也不会丢失该项上传记录。
             if (config.upload_delete_source) {
               try {
+                // 与增量清理链路一致：先告知监听器这是本应用自己删的，避免被当成用户删除写墓碑/触发反向删除
+                this._strmDeleteWatcher.noteSelfUnlink(filePath);
                 fs.unlinkSync(filePath);
                 console.log(`已删除源文件 ${path.basename(filePath)}（upload_delete_source）`);
               } catch (delErr) {
