@@ -6670,7 +6670,18 @@ class Server {
   }
   dupAudit() {
     try {
-      return ok({ items: this._dupAuditEntries(50) });
+      const items = this._dupAuditEntries(50);
+      // 读一次台账快照，逐条校正：cloud 一律以意图台账的真实状态为准，不再沿用执行瞬间快照。
+      const snapshot = this._dupIntentSnapshot();
+      for (const item of items) {
+        if (!item || typeof item !== "object") continue;
+        if (typeof item.path !== "string" || !item.path) continue;   // 抑制清单清空等空 path 记录跳过
+        const fixed = this._dupCloudFromLedger(item.path, snapshot.intents, snapshot.tombstones, item.cloud);
+        item.cloud = fixed.cloud;
+        if (fixed.reason) item.reason = fixed.reason;
+        else delete item.reason;
+      }
+      return ok({ items });
     } catch (err) {
       return error("读取查重审计失败：" + err.message);
     }
@@ -6841,6 +6852,46 @@ class Server {
       return error("读取处理队列失败：" + err.message);
     }
   }
+  /** 单路径「台账 + 墓碑 → cloud/reason」。dupCloudStatus 与 dupAudit 共用，保证语义唯一。
+   *  fallbackCloud：台账没有该路径时沿用的原值；只有 pending 会被降级为 unknown（避免永久假象）。 */
+  _dupCloudFromLedger(filePath, intents, tombstones, fallbackCloud) {
+    const file = String(filePath || "");
+    let key = file;
+    try { key = path.resolve(file); } catch { /* 非法路径按原样查 */ }
+    const intent = intents ? intents[key] : null;
+    const tombstone = tombstones ? tombstones[key] : null;
+    const state = intent && intent.state;
+    const reason = String((tombstone && tombstone.last_error) || (intent && intent.last_error) || "")
+      .replace(/https?:\/\/\S+/gi, "[链接]").replace(/[\r\n]+/g, " ").slice(0, 240);
+    if (state === "deleted") return { path: file, cloud: "done" };
+    if (state === "absent") return { path: file, cloud: "done", reason: "云端文件已不存在" };
+    if (["failed", "unresolved"].includes(state) || (tombstone && tombstone.state === "failed")) {
+      return { path: file, cloud: "failed", reason: reason || "反向删除未完成" };
+    }
+    if (state === "pending") {
+      if (tombstone && ["pending", "pending_confirm"].includes(tombstone.state)) {
+        return { path: file, cloud: "pending", ...(reason ? { reason } : {}) };
+      }
+      let reverse = false;
+      try { reverse = this.store.getConfig().strm_reverse_delete === true; } catch { reverse = false; }
+      return {
+        path: file,
+        cloud: "unknown",
+        reason: reverse ? "已排队但没有云端删除任务，云端状态未确认" : "反向删除已关闭，云端状态未确认",
+      };
+    }
+    // 只有墓碑、没有台账：墓碑本身就是队列，仍按 pending 显示。
+    if (tombstone && ["pending", "pending_confirm"].includes(tombstone.state)) {
+      return { path: file, cloud: "pending", ...(reason ? { reason } : {}) };
+    }
+    if (!state && fallbackCloud) {
+      if (fallbackCloud === "pending") {
+        return { path: file, cloud: "unknown", reason: "未找到删除意图，云端状态未确认" };
+      }
+      return { path: file, cloud: String(fallbackCloud), ...(reason ? { reason } : {}) };
+    }
+    return { path: file, cloud: "unknown", ...(reason ? { reason } : {}) };
+  }
   dupCloudStatus(payload) {
     const paths = payload?.paths;
     if (!Array.isArray(paths) || paths.length < 1 || paths.length > 50 ||
@@ -6849,29 +6900,9 @@ class Server {
       return error("一次最多处理 50 个本地播放文件");
     }
     // 只读落盘快照：正常台账加载遇到损坏文件会重命名，这里不能产生该副作用。
-    const read = name => {
-      try {
-        const raw = JSON.parse(fs.readFileSync(path.join(this.store.dir,name),"utf8"));
-        return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-      } catch { return {}; }
-    };
-    const intents = read("strm_delete_intents.json").entries || {};
-    const tombstones = read("strm_delete_tombstones.json");
-    const items = [...new Set(paths)].map(file => {
-      const intent = intents[file], tombstone = tombstones[file];
-      const state = intent?.state;
-      if (state === "deleted") return {path:file,cloud:"done"};
-      if (state === "absent") return {path:file,cloud:"done",reason:"云端文件已不存在"};
-      const reason = String(tombstone?.last_error || intent?.last_error || "")
-        .replace(/https?:\/\/\S+/gi,"[链接]").replace(/[\r\n]+/g," ").slice(0,240);
-      if (["failed","unresolved"].includes(state) || tombstone?.state === "failed") {
-        return {path:file,cloud:"failed",reason:reason || "反向删除未完成"};
-      }
-      if (state === "pending" || ["pending","pending_confirm"].includes(tombstone?.state)) {
-        return {path:file,cloud:"pending",...(reason ? {reason} : {})};
-      }
-      return {path:file,cloud:"unknown"};
-    });
+    const snapshot = this._dupIntentSnapshot();
+    const items = [...new Set(paths)].map(file =>
+      this._dupCloudFromLedger(file, snapshot.intents, snapshot.tombstones));
     return ok({items});
   }
 
