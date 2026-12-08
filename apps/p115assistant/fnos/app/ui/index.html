@@ -945,6 +945,20 @@
   .strm-pairs { min-width: 0; }
   .strm-pairs .strm-path { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #strmOverview { gap: var(--sp-2) var(--sp-3); font-variant-numeric: tabular-nums; }
+
+  /* STRM 概览四格：桌面一排；手机压成一行 + 可展开明细 */
+  .strm-overview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; align-items: end; gap: var(--sp-2) var(--sp-3); }
+  .strm-overview[hidden] { display: none; }
+  .strm-overview .so-cell { min-width: 0; display: grid; gap: 2px; }
+  .so-label { font-size: 11px; color: var(--muted); }
+  .so-value { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .so-sub { font-size: 11px; color: var(--muted); }
+  .so-zero { color: var(--muted); font-weight: 400; }
+  .so-err { margin-left: 6px; font-size: 12px; font-weight: 600; color: var(--err); }
+  .so-toggle { justify-self: end; align-self: center; padding: 2px 10px; font-size: 12px; color: var(--muted);
+    background: none; border: 1px solid var(--border); border-radius: 999px; cursor: pointer; }
+  .strm-overview-empty { margin: var(--sp-2) 0 0; font-size: 12px; color: var(--muted); }
+
   .page-more { min-width: 0; max-width: 100%; }
   .page-more > summary { cursor: pointer; list-style: none; }
   .page-more > summary::-webkit-details-marker { display: none; }
@@ -1291,6 +1305,18 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
   }
+  @media (max-width: 560px) {
+    .strm-overview { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+    .strm-overview .so-change, .strm-overview .so-clean, .strm-overview .so-time .so-sub { display: none; }
+    .strm-overview.is-expanded { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: end; }
+    .strm-overview.is-expanded .so-change, .strm-overview.is-expanded .so-clean,
+    .strm-overview.is-expanded .so-time .so-sub { display: grid; }
+    .strm-overview.is-expanded .so-time { grid-column: 1 / -1; }
+    .strm-head .toolbar.strm-actions { flex-direction: column; align-items: stretch; gap: 8px; }
+    .strm-head .toolbar.strm-actions > .btn, .strm-head .toolbar.strm-actions > details { width: 100%; }
+    .strm-head .toolbar.strm-actions > details > summary.btn { width: 100%; justify-content: center; }
+    #strmGenerateBtn { width: 100%; }
+  }
 </style>
 </head>
 <body>
@@ -1327,7 +1353,7 @@
       </button>
     </nav>
     <div class="sidebar-foot">
-      <span class="ver" id="appVersion">v1.8.0</span>
+      <span class="ver" id="appVersion">v1.8.1</span>
       <button class="btn btn-sm" id="hotfixMiniBtn" onclick="hotfixMiniClick()" title="检查并应用功能更新（免 fpk）">检查功能更新</button>
     </div>
     <div class="sidebar-foot-status" id="hotfixMiniStatus" hidden></div>
@@ -1746,14 +1772,31 @@
             </div>
           </div>
           <div class="seg strm-head">
-            <div class="toolbar" id="strmOverview" aria-label="同步概览">
-              <span>最近同步 <b id="strmStatTime">—</b></span>
-              <span class="pill neutral" id="strmStatResult">—</span>
-              <span>新增 / 更新 <b id="strmStatAddUpd">—</b></span>
-              <span>删除 / 跳过 <b id="strmStatDelSkip">—</b></span>
+            <div class="strm-overview" id="strmOverview" aria-label="同步概览">
+              <div class="so-cell so-time">
+                <div class="so-label">上次同步</div>
+                <div class="so-value" id="strmStatTime">—</div>
+                <div class="so-sub" id="strmStatDuration" hidden></div>
+              </div>
+              <div class="so-cell so-result">
+                <div class="so-label">结果</div>
+                <div class="so-value">
+                  <span class="pill neutral" id="strmStatResult">—</span><span class="so-err" id="strmStatErrors" hidden></span>
+                </div>
+              </div>
+              <div class="so-cell so-change">
+                <div class="so-label">变更</div>
+                <div class="so-value" id="strmStatAddUpd">—</div>
+              </div>
+              <div class="so-cell so-clean">
+                <div class="so-label">清理</div>
+                <div class="so-value" id="strmStatDelSkip">—</div>
+              </div>
+              <button class="so-toggle" id="strmStatsToggle" type="button" aria-expanded="false" aria-controls="strmOverview" onclick="toggleStrmOverview()">明细</button>
             </div>
-            <div class="toolbar">
-              <button class="btn primary" onclick="withBusy(this,()=>runStrmSync())">立即生成</button>
+            <p class="strm-overview-empty" id="strmOverviewEmpty" hidden>还没有同步记录，点「立即生成」开始</p>
+            <div class="toolbar strm-actions">
+              <button class="btn primary" id="strmGenerateBtn" onclick="withBusy(this,()=>runStrmSync())">立即生成</button>
               <button class="btn" onclick="addStrmCard()">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
                 添加配对
@@ -6711,22 +6754,60 @@ function strmStateInfo(job){
     default: return { label: String(job.state || "未知"), cls: "neutral" };
   }
 }
-// 第四批：同步概览卡（时间/结果/计数），数据来自 strm_status.job
+// 第四批：同步概览四格（相对时间 / 结果+错误数 / 变更 / 清理）
+function fmtRelativeTime(ts){
+  const t = Number(ts) || 0;
+  if (!t) return "—";
+  const diff = Date.now() - t;
+  if (diff < 60e3) return "刚刚";
+  if (diff < 3600e3) return Math.floor(diff / 60e3) + " 分钟前";
+  if (diff < 86400e3) return Math.floor(diff / 3600e3) + " 小时前";
+  const days = Math.floor(diff / 86400e3);
+  if (days === 1) return "昨天";
+  if (days < 7) return days + " 天前";
+  return new Date(t).toLocaleDateString();
+}
+function fmtStrmDuration(job){
+  const start = Number(job && job.startedAt) || 0, end = Number(job && job.finishedAt) || 0;
+  if (!start || !end || end < start) return "";
+  const sec = Math.max(1, Math.round((end - start) / 1000));
+  if (sec < 60) return "用时 " + sec + " 秒";
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return "用时 " + m + " 分 " + (s ? s + " 秒" : "");
+}
+function toggleStrmOverview(){
+  const box = el("strmOverview"), btn = el("strmStatsToggle");
+  const open = !(box && box.classList.contains("is-expanded"));
+  if (box) box.classList.toggle("is-expanded", open);
+  if (btn){ btn.setAttribute("aria-expanded", open ? "true" : "false"); btn.textContent = open ? "收起" : "明细"; }
+}
 function renderStrmOverview(job){
-  const t=el("strmStatTime"), rs=el("strmStatResult"), au=el("strmStatAddUpd"), ds=el("strmStatDelSkip");
-  if (job){
-    const ts=Number(job.finishedAt || job.startedAt || 0);
-    if (t) t.textContent = ts ? fmtMtime(ts) : "—";
-    const info=strmStateInfo(job);
-    if (rs){ rs.textContent=info.label; rs.className="pill "+info.cls; }
-    if (au) au.textContent=`${Number(job.added)||0} / ${Number(job.updated)||0}`;
-    if (ds) ds.textContent=`${Number(job.removed)||0} / ${Number(job.skipped)||0}`;
-  } else {
-    if (t) t.textContent="—";
-    if (rs){ rs.textContent="—"; rs.className="pill neutral"; }
-    if (au) au.textContent="—";
-    if (ds) ds.textContent="—";
+  const box = el("strmOverview"), empty = el("strmOverviewEmpty");
+  if (!job) {
+    if (box) box.hidden = true;
+    if (empty) empty.hidden = false;
+    return;
   }
+  if (box) box.hidden = false;
+  if (empty) empty.hidden = true;
+  const ts = Number(job.finishedAt || job.startedAt || 0);
+  const t = el("strmStatTime");
+  if (t) {
+    t.textContent = ts ? fmtRelativeTime(ts) : "—";
+    t.title = ts ? new Date(ts).toLocaleString() : "";
+  }
+  const dur = el("strmStatDuration"), dtext = fmtStrmDuration(job);
+  if (dur){ dur.hidden = !dtext; dur.textContent = dtext; }
+  const info = strmStateInfo(job);
+  const rs = el("strmStatResult");
+  if (rs){ rs.textContent = info.label; rs.className = "pill " + info.cls; }
+  const errors = Number(job.errors) || 0, err = el("strmStatErrors");
+  if (err){ err.hidden = errors <= 0; err.textContent = errors > 0 ? "错误 " + errors : ""; }
+  const mk = (label, n) => '<span class="' + (Number(n) ? "" : "so-zero") + '">' + label + " " + (Number(n) || 0) + "</span>";
+  const au = el("strmStatAddUpd");
+  if (au) au.innerHTML = mk("新增", job.added) + " · " + mk("更新", job.updated);
+  const ds = el("strmStatDelSkip");
+  if (ds) ds.innerHTML = mk("删除", job.removed) + " · " + mk("跳过", job.skipped);
 }
 function strmJobSummary(job){
   if (!job) return "暂无 STRM 任务";
