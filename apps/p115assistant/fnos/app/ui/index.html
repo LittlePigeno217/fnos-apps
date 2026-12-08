@@ -405,12 +405,12 @@
   th.ops, td.ops, th.col-status, td.col-status, th.col-result, td.col-result { text-align: center; }
   /* 类型列独立保留；先藏修改时间，再藏类型，名称始终单行。 */
   #driveTable { table-layout: fixed; }
-  #driveTable .col-type { width: 56px; }
+  /* 名称列：占满类型列腾出的宽度（fixed 布局下未定宽列均分剩余空间） */
+  #driveTable .name-col { width: auto; }
   #driveTable .col-size { width: 88px; }
   #driveTable .col-mtime { width: 150px; }
   #driveTable .ops { width: 124px; }
   #driveTable td.name { overflow: hidden; }
-  #driveTable td.col-type { color: var(--muted); font-size: var(--fs-12); }
   #driveTable td.col-mtime { color: var(--muted); font-size: 12px; white-space: nowrap; }
   td.name { font-weight: 500; }
   td.size { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; }
@@ -1233,8 +1233,7 @@
     .seg-nav .toolbar { order: 3; }
     /* 窄屏仍按视口比例限制文件名，避免在 320/360 上把名称列压到只剩图标 */
     span.name { max-width: 50vw; }
-    /* <560：隐藏类型列、操作列收窄，名称列保留 */
-    #driveTable .col-type { display: none; }
+    /* <560：操作列收窄，名称列保留 */
     #driveTable .ops { width: 96px; }
     #driveTable th:first-child, #driveTable td:first-child { padding-left: 10px; }
     #driveTable th:last-child, #driveTable td:last-child { padding-right: 10px; }
@@ -1552,7 +1551,7 @@
             <div class="skeleton skeleton-block" id="driveSkeleton" hidden></div>
             <div class="table-wrap">
               <table id="driveTable" class="table" hidden>
-                <thead><tr><th class="col-type">类型</th><th>名称</th><th class="col-size num">大小</th><th class="col-mtime">修改时间</th><th class="ops"></th></tr></thead>
+                <thead><tr><th class="name-col">名称</th><th class="col-size num">大小</th><th class="col-mtime">修改时间</th><th class="ops"></th></tr></thead>
                 <tbody></tbody>
               </table>
             </div>
@@ -5182,7 +5181,6 @@ async function refreshDrive(){
     const glyph = it.is_dir ? ICON_DIR : ICON_FILE;
     const name=it.name;
     const size=it.is_dir?"":fmtSize(it.size);
-    const type=it.is_dir?"目录":"文件";
     const rn = `<button class="btn btn-sm" data-rename="${escjs(it.id)}">重命名</button>`;
     const rm = `<button class="btn btn-sm btn-danger" data-del="${escjs(it.id)}">删除</button>`;
     let action;
@@ -5192,8 +5190,7 @@ async function refreshDrive(){
       action=(it.pickcode?`<button class="btn btn-sm" data-link="${escjs(it.pickcode)}" aria-expanded="false">取链</button>`:"")+
              rn + rm;
     }
-    tr.innerHTML=`<td class="col-type">${type}</td>`+
-                 `<td class="name"><span class="glyph">${glyph}</span><span class="name" title="${escAttr(name)}">${esc(name)}</span></td>`+
+    tr.innerHTML=`<td class="name"><span class="glyph">${glyph}</span><span class="name" title="${escAttr(name)}">${esc(name)}</span></td>`+
                  `<td class="col-size size num"><span class="size">${size}</span></td>`+
                  `<td class="col-mtime">${esc(fmtMtime(it.mtime))}</td>`+
                  `<td class="ops">${action}</td>`;

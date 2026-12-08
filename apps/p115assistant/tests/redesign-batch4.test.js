@@ -17,7 +17,7 @@
  *   T3 <768 下表格降列规则存在
  *      判定方式：对 @media (max-width: 767.98px) 做花括号配对取块，块内必须
  *      包含隐藏 .col-mtime / .col-time / .col-detail 的 display:none 规则；
- *      另验证 <560 隐藏 .col-type。
+ *      另验证 <560 已无需隐藏 .col-type（该列已整列移除）。
  *   T4 空态两态可达
  *      判定方式：DOM 上 empty-no-data 与 empty-no-match 均存在且带 hidden；
  *      JS 中两态分支真实切换 hidden（而非只写死在模板里）。
@@ -149,7 +149,7 @@ test("T3 <768 表格降列规则存在（说明隐藏哪列）", () => {
   assert.ok(!m767.includes(".col-reason"), "失败原因列不得隐藏");
 
   const m560 = cssBlockAt(html, "@media (max-width: 560px) {");
-  assert.ok(m560.includes("#driveTable .col-type { display: none; }"), "窄屏先隐藏时间，再隐藏类型");
+  assert.ok(!m560.includes(".col-type"), "类型列已整列移除，窄屏无需再隐藏");
   assert.ok(m560.includes("#driveTable .ops { width: 96px; }"), "<560 操作列应同步收窄");;
 });
 

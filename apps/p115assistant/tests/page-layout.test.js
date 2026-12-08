@@ -27,11 +27,12 @@ test('PL3 网盘单行路径与单一上级，类型独立，取链在表格外�
   assert.equal((h.match(/id="upBtn"/g)||[]).length,1);
   assert.match(h, /<div class="drive-path" id="crumb"[^>]*title="\/">/);
   assert.doesNotMatch(h, /termline|term-cursor|❯/);
-  assert.match(h, /<th class="col-type">类型<\/th>[\s\S]*<\/table>[\s\S]*id="driveLinkSlot"/);
+  assert.doesNotMatch(h, /col-type/, "类型列已移除");
+  assert.match(h, /<th class="name-col">名称<\/th>[\s\S]*<\/table>[\s\S]*id="driveLinkSlot"/);
   assert.match(html, /function crumbSegments\(\)/);
   assert.match(html, /class="crumb-seg" data-crumb-idx="/);
   assert.match(html, /class="crumb-seg crumb-now" aria-current="page"/);
-  assert.match(html, /#driveTable \.col-type \{ width: 56px;/);
+  assert.match(html, /#driveTable \.name-col \{ width: auto; \}/);
   assert.match(html, /seq!==driveLoadSeq/);
   assert.doesNotMatch(html, /drive-link-row|jumpDriveDepth/);
   assert.match(html, /slot.append\(el\("driveLinkTemplate"\).content.cloneNode\(true\)\)/);
@@ -93,7 +94,8 @@ test('LN6 通用容器、卡片共用密度内距', () => {
   assert.doesNotMatch(html, /\.seg \{[^}]*padding: (?:12|14)px/);
 });
 test('LN7 窄屏先降时间再降次要列，不隐藏名称或操作', () => {
-  assert.match(html, /#driveTable \.col-mtime, #upFailTable \.col-time \{ display: none; \}[\s\S]*\.upload-map-table \.col-target \{ display: none; \}[\s\S]*#driveTable \.col-type \{ display: none; \}/);
+  assert.match(html, /#driveTable \.col-mtime, #upFailTable \.col-time \{ display: none; \}[\s\S]*\.upload-map-table \.col-target \{ display: none; \}/);
+  assert.doesNotMatch(html, /#driveTable \.col-type/, "类型列规则应彻底移除");
   assert.doesNotMatch(html, /[^{}\n]*\.(?:ops|col-name)\s*\{[^{}]*display:\s*none/);
 });
 test('LN8 临时反馈浮层不占位，危险删除带确认短语', () => {
