@@ -6,7 +6,8 @@
 const fs = require("fs");
 const path = require("path");
 const { ADAPTERS } = require("./sites");   // ADAPTERS 单一事实源（本地不再维护拷贝）
-const { setGlobalProxy } = require("./httpc"); // 全局代理配置注入（proxy_enabled + proxy_url）
+const { setGlobalProxy } = require("./httpc");
+const storeCrypto = require("./store-crypto");   // 凭据加密（AES-256-GCM） // 全局代理配置注入（proxy_enabled + proxy_url）
 
 // 全局代理地址格式：http(s):// 或 socks5(h):// 开头（socks5 当前仅做校验，HTTPS 隧道暂不支持）
 const PROXY_URL_RE = /^(https?|socks5h?):\/\//i;
@@ -47,7 +48,13 @@ class Store {
     this._dataDir = dataDir;
     this._path = path.join(dataDir, "checkin_config.json");
     this._historyPath = path.join(dataDir, "checkin_history.json");
+    this._box = storeCrypto.makeBox(dataDir);      // 密钥在数据目录之外（同级 checkin-keys/）
+    this._credentialErrors = [];
     this._cfg = this._load();
+    if (this._credentialErrors.length) {
+      console.error('checkin 凭据解密失败 ' + this._credentialErrors.length + ' 项（已保留密文、未清空）：' + this._credentialErrors.map(function (e){  return e.site + "/" + e.field; }).join(", ") + '；密钥：' + this._box.keyPath);
+    }
+    // 解密在 _load 内完成（需早于默认值合并）；这里不再重复解密
     this._syncProxy(); // 启动即把持久化的全局代理配置注入 httpc（后续 saveConfig 变更时再同步）
   }
 
@@ -66,7 +73,10 @@ class Store {
       return JSON.parse(JSON.stringify(DEFAULT_CONFIG));
     }
     try {
-      return this._mergeDefaults(JSON.parse(rawText));
+      const parsed = JSON.parse(rawText);
+      // 凭据先在合并默认值之前解密：否则 session 的密文字符串会被合并逻辑当成非法对象清成 null
+      this._credentialErrors = storeCrypto.decryptInPlace(parsed, ADAPTERS, this._box);
+      return this._mergeDefaults(parsed);
     } catch (err) {
       // 1.5.0 修复：JSON 解析失败 → 先把损坏原件原样复制备份（保留原始字节供人工恢复），
       // 再回落默认配置；否则下次 save（原子写 tmp+rename）会覆盖损坏文件，账号凭据全丢。
@@ -258,7 +268,8 @@ class Store {
     fs.mkdirSync(this._dataDir, { recursive: true });
     const tmp = this._path + ".tmp";
     try {
-      fs.writeFileSync(tmp, JSON.stringify(this._cfg, null, 2));
+      const onDisk = storeCrypto.encryptForDisk(this._cfg, ADAPTERS, this._box);   // 落盘前加密凭据，内存保持明文
+      fs.writeFileSync(tmp, JSON.stringify(onDisk, null, 2));
       fs.renameSync(tmp, this._path);
     } catch (err) {
       // 1.5.0 修复：保存失败保留 tmp 文件（不清理，供人工排查/恢复）并提示路径；
@@ -267,6 +278,16 @@ class Store {
       console.error(`checkin config 保存失败：${(err && err.message) || err}。临时文件保留于 ${tmp}，本次未覆盖原文件`);
       throw err;
     }
+  }
+
+  /** 凭据解密失败清单（不含密文），供 UI 提示用户重填 */
+  credentialErrors() {
+    return Array.isArray(this._credentialErrors) ? this._credentialErrors.slice() : [];
+  }
+
+  /** 密钥文件路径（换机/备份时需一并带走，否则旧密文解不开） */
+  credentialKeyPath() {
+    return this._box ? this._box.keyPath : "";
   }
 
   getConfig() {
