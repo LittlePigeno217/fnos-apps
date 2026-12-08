@@ -461,3 +461,71 @@ test("A15 strm_cleanup_force：无参数也强制放行；带 mapping_id 时透�
   assert.equal(seen.force_cleanup, true);
   server.strmSync = orig;
 });
+
+// ── 1.7.8：force 不能绕过「写失败」这道闸 ─────────────────────
+
+test("A11 写失败 + force → 仍然被拦（force_rejected），且不记 forced 计数", () => {
+  const { server } = makeServer();
+  const v = server._cleanupGuard("m1", {
+    candidateCount: 2, expectedCount: 3000, errors: 1, force: true,
+    failures: ["a.strm：EISDIR: illegal operation on a directory"],
+  });
+  assert.equal(v.trip, true, "写失败时强制也必须被拦");
+  assert.equal(v.reason, "fail_writes");
+  assert.equal(v.forced, false, "没放行就不算强制放行");
+  assert.equal(v.force_rejected, true);
+  assert.deepEqual(v.failure_sample, ["a.strm：EISDIR: illegal operation on a directory"]);
+  const st = server._cleanupGuardStatus();
+  assert.equal(st.mappings.m1.last_verdict, "fail_writes_force_rejected");
+  assert.equal(st.mappings.m1.held.reason, "fail_writes");
+  assert.equal(st.mappings.m1.held.force_rejected, true);
+  assert.deepEqual(st.mappings.m1.held.failures, ["a.strm：EISDIR: illegal operation on a directory"]);
+});
+
+test("A12 无写失败 + force + 比例超限 → 放行（保持原语义）", () => {
+  const { server } = makeServer();
+  const v = server._cleanupGuard("m1", { candidateCount: 300, expectedCount: 3000, errors: 0, force: true });
+  assert.equal(v.trip, false);
+  assert.equal(v.reason, "ratio");
+  assert.equal(v.forced, true);
+  assert.equal(v.force_rejected, false);
+  assert.equal(server._cleanupGuardStatus().mappings.m1.last_verdict, "forced_ratio");
+});
+
+test("A13 无写失败 + force + 历史波动异常 → 放行", () => {
+  const { server } = makeServer();
+  server._cleanupGuard("m1", { candidateCount: 0, expectedCount: 3000, errors: 0 });
+  server._cleanupGuard("m1", { candidateCount: 0, expectedCount: 3000, errors: 0 });
+  const v = server._cleanupGuard("m1", { candidateCount: 60, expectedCount: 3000, errors: 0, force: true });
+  assert.equal(v.reason, "cv");
+  assert.equal(v.trip, false, "波动异常 + 强制 → 放行");
+  assert.equal(v.forced, true);
+  assert.equal(server._cleanupGuardStatus().mappings.m1.last_verdict, "forced_cv");
+});
+
+test("B-new 集成：写失败 + 强制清理 → 一个文件都不删，job 说明原因", async () => {
+  const media = [
+    { fid: "2", fn: "a.mkv", pc: "pcA", fc: "1", fs: 100, ut: 1 },
+    { fid: "3", fn: "b.mkv", pc: "pcB", fc: "1", fs: 100, ut: 1 },
+  ];
+  const { server, outDir, mapping, order } = makeServer({ media });
+  // 1) b.strm 的落点被占成目录 → 写入必然失败（EISDIR）
+  fs.mkdirSync(path.join(outDir, "b.strm"), { recursive: true });
+  // 2) 一个陈旧孤儿 .strm（候选，本来会被删）
+  const orphan = path.join(outDir, "stale/b.strm");
+  fs.mkdirSync(path.dirname(orphan), { recursive: true });
+  fs.writeFileSync(orphan, "x");
+  const t = new Date(Date.now() - 3600 * 1000);
+  fs.utimesSync(orphan, t, t);
+
+  const counts = await server._runStrmMapping(
+    server._getClient(), mapping, "1", outDir, "http://127.0.0.1:3667", true, new Set([".mkv"]), null,
+    { forceCleanup: true }
+  );
+  assert.equal(counts.errors >= 1, true, "应当有写失败");
+  assert.equal(fs.existsSync(orphan), true, "写失败时强制清理也不许删本地文件");
+  assert.deepEqual(order, [], "零删除");
+  const st = server._cleanupGuardStatus();
+  assert.equal(st.mappings.m1.held.reason, "fail_writes");
+  assert.equal(st.mappings.m1.held.force_rejected, true);
+});

@@ -4745,6 +4745,8 @@ class Server {
                 ratio: Number(held.ratio) || 0,
                 reason: String(held.reason || ""),
                 sample: Array.isArray(held.sample) ? held.sample : [],
+                failures: Array.isArray(held.failures) ? held.failures : [],
+                force_rejected: held.force_rejected === true,
               }
             : null,
           forced_at: Number(entry.forced_at) || 0,
@@ -5140,6 +5142,7 @@ class Server {
         this._strmJob = job;
         job.state = "running";
         job.startedAt = Date.now();
+        this._lastCleanupBlockedMessage = "";   // 1.7.8：每个任务开始清一次，避免串消息
         job.finishedAt = null;
         this._strmCancelFlag = false;   // 每个任务独立取消语义
         this._strmBusy = true;
@@ -5246,7 +5249,7 @@ class Server {
     job.phase = "finalize";
     const cancelled = this._strmCancelled();
     job.state = cancelled ? "cancelled" : (riskMessage ? "error" : "done");
-    job.message = cancelled ? "STRM 生成已取消" : riskMessage;
+    job.message = cancelled ? "STRM 生成已取消" : (riskMessage || this._lastCleanupBlockedMessage || "");
     job.finishedAt = Date.now();
     const sideSummary =
       `字幕 ${totals.subtitles}/${totals.subtitles_skipped}/${totals.subtitles_errors}，` +
@@ -5610,6 +5613,8 @@ class Server {
 
     // 3) 写文件（增量：内容一致或签名仍新鲜 → 跳过）
     const tombstoneSkipLogged = new Set();
+    // 1.7.8：写失败明细（最多 20 条），供清理安全阀说明「为什么不能清理」。
+    const writeFailures = [];
     // 1.6.5：本轮由 walkRemove（同步自身的失效清理）删掉的路径。它们是本应用删的，
     // 不是用户删的 —— 第 5 步的账本清理不得据此写删除意图（否则 revoff 被自清理污染）。
     const removedByCleanup = new Set();
@@ -5733,6 +5738,7 @@ class Server {
           throw err;
         }
         console.warn(`[STRM] 写入失败 ${target.outputPath}：${err.message}`);
+        if (writeFailures.length < 20) writeFailures.push(`${outName}：${err.message}`);
       }
     }
     // 写入阶段被取消：跳过失效清理与记账，已写文件由下次同步修正
@@ -5799,6 +5805,7 @@ class Server {
         candidateCount: cleanupCandidates.length,
         expectedCount: expectedByRel.size,
         errors: counts.errors,
+        failures: writeFailures.slice(0, 5),
         force: Boolean(options && options.forceCleanup),
         sample: cleanupCandidates.slice(0, 20).map((item) => item.relPart),
       });
@@ -5809,20 +5816,28 @@ class Server {
         // ⚠️ 绝不能把这些条目塞进 pending_confirm / tombstones：
         //    那个队列的语义是「本地 .strm 已消失 → 人工确认后删【云端】」；
         //    而清理要删的是【本地】.strm，方向完全相反。复用它 = 用户点"确认"就删云端文件。
+        // 1.7.8：写失败时 force 也放不过 —— 明确告诉用户「先排查再清理」，并带上失败样例。
+        const failSample = Array.isArray(guard.failure_sample) ? guard.failure_sample.slice(0, 3) : [];
+        const failNote = guard.reason === "fail_writes"
+          ? `本轮有写操作失败，请先排查后再清理${failSample.length ? '（' + failSample.join('；') + '）' : ''}`
+          : "可调 strm_cleanup_force 强制放行";
+        this._lastCleanupBlockedMessage = guard.reason === "fail_writes"
+          ? "本轮有写操作失败，请先排查后再清理"
+          : "";
         const pct = (guard.ratio * 100).toFixed(2);
         console.warn(
           `[STRM] 清理被安全阀拦下：映射 ${mapping.name}，候选 ${guard.removed} 个（${pct}%），` +
-          `原因 ${guard.reason}；本轮未删除任何文件`
+          `原因 ${guard.reason}；本轮未删除任何文件；${failNote}`
         );
         this.recordLog(
           `清理被安全阀拦下：候选 ${guard.removed} 个（${pct}%），原因 ${guard.reason}；` +
-          `未删除任何文件（可调 strm_cleanup_force 强制放行）`,
+          `未删除任何文件；${failNote}`,
           "WARN", "STRM"
         );
         try {
           this._appendHistory({
             ts: Date.now(), type: "strm", title: "清理被安全阀拦下",
-            detail: `映射 ${mapping.name}：候选 ${guard.removed} 个（${pct}%），原因 ${guard.reason}（未删除任何文件）`,
+            detail: `映射 ${mapping.name}：候选 ${guard.removed} 个（${pct}%），原因 ${guard.reason}（未删除任何文件；${failNote}）`,
             ok: false,
           });
         } catch (err) {
@@ -7319,14 +7334,20 @@ class Server {
         }
       }
     }
-    const trip = reason !== "" && !force;
+    // 1.7.8：force 只允许跳过「比例异常」和「历史波动」两道闸；
+    // 「本轮有写失败」永远不可跳过 —— 写失败说明目录/磁盘状态不可信，此时删文件最容易出事。
+    const forceAccepted = force && reason !== "fail_writes";
+    const forceRejected = force && reason === "fail_writes";
+    const trip = reason !== "" && !forceAccepted;
 
     const window = windowPrev
       .concat([{ at: Date.now(), removed, expected }])
       .slice(-STRM_CLEANUP_WINDOW);
     const next = {
       window,
-      last_verdict: force ? (reason ? `forced_${reason}` : "forced") : (trip ? reason : "pass"),
+      last_verdict: forceRejected
+        ? "fail_writes_force_rejected"
+        : (force ? (reason ? `forced_${reason}` : "forced") : (trip ? reason : "pass")),
     };
     if (trip) {
       next.held = {
@@ -7335,6 +7356,8 @@ class Server {
         ratio: Number(ratio.toFixed(4)),
         reason,
         sample: Array.isArray(o.sample) ? o.sample.slice(0, 20) : [],
+        failures: Array.isArray(o.failures) ? o.failures.slice(0, 5) : [],
+        force_rejected: forceRejected,
       };
     }
     if (force) {
@@ -7347,7 +7370,12 @@ class Server {
     data.mappings[key] = next;
     this._writeCleanupGuard(data);
 
-    return { trip, reason, removed, expected, forced: force, ratio, mean, cv };
+    return {
+      trip, reason, removed, expected, ratio, mean, cv,
+      forced: reason !== "" && forceAccepted,
+      force_rejected: forceRejected,
+      failure_sample: Array.isArray(o.failures) ? o.failures.slice(0, 5) : [],
+    };
   }
 
   // ── 一次性任务台 ──
