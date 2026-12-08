@@ -7615,11 +7615,22 @@ function fmtDupSize(n){
   if (v >= 1024) return (v / 1024).toFixed(1) + " KB";
   return v + " B";
 }
-function fmtDupTime(ms){
+// 查重页统一时间口径：今天只显示时分；今年更早显示「MM-DD HH:MM」；跨年带年份
+function fmtDupWhen(ms){
   const n = Number(ms) || 0;
   if (!n) return "—";
   const d = new Date(n);
-  return histDateKey(n) + " " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  if (isNaN(d.getTime())) return "—";
+  const now = new Date();
+  const pad = (v) => String(v).padStart(2, "0");
+  const hm = pad(d.getHours()) + ":" + pad(d.getMinutes());
+  const md = pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+  if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()) return hm;
+  if (d.getFullYear() === now.getFullYear()) return md + " " + hm;
+  return d.getFullYear() + "-" + md + " " + hm;
+}
+function fmtDupTime(ms){
+  return fmtDupWhen(ms);
 }
 let dupCurrentReport = null;
 let dupActionBusy = false;
@@ -8529,7 +8540,7 @@ function dupQueueRow(it, done){
   const state = it && it.state ? it.state : "unknown";
   const cls = "dup-queue-row" + (done ? (it.ok === false || state === "failed" ? " is-failed" : " is-done") : "");
   const text = (it && it.text) || dupQueueStateText(state, it && it.reason);
-  const when = it && it.at ? new Date(it.at).toLocaleTimeString() : "";
+  const when = it && it.at ? fmtDupWhen(Date.parse(it.at)) : "";
   return '<div class="' + cls + '"><span class="dup-queue-dot"></span><span class="dup-queue-state">' + esc(text) + '</span>' +
     '<span class="dup-path" title="' + escAttr((it && it.path) || "") + '">' + esc((it && it.path) || "") + '</span>' +
     '<span class="muted">' + esc(when) + '</span></div>';

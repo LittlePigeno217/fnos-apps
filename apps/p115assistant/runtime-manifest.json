@@ -1,6 +1,6 @@
 {
   "version": "1.8.3",
-  "generated_at": "2026-12-08T21:06:30Z",
+  "generated_at": "2026-12-08T21:17:22Z",
   "files": {
     "server/checkin-ledger.js": {
       "sha256": "8e376182dc07daacef1030f29931ba442c2897de37e2a2d344d5ad358038b007",
@@ -67,8 +67,8 @@
       "size": 2946
     },
     "www/index.html": {
-      "sha256": "d2f18d4fe23c0fc77f6497f20060b7fb5663c9f6e64630fb808c7ac75e0871a3",
-      "size": 392391
+      "sha256": "504d5c08cc5a5ca418866d1ff26fbbe25c74d1dad1fb43ae3d3c296e45b983a3",
+      "size": 392903
     },
     "www/qrcode.js": {
       "sha256": "18ae399f81182bc9de916e9c77b195df20cc58d6f2d55a62b085a299f1bf1780",
