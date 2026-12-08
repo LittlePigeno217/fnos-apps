@@ -76,7 +76,9 @@ test('LN3 文本左、状态操作居中、数字右等宽', () => {
   assert.match(html, /th, td \{[^}]*text-align: left/);
   assert.match(html, /th\.ops, td\.ops, th\.col-status, td\.col-status, th\.col-result, td\.col-result \{ text-align: center;/);
   assert.match(html, /\.table \.num \{ text-align: right; font-variant-numeric: tabular-nums;/);
-  assert.doesNotMatch(html, /\.ops[^{}]*\{[^}]*text-align: right/);
+  const htmlNoDrive = html.replace(/#driveTable[^{}]*\{[^}]*\}/g, "");   // 网盘表格有专门的右对齐覆盖
+  assert.doesNotMatch(htmlNoDrive, /\.ops[^{}]*\{[^}]*text-align: right/);
+  assert.match(html, /#driveTable td\.ops \{[^}]*justify-content: flex-end/);
 });
 test('LN4 默认操作与主操作同规格，危险是描边变体', () => {
   assert.doesNotMatch(html, /\bbtn-(?:mini|md|lg)\b/);

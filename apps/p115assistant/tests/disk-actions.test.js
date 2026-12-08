@@ -174,7 +174,7 @@ test("D11 表格布局：不超出容器、名称可省略、操作列固定且�
     "#driveTabletd.name{display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden;white-space:nowrap;}",
     "#driveTabletd.namespan.name{flex:11auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}",
     "#driveTable.ops{width:196px;}",
-    "#driveTabletd.ops{white-space:nowrap;overflow:hidden;}",
+    "#driveTabletd.ops{display:flex;justify-content:flex-end;align-items:center;gap:6px;white-space:nowrap;overflow:hidden;}",
     "#driveTable.ops{width:184px;}",
     "@media(max-width:400px){#driveTable.col-size{display:none;}}",
   ];

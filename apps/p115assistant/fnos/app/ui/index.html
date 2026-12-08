@@ -416,7 +416,10 @@
   #driveTable td.name .glyph { flex: none; margin-right: 0; }
   #driveTable td.name span.name { flex: 1 1 auto; min-width: 0; overflow: hidden;
       text-overflow: ellipsis; white-space: nowrap; }
-  #driveTable td.ops { white-space: nowrap; overflow: hidden; }
+  /* 操作列：按钮右对齐贴住列右缘，顺序与不换行保持不变 */
+  #driveTable td.ops { display: flex; justify-content: flex-end; align-items: center;
+      gap: 6px; white-space: nowrap; overflow: hidden; }
+  #driveTable th.ops { text-align: right; }
   #driveTable td.col-mtime { color: var(--muted); font-size: 12px; white-space: nowrap; }
   td.name { font-weight: 500; }
   td.size { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; }
