@@ -28,7 +28,9 @@ test('PL3 网盘单行路径与单一上级，类型独立，取链在表格外�
   assert.match(h, /<div class="drive-path" id="crumb"[^>]*title="\/">/);
   assert.doesNotMatch(h, /termline|term-cursor|❯/);
   assert.match(h, /<th class="col-type">类型<\/th>[\s\S]*<\/table>[\s\S]*id="driveLinkSlot"/);
-  assert.match(html, /node.textContent=fullPath; node.title=fullPath/);
+  assert.match(html, /function crumbSegments\(\)/);
+  assert.match(html, /class="crumb-seg" data-crumb-idx="/);
+  assert.match(html, /class="crumb-seg crumb-now" aria-current="page"/);
   assert.match(html, /#driveTable \.col-type \{ width: 56px;/);
   assert.match(html, /seq!==driveLoadSeq/);
   assert.doesNotMatch(html, /drive-link-row|jumpDriveDepth/);

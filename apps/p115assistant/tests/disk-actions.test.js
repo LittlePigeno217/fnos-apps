@@ -36,7 +36,7 @@ test("D1 网盘工具栏有「新建文件夹」与「重命名」两个可见�
   assert.match(html, /新建文件夹/);
   assert.match(html, /重命名/);
   assert.match(html, /data-rename="\$\{escjs\(it\.id\)\}">重命名<\/button>/, "行内重命名按钮");
-  assert.match(html, /data-enter="\$\{escjs\(it\.id\)\}">打开<\/button>` \+ rn \+ rm;/, "目录行也有重命名");
+  assert.match(html, /action=rn \+ rm;/, "目录行只有重命名与删除（单击整行进入）");
   assert.match(html, /rn \+ rm;/, "文件行插入重命名与删除按钮");
   assert.match(html, /const rm = `<button class="btn btn-sm btn-danger" data-del=/, "目录行与文件行都有删除按钮");
 });
@@ -96,7 +96,7 @@ test("D7 fnOS 凭据仍被其它功能使用（辅助逻辑保留，未误删）
 
 test("D8 行内删除：目录/文件都有，且走强确认（名字 + 云端 + 回收站 + 口令）", () => {
   // 目录行：打开 + 重命名 + 删除
-  assert.match(html, /action=`<button class="btn btn-sm" data-enter="\$\{escjs\(it\.id\)\}">打开<\/button>` \+ rn \+ rm;/);
+  assert.match(html, /action=rn \+ rm;/);
   // 文件行：取链 + 重命名 + 删除
   assert.match(html, /rn \+ rm;/);
   // 删除按钮不触发行默认动作
@@ -143,4 +143,25 @@ test("D9 目录删除弹窗的文件预览（数据来自 disk_list，失败即�
   assert.match(html, /setPhraseDialogPreview\("error"/);
   assert.match(html, /const previewBlocked = \(_previewState === "loading" \|\| _previewState === "error"\);/);
   assert.match(html, /okBtn\.disabled = !matched \|\| previewBlocked;/);
+});
+
+test("D10 面包屑：分段可点、当前级不可点、层级过深中间省略、id 来自导航记录（无额外接口）", () => {
+  // 分段来源：根 + nameStack/stack 记录
+  assert.match(html, /function crumbSegments\(\)/);
+  assert.match(html, /const id = \(i === nameStack\.length - 1\) \? cid : stack\[i \+ 1\];/);
+  // 可点分段 = button[data-crumb-idx]；当前级 = span.crumb-now + aria-current
+  assert.match(html, /class="crumb-seg" data-crumb-idx="/);
+  assert.match(html, /class="crumb-seg crumb-now" aria-current="page"/);
+  // 层级过深时省略 + 可展开
+  assert.match(html, /segs\.length > 4 && !crumbExpanded/);
+  assert.match(html, /data-crumb-expand="1"/);
+  // 点击跳转：裁掉后续层级，id 直接取记录值
+  assert.match(html, /function gotoCrumb\(idx\)/);
+  assert.match(html, /nameStack = nameStack\.slice\(0, k \+ 1\);/);
+  assert.match(html, /stack = stack\.slice\(0, k\);/);
+  // 面包屑渲染不发起任何接口调用（不靠接口回溯猜 id）
+  const seg = html.slice(html.indexOf("function crumbSegments()"), html.indexOf("let driveLoadSeq"));
+  assert.equal(seg.indexOf("call("), -1, "面包屑不应额外调用接口");
+  // 目录行不再有「打开」按钮
+  assert.equal(html.indexOf("data-enter="), -1, "目录行不应再有打开按钮");
 });

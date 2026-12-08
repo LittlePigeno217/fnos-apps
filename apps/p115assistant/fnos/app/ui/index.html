@@ -242,6 +242,15 @@
   /* 网盘导航卡：路径条与操作按钮并进同一张卡。
      路径可伸缩（吃掉剩余宽度），按钮固定靠右；窄屏路径独占一行、按钮另起一行。 */
   .seg-nav { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: nowrap; }
+  /* 面包屑：分段可点；当前级不可点；层级过深时中间省略（… 可展开） */
+  #crumb{  display: flex; align-items: center; gap: 2px; flex-wrap: nowrap; }
+  #crumb.is-expanded{  flex-wrap: wrap; row-gap: 2px; }
+  .crumb-seg{  background: none; border: 0; padding: 2px 4px; font: inherit; color: var(--accent-text);
+              cursor: pointer; border-radius: 6px; max-width: 220px; overflow: hidden;
+              text-overflow: ellipsis; white-space: nowrap; }
+  .crumb-seg:hover{  background: var(--surface); }
+  .crumb-seg.crumb-now{  color: var(--ink); cursor: default; font-weight: 600; }
+  .crumb-sep{  color: var(--muted); }
   .seg-nav .drive-path { flex: 1 1 220px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .seg-nav > .btn { flex: none; }
   .seg-nav .toolbar { margin: 0; flex: 0 0 auto; flex-wrap: nowrap; }
@@ -5047,12 +5056,90 @@ async function diskMkdirFlow() {
 let cid="0", stack=[], nameStack=[];
 const ICON_DIR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
 const ICON_FILE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/></svg>';
-function renderDriveCrumb(){
-  const node=el("crumb");
-  const fullPath="/"+nameStack.join("/");
-  node.textContent=fullPath; node.title=fullPath;
-  el("upBtn").disabled=stack.length===0;
+/** 面包屑层级：根 + 各级祖先 + 当前目录（id 全部来自导航时记录的 stack/nameStack，不靠拼接猜 id） */
+let crumbExpanded = false;
+function crumbSegments() {
+  const segs = [{ id: "0", name: "根目录" }];
+  if (nameStack.length) {
+    for (let i = 0; i < nameStack.length; i += 1) {
+      const id = (i === nameStack.length - 1) ? cid : stack[i + 1];
+      segs.push({ id: id, name: nameStack[i] });
+    }
+  } else if (cid !== "0") {
+    segs.push({ id: cid, name: "当前目录" });   // 无回溯信息时不猜层级
+  }
+  return segs;
 }
+
+function renderDriveCrumb() {
+  const node = el("crumb");
+  const upBtn = el("upBtn");
+  if (upBtn) upBtn.disabled = stack.length === 0;
+  if (!node) return;
+  const segs = crumbSegments();
+  const last = segs.length - 1;
+  const needEllipsis = segs.length > 4 && !crumbExpanded;
+  const order = needEllipsis
+    ? [0, 1, -1, last - 1, last]
+    : segs.map(function (_, i) { return i; });
+  const parts = [];
+  order.forEach(function (idx, pos) {
+    if (pos > 0) parts.push('<span class="crumb-sep" aria-hidden="true">/</span>');
+    if (idx === -1) {
+      parts.push('<button type="button" class="crumb-seg crumb-more" data-crumb-expand="1" ' +
+        'aria-label="展开全部层级" title="展开全部层级">…</button>');
+      return;
+    }
+    const seg = segs[idx];
+    if (idx === last) {
+      parts.push('<span class="crumb-seg crumb-now" aria-current="page" title="' +
+        escAttr(seg.name) + '">' + esc(seg.name) + '</span>');
+    } else {
+      parts.push('<button type="button" class="crumb-seg" data-crumb-idx="' + idx +
+        '" data-crumb-id="' + escAttr(String(seg.id)) + '" title="' + escAttr(seg.name) + '">' +
+        esc(seg.name) + '</button>');
+    }
+  });
+  node.innerHTML = parts.join("");
+  node.title = "/" + nameStack.join("/");
+  node.classList.toggle("is-expanded", crumbExpanded);
+}
+
+/** 跳到某一级：按层级裁掉后面的 stack/nameStack（id 来自记录，不重新推导） */
+function gotoCrumb(idx) {
+  const segs = crumbSegments();
+  const seg = segs[idx];
+  if (!seg) return;
+  if (idx === segs.length - 1 && String(seg.id) === String(cid)) return;   // 当前级不可点
+  crumbExpanded = false;
+  if (idx === 0) {
+    cid = "0";
+    stack = [];
+    nameStack = [];
+  } else {
+    const k = idx - 1;
+    nameStack = nameStack.slice(0, k + 1);
+    stack = stack.slice(0, k);
+    cid = String(seg.id);
+  }
+  refreshDrive();
+}
+
+function bindDriveCrumb() {
+  const node = el("crumb");
+  if (!node || node.dataset.bound === "1") return;
+  node.dataset.bound = "1";
+  node.addEventListener("click", function (ev) {
+    if (ev.target.closest("[data-crumb-expand]")) {
+      crumbExpanded = true;
+      renderDriveCrumb();
+      return;
+    }
+    const btn = ev.target.closest("button[data-crumb-idx]");
+    if (btn) { ev.preventDefault(); gotoCrumb(Number(btn.dataset.crumbIdx)); }
+  });
+}
+
 let driveLoadSeq=0;
 async function refreshDrive(){
   const seq=++driveLoadSeq;
@@ -5100,7 +5187,7 @@ async function refreshDrive(){
     const rm = `<button class="btn btn-sm btn-danger" data-del="${escjs(it.id)}">删除</button>`;
     let action;
     if (it.is_dir) {
-      action=`<button class="btn btn-sm" data-enter="${escjs(it.id)}">打开</button>` + rn + rm;
+      action=rn + rm;   // 目录：单击整行即进入，无需「打开」按钮
     } else {
       action=(it.pickcode?`<button class="btn btn-sm" data-link="${escjs(it.pickcode)}" aria-expanded="false">取链</button>`:"")+
              rn + rm;
@@ -5115,8 +5202,6 @@ async function refreshDrive(){
       if (lk){ ev.stopPropagation(); fetchLink(lk.dataset.link, it.name, lk); return; }
       const del=ev.target.closest("button[data-del]");
       if (del) { ev.stopPropagation(); deleteItem(del.dataset.del, it.name, !!it.is_dir); return; }
-      const ent=ev.target.closest("button[data-enter]");
-      if (ent) { ev.stopPropagation(); enterDir(ent.dataset.enter, it.name); return; }
       const rnm=ev.target.closest("button[data-rename]");
       if (rnm) { ev.stopPropagation(); renameRow(rnm.dataset.rename, it.name); return; }
       // 恢复原行为：点目录行直接进入；文件行不加行级动作（用行内按钮）
@@ -5180,6 +5265,8 @@ function copyLinkResult(){
 }
 function enterDir(id, name){ stack.push(cid); nameStack.push(String(name ?? id)); cid=id; refreshDrive(); }
 function goUp(){ if (stack.length){ cid=stack.pop(); nameStack.pop(); refreshDrive(); } }
+bindDriveCrumb();   // 面包屑点击（一次性绑定）
+
 /** 目录删除预览：用 disk_list 拉一次目录内容（前 15 项 + 总数/合计大小/子目录数） */
 async function loadDirPreview(dirId) {
   setPhraseDialogPreview("loading", '<div class="muted">正在读取目录内容…</div>');
