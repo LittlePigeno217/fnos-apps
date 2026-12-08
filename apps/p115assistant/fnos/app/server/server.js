@@ -4969,7 +4969,26 @@ class Server {
         // 1.7.7：放弃并重建 → 打「待重建」标记：允许重建，但自动删云端必须停手，
         // 直到 .strm 真的写回来（或 24h 兜底过期）。
         summary.rebuild_pending = this._markRebuildPending(paths, "dismiss");
-        return ok(summary, `已放弃 ${summary.dismissed} 条，下次生成会重建`);
+        // 1.7.9：抑制清单是同路径重建的第三道闸：不清掉它，用户点了「放弃并重建」仍然建不出来
+        //        （真机现象：strm_once 报「跳过 1」，必须手工去查重页移除才能生成）。
+        let suppressionRemoved = 0;
+        for (const p of paths) {
+          try {
+            const entry = this._dupSuppressedEntry(p);
+            if (!entry) continue;
+            if (!this._dupSuppressRemove(p)) continue;
+            suppressionRemoved += 1;
+            try {
+              this._dupAuditAppend({ at: new Date().toISOString(), action: "suppress_remove_dismiss", path: p,
+                groupKey: String(entry.groupKey || ""), cloudDelete: String(entry.cloudDelete || "") });
+            } catch { /* 审计写失败不影响主流程 */ }
+          } catch (err) {
+            console.warn(`[STRM] 放弃并重建时清理抑制项失败 ${p}：${err.message}`);
+          }
+        }
+        summary.suppression_removed = suppressionRemoved;
+        const suppressNote = suppressionRemoved > 0 ? `，并已一并清除 ${suppressionRemoved} 条对应的重复记录` : "";
+        return ok(summary, `已放弃 ${summary.dismissed} 条，下次生成会重建${suppressNote}`);
       }
       const config = this.store.getConfig();
       if (config.strm_reverse_delete !== true) {
@@ -6839,7 +6858,9 @@ class Server {
     const key = path.resolve(String(filePath));
     const data = this._dupSuppressRead();
     const entries = data.entries.filter((e) => path.resolve(e.path) !== key);
-    if (entries.length !== data.entries.length) this._dupSuppressWrite({ entries });
+    if (entries.length === data.entries.length) return false;
+    this._dupSuppressWrite({ entries });
+    return true;
   }
   _dupSuppressedEntry(filePath) {
     const key = path.resolve(String(filePath));

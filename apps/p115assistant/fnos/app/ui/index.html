@@ -1300,7 +1300,7 @@
       </button>
     </nav>
     <div class="sidebar-foot">
-      <span class="ver" id="appVersion">v1.7.8</span>
+      <span class="ver" id="appVersion">v1.7.9</span>
       <button class="btn btn-sm" id="hotfixMiniBtn" onclick="hotfixMiniClick()" title="检查并应用功能更新（免 fpk）">检查功能更新</button>
     </div>
     <div class="sidebar-foot-status" id="hotfixMiniStatus" hidden></div>
@@ -2044,7 +2044,7 @@
                   <button class="btn btn-sm" onclick="resolveStrmConfirm('dismiss')">全部放弃并重建</button>
                 </div>
                 <ul id="strmConfirmList" style="margin:10px 0 0 0;padding-left:18px;font-size:12px;max-height:180px;overflow:auto"></ul>
-                <p class="seg-note" style="margin-top:8px">这些是之前就删掉的文件，不是刚发生的。你点确认才动云端，点放弃就作废。</p>
+                <p class="seg-note" style="margin-top:8px">这些是之前就删掉的文件，不是刚发生的。你点确认才动云端；点放弃就作废（会一并清除对应的重复记录）。</p>
               </div>
               <div class="strm-guard-confirm" id="strmRebuildBox" hidden>
                 <div class="strm-guard-line">
@@ -5475,7 +5475,10 @@ async function resolveStrmConfirm(action, paths){
   if (action === "confirm"){
     alert(`处理完成：删除 ${Number(d.deleted) || 0}，跳过 ${Number(d.skipped) || 0}，失败 ${Number(d.failed) || 0}`);
   } else {
-    alert(`已放弃 ${Number(d.dismissed) || 0} 条，下次生成会重建`);
+    const suppressNote = Number(d.suppression_removed) > 0
+      ? `，并已一并清除 ${Number(d.suppression_removed)} 条对应的重复记录`
+      : ``;
+    alert(`已放弃 ${Number(d.dismissed) || 0} 条，下次生成会重建${suppressNote}`);
   }
   await refreshStrmDeleteStatus();
 }

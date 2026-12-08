@@ -147,3 +147,38 @@ test("T6 标记过期后自动推断恢复", async () => {
   const tomb = env.server._strmDeleteWatcher._addTombstone(p, ENTRY, { origin: "watch" });
   assert.ok(tomb, "过期后恢复自动推断");
 });
+
+// ── 1.7.9：dismiss 顺带清掉同路径的查重抑制项 ─────────────────
+
+test("T7 dismiss 会一并清除该路径的抑制项，其它路径不受影响", async () => {
+  const env = makeEnv();
+  const p = seedIntent(env.server, env.outDir, "D1/x.mkv.strm");
+  const other = path.join(env.outDir, "D1/other.strm");
+  env.server._dupSuppressAdd(p, "g1", { cloudDelete: "skipped", coords: null });
+  env.server._dupSuppressAdd(other, "g2", { cloudDelete: "skipped", coords: null });
+  assert.equal(env.server._dupSuppressCheck(p), true);
+  assert.equal(env.server._dupSuppressCheck(other), true);
+
+  const r = await env.server.strmDeleteResolve({ action: "dismiss", paths: [p] });
+  assert.equal(r.success, true);
+  assert.equal(r.data.suppression_removed, 1, "返回里要体现清了几条");
+  assert.match(r.message || "", /一并清除/, "文案要说清楚");
+  assert.equal(env.server._dupSuppressCheck(p), false, "本路径抑制项必须消失");
+  assert.equal(env.server._dupSuppressCheck(other), true, "别的路径一条都不能动");
+  assert.equal(env.server._isRebuildPending(p), true, "待重建标记照旧");
+});
+
+test("T8 dismiss 后单次生成能直接重建（不需要手工清抑制项）", async () => {
+  const env = makeEnv();
+  const p = path.join(env.outDir, "x.strm");
+  env.server._dupSuppressAdd(p, "g1", { cloudDelete: "skipped", coords: null });
+  env.server._recordDeleteIntent(p, ENTRY, "dup");
+  const r = await env.server.strmDeleteResolve({ action: "dismiss", paths: [p] });
+  assert.equal(r.success, true);
+  assert.equal(r.data.suppression_removed, 1);
+  const res = await env.server.strmOnce({ source_cid: "2", source_name: "/Media/D1", target_dir: env.outDir });
+  assert.equal(res.success, true);
+  assert.equal(res.data.added, 1, "不得再出现「跳过 1」");
+  assert.equal(fs.existsSync(p), true, "重建成功");
+  assert.equal(env.server._isRebuildPending(p), false, "重建成功后标记清除");
+});
