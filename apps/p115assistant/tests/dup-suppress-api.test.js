@@ -14,6 +14,14 @@ const path = require("node:path");
 const { Store } = require("../fnos/app/server/store");
 const { Server } = require("../fnos/app/server/server");
 
+// dup_audit 已下线：直接读审计文件（最近 N 行），断言语义不变。
+function auditItems(dir, limit = 50) {
+  const file = path.join(dir, "dup_audit.ndjson");
+  if (!fs.existsSync(file)) return [];
+  return fs.readFileSync(file, "utf8").split("\n").filter((line) => line.trim())
+    .slice(-Math.max(1, limit)).map((line) => JSON.parse(line));
+}
+
 const LIVE = [];
 const DIRS = [];
 
@@ -121,8 +129,8 @@ test("S3 删除存在的条目：只删这一条，原子写回，返回被删�
   assert.ok(after.updatedAt);
   assert.deepEqual(fs.readdirSync(dir).filter((n) => n.includes(".tmp-")), []);
   // 审计留痕可查
-  const audit = server.dupAudit();
-  assert.ok(audit.data.items.some((it) => it.action === "suppress_remove" && it.path === target));
+  const audit = auditItems(dir);
+  assert.ok(audit.some((it) => it.action === "suppress_remove" && it.path === target));
 });
 
 test("S4 删除不存在的条目：明确报错且文件不变", () => {
@@ -253,8 +261,8 @@ test("S11 正常清空：返回 cleared 条数、文件变空数组、留有审�
   const after = readSuppress(setup.dir);
   assert.deepEqual(after.entries, [], "清单应变成空数组");
   assert.equal(setup.server.dupSuppress().data.total, 0, "再读应为 0 条");
-  const audit = setup.server.dupAudit();
-  assert.ok(audit.data.items.some((it) => it.action === "suppress_clear"), "审计应留 suppress_clear");
+  const audit = auditItems(setup.dir);
+  assert.ok(audit.some((it) => it.action === "suppress_clear"), "审计应留 suppress_clear");
 });
 
 test("S12 空清单调用：返回 cleared:0，不报错", () => {

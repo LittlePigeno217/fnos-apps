@@ -19,6 +19,14 @@ const os = require("node:os");
 const path = require("node:path");
 
 const { Store } = require("../fnos/app/server/store");
+// dup_audit 已下线：直接读审计文件（最近 N 行），断言语义不变。
+function auditItems(dir, limit = 50) {
+  const file = path.join(dir, "dup_audit.ndjson");
+  if (!fs.existsSync(file)) return [];
+  return fs.readFileSync(file, "utf8").split("\n").filter((line) => line.trim())
+    .slice(-Math.max(1, limit)).map((line) => JSON.parse(line));
+}
+
 const { Server, strmOutName } = require("../fnos/app/server/server");
 
 const LIVE = [];
@@ -178,8 +186,8 @@ test("R2 移除 pending 抑制项 × 反向删除：不触发云端删除，且�
     assert.equal(intent.state, "unresolved", "意图状态应为 unresolved（云端未改动）");
 
     // 审计可追溯
-    const audit = server.dupAudit();
-    assert.ok(audit.data.items.some((it) => it.action === "suppress_remove" && it.path === target),
+    const audit = auditItems(dir);
+    assert.ok(audit.some((it) => it.action === "suppress_remove" && it.path === target),
       "审计里应有 suppress_remove 记录");
   } finally {
     restore();

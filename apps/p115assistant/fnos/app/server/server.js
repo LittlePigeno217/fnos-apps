@@ -6668,24 +6668,6 @@ class Server {
     }
     return items;
   }
-  dupAudit() {
-    try {
-      const items = this._dupAuditEntries(50);
-      // 读一次台账快照，逐条校正：cloud 一律以意图台账的真实状态为准，不再沿用执行瞬间快照。
-      const snapshot = this._dupIntentSnapshot();
-      for (const item of items) {
-        if (!item || typeof item !== "object") continue;
-        if (typeof item.path !== "string" || !item.path) continue;   // 抑制清单清空等空 path 记录跳过
-        const fixed = this._dupCloudFromLedger(item.path, snapshot.intents, snapshot.tombstones, item.cloud);
-        item.cloud = fixed.cloud;
-        if (fixed.reason) item.reason = fixed.reason;
-        else delete item.reason;
-      }
-      return ok({ items });
-    } catch (err) {
-      return error("读取查重审计失败：" + err.message);
-    }
-  }
 
   // ── 查重处理队列（实时视图；状态真值一律取意图台账，不取执行瞬间快照）──
   /** 只读快照：与 dupCloudStatus 同款，不触发 _intents().get() 的坏文件改名副作用。 */
@@ -6852,7 +6834,7 @@ class Server {
       return error("读取处理队列失败：" + err.message);
     }
   }
-  /** 单路径「台账 + 墓碑 → cloud/reason」。dupCloudStatus 与 dupAudit 共用，保证语义唯一。
+  /** 单路径「台账 + 墓碑 → cloud/reason」。dupCloudStatus 专用（dup_audit 已下线）。
    *  fallbackCloud：台账没有该路径时沿用的原值；只有 pending 会被降级为 unknown（避免永久假象）。 */
   _dupCloudFromLedger(filePath, intents, tombstones, fallbackCloud) {
     const file = String(filePath || "");
@@ -6964,7 +6946,7 @@ class Server {
     this._dupAuditAppend({at:new Date().toISOString(),action:"execute",path:p,groupKey,ok:true,error:"",deleted:"unlinked",cloud,cloudDelete:cloud === "pending" ? "pending" : "skipped"});
     return {path:p,ok:true,local:"deleted",cloud,...(reason ? {reason} : {})};
   }
-  // 兼容旧客户端入口；不触碰历史回收文件，历史操作仍可走 dup_audit 查看。
+  // 兼容旧客户端入口；不触碰历史回收文件，历史记录见 dup_audit.ndjson 与处理队列。
   dupRestore() {
     return error("已删除的本地文件无法还原");
   }

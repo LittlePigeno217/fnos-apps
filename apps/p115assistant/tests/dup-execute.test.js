@@ -15,6 +15,14 @@ const path = require("node:path");
 const { Store } = require("../fnos/app/server/store");
 const { Server } = require("../fnos/app/server/server");
 
+// dup_audit 已下线：测试直接读审计文件（最近 N 行），断言语义不变。
+function auditItems(dir, limit = 50) {
+  const file = path.join(dir, "dup_audit.ndjson");
+  if (!fs.existsSync(file)) return [];
+  return fs.readFileSync(file, "utf8").split("\n").filter((line) => line.trim())
+    .slice(-Math.max(1, limit)).map((line) => JSON.parse(line));
+}
+
 const LIVE = [];
 const DIRS = [];
 const ENV_PREV = process.env.TRIM_DATA_ACCESSIBLE_PATHS;
@@ -160,7 +168,7 @@ test("E4 旧还原入口明确拒绝，不移动历史文件或制造新文件",
   assert.equal(r.success,false); assert.match(r.message,/无法还原/);
   assert.equal(fs.readFileSync(old,"utf8"),"historical body");
   assert.ok(files.every(f=>fs.existsSync(f)));
-  assert.equal(server.dupAudit().data.items.length,0);
+  assert.equal(auditItems(dir).length,0);
 });
 
 test("E5 单条被拒不影响同批其它条目", async () => {
@@ -242,7 +250,7 @@ test("E8 成功审计标注 unlinked、cloud，仍只返回最近 50 条", async
     assert.equal(a.deleted,"unlinked");assert.equal(a.cloud,"n/a");assert.equal(a.trashPath,undefined);
     const extra=Array.from({length:60},(_,n)=>JSON.stringify({action:"noop",n}));
     fs.appendFileSync(auditFile,extra.join("\n")+"\n");
-    const page=server.dupAudit();assert.equal(page.success,true);assert.equal(page.data.items.length,50);assert.equal(page.data.items[49].n,59);
+    const page=auditItems(dir,50);assert.equal(page.length,50);assert.equal(page[49].n,59);
   } finally { done(); }
 });
 
@@ -309,7 +317,7 @@ test("E11 清账静默失败返回部分失败，保留抑制和审计且不触�
     assert.equal(server._dupSuppressedEntry(p).cloudDelete,"staged");
     assert.equal(handoffs,0);assert.equal(server._intents().stats().total,0);
     assert.equal(fs.existsSync(path.join(dir,"trash")),false);
-    const [audit] = server.dupAudit().data.items;
+    const audit = auditItems(dir)[0];
     assert.equal(audit.path,p);assert.equal(audit.ok,false);assert.equal(audit.deleted,"unlinked");
     assert.equal(audit.ledger,"failed");assert.equal(audit.error,result.reason);
   } finally { done(); }
@@ -482,9 +490,10 @@ for (const [tag, reverse, missing, expected] of [["off",false,false,"n/a"],["on"
       assert.equal(direct,0);
       assert.equal(server._intents().stats().total,expected==="pending"?1:0);
       assert.equal(watcher._selfUnlinks.has(selected),expected!=="pending");
-      assert.equal(server.dupAudit().data.items[0].cloudDelete,expected==="pending"?"pending":"skipped");
-      assert.equal(server.dupAudit().data.items[0].cloud,expected);
-      assert.equal(server.dupAudit().data.items[0].deleted,"unlinked");
+      const auditRow=auditItems(dir)[0];
+      assert.equal(auditRow.cloudDelete,expected==="pending"?"pending":"skipped");
+      assert.equal(auditRow.cloud,expected);
+      assert.equal(auditRow.deleted,"unlinked");
       assert.equal(fs.existsSync(path.join(dir,"trash")),false);
       if (expected==="pending") {
         const intent = server._intents().get(selected);
@@ -551,7 +560,7 @@ test("直接 unlink 失败时回滚账本及抑制，不交给反向删除", asy
     assert.equal(server._projectionBlocked(selected),false);
     assert.equal(handoffs,0);assert.equal(server._intents().stats().total,0);
     assert.equal(fs.existsSync(path.join(dir,"trash")),false);
-    assert.equal(server.dupAudit().data.items[0].deleted,undefined);
+    assert.equal(auditItems(dir)[0].deleted,undefined);
   } finally {fs.unlinkSync=realUnlink;done();}
 });
 
@@ -588,7 +597,7 @@ test("批量删三个文件：三条 path 的账本记录全部清理、其它�
     for (const path of selected) assert.throws(()=>fs.statSync(path),{code:"ENOENT"});
     const after=store.getStrmRecords();
     assert.deepEqual(after,Object.fromEntries(Object.entries(before).filter(([,rec])=>!selected.includes(rec.path))));
-    assert.equal(server.dupAudit().data.items.filter(row=>row.ok && row.deleted==="unlinked").length,3);
+    assert.equal(auditItems(dir).filter(row=>row.ok && row.deleted==="unlinked").length,3);
   } finally { done(); }
 });
 
