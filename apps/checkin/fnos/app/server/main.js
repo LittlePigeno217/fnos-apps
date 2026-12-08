@@ -353,7 +353,10 @@ const ACTION_HANDLERS = {
       try { store.setVersion(r.version); } catch { /* 版本写入失败不影响更新 */ }
     }
     if (r.restarting) {
-      setTimeout(() => process.exit(0), 3000); // hotfix.js 内部已尝试系统重启；此兜底由 fnOS 拉起
+      // FC-11（v2.1.7）：删掉这里原来「3 秒后无条件 process.exit(0)」的兜底。
+      // 依据：hotfix.js 第 178 行明确写着「严禁使用进程自杀方案（真机验证：checkin 自杀后应用停止）」，
+      // fnOS 不会自动拉起；重启由 restartApp 走 appcenter-cli / trim-cli 的系统级 stop+start 完成，
+      // 进程只要等系统来替换即可。这样即使重启环节静默失败，应用仍以旧代码继续服务，不会永久停摆。
       return { success: true, message: r.message, data: { restarting: true, applied: r.applied, version: r.version } };
     }
     return { success: r.success, message: r.message, data: r };
