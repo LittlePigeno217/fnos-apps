@@ -1353,7 +1353,7 @@
       </button>
     </nav>
     <div class="sidebar-foot">
-      <span class="ver" id="appVersion">v1.8.1</span>
+      <span class="ver" id="appVersion">v1.8.2</span>
       <button class="btn btn-sm" id="hotfixMiniBtn" onclick="hotfixMiniClick()" title="检查并应用功能更新（免 fpk）">检查功能更新</button>
     </div>
     <div class="sidebar-foot-status" id="hotfixMiniStatus" hidden></div>
@@ -6431,6 +6431,7 @@ async function loadSrcDirs(rel){
     tr.style.cursor = "pointer";
     tr.innerHTML = `<td><span class="glyph">${ICON_DIR}</span><span class="name">${esc(it.name)}</span></td>`;
     makeRowInteractive(tr, ()=>srcClick(it));
+    tr.addEventListener("click", ()=>srcClick(it));
     tb.appendChild(tr);
   }
   // 自动选中当前路径（导航中）
@@ -6496,6 +6497,7 @@ async function loadTargetDirs(cid){
     tr.style.cursor="pointer";
     tr.innerHTML=`<td><span class="glyph">${ICON_DIR}</span><span class="name">${esc(it.name)}</span></td>`;
     makeRowInteractive(tr, ()=>targetDirClick(it));
+    tr.addEventListener("click", ()=>targetDirClick(it));
     tb.appendChild(tr);
   }
 }
