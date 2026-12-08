@@ -5047,13 +5047,13 @@ async function refreshDrive(){
     const size=it.is_dir?"":fmtSize(it.size);
     const type=it.is_dir?"目录":"文件";
     const rn = `<button class="btn btn-sm" data-rename="${escjs(it.id)}">重命名</button>`;
+    const rm = `<button class="btn btn-sm btn-danger" data-del="${escjs(it.id)}">删除</button>`;
     let action;
     if (it.is_dir) {
-      action=`<button class="btn btn-sm" data-enter="${escjs(it.id)}">打开</button>` + rn;
+      action=`<button class="btn btn-sm" data-enter="${escjs(it.id)}">打开</button>` + rn + rm;
     } else {
       action=(it.pickcode?`<button class="btn btn-sm" data-link="${escjs(it.pickcode)}" aria-expanded="false">取链</button>`:"")+
-             rn+
-             `<button class="btn btn-sm btn-danger" data-del="${escjs(it.id)}">删除</button>`;
+             rn + rm;
     }
     tr.innerHTML=`<td class="col-type">${type}</td>`+
                  `<td class="name"><span class="glyph">${glyph}</span><span class="name" title="${escAttr(name)}">${esc(name)}</span></td>`+
@@ -5064,7 +5064,7 @@ async function refreshDrive(){
       const lk=ev.target.closest("button[data-link]");
       if (lk){ ev.stopPropagation(); fetchLink(lk.dataset.link, it.name, lk); return; }
       const del=ev.target.closest("button[data-del]");
-      if (del){ ev.stopPropagation(); deleteItem(del.dataset.del); return; }
+      if (del) { ev.stopPropagation(); deleteItem(del.dataset.del, it.name, !!it.is_dir); return; }
       const ent=ev.target.closest("button[data-enter]");
       if (ent) { ev.stopPropagation(); enterDir(ent.dataset.enter, it.name); return; }
       const rnm=ev.target.closest("button[data-rename]");
@@ -5130,8 +5130,20 @@ function copyLinkResult(){
 }
 function enterDir(id, name){ stack.push(cid); nameStack.push(String(name ?? id)); cid=id; refreshDrive(); }
 function goUp(){ if (stack.length){ cid=stack.pop(); nameStack.pop(); refreshDrive(); } }
-async function deleteItem(id){
-  if (!await openPhraseDialog({title:"删除文件",desc:"文件将移入 115 回收站。请输入「删除文件」确认。",phrase:"删除文件",okText:"删除"})) return;
+async function deleteItem(id, name, isDir){
+  const kind = isDir ? "文件夹" : "文件";
+  const shown = name || id;
+  const phrase = isDir ? "删除文件夹" : "删除文件";
+  const desc = "将删除云端" + kind + "「" + shown + "」。" +
+    "这是 115 网盘上的真实删除，会移入 115 回收站（可在回收站恢复）。" +
+    "请输入「" + phrase + "」确认。";
+  const confirmed = await openPhraseDialog({
+    title: "删除" + kind + " · " + shown,
+    desc: desc,
+    phrase: phrase,
+    okText: "删除",
+  });
+  if (!confirmed) return;
   const r=await call("disk_delete","POST",{file_ids:[id]});
   showToast(r.message||(r.success?"已删除":"删除失败"),r.success); refreshDrive();
 }

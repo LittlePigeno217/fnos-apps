@@ -36,9 +36,9 @@ test("D1 网盘工具栏有「新建文件夹」与「重命名」两个可见�
   assert.match(html, /新建文件夹/);
   assert.match(html, /重命名/);
   assert.match(html, /data-rename="\$\{escjs\(it\.id\)\}">重命名<\/button>/, "行内重命名按钮");
-  assert.match(html, /data-enter="\$\{escjs\(it\.id\)\}">打开<\/button>` \+ rn;/, "目录行也有重命名");
-  assert.match(html, /rn\+/, "文件行插入重命名按钮");
-  assert.match(html, /data-del=/, "文件行仍保留删除按钮");
+  assert.match(html, /data-enter="\$\{escjs\(it\.id\)\}">打开<\/button>` \+ rn \+ rm;/, "目录行也有重命名");
+  assert.match(html, /rn \+ rm;/, "文件行插入重命名与删除按钮");
+  assert.match(html, /const rm = `<button class="btn btn-sm btn-danger" data-del=/, "目录行与文件行都有删除按钮");
 });
 
 test("D2 两个流程调用既有接口（cid / file_id 契约不变）", () => {
@@ -92,4 +92,21 @@ test("D7 fnOS 凭据仍被其它功能使用（辅助逻辑保留，未误删）
   assert.match(serverJs, /publicConfig\.fnos_configured/);
   assert.match(serverJs, /cfg\.fnos_username/);
   assert.match(serverJs, /cfg\.fnos_password/);
+});
+
+test("D8 行内删除：目录/文件都有，且走强确认（名字 + 云端 + 回收站 + 口令）", () => {
+  // 目录行：打开 + 重命名 + 删除
+  assert.match(html, /action=`<button class="btn btn-sm" data-enter="\$\{escjs\(it\.id\)\}">打开<\/button>` \+ rn \+ rm;/);
+  // 文件行：取链 + 重命名 + 删除
+  assert.match(html, /rn \+ rm;/);
+  // 删除按钮不触发行默认动作
+  assert.match(html, /if \(del\) \{ ev\.stopPropagation\(\); deleteItem\(del\.dataset\.del, it\.name, !!it\.is_dir\); return; \}/);
+  // 强确认文案：名字、云端、回收站、需输入口令
+  assert.match(html, /async function deleteItem\(id, name, isDir\)/);
+  assert.match(html, /const phrase = isDir \? "删除文件夹" : "删除文件";/);
+  assert.match(html, /将删除云端/);
+  assert.match(html, /会移入 115 回收站/);
+  assert.match(html, /const confirmed = await openPhraseDialog\(/);
+  assert.match(html, /if \(!confirmed\) return;/);
+  assert.match(html, /call\("disk_delete","POST",\{file_ids:\[id\]\}\)/);
 });
