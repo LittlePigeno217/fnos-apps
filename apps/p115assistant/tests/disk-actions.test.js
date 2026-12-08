@@ -103,14 +103,18 @@ test("D8 行内删除：目录/文件都有，且走强确认（名字 + 云端 
   assert.match(html, /if \(del\) \{ ev\.stopPropagation\(\); deleteItem\(del\.dataset\.del, it\.name, !!it\.is_dir\); return; \}/);
   // 强确认文案：名字、云端、回收站、需输入口令
   assert.match(html, /async function deleteItem\(id, name, isDir\)/);
-  assert.match(html, /const phrase = isDir \? "删除文件夹" : "删除文件";/);
+  assert.match(html, /const phrase = isDir \? "删除目录" : "删除文件";/);
+  assert.match(html, /不可撤销，只能从回收站恢复/);
+  assert.match(html, /function syncPhraseDialogState\(\)/);
+  assert.match(html, /okBtn\.disabled = !matched;/);
+  assert.match(html, /el\("uiDialogOk"\)\.disabled = needPhrase;/);
   assert.match(html, /将删除云端/);
   assert.match(html, /会移入 115 回收站/);
   assert.match(html, /const confirmed = await openPhraseDialog\(/);
   assert.match(html, /if \(!confirmed\) return;/);
   assert.match(html, /call\("disk_delete","POST",\{file_ids:\[id\]\}\)/);
   // 目录专用文案：连带删除其下所有文件
-  assert.match(html, /该目录及其下所有文件都会被删除，进入 115 回收站/);
+  assert.match(html, /该目录及其下所有文件都会被删除，进入 115 回收站。?/);
   assert.match(html, /要删除的是目录「" \+ shown \+ "」/);
   assert.match(html, /const desc = isDir/);
 });

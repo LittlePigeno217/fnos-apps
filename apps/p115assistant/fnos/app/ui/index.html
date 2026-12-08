@@ -4578,6 +4578,7 @@ function bindPhraseDialog(){
   box.dataset.bound = "1";
   el("uiDialogCancel").addEventListener("click", function(){ closePhraseDialog(false); });
   el("uiDialogOk").addEventListener("click", submitPhraseDialog);
+  el("uiDialogInput").addEventListener("input", syncPhraseDialogState);
   el("uiDialogInput").addEventListener("keydown", function(ev){
     if (ev.key === "Enter"){ ev.preventDefault(); submitPhraseDialog(); }
   });
@@ -4607,6 +4608,7 @@ function openPhraseDialog(opts){
   el("uiDialogHint").textContent = "";
   el("uiDialogOk").textContent = opts.okText || "确认";
   box.dataset.phrase = needPhrase ? String(opts.phrase) : "";
+  el("uiDialogOk").disabled = needPhrase;   // 需输口令时，先禁用（打对才可点）
   box.hidden = false;
   el("uiDialogCancel").focus();
   return new Promise(function(resolve){ _dlgResolve = resolve; });
@@ -4616,8 +4618,30 @@ function closePhraseDialog(ok){
   const r = _dlgResolve;
   _dlgResolve = null;
   if (box){ box.hidden = true; delete box.dataset.phrase; }
+  const okBtn = el("uiDialogOk");
+  if (okBtn) okBtn.disabled = false;
   if (r) r(!!ok);
 }
+/** 口令即时校验：输入与口令完全一致才启用「确认」，打错就地提示 */
+function syncPhraseDialogState(){
+  const box = el("uiDialog");
+  const okBtn = el("uiDialogOk");
+  if (!box || !okBtn) return;
+  const need = box.dataset.phrase || "";
+  if (!need) { okBtn.disabled = false; return; }
+  const got = (el("uiDialogInput").value || "").trim();
+  const matched = got === need;
+  okBtn.disabled = !matched;
+  const hint = el("uiDialogHint");
+  if (!got || matched) {
+    hint.hidden = true;
+    hint.textContent = "";
+    return;
+  }
+  hint.textContent = "口令不匹配：需输入「" + need + "」";
+  hint.hidden = false;
+}
+
 function submitPhraseDialog(){
   const box = el("uiDialog");
   if (!box) return;
@@ -5133,10 +5157,11 @@ function goUp(){ if (stack.length){ cid=stack.pop(); nameStack.pop(); refreshDri
 async function deleteItem(id, name, isDir){
   const kind = isDir ? "文件夹" : "文件";
   const shown = name || id;
-  const phrase = isDir ? "删除文件夹" : "删除文件";
+  const phrase = isDir ? "删除目录" : "删除文件";
   // 目录比文件危险：明确写出「及其下所有文件都会被删除」，避免用户误以为只删空目录
   const desc = isDir
-    ? "该目录及其下所有文件都会被删除，进入 115 回收站（可在回收站恢复）。" +
+    ? "该目录及其下所有文件都会被删除，进入 115 回收站。" +
+      "不可撤销，只能从回收站恢复。" +
       "要删除的是目录「" + shown + "」。" +
       "请输入「" + phrase + "」确认。"
     : "将删除云端文件「" + shown + "」。" +
