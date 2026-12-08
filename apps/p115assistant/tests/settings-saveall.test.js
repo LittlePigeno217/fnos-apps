@@ -26,7 +26,7 @@ function region() {
   return html.slice(start, end);
 }
 
-function harness(results) {
+function harness(results, gate) {
   const els = Object.create(null);
   const toasts = [];
   const bars = [];
@@ -39,6 +39,8 @@ function harness(results) {
   };
   const stub = (area) => async (opts) => {
     calls.push({ area, opts });
+    // gate：真正挂起的 promise，把「保存中」这一刻固定住，验证并发调用只跑一次
+    if (gate) await gate.promise;
     return results[area] || { ok: true };
   };
   const fn = new Function(
@@ -98,16 +100,20 @@ test("S4 全部成功：一次提示、清空脏标记并回到禁用", async ()
   assert.equal(h.bars.length, 0);
 });
 
-test("S5 保存过程中防连点", async () => {
+test("S5 保存过程中防连点：并发调用只执行一次", async () => {
   let release;
-  const gate = new Promise((r) => { release = r; });
-  const h = harness({});
+  const gate = { promise: new Promise((r) => { release = r; }) };
+  const h = harness({}, gate);
   h.markDirty("upload");
-  h.saveAppCfg = null;
+  h.markDirty("strm");
   const first = h.saveAllCfg();
-  const second = h.saveAllCfg();
+  const second = h.saveAllCfg();   // 第二次进来时 saveAllBusy 已为 true，应立即返回
   assert.equal(h.els.saveAllBtn.disabled, true, "保存中按钮禁用");
+  assert.equal(h.els.saveAllBtn.getAttribute("aria-busy"), "true", "保存中标记 aria-busy");
   await Promise.resolve();
+  assert.equal(h.calls.length, 1, "并发期间只发出一次请求（第二个区块还没开始）");
   release();
-  await Promise.allSettled([first, second]);
+  await Promise.all([first, second]);
+  assert.deepEqual(h.calls.map((c) => c.area), ["upload", "strm"], "两个区块各提交一次，没有被并发调用重复触发");
+  assert.equal(h.DIRTY.size, 0, "全部成功后清空脏标记");
 });
