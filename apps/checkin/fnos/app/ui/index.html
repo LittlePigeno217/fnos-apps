@@ -35,6 +35,8 @@
     --ok: #16a34a;   --ok-glow: rgba(34,197,94,.18);  --ok-border: rgba(34,197,94,.42);
     --warn: #B7791F;  --warn-bg: #FBF1DC;
     --err: #DC2626;
+    --danger: #EF4444;              /* 危险操作（删除类）主色 */
+    --danger-soft: rgba(239,68,68,.14);
     --err-bg: rgba(220,38,38,.1);
     --shadow: 0 1px 2px rgba(16,26,36,.05), 0 10px 28px rgba(16,26,36,.07);
     --shadow-card: 0 1px 2px rgba(16,26,36,.04), 0 8px 24px rgba(30,40,80,.06);
@@ -64,6 +66,8 @@
       --ok: #22c55e; --ok-glow: rgba(34,197,94,.22); --ok-border: rgba(34,197,94,.45);
       --warn: #E3AE4A; --warn-bg: rgba(227,174,74,.12);
       --err: #F26C63;
+      --danger: #F26C63;
+      --danger-soft: rgba(242,108,99,.16);
       --err-bg: rgba(242,108,99,.12);
       --shadow: 0 1px 2px rgba(0,0,0,.28), 0 12px 32px rgba(0,0,0,.42);
       --shadow-card: 0 24px 60px rgba(0,0,0,.45);
@@ -211,7 +215,7 @@
                        box-shadow: 0 8px 22px rgba(79,70,229,.36); }
   .btn.btn-mini { padding: 3px 8px; font-size: 12px; gap: 4px; }
   /* 危险操作（清理历史等删除类）：默认中性，hover 才显红，避免误触且与工具栏协调 */
-  .btn.btn-danger:hover { border-color: #ef4444; color: #ef4444; box-shadow: 0 0 0 3px rgba(239,68,68,.14); }
+  .btn.btn-danger:hover{  border-color: var(--danger); color: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
 
   /* ---------- 表单 ---------- */
   .input { width: 100%; padding: 8px 11px; border: 1px solid var(--border); border-radius: 8px;
@@ -2120,21 +2124,18 @@ document.querySelectorAll(".nav button").forEach((b) => {
 ["cfgEnabled", "cfgCron", "cfgRetry", "cfgNotify", "cfgWebhook", "cfgProxyEnabled", "cfgProxyUrl"].forEach((id) => {
   $(id).addEventListener("change", () => {
     $("cfgSaveBtn").textContent = "保存设置（有更改）";
-    cfgDirty = true;
   });
 });
-let cfgDirty = false;
 // F6：webhook 框随输入置脏（仅用户改动过的值随保存提交，避免「配置过但本次只改其他设置」时误清空）
 let feishuDirty = false;
 let feishuConfigured = false;
-$("cfgWebhook").addEventListener("input", () => { $("cfgSaveBtn").textContent = "保存设置（有更改）"; cfgDirty = true; feishuDirty = true; });
+$("cfgWebhook").addEventListener("input", () => { $("cfgSaveBtn").textContent = "保存设置（有更改）"; feishuDirty = true; });
 
 // F5 修复：站点代理开关是动态渲染的（renderProxySites 重建 innerHTML），用事件委托绑定 change →
 // 置脏（「有更改」提示与其余字段一致）；保存后 re-render 保留开关状态。
 document.addEventListener("change", (e) => {
   if (e.target && e.target.classList && e.target.classList.contains("cfg-proxy-site")) {
     $("cfgSaveBtn").textContent = "保存设置（有更改）";
-    cfgDirty = true;
   }
 });
 

@@ -348,10 +348,7 @@ const ACTION_HANDLERS = {
     const r = await applyHotfix(APP_DIR, DATA_DIR, null);
     // B9 修复：版本号仅在「重启已确认调度（r.restarting）」后写入。重启失败/需手动重启时
     // 不写 version（保持旧版），避免 UI 显示新版而进程仍在跑旧代码；生效条件由热更消息明示。
-    if (r.restarting && r.version) {
-      // 功能更新后版本号递增（单一事实源：热更清单版本写入 config，重启后仍显示新版本）
-      try { store.setVersion(r.version); } catch { /* 版本写入失败不影响更新 */ }
-    }
+    // FC-5：版本号一律取 store.js 的 DEFAULT_CONFIG.version（源码常量）；已删 setVersion 调用
     if (r.restarting) {
       // FC-11（v2.1.7）：删掉这里原来「3 秒后无条件 process.exit(0)」的兜底。
       // 依据：hotfix.js 第 178 行明确写着「严禁使用进程自杀方案（真机验证：checkin 自杀后应用停止）」，

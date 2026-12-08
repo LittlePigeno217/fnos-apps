@@ -405,7 +405,6 @@ class Server {
         const sent = await this._notifier.sendText(cfg.feishu_webhook, text);
         if (sent) this._log("签到通知已发送");
       }
-      this._lastResults = results;
       const payload = { results, summary: allOk ? "全部成功" : (results.length ? "部分成功" : "无启用的站点"), total: results.length, success_count: results.filter((r) => r.status !== "执行失败").length };
       if (warnings.length) payload.warnings = warnings;
       return ok(payload);

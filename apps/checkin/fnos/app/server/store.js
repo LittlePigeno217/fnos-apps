@@ -437,11 +437,6 @@ class Store {
     return this._cfg;
   }
 
-  setVersion(v) {
-    this._cfg.version = String(v || "1.0.0");
-    this.save();
-  }
-
   /** 配置/history 文件绝对路径（B4 失败日志含路径，便于人工排查） */
   get configPath() {
     return this._path;

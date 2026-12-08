@@ -1,6 +1,6 @@
 {
   "version": "2.1.7",
-  "generated_at": "2026-12-08T16:46:41Z",
+  "generated_at": "2026-12-08T16:51:10Z",
   "files": {
     "server/hotfix.js": {
       "sha256": "fa801ced81106476dfe02a528f0d54c93fbd7188fdc77632d1466c7cf7018f69",
@@ -11,8 +11,8 @@
       "size": 13083
     },
     "server/main.js": {
-      "sha256": "88df26dec33c6d71e3cc2e6dd70a2f94bd719975b53854c9b237060dd4fe730c",
-      "size": 27076
+      "sha256": "eed123409f0a0ff221188b187e5825972875d98969e39968dfc08a6698328f32",
+      "size": 26929
     },
     "server/notify.js": {
       "sha256": "fbbf8bee81cc15627a0f677f26983887089dd6538c43303e4873cb9b3a8ac2ac",
@@ -31,8 +31,8 @@
       "size": 3309
     },
     "server/server.js": {
-      "sha256": "0087970886b8622795cbdcc8169486115ae7032ff33f6a7342a5d45d711d62eb",
-      "size": 76895
+      "sha256": "0f539845f54f50627261a649866f298f900cdbe36c3a3f701fc5f38162b01551",
+      "size": 76860
     },
     "server/sites.js": {
       "sha256": "419919656e052b12d260f6a66e2fe878481c0f7701da3d349bbe2fd1dcfd6bc7",
@@ -43,16 +43,16 @@
       "size": 3663
     },
     "server/store.js": {
-      "sha256": "c227d55ef2ff7a44ed4f03d51424ee75deb09d7157ff96c35d3ea857c5fc9654",
-      "size": 27375
+      "sha256": "0d41c6cdcf86b9c8b67c76912d2374d8e3a407c6d41c60c7d7561884e650883b",
+      "size": 27289
     },
     "server/update.js": {
       "sha256": "38cec777803b4087d5d851cbd56ba9659d664726867d4225dc3642330287ce9c",
       "size": 19825
     },
     "www/index.html": {
-      "sha256": "f8265cb2f7b9a72066295e1b552f5248f28fe2eecb2d12e06078449dab8522d4",
-      "size": 131140
+      "sha256": "f38967a91a1010a266880f4dfbfbcdd2b9c59d90d318f078fea9d6bce48e3806",
+      "size": 131254
     }
   }
 }

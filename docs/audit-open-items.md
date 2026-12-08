@@ -138,3 +138,16 @@
 - 逐条对照当前源码 grep + 行号定位，不改代码。
 - 能跑测试验证的（如 UI tag 类名、版本字面量）以源码为准；涉及真机行为的（FC-14、UI-5 的 320px 渲染）标注为待实测，不臆断。
 - 审计报告本身已归档，不再回改正文；发现问题请更新本文件。
+
+## E. 已修（2026-12-09，死代码/无效定义批）
+
+第一批只清「不改任何行为」的项，全部在 checkin 应用：
+
+| 编号 | 内容 | 位置 | 处置 |
+|---|---|---|---|
+| FC-16② | `_lastResults` 只赋值、无读取点 | `server/server.js`（原 `this._lastResults = results;`） | **删除该赋值**；确认无其它引用 |
+| FC-16③ | `cfgDirty` 只置位、从不判断 | `ui/index.html`（`let cfgDirty = false;` + 3 处 `cfgDirty = true;`） | **删除声明与全部赋值**；「有更改」提示仍由 `cfgSaveBtn.textContent` 驱动，行为不变 |
+| FC-5 | `setVersion()` 已无实际作用（版本一律取源码常量 `DEFAULT_CONFIG.version`） | `server/store.js`（方法）、`server/main.js`（调用点） | **删除方法与调用点**，调用处留注释说明版本单一事实源 |
+| UI-2 | `--danger` 未定义但 `.btn-danger:hover` 硬编码 `#ef4444` | `ui/index.html`（`:root` 与暗色块） | **补 `--danger` / `--danger-soft` 定义**（亮色 `#EF4444`、暗色 `#F26C63`），hover 改用变量，不再硬编码 |
+
+自检：`node --check` 三个后端文件 + 页面脚本全部通过；checkin 测试 5 pass / 0 fail；p115assistant 回归 644 pass / 0 fail；manifest `--check` exit 0。
