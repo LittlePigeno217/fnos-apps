@@ -29,6 +29,8 @@ const { runShadow, formatReportLine } = require("./shadow");
 const {
   DeleteIntentLedger, STATE_DELETED, STATE_ABSENT, STATE_UNRESOLVED, STATE_FAILED,
 } = require("./intent-ledger");
+// 1.7.7：待重建标记（放弃并重建后，自动删除必须停手，直到 .strm 真的回来）
+const { RebuildPending } = require("./rebuild-pending");
 // 统一记录模型（批 1，灰度）：schema/校验/文案/旧字段映射 + records.ndjson 旁路 sink。
 // 默认关闭（P115_RECORDS_SINK），关闭时本模块不产生任何 IO、不建任何文件。
 const recordModel = require("./record-model");
@@ -865,6 +867,11 @@ class StrmDeleteWatcher {
 
   _addTombstone(filePath, entry, options) {
     const key = path.resolve(String(filePath));
+    // 1.7.7：该路径正在等重建 → 任何自动推断都不得生成墓碑（显式确认 explicit 例外）。
+    if (!(options && options.explicit) && this._server._isRebuildPending(key)) {
+      console.log(`[STRM] 待重建中，忽略自动删除推断：${path.basename(key)}`);
+      return null;
+    }
     const tombstones = this._ensureTombstones();
     const existing = tombstones[key];
     if (existing && typeof existing === "object") {
@@ -1194,6 +1201,7 @@ class StrmDeleteWatcher {
       armed: false,                 // 冻结：只有用户显式确认才可能动云端
       state: "pending_confirm",
     });
+    if (!tombstone) return "rebuild_pending";   // 1.7.7：待重建中，不进待确认队列
     tombstone.guard_reason = String(reason || "");
     tombstone.guard_source = String(source || "watch-guard");
     tombstone.guard_at = Date.now();
@@ -1565,7 +1573,8 @@ class StrmDeleteWatcher {
       );
       return true;
     }
-    this._addTombstone(key, entry, { origin: "watch", armed: true });
+    // 1.7.7：待重建标记存在时 _addTombstone 返回 null → 不删快照、不排队执行。
+    if (!this._addTombstone(key, entry, { origin: "watch", armed: true })) return false;
     this._removeEntry(key);
     this._scheduleDrain(ownerRoot);
     return true;
@@ -1737,6 +1746,8 @@ class StrmDeleteWatcher {
       baseline_reset: this._lastBaselineReset || null,
       // P0-4：删除意图台账（只读）。关闭态删除也会记在这里，用于一票否决重建。
       intents: this._server._intentStatus(),
+      // 1.7.7：待重建清单（放弃并重建后等同步补齐的路径，界面上单独列一段）
+      rebuild_pending: this._server._rebuildPendingList(),
       // D13：待确认队列（只读，界面直接渲染；处理走 strm_delete_resolve）
       confirm_queue: this.pendingConfirmList(50),
       watching,
@@ -2102,6 +2113,13 @@ class StrmDeleteWatcher {
 
   async _processTombstone(key, tombstone) {
     const filePath = String(tombstone.path || key);
+    // 1.7.7：待重建中且用户没有显式确认 → 绝不动云端（连墓碑一起撤掉，避免反复排队）。
+    if (!tombstone.confirmed_at && this._server._isRebuildPending(filePath)) {
+      this._deleteTombstone(key);
+      this._removeEntry(filePath);
+      console.log(`[STRM] 待重建中，撤销历史墓碑并跳过云端删除：${path.basename(filePath)}`);
+      return "rebuild_pending";
+    }
     // 恢复竞态：真正处理前再确认 .strm 仍不存在；已恢复则撤销墓碑与删除意图。
     let exists = false;
     try { exists = fs.existsSync(key); } catch { exists = false; }
@@ -2438,6 +2456,7 @@ class Server {
     this._clientSignature = null;
     this._browseCache = new Map();
     this._confirmCloudCache = new Map();   // 1.7.6：确认队列台账条目的云端实况缓存
+    this._rebuildPendingStore = new RebuildPending({ dataDir: store.dir || store._dir || "" });
     this._checkinBusy = false;
     this._checkinToday = null;
     this._checkinCheckedDate = "";
@@ -3505,6 +3524,12 @@ class Server {
   _recordDeleteIntent(filePath, entry, source) {
     const key = String(filePath || "");
     if (!key) return false;
+    // 1.7.7：待重建中的路径，自动来源不再落「删除意图」（用户显式确认 tombstone 例外）。
+    const autoSource = source !== "tombstone" && source !== "manual";
+    if (autoSource && this._isRebuildPending(key)) {
+      console.log(`[STRM] 待重建中，不记删除意图：${path.basename(key)}（来源 ${source || "sync"}）`);
+      return false;
+    }
     try {
       const ledger = this._intents();
       const before = ledger.get(key);
@@ -4760,6 +4785,29 @@ class Server {
     }
   }
 
+  /** 1.7.7：待重建标记（只读判定 + 写入/清除）。标记存在期间：允许重建，禁止自动删云端。 */
+  _rebuildPending() {
+    if (!this._rebuildPendingStore) {
+      this._rebuildPendingStore = new RebuildPending({ dataDir: this.store.dir || this.store._dir || "" });
+    }
+    return this._rebuildPendingStore;
+  }
+  _isRebuildPending(filePath) {
+    try { return this._rebuildPending().has(filePath); } catch { return false; }
+  }
+  _markRebuildPending(paths, reason) {
+    try { return this._rebuildPending().add(paths, reason); } catch (err) {
+      console.warn(`[STRM] 待重建标记写入失败：${err.message}`);
+      return 0;
+    }
+  }
+  _clearRebuildPending(filePath) {
+    try { return this._rebuildPending().clear(filePath); } catch { return false; }
+  }
+  _rebuildPendingList() {
+    try { return this._rebuildPending().list(); } catch { return []; }
+  }
+
   // GET STRM 反向删除状态：前端状态行轮询（每 5s，仅 STRM 页签激活时）。
   async strmDeleteStatus() {
     try {
@@ -4916,6 +4964,9 @@ class Server {
         }
         summary.dismissed = (summary.dismissed || 0) + revoked;
         summary.revoked = revoked;
+        // 1.7.7：放弃并重建 → 打「待重建」标记：允许重建，但自动删云端必须停手，
+        // 直到 .strm 真的写回来（或 24h 兜底过期）。
+        summary.rebuild_pending = this._markRebuildPending(paths, "dismiss");
         return ok(summary, `已放弃 ${summary.dismissed} 条，下次生成会重建`);
       }
       const config = this.store.getConfig();
@@ -4942,7 +4993,8 @@ class Server {
         const entry = this._intents().get(p);
         if (!entry || entry.state !== "pending") continue;
         if (!String(entry.pickcode || "") && !String(entry.cloud_dir || "")) continue;
-        watcher._addTombstone(p, entry, { origin: "snapshot", state: "pending_confirm" });
+        this._clearRebuildPending(p);   // 用户显式要删云端 → 解除待重建标记
+        watcher._addTombstone(p, entry, { origin: "snapshot", state: "pending_confirm", explicit: true });
         promoted += 1;
       } catch (err) {
         console.warn(`[STRM] 裸意图转墓碑失败 ${p}：${err.message}`);
@@ -5612,6 +5664,12 @@ class Server {
             try { fs.unlinkSync(tmp); } catch { /* 清理失败忽略 */ }
             throw writeErr;
           }
+        }
+        // 1.7.7：该路径已存在于磁盘 → 重建完成，清掉「待重建」标记。
+        if (this._isRebuildPending(target.outputPath)) {
+          let existsNow = false;
+          try { existsNow = fs.existsSync(target.outputPath); } catch { existsNow = false; }
+          if (existsNow) this._clearRebuildPending(target.outputPath);
         }
         // 附带云端 sidecar（字幕 + 刮削）：同目录匹配 → 下载/跳过/计数，播放器自动加载。
         // 无论 .strm 本次是否重写（内容一致跳过）都会检查 sidecar 自身状态：

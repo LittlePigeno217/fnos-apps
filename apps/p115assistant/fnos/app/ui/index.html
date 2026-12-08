@@ -1300,7 +1300,7 @@
       </button>
     </nav>
     <div class="sidebar-foot">
-      <span class="ver" id="appVersion">v1.7.6</span>
+      <span class="ver" id="appVersion">v1.7.7</span>
       <button class="btn btn-sm" id="hotfixMiniBtn" onclick="hotfixMiniClick()" title="检查并应用功能更新（免 fpk）">检查功能更新</button>
     </div>
     <div class="sidebar-foot-status" id="hotfixMiniStatus" hidden></div>
@@ -2045,6 +2045,14 @@
                 </div>
                 <ul id="strmConfirmList" style="margin:10px 0 0 0;padding-left:18px;font-size:12px;max-height:180px;overflow:auto"></ul>
                 <p class="seg-note" style="margin-top:8px">这些是之前就删掉的文件，不是刚发生的。你点确认才动云端，点放弃就作废。</p>
+              </div>
+              <div class="strm-guard-confirm" id="strmRebuildBox" hidden>
+                <div class="strm-guard-line">
+                  <span style="font-size:12.5px;font-weight:600;color:var(--warn)">待重建（已放弃，等同步补回）</span>
+                  <span class="muted" id="strmRebuildCount"></span>
+                </div>
+                <ul id="strmRebuildList" style="margin:10px 0 0 0;padding-left:18px;font-size:12px;max-height:140px;overflow:auto"></ul>
+                <p class="seg-note" style="margin-top:8px">这些路径已经点过「放弃并重建」：同步会把播放文件补回来，期间不会自动删云端；24 小时后自动失效。</p>
               </div>
             </div>
           </div>
@@ -5338,9 +5346,41 @@ function renderStrmDeleteStatus(d){
   }
   if (btn) btn.disabled = !d || d.enabled !== true || !d.running;
   renderStrmDeleteConfirm(d);
+  renderStrmRebuild(d);
 }
 // D13：待确认队列（扫描发现本地缺失）。只在用户点按钮时才操作云端。
 let strmConfirmPaths = [];
+function renderStrmRebuild(d) {
+  const box = el("strmRebuildBox");
+  const list = el("strmRebuildList");
+  const count = el("strmRebuildCount");
+  if (!box || !list) return;
+  const items = Array.isArray(d && d.rebuild_pending) ? d.rebuild_pending : [];
+  if (!items.length){
+    box.hidden = true;
+    list.innerHTML = "";
+    if (count) count.textContent = "";
+    return;
+  }
+  box.hidden = false;
+  if (count) count.textContent = "（" + items.length + "）";
+  list.innerHTML = "";
+  for (const item of items){
+    const li = document.createElement("li");
+    li.style.marginBottom = "4px";
+    li.style.wordBreak = "break-all";
+    const name = document.createElement("span");
+    name.textContent = String(item.path || "");
+    li.appendChild(name);
+    const meta = document.createElement("span");
+    meta.className = "muted";
+    meta.style.cssText = "font-size:11px;margin-left:6px";
+    const at = Number(item.at) > 0 ? new Date(Number(item.at)).toLocaleString() : "-";
+    meta.textContent = " 标记于 " + at;
+    li.appendChild(meta);
+    list.appendChild(li);
+  }
+}
 function renderStrmDeleteConfirm(d){
   const box = el("strmConfirmBox");
   const list = el("strmConfirmList");
