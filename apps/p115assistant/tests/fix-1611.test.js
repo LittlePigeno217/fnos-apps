@@ -198,9 +198,9 @@ test("#18 台账摘要可见，且不淘汰任何条目", function () {
   assert.equal(after, before, "摘要只读，不许改动台账");
 });
 
-test("#18 状态接口带上 intent_ledger（不改其它字段）", function () {
+test("#18 状态接口带上 intent_ledger（不改其它字段）", async function () {
   const c = makeServer();
-  const res = c.server.strmDeleteStatus();
+  const res = await c.server.strmDeleteStatus();
   assert.equal(res.success, true);
   assert.ok(res.data && typeof res.data.intent_ledger === "object", "必须存在摘要");
   assert.equal(res.data.intent_ledger.auto_expire, false);

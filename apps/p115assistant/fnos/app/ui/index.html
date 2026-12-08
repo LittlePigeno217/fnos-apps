@@ -1300,7 +1300,7 @@
       </button>
     </nav>
     <div class="sidebar-foot">
-      <span class="ver" id="appVersion">v1.7.5</span>
+      <span class="ver" id="appVersion">v1.7.6</span>
       <button class="btn btn-sm" id="hotfixMiniBtn" onclick="hotfixMiniClick()" title="检查并应用功能更新（免 fpk）">检查功能更新</button>
     </div>
     <div class="sidebar-foot-status" id="hotfixMiniStatus" hidden></div>
@@ -5360,30 +5360,53 @@ function renderStrmDeleteConfirm(d){
   if (count) count.textContent = total > items.length ? `（显示 ${items.length} / 共 ${total}）` : `（${total}）`;
   list.innerHTML = "";
   for (const item of items){
+    const kind = item.kind === "ledger" ? "ledger" : "tombstone";
     const li = document.createElement("li");
-    li.style.marginBottom = "4px";
+    li.style.marginBottom = "6px";
     li.style.wordBreak = "break-all";
+    // 1.7.6：两类来源分开标注 —— 待确认（墓碑）/ 台账意图（裸意图，以前既看不到也处理不了）
+    const badge = document.createElement("span");
+    badge.className = "pill " + (kind === "ledger" ? "warn" : "danger");
+    badge.style.cssText = "font-size:10px;margin-right:6px";
+    badge.textContent = kind === "ledger" ? "台账意图" : "待确认";
+    li.appendChild(badge);
     const name = document.createElement("span");
     name.textContent = String(item.name || item.path || "");
     li.appendChild(name);
     const where = String(item.cloud_path || item.cloud_dir || "");
     if (where){
-      const hint = document.createElement("span");
+      const hint = document.createElement("div");
       hint.className = "muted";
-      hint.style.marginLeft = "6px";
-      hint.textContent = `云端 ${where}`;
+      hint.style.cssText = "font-size:11px;margin-top:2px";
+      hint.textContent = "云端 " + where;
       li.appendChild(hint);
     }
-    const mkBtn = (label, action) => {
+    const meta = document.createElement("div");
+    meta.className = "muted";
+    meta.style.cssText = "font-size:11px;margin-top:2px";
+    const bits = [];
+    if (Number(item.detected_at) > 0) bits.push("记录 " + new Date(Number(item.detected_at)).toLocaleString());
+    if (item.source) bits.push("来源 " + String(item.source));
+    if (item.cloud){
+      const c = item.cloud;
+      if (c.exists === true) bits.push("云端还在" + (Number(c.size) > 0 ? "（" + fmtSize(c.size) + "）" : ""));
+      else if (c.exists === false) bits.push("云端已不在");
+      else bits.push("云端未知" + (c.error ? "（" + c.error + "）" : ""));
+    }
+    if (Number(item.attempts) > 0) bits.push("已试 " + Number(item.attempts) + " 次");
+    if (item.last_error) bits.push("错误 " + String(item.last_error));
+    if (bits.length) meta.textContent = bits.join(" · ");
+    li.appendChild(meta);
+    const mkBtn = (label, action, danger) => {
       const b = document.createElement("button");
-      b.className = "btn";
+      b.className = "btn" + (danger ? " btn-danger" : "");
       b.style.cssText = "font-size:11px;padding:1px 8px;margin-left:8px";
       b.textContent = label;
       b.onclick = () => resolveStrmConfirm(action, [item.path]);
       return b;
     };
-    li.appendChild(mkBtn("确认删除", "confirm"));
-    li.appendChild(mkBtn("放弃并重建", "dismiss"));
+    li.appendChild(mkBtn("删除云端", "confirm", true));
+    li.appendChild(mkBtn("放弃并重建", "dismiss", false));
     list.appendChild(li);
   }
 }
@@ -5393,8 +5416,14 @@ async function resolveStrmConfirm(action, paths){
   if (action === "confirm"){
     const okGo = await openPhraseDialog({title:"删除云端条目",desc:`将删除云端 ${targets.length} 个条目，文件会进 115 回收站。请输入「确认删除」。`,phrase:"确认删除",okText:"删除"});
     if (!okGo) return;
-  } else if (!window.confirm(`放弃 ${targets.length} 个条目并重建本地 .strm？云端文件不会被动。`)){
-    return;
+  } else {
+    // 1.7.6：两个动作都走口令强确认（放弃会解除重建拦截，不再用 window.confirm 弱确认）。
+    const okGo = await openPhraseDialog({
+      title: "放弃并重建",
+      desc: `放弃 ${targets.length} 个条目并重建本地 .strm？云端文件不会被动。请输入「放弃重建」。`,
+      phrase: "放弃重建", okText: "放弃并重建",
+    });
+    if (!okGo) return;
   }
   const r = await call("strm_delete_resolve", "POST", { action, paths: targets });
   if (!r.success){

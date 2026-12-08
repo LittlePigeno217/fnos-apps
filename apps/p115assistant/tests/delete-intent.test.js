@@ -115,14 +115,17 @@ test("T1 意图台账：record 先落盘，新实例可读回，blocking 生效"
   assert.equal(b.stats().by_state.pending, 1);
 });
 
-test("T1 意图台账：终态仍否决重建，revive 才解除", () => {
+test("T1 意图台账：deleted 不再否决重建（1.7.6），absent 仍否决，revive 解除", () => {
   const dir = tempDir();
   const ledger = new DeleteIntentLedger({ dataDir: dir });
-  ledger.record("/x/a.strm", { name: "a" }, {});
+  ledger.record("/x/a.strm", {}, {});
   assert.equal(ledger.mark("/x/a.strm", STATE_DELETED), true);
-  assert.equal(ledger.blocking("/x/a.strm"), true, "已删云端也不能让 .strm 复活");
-  assert.equal(ledger.revive("/x/a.strm"), true);
-  assert.equal(ledger.blocking("/x/a.strm"), false);
+  assert.equal(ledger.blocking("/x/a.strm"), false, "云端已确认删除 → 不再拦重建");
+  ledger.record("/x/b.strm", {}, {});
+  assert.equal(ledger.mark("/x/b.strm", STATE_ABSENT), true);
+  assert.equal(ledger.blocking("/x/b.strm"), true, "absent 仍一票否决");
+  assert.equal(ledger.revive("/x/b.strm"), true);
+  assert.equal(ledger.blocking("/x/b.strm"), false);
 });
 
 test("T1 意图台账：保留期 90 天只裁剪终态，pending 不淘汰", () => {

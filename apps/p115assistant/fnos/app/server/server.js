@@ -359,6 +359,8 @@ const STRM_BREAKER_MAX_EVENTS = 50;
 // 与既有「1~2 秒内自动删除」的承诺一致；10s 轮询继续作为漏事件的兜底。
 const STRM_WATCH_DRAIN_SETTLE_MS = 800;
 const BROWSE_CACHE_TTL_MS = 90 * 1000;   // 1.6.6：浏览缓存 TTL（原来无 TTL；上传/反向删除后界面长期旧列表）
+// 1.7.6：确认队列里「台账类」条目的云端实况缓存（只读列目录，避免每次轮询都打 115）。
+const CONFIRM_CLOUD_TTL_MS = 60 * 1000;
 // ── 1.6.8 清理安全阀（对齐 MoviePilot p115strmhelper 的三道闸）────────────────
 // 目的：把"删除的安全性"从"靠意图台账记账"换成"靠统计学保护"。
 // 阈值做成模块常量、不新增配置键（配置项已经够多，且这几个值需要"不可随手调大"）。
@@ -1981,21 +1983,55 @@ class StrmDeleteWatcher {
     const tombstones = this._ensureTombstones();
     const max = Math.min(500, Math.max(1, parseInt(limit, 10) || 50));
     const items = [];
+    const tombKeys = new Set();
     for (const [key, tombstone] of Object.entries(tombstones)) {
+      tombKeys.add(key);
       if (!this._isPendingConfirm(tombstone)) continue;
       items.push({
+        kind: "tombstone",
         path: key,
         name: String(tombstone.name || ""),
         pickcode: String(tombstone.pickcode || ""),
         cloud_dir: String(tombstone.cloud_dir || ""),
+        cloud_path: String(tombstone.cloud_path || ""),
         origin: String(tombstone.origin || "snapshot"),
         state: String(tombstone.state || ""),
+        source: "tombstone",
         detected_at: parseInt(tombstone.ts, 10) || 0,
         miss_count: parseInt(tombstone.miss_count, 10) || 0,
         // 1.6.3：守卫/熔断拦下的条目必须说清原因，否则用户不知道该查挂载还是查磁盘
         reason: String(tombstone.guard_reason || "")
           || "扫描发现本地 .strm 缺失（非事件级）",
       });
+    }
+    // 1.7.6：裸意图（台账 state=pending 且没有墓碑）以前既看不见、按钮也命中不了，
+    // 却照样一票否决重建。这里把它们并入同一队列，交给同一组「删除云端 / 放弃并重建」动作。
+    try {
+      const cache = this._server._confirmCloudCache instanceof Map ? this._server._confirmCloudCache : null;
+      for (const entry of this._server._intents().list({ state: "pending" })) {
+        const key = String((entry && entry.path) || "").trim();
+        if (!key || tombKeys.has(key)) continue;
+        const cached = cache ? cache.get(key) : null;
+        items.push({
+          kind: "ledger",
+          path: key,
+          name: String(entry.name || path.basename(key)),
+          pickcode: String(entry.pickcode || ""),
+          cloud_dir: String(entry.cloud_dir || ""),
+          cloud_path: String(entry.cloud_path || ""),
+          origin: "ledger",
+          state: "pending",
+          source: String(entry.source || ""),
+          detected_at: parseInt(entry.recorded_at, 10) || 0,
+          miss_count: 0,
+          attempts: parseInt(entry.attempts, 10) || 0,
+          last_error: String(entry.last_error || ""),
+          cloud: cached ? cached.value : null,
+          reason: "台账里的删除意图（从未进过墓碑队列）",
+        });
+      }
+    } catch (err) {
+      console.warn(`[STRM] 待确认队列读取台账失败：${err.message}`);
     }
     items.sort((a, b) => b.detected_at - a.detected_at);
     return { total: items.length, items: items.slice(0, max) };
@@ -2401,6 +2437,7 @@ class Server {
     this._client = null;
     this._clientSignature = null;
     this._browseCache = new Map();
+    this._confirmCloudCache = new Map();   // 1.7.6：确认队列台账条目的云端实况缓存
     this._checkinBusy = false;
     this._checkinToday = null;
     this._checkinCheckedDate = "";
@@ -4724,18 +4761,86 @@ class Server {
   }
 
   // GET STRM 反向删除状态：前端状态行轮询（每 5s，仅 STRM 页签激活时）。
-  strmDeleteStatus() {
+  async strmDeleteStatus() {
     try {
       const status = this._strmDeleteWatcher.status();
       // 1.6.11（#18）：台账成分可见 —— pending 里有多少"从未尝试执行（attempts==0）"。
-      // 说明：本轮**没有**做自动淘汰/降级，原因是 blocking() 与状态无关
-      //（_projectionBlocked 对任何状态都一票否决），降级成 absent 并不能让投影重建；
-      // 真要淘汰，需要先决定"过期的删除意图是否还该拦住重建"。这里只把事实暴露出来。
+      // 1.7.6：台账类待确认条目补云端实况（只读列目录 + 60s 缓存），
+      // 让界面能直接显示「云端还在/已不在 + 大小」。
       status.intent_ledger = this._intentLedgerSummary();
+      await this._enrichConfirmCloud(status.confirm_queue);
       return ok(status);
     } catch (err) {
       return error(`读取反向删除状态失败：${err.message}`);
     }
+  }
+
+  /** 1.7.6：给确认队列里的「台账类」条目补云端实况（只读，不触发任何删除）。 */
+  async _enrichConfirmCloud(queue) {
+    if (!queue || !Array.isArray(queue.items)) return;
+    for (const item of queue.items) {
+      if (!item || item.kind !== "ledger") continue;
+      try {
+        item.cloud = await this._confirmCloudStat(item.path, item);
+      } catch (err) {
+        item.cloud = { exists: null, size: 0, error: String(err.message || err) };
+      }
+    }
+  }
+
+  /** 逐级列云端目录，确认该意图对应的云端文件是否还在、多大。只读。 */
+  async _confirmCloudStat(pathKey, entry) {
+    const cache = this._confirmCloudCache;
+    const hit = cache.get(pathKey);
+    if (hit && Date.now() - hit.at < CONFIRM_CLOUD_TTL_MS) return hit.value;
+    let value = { exists: null, size: 0, error: "" };
+    try {
+      const config = this.store.getConfig();
+      const mappings = Array.isArray(config.strm_mappings) ? config.strm_mappings : [];
+      const cloudDir = String(entry.cloud_dir || "");
+      const cloudPath = String(entry.cloud_path || "");
+      const srcOf = (m) => String((m && (m.source_name || m.source_path)) || "/").replace(/\/+$/, "") || "/";
+      const mapping = mappings.find((m) => cloudPath && cloudPath.startsWith(srcOf(m) + "/"))
+        || mappings.find((m) => String((m && m.source_cid) || "") === String(entry.source_cid || ""));
+      if (!mapping) {
+        value = { exists: null, size: 0, error: "找不到对应的 STRM 配对" };
+      } else {
+        const segments = relativeCloudSegments(srcOf(mapping), cloudDir);
+        if (segments === null) {
+          value = { exists: null, size: 0, error: "云目录不在配对源内" };
+        } else {
+          const client = this._getClient();
+          let cid = String(entry.source_cid || mapping.source_cid || "0");
+          let missing = false;
+          for (const name of segments) {
+            const rows = await client.getDirList(cid);
+            const dir = (Array.isArray(rows) ? rows : []).find(
+              (raw) => raw && typeof raw === "object" && U115Client._isDirectory(raw) && U115Client._itemName(raw) === name
+            );
+            if (!dir){ missing = true; break; }
+            cid = String(U115Client._itemId(dir));
+          }
+          if (missing) {
+            value = { exists: false, size: 0, error: "" };
+          } else {
+            const rows = await client.getDirList(cid);
+            const pickcode = String(entry.pickcode || "");
+            const wantedName = String(entry.name || path.basename(cloudPath));
+            const file = (Array.isArray(rows) ? rows : []).find(
+              (raw) => raw && typeof raw === "object" && !U115Client._isDirectory(raw) &&
+                ((pickcode && itemPickcode(raw) === pickcode) || (!pickcode && U115Client._itemName(raw) === wantedName))
+            );
+            value = file
+              ? { exists: true, size: parseInt(U115Client._itemSize(file) || 0, 10) || 0, error: "" }
+              : { exists: false, size: 0, error: "" };
+          }
+        }
+      }
+    } catch (err) {
+      value = { exists: null, size: 0, error: String(err.message || err).slice(0, 120) };
+    }
+    cache.set(pathKey, { at: Date.now(), value });
+    return value;
   }
 
   /** 1.6.11（#18）：删除意图台账的成分摘要（只读，不做任何淘汰）。 */
@@ -4798,19 +4903,52 @@ class Server {
         .map((value) => String(value || "").trim())
         .filter(Boolean);
       if (!paths.length) return error("没有选择要处理的条目");
+      // 1.7.6：裸意图（台账 pending、无墓碑）也要能处理。
+      //  - 放弃并重建：墓碑队列命中不到这类条目，直接撤销台账意图即可解除重建拦截；
+      //  - 删除云端：先按台账坐标补一条待确认墓碑，再交给既有 retryPending 执行器。
       if (action === "dismiss") {
         const summary = this._strmDeleteWatcher.dismissPending(paths);
+        let revoked = 0;
+        for (const p of paths) {
+          try {
+            if (this._intents().blocking(p) && this._reviveDeleteIntent(p)) revoked += 1;
+          } catch { /* 单条失败不影响其它 */ }
+        }
+        summary.dismissed = (summary.dismissed || 0) + revoked;
+        summary.revoked = revoked;
         return ok(summary, `已放弃 ${summary.dismissed} 条，下次生成会重建`);
       }
       const config = this.store.getConfig();
       if (config.strm_reverse_delete !== true) {
         return error("反向删除未开启，请先打开开关");
       }
+      const promoted = this._promoteLedgerIntentsToTombstones(paths);
       const summary = await this._strmDeleteWatcher.retryPending(paths);
+      summary.promoted = promoted;
       return ok(summary, `处理完成：删除 ${summary.deleted}，跳过 ${summary.skipped}，失败 ${summary.failed}`);
     } catch (err) {
       return error(`处理待确认删除失败：${err.message}`);
     }
+  }
+
+  /** 1.7.6：把「台账里有 pending 意图、但没有墓碑」的路径补成待确认墓碑。
+   *  只补坐标可用的条目；补完由 retryPending 走既有执行器（不新写任何删除逻辑）。 */
+  _promoteLedgerIntentsToTombstones(paths) {
+    let promoted = 0;
+    const watcher = this._strmDeleteWatcher;
+    for (const p of paths) {
+      try {
+        if (watcher.tombstoneFor(p)) continue;
+        const entry = this._intents().get(p);
+        if (!entry || entry.state !== "pending") continue;
+        if (!String(entry.pickcode || "") && !String(entry.cloud_dir || "")) continue;
+        watcher._addTombstone(p, entry, { origin: "snapshot", state: "pending_confirm" });
+        promoted += 1;
+      } catch (err) {
+        console.warn(`[STRM] 裸意图转墓碑失败 ${p}：${err.message}`);
+      }
+    }
+    return promoted;
   }
 
   // ── STRM 基础地址：独立 302 播放中转端口（2026-09-18）──
