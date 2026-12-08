@@ -150,7 +150,7 @@ test("T3 <768 表格降列规则存在（说明隐藏哪列）", () => {
 
   const m560 = cssBlockAt(html, "@media (max-width: 560px) {");
   assert.ok(!m560.includes(".col-type"), "类型列已整列移除，窄屏无需再隐藏");
-  assert.ok(m560.includes("#driveTable .ops { width: 96px; }"), "<560 操作列应同步收窄");;
+  assert.ok(m560.includes("#driveTable .ops { width: 184px; }"), "<560 操作列应保持够宽（184px）");
 });
 
 test("T4 空态两态（无数据 / 无匹配）均可达", () => {

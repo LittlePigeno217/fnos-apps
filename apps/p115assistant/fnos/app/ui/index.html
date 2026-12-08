@@ -404,13 +404,19 @@
   }
   th.ops, td.ops, th.col-status, td.col-status, th.col-result, td.col-result { text-align: center; }
   /* 类型列独立保留；先藏修改时间，再藏类型，名称始终单行。 */
-  #driveTable { table-layout: fixed; }
-  /* 名称列：占满类型列腾出的宽度（fixed 布局下未定宽列均分剩余空间） */
-  #driveTable .name-col { width: auto; }
+  #driveTable { table-layout: fixed; width: 100%; max-width: 100%; }
+  /* 名称列：可收缩（占满剩余宽度但绝不撑破表格），长文件名在列内省略 */
+  #driveTable .name-col { width: auto; min-width: 0; }
   #driveTable .col-size { width: 88px; }
   #driveTable .col-mtime { width: 150px; }
-  #driveTable .ops { width: 124px; }
-  #driveTable td.name { overflow: hidden; }
+  /* 操作列：固定宽度且优先完整可见（取链 + 重命名 + 删除 三按钮不换行/不溢出） */
+  #driveTable .ops { width: 196px; }
+  #driveTable td.name { display: flex; align-items: center; gap: 8px;
+      min-width: 0; overflow: hidden; white-space: nowrap; }
+  #driveTable td.name .glyph { flex: none; margin-right: 0; }
+  #driveTable td.name span.name { flex: 1 1 auto; min-width: 0; overflow: hidden;
+      text-overflow: ellipsis; white-space: nowrap; }
+  #driveTable td.ops { white-space: nowrap; overflow: hidden; }
   #driveTable td.col-mtime { color: var(--muted); font-size: 12px; white-space: nowrap; }
   td.name { font-weight: 500; }
   td.size { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; }
@@ -1234,7 +1240,8 @@
     /* 窄屏仍按视口比例限制文件名，避免在 320/360 上把名称列压到只剩图标 */
     span.name { max-width: 50vw; }
     /* <560：操作列收窄，名称列保留 */
-    #driveTable .ops { width: 96px; }
+    #driveTable .ops { width: 184px; }
+    #driveTable .col-size { width: 76px; }
     #driveTable th:first-child, #driveTable td:first-child { padding-left: 10px; }
     #driveTable th:last-child, #driveTable td:last-child { padding-right: 10px; }
     .qr-close { width: 32px; height: 32px; border-radius: var(--radius-sm); }
@@ -1251,6 +1258,11 @@
     .qr-card { padding: 18px 16px var(--sp-4); border-radius: var(--radius); }
     .qr-box { width: min(248px, 100%); }
   }
+  /* ≤400px：宽度实在不够时让「大小」列让位，保证名称可读、操作列完整 */
+  @media (max-width: 400px) {
+    #driveTable .col-size { display: none; }
+  }
+
   /* 上传主操作：窄屏隐藏装饰图标，按钮文字始终完整；位置由定宽保证不跳 */
   @media (max-width: 420px) {
     .dup-file-row { grid-template-columns: minmax(0,1fr) 48px 52px 70px; }

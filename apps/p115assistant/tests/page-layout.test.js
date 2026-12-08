@@ -32,7 +32,7 @@ test('PL3 网盘单行路径与单一上级，类型独立，取链在表格外�
   assert.match(html, /function crumbSegments\(\)/);
   assert.match(html, /class="crumb-seg" data-crumb-idx="/);
   assert.match(html, /class="crumb-seg crumb-now" aria-current="page"/);
-  assert.match(html, /#driveTable \.name-col \{ width: auto; \}/);
+  assert.match(html, /#driveTable \.name-col { width: auto; min-width: 0; }/);
   assert.match(html, /seq!==driveLoadSeq/);
   assert.doesNotMatch(html, /drive-link-row|jumpDriveDepth/);
   assert.match(html, /slot.append\(el\("driveLinkTemplate"\).content.cloneNode\(true\)\)/);
