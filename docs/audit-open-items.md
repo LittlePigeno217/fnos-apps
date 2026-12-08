@@ -178,3 +178,13 @@ checkin 全量 **12 pass / 0 fail**（原 5 + 7）；p115assistant 回归 **644 
 
 测试：新增 `tests/notify-trigger.test.js`（N1–N5：自动发/手动不发/通知关闭或未配置不发/来源归一化/路由表与定时调用点的静态核对）；
 checkin 全量 **17 pass / 0 fail**（12 + 5）；p115assistant 回归 **644 pass / 0 fail**；manifest `--check` exit 0（14 文件）。
+
+## H. 已修（2026-12-09，前端可达性 + 窄屏顶栏）
+
+| 编号 | 处理 |
+|---|---|
+| UI-7（可达性） | ①三个弹窗 `#loginModal` / `#siteModal` / `#addModal` 补 `role="dialog" aria-modal="true"` 与 `aria-labelledby`（登录弹窗用 `aria-label`）；②新增 `bindModalA11y()`：**Esc 关闭**（document 级，焦点不在弹层内也能关）+ **Tab/Shift+Tab 焦点陷阱**（首尾循环，不跑到背后页面），与 p115 助手同一套做法；③`#toastBox` 加 `role="status" aria-live="assertive"`，每条 toast 动态 `role="alert"`，读屏立即播报；④导航按钮补 `aria-label`（站点签到/运行设置/运行日志/签到历史），三个开关（总开关/飞书通知/全局代理）补 `aria-label` |
+| UI-5（≤340px 顶栏溢出） | `.topbar` 加 `flex-wrap: wrap; row-gap: 8px`，标题可省略、chip `max-width:100%` 且文本 `ellipsis`；`@media (max-width:340px)` 下顶栏改**竖排**（标题在上、chip 占满一行并允许换行），不再横向溢出 |
+
+测试：新增 `tests/ui-a11y.test.js`（U1–U5：role/aria-modal、焦点陷阱与 Esc、toast 播报、aria-label、≤340px 规则）；
+checkin 全量 **22 pass / 0 fail**（17 + 5）；p115assistant 回归 **644 pass / 0 fail**；manifest `--check` exit 0（14 文件）。

@@ -432,6 +432,18 @@
     .content { padding: 12px 14px 40px; }
     .page-title { font-size: 16px; }
   }
+
+  /* ---------- UI-5：顶栏窄屏不溢出 ---------- */
+  .topbar{  flex-wrap: wrap; row-gap: 8px; }
+  .topbar .page-title{  min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .topbar .chip{  max-width: 100%; min-width: 0; }
+  .topbar .chip #appChipText{  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  @media (max-width: 340px) {
+    .topbar{  flex-direction: column; align-items: flex-start; row-gap: 6px; }
+    .topbar .page-title{  white-space: normal; }
+    .topbar .chip{  width: 100%; justify-content: flex-start; white-space: normal; }
+    .topbar .chip #appChipText{  white-space: normal; }
+  }
 </style>
 </head>
 <body>
@@ -444,19 +456,19 @@
       </div>
     </div>
     <nav class="nav" id="tabs" aria-label="主导航">
-      <button data-tab="sites" class="active" aria-current="page">
+      <button data-tab="sites" class="active" aria-current="page" aria-label="站点签到">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 2-1 3-2.5 3H10l-4 3v-3H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
         <span>站点签到</span>
       </button>
-      <button data-tab="settings">
+      <button data-tab="settings" aria-label="运行设置">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.5a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.5a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"/></svg>
         <span>运行设置</span>
       </button>
-      <button data-tab="log">
+      <button data-tab="log" aria-label="运行日志">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h9v12h-9M6 6v9"/><path d="M9 6v9"/><path d="M12 6v9"/><path d="M15 6v9"/></svg>
         <span>运行日志</span>
       </button>
-      <button data-tab="history">
+      <button data-tab="history" aria-label="签到历史">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v5h5"/><path d="M3.05 13A9 9 0 1 0 6 5.3L3 8"/><path d="M12 7v5l3 3"/></svg>
         <span>签到历史</span>
       </button>
@@ -511,7 +523,7 @@
             <header>自动运行</header>
             <div class="setting-row">
               <div><div class="setting-label">自动签到</div><div class="setting-desc">开启后按每日时刻自动签到，错过自动补签</div></div>
-              <label class="switch"><input type="checkbox" id="cfgEnabled"><span class="track"></span></label>
+              <label class="switch"><input type="checkbox" id="cfgEnabled" aria-label="应用启用（总开关）"><span class="track"></span></label>
             </div>
             <div class="setting-row">
               <div><div class="setting-label">每日时刻</div><div class="setting-desc">HH:MM，错过整点后每 30 分钟补签，当天最多 5 次</div></div>
@@ -526,7 +538,7 @@
             <header>通知</header>
             <div class="setting-row">
               <div><div class="setting-label">飞书通知</div><div class="setting-desc">签到结果推送到飞书机器人</div></div>
-              <label class="switch"><input type="checkbox" id="cfgNotify"><span class="track"></span></label>
+              <label class="switch"><input type="checkbox" id="cfgNotify" aria-label="飞书通知"><span class="track"></span></label>
             </div>
             <div class="setting-row">
               <div><div class="setting-label">Webhook 地址</div><div class="setting-desc">已配置请留空</div></div>
@@ -538,7 +550,7 @@
             <header>代理</header>
             <div class="setting-row">
               <div><div class="setting-label">启用代理</div><div class="setting-desc">开启后，勾选「走代理」的站点统一使用下方代理地址</div></div>
-              <label class="switch"><input type="checkbox" id="cfgProxyEnabled"><span class="track"></span></label>
+              <label class="switch"><input type="checkbox" id="cfgProxyEnabled" aria-label="全局代理"><span class="track"></span></label>
             </div>
             <div class="setting-row">
               <div><div class="setting-label">代理地址</div><div class="setting-desc">http(s):// 或 socks5://（socks5 暂不支持 HTTPS 隧道）</div></div>
@@ -593,7 +605,7 @@
 </div>
 
 <!-- 交互登录弹窗（阶段3 A3：init → 状态/二维码占位 → 轮询 status → 成功刷新） -->
-<div id="loginModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:1000;align-items:center;justify-content:center">
+<div id="loginModal" role="dialog" aria-modal="true" aria-label="扫码登录" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:1000;align-items:center;justify-content:center">
   <div style="background:var(--card);border:1px solid var(--border);border-radius:18px;width:min(400px,94vw);padding:22px 24px;box-shadow:var(--shadow-card);backdrop-filter:blur(10px);text-align:center">
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;text-align:left">
       <div class="site-tag" id="loginTag">ST</div>
@@ -612,10 +624,10 @@
 </div>
 
 <!-- Toast 浮层 -->
-<div id="toastBox" style="position:fixed;right:18px;bottom:22px;z-index:1001;display:flex;flex-direction:column;gap:8px;pointer-events:none"></div>
+<div id="toastBox" role="status" aria-live="assertive" aria-atomic="false" style="position:fixed;right:18px;bottom:22px;z-index:1001;display:flex;flex-direction:column;gap:8px;pointer-events:none"></div>
 
 <!-- 账号配置弹窗（单账号编辑页；账号卡「编辑」入口；无站点级功能） -->
-<div id="siteModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:999;align-items:center;justify-content:center">
+<div id="siteModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:999;align-items:center;justify-content:center">
   <form id="modalForm" onsubmit="saveAccountEditor(); return false;" style="background:var(--card);border:1px solid var(--border);border-radius:18px;width:min(560px,94vw);max-height:88vh;overflow:auto;padding:20px 22px;box-shadow:var(--shadow-card);backdrop-filter:blur(10px)">
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
       <div class="site-tag" id="modalTag">ST</div>
@@ -642,7 +654,7 @@
 </div>
 
 <!-- 通用「添加账号」窗口（1.2.4）：登录方式按站点 login_caps 动态渲染 tab（qr > 账号密码 > Cookie） -->
-<div id="addModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:1000;align-items:center;justify-content:center">
+<div id="addModal" role="dialog" aria-modal="true" aria-labelledby="addTitle" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:1000;align-items:center;justify-content:center">
   <div style="background:var(--card);border:1px solid var(--border);border-radius:18px;width:min(460px,94vw);max-height:90vh;overflow:auto;padding:20px 22px;box-shadow:var(--shadow-card);backdrop-filter:blur(10px)">
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
       <div class="site-tag" id="addTag">ST</div>
@@ -786,12 +798,53 @@ function renderProxySites(sites) {
   }).join("");
 }
 
+/* ── UI-7：弹窗可达性（Esc 关闭 + Tab 焦点陷阱），做法与 115 网盘助手一致 ── */
+function bindModalA11y() {
+  const closers ={  loginModal: () => closeLoginModal(), siteModal: () => closeSiteModal(), addModal: () => closeAddModal() };
+  const ids = Object.keys(closers);
+  const isOpen = (id) => {
+    const el = $(id);
+    return !!(el && el.style.display !== "none" && el.offsetParent !== null);
+  };
+  // Esc：document 级监听，焦点不在弹层内也能关（同 115 助手）
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape") return;
+    const open = ids.filter(isOpen);
+    if (!open.length) return;
+    ev.preventDefault();
+    closers[open[open.length - 1]]();
+  });
+  // Tab / Shift+Tab：在弹层内循环，不跑到背后页面
+  ids.forEach((id) => {
+    const box = $(id);
+    if (!box || box.dataset.a11y === "1") return;
+    box.dataset.a11y = "1";
+    box.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Tab") return;
+      const nodes = box.querySelectorAll('button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
+      const list = Array.prototype.filter.call(nodes, (n) => n.offsetParent !== null);
+      if (!list.length) return;
+      const first = list[0];
+      const last = list[list.length - 1];
+      if (ev.shiftKey && document.activeElement === first) {
+        ev.preventDefault();
+        last.focus();
+      } else if (!ev.shiftKey && document.activeElement === last) {
+        ev.preventDefault();
+        first.focus();
+      }
+    });
+  });
+}
+bindModalA11y();
+
 /* ── Toast 浮层（统一反馈通道；替换 alert/角落小字）── */
 function toast(message, type) {
   const box = document.getElementById("toastBox");
   if (!box) return;
   const el = document.createElement("div");
   el.className = "toast " + (type || "");
+  el.setAttribute("role", "alert");   // UI-7：读屏立即播报（含错误提示）
   el.textContent = message;
   box.appendChild(el);
   requestAnimationFrame(() => el.classList.add("show"));
