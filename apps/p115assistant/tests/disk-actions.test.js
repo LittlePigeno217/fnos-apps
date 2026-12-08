@@ -106,15 +106,41 @@ test("D8 行内删除：目录/文件都有，且走强确认（名字 + 云端 
   assert.match(html, /const phrase = isDir \? "删除目录" : "删除文件";/);
   assert.match(html, /不可撤销，只能从回收站恢复/);
   assert.match(html, /function syncPhraseDialogState\(\)/);
-  assert.match(html, /okBtn\.disabled = !matched;/);
+  assert.match(html, /okBtn\.disabled = !matched \|\| previewBlocked;/);
   assert.match(html, /el\("uiDialogOk"\)\.disabled = needPhrase;/);
   assert.match(html, /将删除云端/);
   assert.match(html, /会移入 115 回收站/);
-  assert.match(html, /const confirmed = await openPhraseDialog\(/);
+  assert.match(html, /const dlg = openPhraseDialog\(/);
   assert.match(html, /if \(!confirmed\) return;/);
   assert.match(html, /call\("disk_delete","POST",\{file_ids:\[id\]\}\)/);
   // 目录专用文案：连带删除其下所有文件
   assert.match(html, /该目录及其下所有文件都会被删除，进入 115 回收站。?/);
   assert.match(html, /要删除的是目录「" \+ shown \+ "」/);
   assert.match(html, /const desc = isDir/);
+});
+
+test("D9 目录删除弹窗的文件预览（数据来自 disk_list，失败即禁删）", () => {
+  // 预览容器在口令输入框上方
+  const pv = html.indexOf('id="uiDialogPreview"');
+  const inp = html.indexOf('id="uiDialogInput"');
+  assert.ok(pv > 0 && inp > 0 && pv < inp, "预览必须位于口令输入框上方");
+
+  // 打开弹窗后拉一次目录内容
+  assert.match(html, /async function loadDirPreview\(dirId\)/);
+  assert.match(html, /call\("disk_list\?cid=" \+ encodeURIComponent\(dirId\)\)/);
+  assert.match(html, /if \(isDir\) loadDirPreview\(id\);/);
+
+  // 前 15 条 + 还有 N 项 + 总数/大小/子目录
+  assert.match(html, /const LIMIT = 15;/);
+  assert.match(html, /还有 ' \+ \(items\.length - shown\.length\) \+ ' 项未显示/);
+  assert.match(html, /共 ' \+ items\.length \+ ' 项/);
+  assert.match(html, /个子目录 · 合计 <b>' \+ fmtSize\(bytes\)/);
+  assert.match(html, /含 ' \+ dirs\.length \+ ' 个子目录，删除会一并删除/);
+
+  // 加载失败：明确提示 + 禁止删除
+  assert.match(html, /目录内容加载失败：/);
+  assert.match(html, /为避免误删，已禁止删除/);
+  assert.match(html, /setPhraseDialogPreview\("error"/);
+  assert.match(html, /const previewBlocked = \(_previewState === "loading" \|\| _previewState === "error"\);/);
+  assert.match(html, /okBtn\.disabled = !matched \|\| previewBlocked;/);
 });

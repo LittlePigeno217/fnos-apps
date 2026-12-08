@@ -1489,6 +1489,7 @@
         <div class="qr-card ui-dialog" role="dialog" aria-modal="true" aria-labelledby="uiDialogTitle" aria-describedby="uiDialogDesc">
           <h3 id="uiDialogTitle">确认操作</h3>
           <p class="ui-dialog-desc" id="uiDialogDesc"></p>
+          <div id="uiDialogPreview" hidden style="margin:6px 0 8px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface);font-size:12px;max-height:180px;overflow:auto"></div>
           <label class="muted" for="uiDialogInput" id="uiDialogLabel" style="font-size:12px">请输入确认口令</label>
           <input class="input" id="uiDialogInput" style="width:100%;margin-top:6px" autocomplete="off">
           <p class="err" id="uiDialogHint" hidden></p>
@@ -4606,6 +4607,7 @@ function openPhraseDialog(opts){
   el("uiDialogInput").value = "";
   el("uiDialogHint").hidden = true;
   el("uiDialogHint").textContent = "";
+  setPhraseDialogPreview("none", "");
   el("uiDialogOk").textContent = opts.okText || "确认";
   box.dataset.phrase = needPhrase ? String(opts.phrase) : "";
   el("uiDialogOk").disabled = needPhrase;   // 需输口令时，先禁用（打对才可点）
@@ -4613,16 +4615,33 @@ function openPhraseDialog(opts){
   el("uiDialogCancel").focus();
   return new Promise(function(resolve){ _dlgResolve = resolve; });
 }
+/** 预览状态：none / loading / ok / error；非 ok 时禁止提交（加载失败不许盲删） */
+let _previewState = "none";
 function closePhraseDialog(ok){
   const box = el("uiDialog");
   const r = _dlgResolve;
   _dlgResolve = null;
   if (box){ box.hidden = true; delete box.dataset.phrase; }
+  _previewState = "none";
   const okBtn = el("uiDialogOk");
   if (okBtn) okBtn.disabled = false;
   if (r) r(!!ok);
 }
 /** 口令即时校验：输入与口令完全一致才启用「确认」，打错就地提示 */
+function setPhraseDialogPreview(state, html) {
+  _previewState = state || "none";
+  const box = el("uiDialogPreview");
+  if (!box) return;
+  if (!html) {
+    box.hidden = true;
+    box.innerHTML = "";
+  } else {
+    box.hidden = false;
+    box.innerHTML = html;
+  }
+  syncPhraseDialogState();
+}
+
 function syncPhraseDialogState(){
   const box = el("uiDialog");
   const okBtn = el("uiDialogOk");
@@ -4631,7 +4650,8 @@ function syncPhraseDialogState(){
   if (!need) { okBtn.disabled = false; return; }
   const got = (el("uiDialogInput").value || "").trim();
   const matched = got === need;
-  okBtn.disabled = !matched;
+  const previewBlocked = (_previewState === "loading" || _previewState === "error");
+  okBtn.disabled = !matched || previewBlocked;
   const hint = el("uiDialogHint");
   if (!got || matched) {
     hint.hidden = true;
@@ -4645,6 +4665,12 @@ function syncPhraseDialogState(){
 function submitPhraseDialog(){
   const box = el("uiDialog");
   if (!box) return;
+  if (_previewState === "loading" || _previewState === "error"){
+    const hint = el("uiDialogHint");
+    hint.textContent = _previewState === "loading" ? "目录内容还在加载，请稍候" : "目录内容加载失败，已禁止删除";
+    hint.hidden = false;
+    return;
+  }
   const need = box.dataset.phrase || "";
   if (need){
     const got = (el("uiDialogInput").value || "").trim();
@@ -5154,6 +5180,46 @@ function copyLinkResult(){
 }
 function enterDir(id, name){ stack.push(cid); nameStack.push(String(name ?? id)); cid=id; refreshDrive(); }
 function goUp(){ if (stack.length){ cid=stack.pop(); nameStack.pop(); refreshDrive(); } }
+/** 目录删除预览：用 disk_list 拉一次目录内容（前 15 项 + 总数/合计大小/子目录数） */
+async function loadDirPreview(dirId) {
+  setPhraseDialogPreview("loading", '<div class="muted">正在读取目录内容…</div>');
+  let r;
+  try {
+    r = await call("disk_list?cid=" + encodeURIComponent(dirId));
+  } catch (e) {
+    r = { success: false, message: (e && e.message) || "网络异常" };
+  }
+  const box = el("uiDialogPreview");
+  if (!box || box.hidden) return;   // 弹窗已关闭，丢弃结果
+  if (!r || !r.success || !r.data || !Array.isArray(r.data.items)) {
+    setPhraseDialogPreview("error", '<div class="err" style="margin:0">目录内容加载失败：' +
+      esc((r && r.message) || "未知错误") +
+      '。为避免误删，已禁止删除，请关闭后重试。</div>');
+    return;
+  }
+  const items = r.data.items || [];
+  const dirs = items.filter(function (i) { return i && i.is_dir; });
+  const files = items.filter(function (i) { return i && !i.is_dir; });
+  const bytes = files.reduce(function (sum, i) { return sum + (Number(i.size) || 0); }, 0);
+  const LIMIT = 15;
+  const shown = items.slice(0, LIMIT);
+  const rows = shown.map(function (i) {
+    return '<div style="display:flex;gap:6px;align-items:baseline;padding:1px 0">' +
+      '<span class="muted" style="flex:none">' + (i.is_dir ? "目录" : "文件") + '</span>' +
+      '<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' +
+        escAttr(i.name || "") + '">' + esc(i.name || "") + '</span>' +
+      '<span class="muted" style="flex:none">' + (i.is_dir ? "" : fmtSize(i.size)) + '</span></div>';
+  }).join("");
+  const summary = '<div style="margin-bottom:4px"><b>共 ' + items.length + ' 项</b>：' +
+    files.length + ' 个文件 · ' + dirs.length + ' 个子目录 · 合计 <b>' + fmtSize(bytes) + '</b></div>';
+  const more = items.length > shown.length
+    ? '<div class="muted" style="margin-top:4px">还有 ' + (items.length - shown.length) + ' 项未显示</div>'
+    : "";
+  const dirWarn = dirs.length ? '<div class="warn" style="margin:4px 0 0">含 ' + dirs.length + ' 个子目录，删除会一并删除</div>' : "";
+  const emptyHint = items.length ? "" : '<div class="muted">目录为空</div>';
+  setPhraseDialogPreview("ok", summary + rows + emptyHint + more + dirWarn);
+}
+
 async function deleteItem(id, name, isDir){
   const kind = isDir ? "文件夹" : "文件";
   const shown = name || id;
@@ -5167,12 +5233,14 @@ async function deleteItem(id, name, isDir){
     : "将删除云端文件「" + shown + "」。" +
       "这是 115 网盘上的真实删除，会移入 115 回收站（可在回收站恢复）。" +
       "请输入「" + phrase + "」确认。";
-  const confirmed = await openPhraseDialog({
+  const dlg = openPhraseDialog({
     title: "删除" + kind + " · " + shown,
     desc: desc,
     phrase: phrase,
     okText: "删除",
   });
+  if (isDir) loadDirPreview(id);   // 打开即拉一次目录内容做预览
+  const confirmed = await dlg;
   if (!confirmed) return;
   const r=await call("disk_delete","POST",{file_ids:[id]});
   showToast(r.message||(r.success?"已删除":"删除失败"),r.success); refreshDrive();
