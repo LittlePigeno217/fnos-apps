@@ -353,7 +353,7 @@ function pointerClick(backdrop, down, up, target){
 }
 test('悬浮 1：原遮罩固定覆盖全屏，居中且半透明',()=>{
   assert.match(html, /id="dupDetailDialog" class="qr-overlay"/);
-  assert.match(html, /\.qr-overlay\s*\{[^}]*position: fixed; inset: 0;[^}]*place-items: center;[^}]*background: rgba\(0, 0, 0, \.62\)/);
+  assert.match(html, /\.qr-overlay\s*\{[^}]*position: fixed; inset: 0;[^}]*place-items: center;[^}]*background: var\(--overlay\)/);
 });
 test('悬浮 2：窗口限宽限高，内部滚动，背景锁定',()=>{
   assert.match(html, /\.qr-card\.dup-detail-dialog \{[^}]*max-width: 720px; max-height: 80vh;[^}]*overflow: auto/);

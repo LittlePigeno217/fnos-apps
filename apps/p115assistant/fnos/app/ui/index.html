@@ -75,6 +75,25 @@
   --ok-text: #73D13D;        /* ≈6.99:1 */
   --warn: #FAAD14;           /* 填充（Momo --warning） */
 
+    /* 1.8.3 归并（第 1 步：只搬家，值 = 原值，渲染逐像素不变；后续主题只覆写这里）。
+       原则：同一色值若用途不同，仍各自成令牌，方便单独调对比度。 */
+    --danger-tint: rgba(255, 77, 79, .12);          /* hover 底、危险按钮 hover */
+    --danger-tint-strong: rgba(255, 77, 79, .16);   /* 徽标/胶囊/容量条的常驻淡底 */
+    --danger-tint-active: rgba(255, 77, 79, .18);   /* 危险按钮按下 */
+    --danger-edge-soft: rgba(255, 77, 79, .24);     /* 提示条细描边 */
+    --danger-edge: rgba(255, 77, 79, .32);          /* 胶囊/卡片/提示描边 */
+    --danger-edge-strong: rgba(255, 77, 79, .38);   /* 危险按钮/弹窗描边 */
+    --danger-ring: rgba(255, 77, 79, .28);          /* focus 光圈、危险区卡片描边 */
+    --danger-alt-tint: rgba(217, 56, 67, .12);      /* 历史告警块底（#D93843 族） */
+    --danger-alt-edge: rgba(217, 56, 67, .28);      /* 历史告警块描边 */
+    --accent-edge: rgba(22, 119, 255, .32);         /* 信息胶囊/信息 toast 描边 */
+    --accent-edge-strong: rgba(22, 119, 255, .35);  /* 文字选区底色、二维码方式选中描边 */
+    --warn-tint: rgba(250, 173, 20, .14);           /* 警告徽标底色 */
+    --hover-faint: rgba(255, 255, 255, .04);        /* 日志行 hover（比 --hover 更淡） */
+    --overlay: rgba(0, 0, 0, .62);                  /* 弹窗/加载遮罩 */
+    --shade-soft: rgba(16, 24, 40, .08);            /* 表头投影 */
+    --shade-hair: rgba(16, 24, 40, .06);            /* 终端窗框 inset */
+
   /* momo 链路别名与日志排版尺度（批 1 新增） */
   --line: var(--border);
   --surface-2: var(--surface);
@@ -128,7 +147,7 @@
     font-family: var(--font-ui); font-size: 14px; line-height: 1.5;
     -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
   }
-  ::selection { background: rgba(22, 119, 255, .35); color: var(--ink); }
+  ::selection { background: var(--accent-edge-strong); color: var(--ink); }
   a { color: var(--accent-text); }
   code, .mono { font-family: var(--font-mono); font-variant-ligatures: none; }
   .grow { flex: 1 1 auto; min-width: 0; }
@@ -188,7 +207,7 @@
     font-variant-numeric: tabular-nums;
   }
   .cap-seg.cap-on { color: var(--ok-text); background: var(--ok-glow); }
-  .cap-seg.cap-warn { color: var(--err); background: rgba(255, 77, 79, .16); }
+  .cap-seg.cap-warn { color: var(--err); background: var(--danger-tint-strong); }
 
   .acct { position: relative; min-width: 0; flex: 0 1 auto; }
   .acct-btn {
@@ -292,7 +311,7 @@
   .setting-main { flex: 1 1 260px; min-width: 0; }
   .setting-control { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; max-width: 100%; }
   /* 危险区独立成卡：描边提示，不做整块红底 */
-  .settings-group.danger-zone { border-color: rgba(255, 77, 79, .28); }
+  .settings-group.danger-zone { border-color: var(--danger-ring); }
   .settings-group.danger-zone > header { color: var(--err); }
 
   /* ---------- 工具条 / 表单行 ---------- */
@@ -357,7 +376,7 @@
   }
   .switch .track::after {
     content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px;
-    border-radius: 50%; background: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .35);
+    border-radius: 50%; background: var(--ink); box-shadow: var(--shadow);
     transition: transform .16s ease;
   }
   .switch input:checked + .track { background: var(--accent); }
@@ -400,7 +419,7 @@
   #tab-drive .table-wrap::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hover); background-clip: padding-box; }
   /* border-collapse 下 th 的 border 不随 sticky 绘制，边界用 inset 阴影给，轻、不触发重绘 */
   #driveTable thead th {
-    box-shadow: inset 0 -1px 0 var(--shadow-inset), 0 2px 3px -1px rgba(16, 24, 40, .08);
+    box-shadow: inset 0 -1px 0 var(--shadow-inset), 0 2px 3px -1px var(--shade-soft);
   }
   th.ops, td.ops, th.col-status, td.col-status, th.col-result, td.col-result { text-align: center; }
   /* 类型列独立保留；先藏修改时间，再藏类型，名称始终单行。 */
@@ -485,11 +504,11 @@
   .risk-bar {
     display: flex; align-items: center; gap: 8px; font-size: 12.5px;
     padding: 8px var(--sp-3); border-radius: var(--radius-sm);
-    background: rgba(255, 77, 79, .12); color: var(--err);
-    border: 1px solid rgba(255, 77, 79, .24);
+    background: var(--danger-tint); color: var(--err);
+    border: 1px solid var(--danger-edge-soft);
   }
   .hist-alert {
-    border: 1px solid rgba(217, 56, 67, .28); background: rgba(217, 56, 67, .12);
+    border: 1px solid var(--danger-alt-edge); background: var(--danger-alt-tint);
     border-radius: var(--radius); padding: var(--sp-3) var(--sp-4); margin-bottom: var(--sp-3);
   }
   .alert-head { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--err); }
@@ -546,7 +565,7 @@
 
   /* ---------- 终端日志（保留深色底，与日志数据的固定色值匹配） ---------- */
   .term { border: 1px solid var(--term-border); border-radius: var(--radius); overflow: hidden; background: var(--term-bg); }
-  .term-head .term-dot { box-shadow: inset 0 0 0 1px rgba(16, 24, 40, .06); }
+  .term-head .term-dot { box-shadow: inset 0 0 0 1px var(--shade-hair); }
   .term-head {
     display: flex; align-items: center; gap: 7px; padding: 9px var(--sp-3);
     background: var(--log-head); border-bottom: 1px solid var(--term-border);
@@ -563,7 +582,7 @@
     white-space: pre-wrap; word-break: break-word; overscroll-behavior: contain;
   }
   .term-body .log-line { display: block; }
-  .term-body .log-line:hover { background: rgba(255, 255, 255, .04); }
+  .term-body .log-line:hover { background: var(--hover-faint); }
 
   /* ---------- 日志筛选 ---------- */
   .log-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -753,7 +772,7 @@
   .upload-map-table .ops .ops-btns { display: flex; justify-content: center; align-items: center; gap: 6px; flex-wrap: nowrap; }
   .upload-map-table .ops .btn { margin-left: 0; white-space: nowrap; flex: none; }
   .row-badge.b-off { color: var(--muted); background: var(--surface); }
-  .row-badge.b-warn { color: var(--warn-text); background: rgba(250, 173, 20, .14); }
+  .row-badge.b-warn { color: var(--warn-text); background: var(--warn-tint); }
   .upload-fails { margin-bottom: var(--sp-3); }
   .upload-fails-summary {
     display: flex; align-items: center; gap: 8px; padding: 10px var(--sp-4); flex-wrap: wrap;
@@ -815,12 +834,12 @@
   }
   .row-badge .dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
   .row-badge.b-ok { color: var(--ok-text); background: var(--ok-glow); }
-  .row-badge.b-err { color: var(--err); background: rgba(255, 77, 79, .16); }
+  .row-badge.b-err { color: var(--err); background: var(--danger-tint-strong); }
 
   /* ---------- 遮罩与弹窗 ---------- */
   .qr-overlay {
     position: fixed; inset: 0; z-index: 100; display: grid; place-items: center;
-    padding: 20px; background: rgba(0, 0, 0, .62); backdrop-filter: blur(3px);
+    padding: 20px; background: var(--overlay); backdrop-filter: blur(3px);
   }
   .qr-card {
     position: relative; width: 100%; max-width: 440px; background: var(--card);
@@ -840,7 +859,7 @@
     background: var(--card); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer;
   }
   .qr-methods button:hover { background: var(--surface); color: var(--ink); }
-  .qr-methods button.on { background: var(--accent-soft); border-color: rgba(22, 119, 255, .35); color: var(--accent-text); font-weight: 600; }
+  .qr-methods button.on { background: var(--accent-soft); border-color: var(--accent-edge-strong); color: var(--accent-text); font-weight: 600; }
   .qr-box {
     position: relative; width: 248px; height: 248px; margin: 0 auto;
     display: grid; place-items: center; background: var(--card);
@@ -976,7 +995,7 @@
   .strm-guard-line .lbl { color: var(--muted); }
   .strm-guard-confirm {
     margin-top: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--radius);
-    border: 1px solid rgba(217, 56, 67, .28); background: rgba(217, 56, 67, .12);
+    border: 1px solid var(--danger-alt-edge); background: var(--danger-alt-tint);
   }
 
   /* 历史卡尾：清空独立于常用操作，用分隔线 + 说明文字与「刷新」隔开 */
@@ -997,10 +1016,10 @@
   .btn.btn-primary { background: var(--accent-deep); border-color: var(--accent-deep); color: var(--on-accent); }
   .btn.btn-primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
   .btn.btn-primary:active { background: var(--accent-active); border-color: var(--accent-active); }
-  .btn.btn-danger { color: var(--err); border-color: rgba(255, 77, 79, .38); background: var(--card); }
-  .btn.btn-danger:hover { background: rgba(255, 77, 79, .12); border-color: var(--err); }
-  .btn.btn-danger:active { background: rgba(255, 77, 79, .18); }
-  .btn.btn-danger:focus-visible { box-shadow: 0 0 0 3px rgba(255, 77, 79, .28); }
+  .btn.btn-danger { color: var(--err); border-color: var(--danger-edge-strong); background: var(--card); }
+  .btn.btn-danger:hover { background: var(--danger-tint); border-color: var(--err); }
+  .btn.btn-danger:active { background: var(--danger-tint-active); }
+  .btn.btn-danger:focus-visible { box-shadow: 0 0 0 3px var(--danger-ring); }
 
   /* 2/3. Field + Input + Select */
   .field { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
@@ -1023,13 +1042,13 @@
   .pill-sm, .chip-sm { height: 18px; padding: 0 6px; font-size: var(--fs-11); }
   .pill-lg, .chip-lg { height: 24px; padding: 0 10px; font-size: var(--fs-12); }
   .pill.neutral, .chip.neutral { color: var(--muted); }
-  .pill.info, .chip.info { color: var(--accent-text); background: var(--accent-soft); border-color: rgba(22, 119, 255, .32); }
-  .pill.danger, .chip.danger { color: var(--err); background: rgba(255, 77, 79, .16); border-color: rgba(255, 77, 79, .32); }
+  .pill.info, .chip.info { color: var(--accent-text); background: var(--accent-soft); border-color: var(--accent-edge); }
+  .pill.danger, .chip.danger { color: var(--err); background: var(--danger-tint-strong); border-color: var(--danger-edge); }
 
   /* 6. Card */
   .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); min-width: 0; }
   .card-flush { padding: 0; overflow: hidden; }
-  .card-danger { border-color: rgba(255, 77, 79, .32); }
+  .card-danger { border-color: var(--danger-edge); }
   .card-header {
     display: flex; align-items: center; gap: var(--sp-3);
     padding: var(--density-pad) var(--pad-x);
@@ -1050,7 +1069,7 @@
   /* 8. Dialog */
   .dialog-backdrop {
     position: fixed; inset: 0; z-index: 120; display: grid; place-items: center;
-    padding: 20px; background: rgba(0, 0, 0, .62); backdrop-filter: blur(3px);
+    padding: 20px; background: var(--overlay); backdrop-filter: blur(3px);
   }
   .dialog {
     width: 100%; max-width: 440px; max-height: calc(100vh - 40px); overflow: auto;
@@ -1060,7 +1079,7 @@
   .dialog-sm { max-width: 360px; }
   .dialog-md { max-width: 440px; }
   .dialog-lg { max-width: 640px; }
-  .dialog-danger { border-color: rgba(255, 77, 79, .38); }
+  .dialog-danger { border-color: var(--danger-edge-strong); }
   .dialog-head {
     display: flex; align-items: center; gap: var(--sp-3);
     padding: var(--sp-4) var(--sp-5) var(--sp-3); font-size: var(--fs-16); font-weight: 650;
@@ -1083,7 +1102,7 @@
     animation: toast-stack-in var(--dur-fast) var(--ease-out);
   }
   .toast-success { background: var(--ok-glow); border: 1px solid var(--ok-border); color: var(--ok-text); }
-  .toast-info { background: var(--accent-soft); border: 1px solid rgba(22, 119, 255, .32); color: var(--accent-text); }
+  .toast-info { background: var(--accent-soft); border: 1px solid var(--accent-edge); color: var(--accent-text); }
   @keyframes toast-stack-in {
     from { opacity: 0; transform: translateY(var(--shift)); }
     to { opacity: 1; transform: none; }
@@ -1104,7 +1123,7 @@
   .skeleton { position: relative; overflow: hidden; background: var(--surface); border-radius: var(--radius-xs); }
   .skeleton::after {
     content: ""; position: absolute; inset: 0; transform: translateX(-100%);
-    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .06), transparent);
+    background: linear-gradient(90deg, transparent, var(--hover), transparent);
     animation: skeleton-shimmer 1.4s infinite;
   }
   @keyframes skeleton-shimmer { to { transform: translateX(100%); } }
@@ -1118,7 +1137,7 @@
     width: min(calc(100% - 2 * var(--sp-4)), 42rem); margin-inline: auto;
     display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2);
     font-size: var(--fs-12); line-height: 1.5; color: var(--err); background: var(--card);
-    border: 1px solid rgba(255, 77, 79, .32); border-radius: var(--radius-sm);
+    border: 1px solid var(--danger-edge); border-radius: var(--radius-sm);
   }
   .log-error-layer:not(:has(> :not([hidden]))) { display: none; }
   .ui-errorbar-msg { flex: 1; min-width: 0; word-break: break-word; }
