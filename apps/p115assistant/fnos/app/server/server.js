@@ -34,6 +34,7 @@ const { RebuildPending } = require("./rebuild-pending");
 // 统一记录模型（批 1，灰度）：schema/校验/文案/旧字段映射 + records.ndjson 旁路 sink。
 // 默认关闭（P115_RECORDS_SINK），关闭时本模块不产生任何 IO、不建任何文件。
 const recordModel = require("./record-model");
+const { CheckinLedger } = require("./checkin-ledger");
 // 媒体账本子系统已于 2026-09-21 下线（FP-2）：ledger/ledger_verify/library_drop 三个 action、
 // server/ledger.js 与正文字段删除；仅保留 posixDirname 供 STRM 记录生成云目录使用。
 // 删除前已 grep 全仓库确认无其他引用（含 server.js 内 store/history 联动，无读点）。
@@ -2464,6 +2465,8 @@ class UploadWorker {
 class Server {
   constructor(store) {
     this.store = store;
+    this._checkinLedgerInstance = null;   // 签到账本（懒加载，独立文件）
+    this._checkinLedgerMigrated = false;
     this._notifier = new Notifier(() => store.getConfig());
     this._client = null;
     this._clientSignature = null;
@@ -7966,7 +7969,7 @@ class Server {
       if (limit > 2000) limit = 2000;
       this._ensureRecordsMigrated();
       if (this._recordsTableActive()) {
-        const res = this.records({ scope: "task", limit });
+        const res = this.records({ scope: "task", limit, type: params.type, source: params.source });
         if (!res.success) return error(res.message);
         // records 的 item 已含 legacy 对象；这里只取 toLegacy 字段，保持旧出参逐字段不变。
         return ok({ items: res.data.items.map((it) => it.legacy), source: "records" });
@@ -8158,9 +8161,40 @@ class Server {
    * 批 3：旧表冻结后的历史写入通道。
    * 已迁移 → 只写新表（旧 p115assistant_history.json 不再增长）；未迁移 → 原样走 store.appendHistory。
    */
+  /** 签到账本：独立文件，不参与 records.ndjson 的 2000 条环形压实。 */
+  _checkinLedger() {
+    if (!this._checkinLedgerInstance) {
+      const dir = (this.store && (this.store.dir || this.store._dir)) || "";
+      this._checkinLedgerInstance = new CheckinLedger({ dir });
+    }
+    return this._checkinLedgerInstance;
+  }
+
+  /** 把 records.ndjson 里既有的签到记录迁进账本；幂等（按 originId/id 去重）。 */
+  _ensureCheckinLedgerMigrated() {
+    if (this._checkinLedgerMigrated) return;
+    this._checkinLedgerMigrated = true;
+    try {
+      const dir = (this.store && (this.store.dir || this.store._dir)) || "";
+      const res = this._checkinLedger().migrateFromRecords(path.join(dir, "records.ndjson"));
+      if (res && res.migrated > 0) console.log("签到账本迁移：" + res.migrated + " 条（原有 " + res.seen + " 条签到记录）");
+    } catch (err) {
+      console.warn("签到账本迁移失败（不影响签到）：" + ((err && err.message) || err));
+    }
+  }
+
   _appendHistory(item, taskId) {
     const tid = String(taskId || (item && item.taskId) || this._currentTaskId || "").trim() || null;
     const entry = tid ? Object.assign({}, item, { taskId: tid }) : item;
+    // 签到单独记账：不受 records.ndjson 环形压实影响（按 originId 去重，重复执行不写重）
+    if (entry && String(entry.type || "") === "checkin") {
+      try {
+        this._ensureCheckinLedgerMigrated();
+        this._checkinLedger().append(recordModel.fromLegacyHistory(entry, { id: "" }));
+      } catch (err) {
+        console.warn("写签到账本失败（不影响签到）：" + ((err && err.message) || err));
+      }
+    }
     this._ensureRecordsMigrated();
     if (this._recordsFrozenFlag && this._recordsSink) {
       try {
@@ -8279,9 +8313,18 @@ class Server {
 
       // 与旧 action 共用同一条迁移/选源逻辑；新表不存在时统一回落旧数据源。
       this._ensureRecordsMigrated();
-      let list = this._recordsTableActive()
-        ? (scope === "task" ? this._taskRecords() : this._logRecords())
-        : this._legacyRecords(scope);
+      // 签到走独立账本：高频表 2000 条环形压实会把签到挤掉，这里先按类型选源再截断。
+      const wantCheckin = String(params.type || "").trim().toLowerCase() === "checkin"
+        || String(params.source || "").trim().toUpperCase() === "CHECKIN";
+      let list;
+      if (wantCheckin) {
+        this._ensureCheckinLedgerMigrated();
+        list = this._checkinLedger().items();
+      } else {
+        list = this._recordsTableActive()
+          ? (scope === "task" ? this._taskRecords() : this._logRecords())
+          : this._legacyRecords(scope);
+      }
 
       const event = params.event == null ? "" : String(params.event).trim().toUpperCase();
       const level = params.level == null ? "" : String(params.level).trim().toUpperCase();

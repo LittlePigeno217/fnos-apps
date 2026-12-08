@@ -6739,7 +6739,8 @@ async function checkinNow(){
 async function refreshSigninStatus(){
   const body=el("signinHistBody"), table=el("signinHistTable"), empty=el("signinHistEmpty");
   if(!body) return;
-  const r=await call("history?limit=20");
+  // 签到记录走独立账本（不受记录表 2000 条环形压实影响），服务端先按类型过滤再截断
+  const r=await call("history?type=checkin&limit=100");
   const all=(r && r.success && r.data && Array.isArray(r.data.items)) ? r.data.items : [];
   const items=all.filter(it=>it && typeof it==="object" && it.type==="checkin")
     .map(it=>({ ts:Number(it.ts)||0, ok:it.ok!==false, skipped:!!it.skipped, detail:it.detail||it.title||"每日签到" }))
