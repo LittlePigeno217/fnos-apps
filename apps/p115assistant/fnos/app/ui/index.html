@@ -274,6 +274,11 @@
   .setting-row.save-row { justify-content: flex-end; flex-wrap: wrap; gap: 8px; border-bottom: 0; }
   .settings-row { display: flex; align-items: center; gap: 8px; }
   /* 设置页最疏密度：组间 24px 明显大于组内 12px 行距 */
+  /* 设置页保存条：吸顶，随时可见；无改动时按钮禁用 */
+  .settings-savebar { position: sticky; top: 0; z-index: 8; display: flex; align-items: center; gap: var(--sp-2);
+    flex-wrap: wrap; padding: 8px var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius);
+    background: color-mix(in srgb, var(--card) 92%, transparent); box-shadow: var(--shadow); }
+  .settings-savebar .grow { flex: 1 1 auto; }
   .settings-stack { display: flex; flex-direction: column; gap: var(--sp-5); }
   .setting-main { flex: 1 1 260px; min-width: 0; }
   .setting-control { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; max-width: 100%; }
@@ -1295,7 +1300,7 @@
       </button>
     </nav>
     <div class="sidebar-foot">
-      <span class="ver" id="appVersion">v1.7.4</span>
+      <span class="ver" id="appVersion">v1.7.5</span>
       <button class="btn btn-sm" id="hotfixMiniBtn" onclick="hotfixMiniClick()" title="检查并应用功能更新（免 fpk）">检查功能更新</button>
     </div>
     <div class="sidebar-foot-status" id="hotfixMiniStatus" hidden></div>
@@ -1753,6 +1758,11 @@
       <!-- 设置：开关 → 连接配置 → 保存操作 -->
       <section id="tab-settings" class="pane" hidden>
         <div class="tab-stack settings-stack">
+            <div class="settings-savebar" id="settingsSaveBar">
+              <span class="muted" id="settingsDirtyHint">全部更改已保存</span>
+              <span class="grow"></span>
+              <button class="btn primary" id="saveAllBtn" type="button" onclick="withBusy(this,()=>saveAllCfg())" disabled>保存全部更改</button>
+            </div>
           <div class="settings-group">
             <header>服务与接入</header>
             <div class="setting-row">
@@ -5113,19 +5123,71 @@ async function loadExtensions(){
 }
 // 上传附属文件开关：即时保存（upload_include_sidecars 由本页唯一持有）
 /* 手动保存模式：控件 onchange 只标记，各页设置区底部「保存设置」统一提交 */
+
 const SAVE_BTN = { upload:"uploadSaveBtn", signin:"signinSaveBtn", strm:"strmSaveBtn", settings:"appSaveBtn" };
 const SAVE_STATUS = { upload:"uploadCfgStatus", signin:"signinCfgStatus", strm:"strmCfgStatus", settings:"appCfgStatus" };
+const AREA_NAME = { settings:"服务与接入", upload:"上传", strm:"STRM", signin:"签到" };
+const DIRTY = new Set();
+const SAVE_FN = {
+  settings:()=>saveAppCfg({ silent:true }),
+  upload:()=>saveUploadCfg({ silent:true }),
+  strm:()=>saveStrmCfg({ silent:true }),
+  signin:()=>saveSigninCfg({ silent:true }),
+};
+function updateDirtySummary(){
+  const n = DIRTY.size, btn = el("saveAllBtn"), hint = el("settingsDirtyHint");
+  if (btn){
+    btn.disabled = n === 0;
+    btn.textContent = n === 0 ? "保存全部更改" : "保存全部更改（" + n + " 处）";
+  }
+  if (hint){
+    hint.textContent = n === 0 ? "全部更改已保存"
+      : "有 " + n + " 个区块未保存：" + Array.from(DIRTY).map(a=>AREA_NAME[a]||a).join("、");
+  }
+}
 function markDirty(area){
+  DIRTY.add(area);
   const b = el(SAVE_BTN[area]), st = el(SAVE_STATUS[area]);
   if (b) b.textContent = "保存设置（有更改）";
   if (st) st.textContent = "有未保存的更改";
+  updateDirtySummary();
 }
-function clearDirty(area){
+function clearDirty(area, silent){
+  DIRTY.delete(area);
   const b = el(SAVE_BTN[area]), st = el(SAVE_STATUS[area]);
   if (b) b.textContent = "保存设置";
   if (st) st.textContent = "";
-  showToast("已保存",true);
+  updateDirtySummary();
+  if (silent !== true) showToast("已保存",true);
 }
+let saveAllBusy = false;
+async function saveAllCfg(){
+  if (saveAllBusy) return;
+  const areas = ["settings","upload","strm","signin"].filter(a=>DIRTY.has(a));
+  if (!areas.length){ showToast("没有需要保存的更改", true); return; }
+  saveAllBusy = true;
+  const btn = el("saveAllBtn");
+  if (btn){ btn.disabled = true; btn.setAttribute("aria-busy","true"); btn.textContent = "正在保存…"; }
+  const ok = [], fail = [];
+  try {
+    for (const area of areas){
+      let res = null;
+      try{ res = await SAVE_FN[area](); }
+      catch (e){ res = { ok:false, reason:(e && e.message) ? e.message : "请求失败" }; }
+      if (res && res.ok === true){ ok.push(area); clearDirty(area, true); }
+      else fail.push({ area, reason:(res && res.reason) || "未知原因" });
+    }
+  } finally {
+    saveAllBusy = false;
+    if (btn) btn.removeAttribute("aria-busy");
+    updateDirtySummary();
+  }
+  if (!fail.length){ showToast("已保存 " + ok.length + " 处更改", true); return; }
+  const detail = fail.map(f => (AREA_NAME[f.area]||f.area) + "：" + f.reason).join("；");
+  showToast("保存完成：成功 " + ok.length + " 处，失败 " + fail.length + " 处", false);
+  if (typeof showErrorBar === "function") showErrorBar("settings", "保存失败 — " + detail);
+}
+
 /* ---- 1.6.3 危险组合预检（后端在 save_config / 映射保存里同样硬拦；这里只负责提前说清原因） ---- */
 let cfgSnapshot = {};   // 最近一次 get_config 的只读快照（loadAppSettings 写入）
 function normDirPath(v){ return String(v || "").trim().replace(/\\/g,"/").replace(/\/+$/,""); }
@@ -5149,9 +5211,9 @@ async function uploadDeleteSourceOverlap(){
   }
   return null;
 }
-async function saveUploadCfg(){
+async function saveUploadCfg(opts){
   const e1 = validateField(el("mediaExtensions")), e2 = validateField(el("sidecarExtensions"));
-  if (e1 || e2){ showErrorBar("upload", "请先修正表单：" + (e1 || e2), "upload"); return; }
+  if (e1 || e2){ const msg = "请先修正表单：" + (e1 || e2); showErrorBar("upload", msg, "upload"); return { ok:false, reason:msg }; }
   const updates = {
     upload_include_sidecars: el("uploadIncludeSidecars").checked === true,
     upload_conflict_policy: el("upConflict").value,
@@ -5163,32 +5225,34 @@ async function saveUploadCfg(){
   // 1.6.3：重传覆盖 × 反向删除禁止同开（后端会拒绝，这里先给出可读原因）
   if (updates.upload_conflict_policy === "reupload" && cfgSnapshot.strm_reverse_delete === true){
     alert("禁止同时启用「重传覆盖」与「反向删除」。\n\n重传会更换云端文件身份，反向删除按文件名兜底匹配时会误删刚重传的新文件。\n\n请先关闭「反向删除」，或把「身份冲突」改为「采用远端」或「先询问」。");
-    return;
+    return { ok:false, reason:"禁止同时启用「重传覆盖」与「反向删除」" };
   }
   const r = await call("save_config", "POST", updates);
-  if (r.success){ cfgSnapshot.upload_conflict_policy = updates.upload_conflict_policy; clearDirty("upload"); hideErrorBar("upload"); return; }
+  if (r.success){ cfgSnapshot.upload_conflict_policy = updates.upload_conflict_policy; clearDirty("upload", opts && opts.silent); hideErrorBar("upload"); return { ok:true }; }
   showErrorBar("upload", "保存失败：" + friendlyError(r), "upload");
+  return { ok:false, reason:"保存失败：" + friendlyError(r) };
 }
-async function saveSigninCfg(){
+async function saveSigninCfg(opts){
   const range = el("checkinTimeRange").value.trim();
   const rangeMsg = validateField(el("checkinTimeRange"));
   if (rangeMsg || !/^\d{2}:\d{2}-\d{2}:\d{2}$/.test(range)) {
     const m = rangeMsg || "签到时段格式应为 HH:MM-HH:MM";
     setFieldHint(el("checkinTimeRange"), m);
     showErrorBar("signin", m, "signin");
-    return;
+    return { ok:false, reason:m };
   }
   const updates = {
     checkin_enabled: el("checkinEnabled").checked === true,
     checkin_time_range: range,
   };
   const r = await call("save_config", "POST", updates);
-  if (r.success){ clearDirty("signin"); refreshSigninRange(); hideErrorBar("signin"); return; }
+  if (r.success){ clearDirty("signin", opts && opts.silent); refreshSigninRange(); hideErrorBar("signin"); return { ok:true }; }
   showErrorBar("signin", "保存失败：" + friendlyError(r), "signin");
+  return { ok:false, reason:"保存失败：" + friendlyError(r) };
 }
-async function saveStrmCfg(){
+async function saveStrmCfg(opts){
   const urlMsg = validateField(el("strmBaseUrl"));
-  if (urlMsg){ showErrorBar("strm", urlMsg, "strmSave"); return; }
+  if (urlMsg){ showErrorBar("strm", urlMsg, "strmSave"); return { ok:false, reason:urlMsg }; }
   const updates = {
     strm_base_url: el("strmBaseUrl").value.trim(),
     strm_incremental: el("strmIncremental").checked === true,
@@ -5202,12 +5266,13 @@ async function saveStrmCfg(){
     const hit = await uploadDeleteSourceOverlap();
     if (hit){
       alert(`禁止「上传后删除本地文件」与「输出目录」重叠。\n\n本地目录：${hit.source}\n输出目录：${hit.target}\n重叠：${hit.overlap}\n\n这会让字幕/刮削「下载 → 上传 → 删本地 → 再下载」形成死循环。请把输出目录改到本地目录之外，或关闭「上传后删除本地文件」。`);
-      return;
+      return { ok:false, reason:"上传后删除本地文件与 STRM 输出目录重叠，已阻止保存" };
     }
   }
   const r = await call("save_config", "POST", updates);
-  if (r.success){ cfgSnapshot.upload_delete_source = updates.upload_delete_source; cfgSnapshot.upload_generate_strm = updates.upload_generate_strm; clearDirty("strm"); saveStrmBase && saveStrmBase(); hideErrorBar("strm"); return; }
+  if (r.success){ cfgSnapshot.upload_delete_source = updates.upload_delete_source; cfgSnapshot.upload_generate_strm = updates.upload_generate_strm; clearDirty("strm", opts && opts.silent); saveStrmBase && saveStrmBase(); hideErrorBar("strm"); return { ok:true }; }
   showErrorBar("strm", "保存失败：" + friendlyError(r), "strmSave");
+  return { ok:false, reason:"保存失败：" + friendlyError(r) };
 }
 /* ---- STRM 反向删除（本地 .strm 已删 → 云端媒体进 115 回收站，1.4.9 事件驱动+墓碑） ---- */
 let strmDeleteTimer = null;   // 状态轮询定时器：仅 STRM 页签激活时存在
@@ -5378,11 +5443,11 @@ function startStrmDeletePoll(){
 function stopStrmDeletePoll(){
   if (strmDeleteTimer){ clearInterval(strmDeleteTimer); strmDeleteTimer = null; }
 }
-async function saveAppCfg(){
+async function saveAppCfg(opts){
   const port = el("relayPortInput").value.trim();
   const portMsg = validateField(el("relayPortInput"));
   const hookMsg = validateField(el("feishuWebhook"));
-  if (portMsg || hookMsg){ showErrorBar("settings", portMsg || hookMsg, "settings"); return; }
+  if (portMsg || hookMsg){ const msg = portMsg || hookMsg; showErrorBar("settings", msg, "settings"); return { ok:false, reason:msg }; }
   const updates = {
     enabled: el("cfgEnabled").checked === true,
     relay_port: port,
@@ -5392,8 +5457,9 @@ async function saveAppCfg(){
   const hook = el("feishuWebhook").value.trim();
   if (hook) updates.feishu_webhook = hook; // 留空=保持当前
   const r = await call("save_config", "POST", updates);
-  if (r.success){ clearDirty("settings"); el("feishuWebhook").value = ""; saveStrmBase && saveStrmBase(); hideErrorBar("settings"); return; }
+  if (r.success){ clearDirty("settings", opts && opts.silent); el("feishuWebhook").value = ""; saveStrmBase && saveStrmBase(); hideErrorBar("settings"); return { ok:true }; }
   showErrorBar("settings", "保存失败：" + friendlyError(r), "settings");
+  return { ok:false, reason:"保存失败：" + friendlyError(r) };
 }
 /* ---- T7：关键表单回车提交（Enter 在主输入内触发对应保存）---- */
 const ENTER_SUBMIT = {

@@ -96,6 +96,6 @@ test('LN7 窄屏先降时间再降次要列，不隐藏名称或操作', () => {
 });
 test('LN8 临时反馈浮层不占位，危险删除带确认短语', () => {
   assert.match(html, /\.ui-errorbar \{\s*position: fixed;/);
-  assert.match(html, /function clearDirty\(area\)\{[^}]+showToast\("已保存",true\)/);
+  assert.match(html, /function clearDirty\(area, silent\)\{[^}]+if \(silent !== true\) showToast\("已保存",true\)/);
   assert.match(html, /function deleteItem\(id\)\{[^\n]*\n[^\n]*openPhraseDialog\([^\n]*phrase:"删除文件"/);
 });
