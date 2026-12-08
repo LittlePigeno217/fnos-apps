@@ -109,4 +109,8 @@ test("D8 行内删除：目录/文件都有，且走强确认（名字 + 云端 
   assert.match(html, /const confirmed = await openPhraseDialog\(/);
   assert.match(html, /if \(!confirmed\) return;/);
   assert.match(html, /call\("disk_delete","POST",\{file_ids:\[id\]\}\)/);
+  // 目录专用文案：连带删除其下所有文件
+  assert.match(html, /该目录及其下所有文件都会被删除，进入 115 回收站/);
+  assert.match(html, /要删除的是目录「" \+ shown \+ "」/);
+  assert.match(html, /const desc = isDir/);
 });

@@ -5134,9 +5134,14 @@ async function deleteItem(id, name, isDir){
   const kind = isDir ? "文件夹" : "文件";
   const shown = name || id;
   const phrase = isDir ? "删除文件夹" : "删除文件";
-  const desc = "将删除云端" + kind + "「" + shown + "」。" +
-    "这是 115 网盘上的真实删除，会移入 115 回收站（可在回收站恢复）。" +
-    "请输入「" + phrase + "」确认。";
+  // 目录比文件危险：明确写出「及其下所有文件都会被删除」，避免用户误以为只删空目录
+  const desc = isDir
+    ? "该目录及其下所有文件都会被删除，进入 115 回收站（可在回收站恢复）。" +
+      "要删除的是目录「" + shown + "」。" +
+      "请输入「" + phrase + "」确认。"
+    : "将删除云端文件「" + shown + "」。" +
+      "这是 115 网盘上的真实删除，会移入 115 回收站（可在回收站恢复）。" +
+      "请输入「" + phrase + "」确认。";
   const confirmed = await openPhraseDialog({
     title: "删除" + kind + " · " + shown,
     desc: desc,
