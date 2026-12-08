@@ -24,7 +24,10 @@ function keyOf(rec) {
 }
 
 function isCheckin(rec) {
-  return !!rec && typeof rec === "object" && String(rec.source || "").toUpperCase() === "CHECKIN";
+  if (!rec || typeof rec !== "object") return false;
+  if (String(rec.source || "").toUpperCase() !== "CHECKIN") return false;
+  // 只要签到结果事件；签到过程中打的过程日志（SYSTEM_CONSOLE）不进账本
+  return String(rec.event || "").toUpperCase() === "CHECKIN_DONE";
 }
 
 class CheckinLedger {
@@ -147,7 +150,25 @@ class CheckinLedger {
       seen += 1;
       if (this.append(rec)) migrated += 1;
     }
+    this.prune();
     return{  migrated, seen, skipped: false };
+  }
+
+  /** 剔除不合格行（历史版本写进来的过程日志），失败不影响主流程。 */
+  prune() {
+    const all = this.readAll();
+    const keep = all.filter((r) => isCheckin(r));
+    if (keep.length === all.length) return 0;
+    const tmp = this.file + ".tmp";
+    try {
+      fs.writeFileSync(tmp, keep.map((r) => JSON.stringify(r)).join("\n") + (keep.length ? "\n" : ""), "utf8");
+      fs.renameSync(tmp, this.file);
+      this._ids = new Set(keep.map((r) => keyOf(r)));
+      return all.length - keep.length;
+    } catch (err) {
+      this.lastError = String((err && err.message) || err);
+      return 0;
+    }
   }
 
   /** 最新在前。 */

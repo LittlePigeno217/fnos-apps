@@ -1,10 +1,10 @@
 {
   "version": "1.8.3",
-  "generated_at": "2026-12-08T21:05:09Z",
+  "generated_at": "2026-12-08T21:06:30Z",
   "files": {
     "server/checkin-ledger.js": {
-      "sha256": "00fcfc0e541e2be7bb3841d2f00a81d84588a46627a5cc5cfb71e3df8f23f2b6",
-      "size": 4815
+      "sha256": "8e376182dc07daacef1030f29931ba442c2897de37e2a2d344d5ad358038b007",
+      "size": 5661
     },
     "server/client.js": {
       "sha256": "dac0bb271613d718bfd0b5c0087d4d20e3977d14688521d07f3a30528ec69f43",
