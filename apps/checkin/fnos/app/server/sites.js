@@ -38,6 +38,22 @@ function isAlreadyCheckedIn(message) {
   );
 }
 
+/** 纯 Cookie 账号的标签：取 cookie 的 sha1 前 4 位做指纹，多个 Cookie 账号不再同名 */
+function cookieTag(cookie) {
+  const raw = String(cookie || "").trim();
+  if (!raw) return "";
+  return "Cookie·" + crypto.createHash("sha1").update(raw).digest("hex").slice(0, 4);
+}
+
+/** 账号展示名：备注 > 用户名（脱敏）> Cookie 指纹 */
+function accountLabelOf(cfg, primary) {
+  const remark = cfg && cfg.remark && String(cfg.remark).trim();
+  if (remark) return remark;
+  const p = primary && String(primary).trim();
+  if (p) return maskEmail(p);
+  return cookieTag(cfg && cfg.cookie) || "Cookie";
+}
+
 function maskEmail(email) {
   if (!email || !email.includes("@")) return email || "-";
   const [name, domain] = email.split("@", 2);
@@ -153,8 +169,7 @@ const RIGHT_FORUM = {
     return !!(cfg.username && cfg.password);
   },
   getAccountLabel(cfg) {
-    const u = cfg && cfg.username && String(cfg.username).trim();
-    return u ? maskEmail(u) : "Cookie";
+    return accountLabelOf(cfg, cfg && cfg.username);
   },
 
   _headers(cookie, referer, ajax) {
@@ -435,7 +450,7 @@ const YPOJIE = {
     return !!(cfg && cfg.email && cfg.password);
   },
   getAccountLabel(cfg) {
-    return maskEmail(cfg && cfg.email);
+    return accountLabelOf(cfg, cfg && cfg.email);
   },
 
   _loginHeaders() {

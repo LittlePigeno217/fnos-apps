@@ -1487,7 +1487,7 @@ async function submitAddCookie() {
     const inp = $("addck_" + f.key);
     if (inp) { acc[f.key] = inp.value.trim(); if (acc[f.key]) hasVal = true; }
   }
-  if (!hasVal) { $("addckState").textContent = "请至少填写一个凭据字段"; $("addckState").className = "err"; return; }
+  if (!hasVal) { $("addckState").textContent = "账号信息不能为空（至少填写一个凭据字段）"; $("addckState").className = "err"; return; }
   acc.remark = ($("addck_remark") && $("addck_remark").value.trim()) || "";
   const st = SITE_DATA[key] || {};
   const existing = (Array.isArray(st.accounts) ? st.accounts : []).map((a) => ({ id: a.id })); // 仅带 id，后端保留原字段
@@ -1770,6 +1770,17 @@ async function saveAccountEditor() {
   const edited = collectModalAccounts()[0] || {};
   const accsAll = Array.isArray(st.accounts) ? st.accounts : [];
   const exists = accsAll.some((a) => String(a.id) === String(MODAL_AID));
+  // 空账号兜底（FC-14）：新建账号至少要填一个凭据字段，否则不发请求、直接明确提示
+  if (!exists) {
+    const fieldKeys = (siteFields(key) || []).map((f) => f.key);
+    const hasVal = fieldKeys.some((fk) => String(edited[fk] || "").trim() !== "");
+    if (!hasVal) {
+      stBox.textContent = "账号信息不能为空（至少填写一个凭据字段）";
+      stBox.className = "err";
+      toast("账号信息不能为空（至少填写一个凭据字段）", "err");
+      return;
+    }
+  }
   const accounts = exists
     ? accsAll.map((a) => (String(a.id) === String(MODAL_AID) ? Object.assign({}, a, edited) : a))
     : accsAll.concat([edited]);
@@ -1786,7 +1797,7 @@ async function saveAccountEditor() {
   const r = await call("save_config", "POST", body);
   if (r.success) {
     stBox.textContent = "已保存";
-    toast("已保存", "ok");
+    toast(accounts.length ? "已保存" : "已保存，该站点还没有账号", "ok");
     closeSiteModal();
     await refreshOverview();
   } else {

@@ -428,6 +428,18 @@ class Store {
               return merged;
             })
             .filter(Boolean);
+          // 空账号校验（FC-14）：新建账号必须至少有一个凭据字段，否则保存后不显示，
+          // 用户会以为「保存失败/账号消失」。明确报错而不是静默写入空条目。
+          for (const acc of next) {
+            const isNew = !cur.accounts.some((x) => String(x.id) === String(acc.id));
+            if (!isNew) continue;
+            const keys = accountFieldKeys(k);
+            const hasCred = keys.some((f) => String(acc[f] || "").trim() !== "");
+            if (!hasCred) {
+              const hint = keys.length ? keys.join(" / ") : "用户名或 Cookie";
+              throw new Error("账号信息不能为空（" + hint + " 至少填写一项）");
+            }
+          }
           cur.accounts = next;
         }
       }

@@ -188,3 +188,13 @@ checkin 全量 **17 pass / 0 fail**（12 + 5）；p115assistant 回归 **644 pas
 
 测试：新增 `tests/ui-a11y.test.js`（U1–U5：role/aria-modal、焦点陷阱与 Esc、toast 播报、aria-label、≤340px 规则）；
 checkin 全量 **22 pass / 0 fail**（17 + 5）；p115assistant 回归 **644 pass / 0 fail**；manifest `--check` exit 0（14 文件）。
+
+## I. 已修（2026-12-09，空账号反馈 + 纯 Cookie 账号命名）
+
+| 编号 | 问题 | 处理 |
+|---|---|---|
+| FC-14 | 空站点/空账号保存后消失且无反馈（静默写入空条目 → 卡片不显示） | ①**后端兜底**：`store.saveConfig` 对「新建账号且凭据字段全空」直接抛 `账号信息不能为空（<字段列表> 至少填写一项）`，由 `Server.saveConfig` 转成标准失败信封，前端原样显示；已有账号的增量更新（只带 `id/enabled`）不受影响。②**前端预检**：编辑页新建账号无凭据时不发请求，就地红字 + toast「账号信息不能为空（至少填写一个凭据字段）」；Cookie 添加页提示文案统一成同一句。③保存成功后若该站点账号数为 0，toast 明说「已保存，该站点还没有账号」 |
+| FC-16① | 纯 Cookie 登录时多个账号全叫「Cookie」 | `sites.js` 新增 `cookieTag()`（cookie 的 sha1 前 4 位 → `Cookie·a1b2`）与 `accountLabelOf()`：**备注 > 用户名（脱敏）> Cookie 指纹**；`right_forum`（username/cookie）与 `ypojie`（email/password）两个 adapter 的 `getAccountLabel` 统一走它，纯 Cookie 多账号不再同名，且同一份 cookie 标签稳定 |
+
+测试：新增 `tests/empty-and-labels.test.js`（E1–E3：空账号报错且不落盘、有凭据正常保存、已有账号增量更新不误判；L1–L4：Cookie 指纹可区分且稳定、备注/用户名优先级、ypojie 同规则、页面兜底文案存在）；
+checkin 全量 **29 pass / 0 fail**（22 + 7）；p115assistant 回归 **651 pass / 0 fail**；manifest `--check` exit 0（14 文件）。
