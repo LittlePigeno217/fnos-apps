@@ -166,20 +166,25 @@ test("D10 面包屑：分段可点、当前级不可点、层级过深中间省�
   assert.equal(html.indexOf("data-enter="), -1, "目录行不应再有打开按钮");
 });
 
-test("D11 表格布局：不超出容器、名称可省略、操作列固定且完整", () => {
-  const css = html.replace(/\s+/g, "");   // 去空白后比对，避免格式差异误报
+test("D11 表格布局：手机端不溢出、名称可省略、操作列完整可点", () => {
+  const css = html.replace(/\s+/g, "");
   const must = [
     "#driveTable{table-layout:fixed;width:100%;max-width:100%;}",
     "#driveTable.name-col{width:auto;min-width:0;}",
-    "#driveTabletd.name{display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden;white-space:nowrap;}",
-    "#driveTabletd.namespan.name{flex:11auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}",
+    "#driveTabletd.name{min-width:0;overflow:hidden;white-space:nowrap;}",
+    "#driveTabletd.namespan.name{display:inline-block;max-width:calc(100%-26px);",
+    "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle;}",
+    "#driveTabletd.ops{text-align:right;white-space:nowrap;overflow:hidden;}",
+    "#driveTabletd.ops.btn+.btn{margin-left:6px;}",
     "#driveTable.ops{width:196px;}",
-    "#driveTabletd.ops{display:flex;justify-content:flex-end;align-items:center;gap:6px;white-space:nowrap;overflow:hidden;}",
     "#driveTable.ops{width:184px;}",
-    "@media(max-width:400px){#driveTable.col-size{display:none;}}",
+    "#driveTable.col-size{display:none;}",
+    "#driveTabletd.ops.btn{height:34px;padding:08px;font-size:12px;}",
+    "#crumb.crumb-seg{max-width:40vw;}",
   ];
   must.forEach(function (needle) {
     assert.ok(css.indexOf(needle) >= 0, "缺少规则：" + needle);
   });
   assert.equal(css.indexOf("#driveTable.ops{width:96px;}"), -1, "操作列不应再压到 96px");
+  assert.equal(css.indexOf("#driveTabletd.name{display:flex"), -1, "td 不能改成 flex（会让行高翻倍）");
 });

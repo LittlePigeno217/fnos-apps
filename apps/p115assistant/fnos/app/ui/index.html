@@ -411,14 +411,14 @@
   #driveTable .col-mtime { width: 150px; }
   /* 操作列：固定宽度且优先完整可见（取链 + 重命名 + 删除 三按钮不换行/不溢出） */
   #driveTable .ops { width: 196px; }
-  #driveTable td.name { display: flex; align-items: center; gap: 8px;
-      min-width: 0; overflow: hidden; white-space: nowrap; }
-  #driveTable td.name .glyph { flex: none; margin-right: 0; }
-  #driveTable td.name span.name { flex: 1 1 auto; min-width: 0; overflow: hidden;
-      text-overflow: ellipsis; white-space: nowrap; }
+  /* 表单元格必须保持 display:table-cell（改成 flex 会让行盒错乱、行高翻倍） */
+  #driveTable td.name { min-width: 0; overflow: hidden; white-space: nowrap; }
+  #driveTable td.name .glyph { margin-right: 8px; }
+  #driveTable td.name span.name { display: inline-block; max-width: calc(100% - 26px);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
   /* 操作列：按钮右对齐贴住列右缘，顺序与不换行保持不变 */
-  #driveTable td.ops { display: flex; justify-content: flex-end; align-items: center;
-      gap: 6px; white-space: nowrap; overflow: hidden; }
+  #driveTable td.ops { text-align: right; white-space: nowrap; overflow: hidden; }
+  #driveTable td.ops .btn + .btn { margin-left: 6px; }
   #driveTable th.ops { text-align: right; }
   #driveTable td.col-mtime { color: var(--muted); font-size: 12px; white-space: nowrap; }
   td.name { font-weight: 500; }
@@ -1244,7 +1244,11 @@
     span.name { max-width: 50vw; }
     /* <560：操作列收窄，名称列保留 */
     #driveTable .ops { width: 184px; }
-    #driveTable .col-size { width: 76px; }
+    /* 手机：按钮加高到易点尺寸，三段仍单行不换行 */
+    #driveTable td.ops .btn { height: 34px; padding: 0 8px; font-size: 12px; }
+    #driveTable td.ops .btn + .btn { margin-left: 4px; }
+    #crumb .crumb-seg { max-width: 40vw; }
+    #driveTable .col-size { display: none; }   /* 手机不显示大小列，宽度让给名称 */
     #driveTable th:first-child, #driveTable td:first-child { padding-left: 10px; }
     #driveTable th:last-child, #driveTable td:last-child { padding-right: 10px; }
     .qr-close { width: 32px; height: 32px; border-radius: var(--radius-sm); }
@@ -1260,10 +1264,6 @@
     .hist-item { padding: 9px var(--sp-3); }
     .qr-card { padding: 18px 16px var(--sp-4); border-radius: var(--radius); }
     .qr-box { width: min(248px, 100%); }
-  }
-  /* ≤400px：宽度实在不够时让「大小」列让位，保证名称可读、操作列完整 */
-  @media (max-width: 400px) {
-    #driveTable .col-size { display: none; }
   }
 
   /* 上传主操作：窄屏隐藏装饰图标，按钮文字始终完整；位置由定宽保证不跳 */
