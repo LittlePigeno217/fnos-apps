@@ -2,7 +2,8 @@
 
 > 来源：[`docs/archive/audit-20260921.md`](archive/audit-20260921.md)（2026-09-21 时点审计）逐条复核结果。
 > 复核日期：2026-12-08，复核时版本：p115assistant `1.7.3`、checkin `2.1.6`。
-> 只列**仍未修**与**待确认/待决策**的项；已修项不再出现在本文件，需要看原始描述去归档报告。
+> 只列**仍未修**（A）与**待确认/待决策**（B）的项；**已修复归档**集中在 C 节，按修复时间记录现象/根因/修法/版本与提交/验证方式。
+> 更早的已修项仍在归档报告里，不回填本节。
 > 按风险排序：安全 → 可用性/数据 → 功能错误 → 交互与界面 → 待确认。
 > 修完一项就删一条，保持本文件是「当前待办」而非历史记录。
 
@@ -93,6 +94,44 @@
 | 2 | FC-16① | checkin | 纯 Cookie 站点多账号全显示为「Cookie」，无法区分 | `apps/checkin/fnos/app/server/sites.js:155-158`（`getAccountLabel`：有 username 用掩码，否则回退 `"Cookie"`） | 有 username 的场景已改善；纯 Cookie 多账号仍同名。待决定：用 `remark` 兜底还是接受现状 |
 | 3 | FC-16② | checkin | `_lastResults` 只赋值、无任何读取点（死成员） | `apps/checkin/fnos/app/server/server.js:408` | 确认是死代码，待决定删除或接给状态接口 |
 | 4 | FC-5 | checkin | `setVersion()` 已无实际作用（版本一律取源码常量） | `apps/checkin/fnos/app/server/store.js:419`；语义说明见 `store.js:104` | 行为已澄清（热更替换 `store.js` 后版本自然正确），代码冗余。待决定删除或保留兼容 |
+
+## C. 已修复记录（2026-12-08 真机验证）
+
+> 这一节是**已修复项**的归档，与上面的待办清单分开：只记「今天真机验证中实测出来并当场修掉」的坑。
+> 这四条都是**真机组合验证中实测出来的，不是代码审查推测**；其中第 1 条曾导致一次真实云端文件被删
+> （`成人库/涼森れむ/ABW-339/ABW-339.mp4`，6,432,769,010 B，已从 115 回收站恢复并用单次生成重建 `.strm`）。
+
+### C1. 「放弃并重建」后，本地还没补回来时反向删除会重新武装并删云端
+
+- **现象**：在确认队列点「放弃并重建」后，若本地 `.strm` 尚未被同步补回来，反向删除轮询会把「快照里有、磁盘上没有」重新判成用户删除，并**自动执行**云端删除（真机实测：15:28:04 台账转 `deleted`，云端媒体进回收站）。
+- **根因**：dismiss 只撤销台账意图与墓碑，不留任何「等重建」状态；重建完成前任何一次事件/轮询都能重新生成 armed 墓碑，`_processTombstone` 直接调 `deleteFile`。
+- **修法**：新增落盘的「待重建」标记（`<DATA>/strm_rebuild_pending.json`，24h 兜底过期）。标记期间允许写回重建，但 `_addTombstone` 拒绝生成墓碑、`_recordDeleteIntent` 不记自动意图、`_processTombstone` 撤掉墓碑并跳过云端删除；重建成功（写回磁盘）后自动清标记；用户显式「删除云端」时清标记并放行。设置页 STRM 区新增「待重建」列表（路径 + 标记时间）。
+- **版本与提交**：v1.7.7，`1cce93e`
+- **如何验证**：`tests/rebuild-pending.test.js` 6 项（标记持久化与过期、dismiss 后自动推断被拦、标记期间 `strmOnce` 仍能重建并清标记、已有墓碑时 drain **零次 `deleteFile`**、显式确认仍可删）。真机：dismiss 后删测试目录只落 `absent`，云端不再被删。
+
+### C2. 「强制清理孤儿」绕过「本轮有写失败」这道闸
+
+- **现象**：输出目录写失败（EISDIR）时点「强制清理孤儿」，仍删掉本地 3 个 `.strm`，审计记 `forced_fail_writes`。
+- **根因**：`trip = reason !== "" && !force`——`force` 把三道闸（写失败 / 比例异常 / 历史波动）一并跳过。
+- **修法**：`force` 只允许跳过比例异常与历史波动，写失败永远拦（`forceAccepted = force && reason !== "fail_writes"`）。被拒时审计记 `fail_writes_force_rejected`，日志/历史/任务状态提示「本轮有写操作失败，请先排查后再清理」，并带最多 3 条「文件：原因」样例；`held` 里落 `failures` 与 `force_rejected`。
+- **版本与提交**：v1.7.8，`5a02c15`
+- **如何验证**：`tests/cleanup-guard.test.js` A11–A13 与 B-new（写失败 + force → 被拒且零删除；比例超限 + force → 放行；波动异常 + force → 放行）。
+
+### C3. 「放弃并重建」不清同路径的查重抑制项，点了放弃仍建不出来
+
+- **现象**：点完「放弃并重建」再去生成，两条都显示「跳过 1」，必须手工到查重页移除抑制项才能建出来。
+- **根因**：`_projectionBlocked` 里抑制清单与台账、墓碑是三道独立闸门；dismiss 只撤后两者，抑制项还在。
+- **修法**：dismiss 时按路径清掉抑制清单里的对应条目（只动这些路径），返回值新增 `suppression_removed`，提示语补「已一并清除 N 条对应的重复记录」，并写审计 `suppress_remove_dismiss`。
+- **版本与提交**：v1.7.9，`9a20c7b`
+- **如何验证**：`tests/rebuild-pending.test.js` T7/T8（只清本条、其它路径不动；dismiss 后 `strmOnce` 直接 `added: 1`）。真机：JUR-910、MNGS-080-C 点放弃后无需手工清抑制项即可重建。
+
+### C4. 「对指定目录生成一次」产生的文件，删掉后不删云端
+
+- **现象**：删掉 `strm_once` 生成的 `.strm`，日志报「反向删除跳过 …：映射 `once:<cid>` 不存在」，只落 `unresolved`，云端文件留在原地。
+- **根因**：`_deleteTrackedEntry` 只按 `mapping_id` 查配置映射；一次性任务的记录归属临时的 `once:<cid>`，永远查不到。
+- **修法**：记录结构补可选字段 `source_path`（映射同步与上传后记账两条路径都写）；删除解析改三级——①配置映射优先（行为不变，`source_cid` 以映射为准）→ ②记录自带坐标（`source_cid` + `source_path` + `cloud_dir`）→ ③都没有才 `unresolved`。旧记录缺 `source_path` 时仍按原逻辑，不报错、不猜、不误删。
+- **版本与提交**：v1.8.0，`14966cf`
+- **如何验证**：`tests/delete-intent.test.js` OC1–OC3（once 记录可删 / 旧格式不删 / 映射优先）。真机第五组：上传 3 MB 测试文件 → 生成 `.strm`（pickcode 一致）→ 删 `.strm` 后 **3.2 秒**云端被删、台账转 `deleted`、墓碑清空。
 
 ## 复核方法
 
