@@ -32,15 +32,19 @@ const validate = new Function("dupBatchStrategy", validateSrc + "\nreturn valida
 
 test("D1 网盘工具栏有「新建文件夹」与「重命名」两个可见按钮", () => {
   assert.match(html, /id="mkdirBtn"[^>]*onclick="diskMkdirFlow\(\)"/);
-  assert.match(html, /id="renameBtn"[^>]*onclick="diskRenameFlow\(\)"/);
+  assert.equal(html.indexOf('id="renameBtn"'), -1, "工具栏不再有重命名按钮");
   assert.match(html, /新建文件夹/);
   assert.match(html, /重命名/);
-  assert.match(html, /id="renameBtn"[^>]*disabled/, "未选中时重命名应禁用");
+  assert.match(html, /data-rename="\$\{escjs\(it\.id\)\}">重命名<\/button>/, "行内重命名按钮");
+  assert.match(html, /data-enter="\$\{escjs\(it\.id\)\}">打开<\/button>` \+ rn;/, "目录行也有重命名");
+  assert.match(html, /rn\+/, "文件行插入重命名按钮");
+  assert.match(html, /data-del=/, "文件行仍保留删除按钮");
 });
 
 test("D2 两个流程调用既有接口（cid / file_id 契约不变）", () => {
-  assert.match(html, /call\("disk_mkdir", "POST",\{\s*cid: cid, name: name \}\)/);
-  assert.match(html, /call\("disk_rename", "POST",\{\s*file_id: target\.id, name: name \}\)/);
+  assert.match(html, /call\("disk_mkdir", "POST", \{ cid: cid, name: name \}\)/);
+  assert.match(html, /async function renameRow\(fileId, oldName\)/);
+  assert.match(html, /call\("disk_rename", "POST", \{ file_id: fileId, name: name \}/);
   assert.match(html, /if \(r\.success\) refreshDrive\(\);/, "成功后刷新当前目录");
 });
 
@@ -68,10 +72,12 @@ test("D4 名称弹窗可键盘操作（Esc 取消 + Tab 焦点陷阱），并就
   assert.match(extractFn(html, "submitNameDialog"), /nameDialogHint/);
 });
 
-test("D5 选中行驱动重命名（单击选中、目录双击进入）", () => {
-  assert.match(html, /function selectDriveRow\(/);
-  assert.match(html, /tr\.addEventListener\("dblclick"/);
-  assert.match(html, /else makeRowInteractive\(tr, \(\)=>selectDriveRow\(tr, it\)\)/);
+test("D5 单击恢复原行为；行内重命名按钮不触发行动作", () => {
+  assert.equal(html.indexOf("selectDriveRow"), -1, "选中态逻辑已移除");
+  assert.equal(html.indexOf('addEventListener("dblclick"'), -1, "不再依赖双击进入");
+  assert.match(html, /if \(it\.is_dir\) enterDir\(it\.id, it\.name\);/, "点目录行直接进入");
+  assert.match(html, /const rnm=ev\.target\.closest\("button\[data-rename\]"\),?/, "行内重命名命中");
+  assert.match(html, /if \(rnm\) \{ ev\.stopPropagation\(\); renameRow\(rnm\.dataset\.rename, it\.name\); return; \}/, "按钮点击不触发行动作");
 });
 
 test("D6 fnos_login / fnos_forget 已从路由与 handler 移除，无悬空引用", () => {

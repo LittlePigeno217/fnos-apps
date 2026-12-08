@@ -375,7 +375,6 @@
   th.tag, td.tag { color: var(--muted); font-size: 12px; }
 
   /* 网盘列表选中行（重命名作用对象） */
-  #driveTable tbody tr.is-sel{  background: var(--surface); box-shadow: inset 3px 0 0 var(--accent); }
   /* 网盘列表：整页不滚，只在表格这层滚；表头 sticky 相对这一层生效。
      高度由下方 :has() 弹性链分配（.content → #tab-drive → .tab-stack → 表格卡 → .table-wrap），
      不再用按视口高度手算阈值这类魔法数：页头高度一变就得重算。 */
@@ -1536,10 +1535,6 @@
               <button class="btn" id="mkdirBtn" onclick="diskMkdirFlow()" aria-label="在当前目录新建文件夹">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v6M9 14h6"/></svg>
                 新建文件夹
-              </button>
-              <button class="btn" id="renameBtn" onclick="diskRenameFlow()" disabled aria-label="重命名当前选中的文件或目录">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4l10-10a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>
-                重命名
               </button>
             </div>
           </div>
@@ -4873,7 +4868,6 @@ async function enterRecords(){
 }
 
 /* ---- 网盘：新建文件夹 / 重命名（接 disk_mkdir / disk_rename）---- */
-let driveSel = null;
 let _nameDlgResolve = null;
 
 /** 名称校验：非空、不含非法字符、不是 . / ..、长度 ≤200 */
@@ -4971,54 +4965,31 @@ function closeNameDialog(value) {
   if (done) done(value == null ? null : value);
 }
 
-/** 高亮选中行（重命名作用对象），同时启用工具栏「重命名」 */
-function selectDriveRow(tr, it) {
-  const tb = el("driveTable").querySelector("tbody");
-  tb.querySelectorAll("tr.is-sel").forEach(function (row){  row.classList.remove("is-sel"); });
-  tr.classList.add("is-sel");
-  driveSel ={  id: it.id, name: it.name, is_dir: !!it.is_dir };
-  const btn = el("renameBtn");
-  if (btn) btn.disabled = false;
-}
-
-function clearDriveSel() {
-  driveSel = null;
-  const btn = el("renameBtn");
-  if (btn) btn.disabled = true;
+/** 行内「重命名」：直接对指定那一行改名（不依赖任何选中态） */
+async function renameRow(fileId, oldName) {
+  const name = await openNameDialog({
+    title: "重命名",
+    desc: "原名称：" + (oldName || ""),
+    label: "新名称",
+    value: oldName || "",
+    okText: "改名",
+  });
+  if (name == null) return;
+  if (name === oldName) {
+    showToast("新名称与原名称一样，未做修改");
+    return;
+  }
+  const r = await call("disk_rename", "POST", { file_id: fileId, name: name });
+  showToast(r.message || (r.success ? "已重命名" : "重命名失败"), r.success);
+  if (r.success) refreshDrive();
 }
 
 async function diskMkdirFlow() {
   const name = await openNameDialog({ title: "新建文件夹", desc: "在当前位置新建一个文件夹", label: "文件夹名称", okText: "创建" });
   if (name == null) return;
-  const r = await call("disk_mkdir", "POST",{  cid: cid, name: name });
+  const r = await call("disk_mkdir", "POST", { cid: cid, name: name });
   showToast(r.message || (r.success ? "已新建文件夹" : "新建失败"), r.success);
   if (r.success) refreshDrive();
-}
-
-async function diskRenameFlow() {
-  if (!driveSel) {
-    showToast("请先点一行选中要重命名的文件或目录", false);
-    return;
-  }
-  const target = driveSel;
-  const name = await openNameDialog({
-    title: "重命名",
-    desc: "原名称：" + target.name + (target.is_dir ? "（目录）" : ""),
-    label: "新名称",
-    value: target.name,
-    okText: "改名",
-  });
-  if (name == null) return;
-  if (name === target.name) {
-    showToast("新名称与原名称一样，未做修改");
-    return;
-  }
-  const r = await call("disk_rename", "POST",{  file_id: target.id, name: name });
-  showToast(r.message || (r.success ? "已重命名" : "重命名失败"), r.success);
-  if (r.success) {
-    clearDriveSel();
-    refreshDrive();
-  }
 }
 
 /* ---- 网盘 ---- */
@@ -5035,7 +5006,6 @@ function renderDriveCrumb(){
 let driveLoadSeq=0;
 async function refreshDrive(){
   const seq=++driveLoadSeq;
-  clearDriveSel();
   closeLinkResult(); renderDriveCrumb();
   const sk = el("driveSkeleton"), empty = el("driveEmpty");
   if (sk) sk.hidden = false;
@@ -5076,11 +5046,13 @@ async function refreshDrive(){
     const name=it.name;
     const size=it.is_dir?"":fmtSize(it.size);
     const type=it.is_dir?"目录":"文件";
+    const rn = `<button class="btn btn-sm" data-rename="${escjs(it.id)}">重命名</button>`;
     let action;
-    if (it.is_dir){
-      action=`<button class="btn btn-sm" data-enter="${escjs(it.id)}">打开</button>`;
+    if (it.is_dir) {
+      action=`<button class="btn btn-sm" data-enter="${escjs(it.id)}">打开</button>` + rn;
     } else {
       action=(it.pickcode?`<button class="btn btn-sm" data-link="${escjs(it.pickcode)}" aria-expanded="false">取链</button>`:"")+
+             rn+
              `<button class="btn btn-sm btn-danger" data-del="${escjs(it.id)}">删除</button>`;
     }
     tr.innerHTML=`<td class="col-type">${type}</td>`+
@@ -5094,16 +5066,13 @@ async function refreshDrive(){
       const del=ev.target.closest("button[data-del]");
       if (del){ ev.stopPropagation(); deleteItem(del.dataset.del); return; }
       const ent=ev.target.closest("button[data-enter]");
-      if (ent){ ev.stopPropagation(); enterDir(ent.dataset.enter, it.name); return; }
-      // 单击选中（重命名作用对象）；目录双击或点「打开」进入
-      selectDriveRow(tr, it);
-    });
-    tr.addEventListener("dblclick", (ev)=>{
-      if (ev.target.closest("button")) return;
+      if (ent) { ev.stopPropagation(); enterDir(ent.dataset.enter, it.name); return; }
+      const rnm=ev.target.closest("button[data-rename]");
+      if (rnm) { ev.stopPropagation(); renameRow(rnm.dataset.rename, it.name); return; }
+      // 恢复原行为：点目录行直接进入；文件行不加行级动作（用行内按钮）
       if (it.is_dir) enterDir(it.id, it.name);
     });
     if (it.is_dir) makeRowInteractive(tr, ()=>enterDir(it.id, it.name));
-    else makeRowInteractive(tr, ()=>selectDriveRow(tr, it));
     tb.appendChild(tr);
   }
 }
