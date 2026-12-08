@@ -11,8 +11,11 @@ const notify = require("./notify");
 const { checkHotfix, applyHotfix } = require("./hotfix");
 const { ROUTES } = require("./router");
 
-const DATA_DIR = process.env.CHECKIN_DATA_DIR || path.join(__dirname, "..", "..", "..", "@appdata", "checkin");
-const SOCKET_PATH = process.env.CHECKIN_SOCKET || path.join(__dirname, "..", "app.sock");
+const{  resolvePaths } = require("./argv");
+const PATHS = resolvePaths(process.argv, process.env, __dirname);   // FC-9：--data/--socket/--log 可用，优先级 CLI > 环境变量 > 默认
+const DATA_DIR = PATHS.dataDir;
+const SOCKET_PATH = PATHS.socketPath;
+const LOG_PATH = PATHS.logPath;
 const APP_DIR = path.join(__dirname, "..");
 
 const store = new Store(DATA_DIR);
@@ -309,7 +312,7 @@ const ACTION_HANDLERS = {
   getLogs: (body, ctx) => {
     const sp = new URL(ctx.req.url, "http://x").searchParams;
     const after = parseInt(sp.get("after") || "0", 10) || 0;
-    const logPath = path.join(DATA_DIR, "app.log");
+    const logPath = LOG_PATH;
     maybeRotateAppLog(logPath); // B14：轮询前检查大小，>2MB 触发 copytruncate 轮转（节流 1 分钟）
     try {
       if (!fs.existsSync(logPath)) return { success: true, data: { size: 0, offset: 0, lines: [] } };
@@ -337,7 +340,7 @@ const ACTION_HANDLERS = {
   },
   clearLogs: () => {
     try {
-      fs.writeFileSync(path.join(DATA_DIR, "app.log"), "");
+      fs.writeFileSync(LOG_PATH, "");
       return { success: true, data: { size: 0 } };
     } catch (e) {
       return { success: false, message: "清空日志失败：" + e.message };

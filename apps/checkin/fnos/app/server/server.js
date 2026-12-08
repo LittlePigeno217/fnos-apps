@@ -316,6 +316,58 @@ class Server {
   }
 
   /** 立即执行签到：全部启用的站点；sites 参数可选（仅执行指定站点） */
+  /** FC-10：可排队运行锁。批量/测试占用时，单账号运行排队等待而不是立即失败。 */
+  _acquireRunLock(timeoutMs) {
+    if (!this._running) {
+      this._running = true;
+      return Promise.resolve(true);
+    }
+    return new Promise((resolve) => {
+      const queue = this._runQueue || (this._runQueue = []);
+      const entry ={  resolve, timer: null };
+      entry.timer = setTimeout(() => {
+        const i = queue.indexOf(entry);
+        if (i >= 0) queue.splice(i, 1);
+        resolve(false);
+      }, Math.max(1000, Number(timeoutMs) || 60000));
+      queue.push(entry);
+    });
+  }
+
+  /** 释放运行锁：有排队者则直接把锁移交给它（_running 保持 true） */
+  _releaseRunLock() {
+    const queue = this._runQueue || (this._runQueue = []);
+    const next = queue.shift();
+    if (!next) {
+      this._running = false;
+      return;
+    }
+    clearTimeout(next.timer);
+    next.resolve(true);
+  }
+
+  /** FC-3：按 retry_count 对「执行失败」重试（3s/8s/15s 退避，最多 3 次；
+   *  人机验证/验证码/限流类错误不重试，避免把站点惹到限流） */
+  async _runCheckinWithRetry(adapter, acc, cfg) {
+    const raw = Number(cfg && cfg.retry_count);
+    const max = Math.max(0, Math.min(3, Number.isFinite(raw) ? Math.floor(raw) : 0));
+    const delays = Array.isArray(cfg && cfg.retry_delays_ms) ? cfg.retry_delays_ms : [3000, 8000, 15000];   // 测试可注入更短间隔
+    const noRetry = /(人机验证|验证码|captcha|频繁|限流|风控|429)/i;
+    let attempt = 0;
+    for (;;) {
+      try {
+        return await adapter.runCheckin(acc);
+      } catch (err) {
+        const msg = (err && err.message) || String(err);
+        if (attempt >= max || noRetry.test(msg)) throw err;
+        const wait = delays[Math.min(attempt, delays.length - 1)];
+        this._log("签到重试 " + (attempt + 1) + "/" + max + "（" + Math.round(wait / 1000) + "s 后）：" + msg);
+        await new Promise((r) => setTimeout(r, wait));
+        attempt += 1;
+      }
+    }
+  }
+
   async runOnce(sitesArg) {
     if (this._running) {
       return fail("签到正在执行中，请稍后再试");
@@ -357,7 +409,7 @@ class Server {
           this._log(`签到 ${adapter.name}${who}…`);
           try {
             if (!adapter.isConfigured(acc)) throw new Error("该账号尚未配置凭据");
-            const r = await adapter.runCheckin(acc);
+            const r = await this._runCheckinWithRetry(adapter, acc, cfg);
             await this._snapshotBalance(adapter, acc, { from: "checkin" }); // 签到成功后刷新余额快照（失败不致命）
             this._accumDailyReward(adapter, acc, r); // 当天签到奖励累计（right_forum/ypojie）（0 点重置）
             this._snapshotHold(adapter, acc, r); // 非余额系当前持有量快照（hero 大数字，复用响应字段不触网）
@@ -423,8 +475,9 @@ class Server {
     const adapter = ADAPTERS[site];
     if (!adapter) return fail(`未知站点：${site}`);
     if (accountId == null || accountId === "") return fail("缺少 account_id");
-    if (this._running) return fail("签到正在执行中，请稍后再试");
-    this._running = true;
+    // FC-10：批量/测试占用中时排队等待（最多 60 秒），不再一上来就失败
+    const gotLock = await this._acquireRunLock(60000);
+    if (!gotLock) return fail("签到正在执行中，已排队等待 60 秒仍被占用，请稍后再试");
     try {
       const cfg = this._store.getConfig();
       if (!cfg.enabled) return fail("总开关未开启（设置 → 应用启用）");
@@ -451,7 +504,7 @@ class Server {
       let history;
       try {
         if (!adapter.isConfigured(acc)) throw new Error("该账号尚未配置凭据");
-        const r = await adapter.runCheckin(acc);
+        const r = await this._runCheckinWithRetry(adapter, acc, cfg);
         await this._snapshotBalance(adapter, acc, { from: "checkin" }); // 签到成功后刷新余额快照（失败不致命）
         this._accumDailyReward(adapter, acc, r); // 当天签到奖励累计（0 点重置）
         this._snapshotHold(adapter, acc, r); // 非余额系当前持有量快照（hero 大数字，复用响应字段不触网）
@@ -500,7 +553,7 @@ class Server {
       return ok(payload, okRun ? result.status : "执行失败");
     } finally {
       this._restoreInjectedProxy(); // 异常逃逸兜底：确保注入字段不残留
-      this._running = false;
+      this._releaseRunLock();
     }
   }
 

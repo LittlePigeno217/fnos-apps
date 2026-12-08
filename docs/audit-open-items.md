@@ -151,3 +151,15 @@
 | UI-2 | `--danger` 未定义但 `.btn-danger:hover` 硬编码 `#ef4444` | `ui/index.html`（`:root` 与暗色块） | **补 `--danger` / `--danger-soft` 定义**（亮色 `#EF4444`、暗色 `#F26C63`），hover 改用变量，不再硬编码 |
 
 自检：`node --check` 三个后端文件 + 页面脚本全部通过；checkin 测试 5 pass / 0 fail；p115assistant 回归 644 pass / 0 fail；manifest `--check` exit 0。
+
+## F. 已修（2026-12-09，三项会改变行为）
+
+| 编号 | 内容 | 处理 | 说明 |
+|---|---|---|---|
+| FC-3 | `retry_count` 设置项无效（只有回显/校验，运行时无重试） | **实现生效**（保留设置项） | 新增 `Server._runCheckinWithRetry()`：对「执行失败」按 `retry_count` 重试，**最多 3 次**（钳制，避免把站点惹到限流），退避间隔 3s / 8s / 15s；**人机验证/验证码/限流/风控/429 类错误不重试**；已签到/跳过分支不重试。`runOnce` 与 `runAccount` 两个执行点都接入。UI 说明同步改成「实际最多重试 3 次，间隔 3s/8s/15s，人机验证/限流类错误不重试」 |
+| FC-9 | `main.js` 不解析 `--socket` / `--data` / `--log` | **实现** | 新增 `server/argv.js`（`parseArgv` / `resolvePaths`），支持 `--k=v` 与 `--k v`；优先级 **CLI > 环境变量（CHECKIN_DATA_DIR / CHECKIN_SOCKET）> 默认路径**；`--log` 解析为绝对路径，默认 `<数据目录>/app.log`；日志读取/清空改为统一走 `LOG_PATH` |
+| FC-10 | 全局运行锁让单账号运行直接被拒 | **改为排队** | 新增可排队锁 `_acquireRunLock(timeoutMs)` / `_releaseRunLock()`（FIFO，锁直接移交，避免惊群）；`runAccount` 在批量/测试占用时**排队等待最多 60 秒**，仍占用才返回「已排队等待 60 秒仍被占用」；`runOnce` 与 `testLogin` 保持原「忙则拒绝」语义不变 |
+| FC-15 | 手动签到是否也发通知 | **不动** | 等用户决定 |
+
+测试：新增 `tests/argv-and-lock.test.js`（A1–A7：argv 两种写法/路径优先级/排队移交/排队超时/重试生效/`retry_count=0` 与验证码不重试/上限钳到 3）；
+checkin 全量 **12 pass / 0 fail**（原 5 + 7）；p115assistant 回归 **644 pass / 0 fail**；manifest `--check` exit 0（14 文件）。

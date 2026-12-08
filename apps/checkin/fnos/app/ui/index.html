@@ -518,7 +518,7 @@
               <input class="input mono" type="text" id="cfgCron" placeholder="08:10" style="max-width:130px">
             </div>
             <div class="setting-row">
-              <div><div class="setting-label">失败重试</div><div class="setting-desc">站点失败时的重试次数（1-10）</div></div>
+              <div><div class="setting-label">失败重试</div><div class="setting-desc">站点失败时的重试次数（1-10；实际最多重试 3 次，间隔 3s/8s/15s，人机验证/限流类错误不重试）</div></div>
               <input class="input mono" type="text" id="cfgRetry" placeholder="3" style="max-width:110px">
             </div>
           </div>
