@@ -374,6 +374,8 @@
   tbody tr:hover td { background: var(--surface); }
   th.tag, td.tag { color: var(--muted); font-size: 12px; }
 
+  /* 网盘列表选中行（重命名作用对象） */
+  #driveTable tbody tr.is-sel{  background: var(--surface); box-shadow: inset 3px 0 0 var(--accent); }
   /* 网盘列表：整页不滚，只在表格这层滚；表头 sticky 相对这一层生效。
      高度由下方 :has() 弹性链分配（.content → #tab-drive → .tab-stack → 表格卡 → .table-wrap），
      不再用按视口高度手算阈值这类魔法数：页头高度一变就得重算。 */
@@ -1498,6 +1500,21 @@
         </div>
       </div>
 
+      <!-- 名称输入弹窗（新建文件夹 / 重命名共用；Esc 取消、Tab 焦点陷阱、就地校验） -->
+      <div id="nameDialog" class="qr-overlay" hidden>
+        <div class="qr-card ui-dialog" role="dialog" aria-modal="true" aria-labelledby="nameDialogTitle" aria-describedby="nameDialogDesc">
+          <h3 id="nameDialogTitle">新建文件夹</h3>
+          <p class="ui-dialog-desc" id="nameDialogDesc"></p>
+          <label class="muted" for="nameDialogInput" id="nameDialogLabel" style="font-size:12px">名称</label>
+          <input class="input" id="nameDialogInput" style="width:100%;margin-top:6px" autocomplete="off" maxlength="200">
+          <p class="err" id="nameDialogHint" hidden></p>
+          <div class="ui-dialog-actions">
+            <button class="btn" id="nameDialogCancel">取消</button>
+            <button class="btn primary" id="nameDialogOk">确定</button>
+          </div>
+        </div>
+      </div>
+
       <!-- 网盘：位置 → 操作 → 列表 -->
       <section id="tab-drive" class="pane">
         <div class="tab-stack">
@@ -1515,6 +1532,14 @@
               <button class="btn" onclick="refreshDrive()">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 3v6h-6"/></svg>
                 刷新
+              </button>
+              <button class="btn" id="mkdirBtn" onclick="diskMkdirFlow()" aria-label="在当前目录新建文件夹">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v6M9 14h6"/></svg>
+                新建文件夹
+              </button>
+              <button class="btn" id="renameBtn" onclick="diskRenameFlow()" disabled aria-label="重命名当前选中的文件或目录">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4l10-10a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>
+                重命名
               </button>
             </div>
           </div>
@@ -4847,6 +4872,155 @@ async function enterRecords(){
   }
 }
 
+/* ---- 网盘：新建文件夹 / 重命名（接 disk_mkdir / disk_rename）---- */
+let driveSel = null;
+let _nameDlgResolve = null;
+
+/** 名称校验：非空、不含非法字符、不是 . / ..、长度 ≤200 */
+function validateDiskName(raw) {
+  const v = String(raw == null ? "" : raw).trim();
+  if (!v) return{  ok: false, msg: "名称不能为空" };
+  if (v === "." || v === "..") return{  ok: false, msg: "名称不能是 . 或 .." };
+  if (/[\\/:*?"<>|]/.test(v)) return{  ok: false, msg: '名称不能包含 / \\ : * ? " < > |' };
+  if (/[\u0000-\u001f]/.test(v)) return{  ok: false, msg: "名称不能包含控制字符" };
+  if (v.length > 200) return{  ok: false, msg: "名称过长（最多 200 个字符）" };
+  return{  ok: true, value: v };
+}
+
+function bindNameDialog() {
+  const box = el("nameDialog");
+  if (!box || box.dataset.bound === "1") return;
+  box.dataset.bound = "1";
+  el("nameDialogCancel").addEventListener("click", function (){  closeNameDialog(null); });
+  el("nameDialogOk").addEventListener("click", submitNameDialog);
+  el("nameDialogInput").addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      submitNameDialog();
+    }
+  });
+  box.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      closeNameDialog(null);
+      return;
+    }
+    if (ev.key !== "Tab") return;
+    const items = box.querySelectorAll("button:not([hidden]), input:not([hidden])");
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (ev.shiftKey && document.activeElement === first) {
+      ev.preventDefault();
+      last.focus();
+    } else if (!ev.shiftKey && document.activeElement === last) {
+      ev.preventDefault();
+      first.focus();
+    }
+  });
+  box.addEventListener("click", function (ev) {
+    if (ev.target === box) closeNameDialog(null);
+  });
+}
+
+function openNameDialog(opts) {
+  bindNameDialog();
+  const box = el("nameDialog");
+  if (!box) return Promise.resolve(null);
+  if (_nameDlgResolve) {
+    _nameDlgResolve(null);
+    _nameDlgResolve = null;
+  }
+  el("nameDialogTitle").textContent = opts.title || "输入名称";
+  el("nameDialogDesc").textContent = opts.desc || "";
+  el("nameDialogLabel").textContent = opts.label || "名称";
+  el("nameDialogInput").value = opts.value || "";
+  el("nameDialogHint").hidden = true;
+  el("nameDialogHint").textContent = "";
+  el("nameDialogOk").textContent = opts.okText || "确定";
+  box.hidden = false;
+  const input = el("nameDialogInput");
+  input.focus({ preventScroll: true });
+  try {
+    input.setSelectionRange(0, String(input.value).length);
+  } catch (e) {
+    /* 选区失败忽略 */
+  }
+  return new Promise(function (resolve) {
+    _nameDlgResolve = resolve;
+  });
+}
+
+function submitNameDialog() {
+  const checked = validateDiskName(el("nameDialogInput").value);
+  if (!checked.ok) {
+    const hint = el("nameDialogHint");
+    hint.textContent = checked.msg;
+    hint.hidden = false;
+    el("nameDialogInput").focus({ preventScroll: true });
+    return;
+  }
+  closeNameDialog(checked.value);
+}
+
+function closeNameDialog(value) {
+  const box = el("nameDialog");
+  if (box) box.hidden = true;
+  const done = _nameDlgResolve;
+  _nameDlgResolve = null;
+  if (done) done(value == null ? null : value);
+}
+
+/** 高亮选中行（重命名作用对象），同时启用工具栏「重命名」 */
+function selectDriveRow(tr, it) {
+  const tb = el("driveTable").querySelector("tbody");
+  tb.querySelectorAll("tr.is-sel").forEach(function (row){  row.classList.remove("is-sel"); });
+  tr.classList.add("is-sel");
+  driveSel ={  id: it.id, name: it.name, is_dir: !!it.is_dir };
+  const btn = el("renameBtn");
+  if (btn) btn.disabled = false;
+}
+
+function clearDriveSel() {
+  driveSel = null;
+  const btn = el("renameBtn");
+  if (btn) btn.disabled = true;
+}
+
+async function diskMkdirFlow() {
+  const name = await openNameDialog({ title: "新建文件夹", desc: "在当前位置新建一个文件夹", label: "文件夹名称", okText: "创建" });
+  if (name == null) return;
+  const r = await call("disk_mkdir", "POST",{  cid: cid, name: name });
+  showToast(r.message || (r.success ? "已新建文件夹" : "新建失败"), r.success);
+  if (r.success) refreshDrive();
+}
+
+async function diskRenameFlow() {
+  if (!driveSel) {
+    showToast("请先点一行选中要重命名的文件或目录", false);
+    return;
+  }
+  const target = driveSel;
+  const name = await openNameDialog({
+    title: "重命名",
+    desc: "原名称：" + target.name + (target.is_dir ? "（目录）" : ""),
+    label: "新名称",
+    value: target.name,
+    okText: "改名",
+  });
+  if (name == null) return;
+  if (name === target.name) {
+    showToast("新名称与原名称一样，未做修改");
+    return;
+  }
+  const r = await call("disk_rename", "POST",{  file_id: target.id, name: name });
+  showToast(r.message || (r.success ? "已重命名" : "重命名失败"), r.success);
+  if (r.success) {
+    clearDriveSel();
+    refreshDrive();
+  }
+}
+
 /* ---- 网盘 ---- */
 // stack 记录从根到当前目录的 id 链（不含根 0）；nameStack 同步记录目录名用于路径显示；cid 是当前目录 id。
 let cid="0", stack=[], nameStack=[];
@@ -4861,6 +5035,7 @@ function renderDriveCrumb(){
 let driveLoadSeq=0;
 async function refreshDrive(){
   const seq=++driveLoadSeq;
+  clearDriveSel();
   closeLinkResult(); renderDriveCrumb();
   const sk = el("driveSkeleton"), empty = el("driveEmpty");
   if (sk) sk.hidden = false;
@@ -4920,9 +5095,15 @@ async function refreshDrive(){
       if (del){ ev.stopPropagation(); deleteItem(del.dataset.del); return; }
       const ent=ev.target.closest("button[data-enter]");
       if (ent){ ev.stopPropagation(); enterDir(ent.dataset.enter, it.name); return; }
+      // 单击选中（重命名作用对象）；目录双击或点「打开」进入
+      selectDriveRow(tr, it);
+    });
+    tr.addEventListener("dblclick", (ev)=>{
+      if (ev.target.closest("button")) return;
       if (it.is_dir) enterDir(it.id, it.name);
     });
     if (it.is_dir) makeRowInteractive(tr, ()=>enterDir(it.id, it.name));
+    else makeRowInteractive(tr, ()=>selectDriveRow(tr, it));
     tb.appendChild(tr);
   }
 }

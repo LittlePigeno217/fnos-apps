@@ -4533,23 +4533,6 @@ class Server {
     return this.store._dir || "/vol1/@appdata/p115assistant";
   }
 
-  // fnOS 账号凭据（仅用于自动登录 trim-cli 执行安装预检；密码不进前端/日志）
-  async fnosLogin(payload) {
-    payload = payload || {};
-    const username = String(payload.username || "").trim();
-    const password = String(payload.password || "");
-    if (!username || !password) return error("请填写 fnOS 账号和密码");
-    this.store.updateConfig({ fnos_username: username, fnos_password: password });
-    this.recordLog("已保存 fnOS 凭据（用于自动安装预检）", "INFO", "CONFIG");
-    return ok({ username }, "已保存");
-  }
-
-  async fnosForget() {
-    this.store.updateConfig({ fnos_username: "", fnos_password: "" });
-    this.recordLog("已清除 fnOS 凭据", "INFO", "CONFIG");
-    return ok(undefined, "已清除");
-  }
-
   // ── 功能热更新（不更新 fpk，直接热更运行时文件）──
   _appDir() {
     return process.env.TRIM_APPDEST || "/vol1/@appcenter/p115assistant";

@@ -89,8 +89,6 @@ const ACTIONS = new Map([
   ["strm_delete_resolve", ["POST", "strmDeleteResolve"]],
   ["task_cancel", ["POST", "taskCancel"]],
   ["checkin_now", ["POST", "checkinNow"]],
-  ["fnos_login", ["POST", "fnosLogin"]],
-  ["fnos_forget", ["POST", "fnosForget"]],
   ["check_hotfix", ["GET", "checkHotfix"]],
   ["apply_hotfix", ["POST", "applyHotfix"]],
   ["link", ["GET", "link"]],
