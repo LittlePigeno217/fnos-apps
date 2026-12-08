@@ -163,3 +163,18 @@
 
 测试：新增 `tests/argv-and-lock.test.js`（A1–A7：argv 两种写法/路径优先级/排队移交/排队超时/重试生效/`retry_count=0` 与验证码不重试/上限钳到 3）；
 checkin 全量 **12 pass / 0 fail**（原 5 + 7）；p115assistant 回归 **644 pass / 0 fail**；manifest `--check` exit 0（14 文件）。
+
+## G. 已修（2026-12-09，FC-15 通知来源）
+
+用户决定：**只有自动签到发通知，手动签到不发。**
+
+| 项 | 处理 |
+|---|---|
+| 来源标记 | `runOnce(sitesArg, opts)` / `runAccount(site, accountId, opts)` 增加显式 `opts.trigger`；`_triggerOf()` 只认 `"manual"`，其余（缺省/非法）一律归一化为 `"auto"`——不靠"是否有界面在调用"猜测 |
+| 手动 | `main.js` 路由表（界面入口）显式传 `{ trigger: "manual" }`：`runOnce` 与 `runAccount` 两个入口 |
+| 自动 | 定时全量 `api.runOnce()`、补签 `api.runAccount(trg.site, trg.account_id)` 保持不带标记 → 归一化为 `auto`，照常发通知 |
+| 通知判定 | 新增 `_shouldNotify(cfg, trigger)`：`this._notifier && cfg.notify_enabled === true && trigger === "auto"` 才发；手动时日志记「手动触发：本次签到不发送通知」 |
+| 不变 | 签到记录、history、失败集、余额/持有快照、日志写入全部照旧，只是不发通知 |
+
+测试：新增 `tests/notify-trigger.test.js`（N1–N5：自动发/手动不发/通知关闭或未配置不发/来源归一化/路由表与定时调用点的静态核对）；
+checkin 全量 **17 pass / 0 fail**（12 + 5）；p115assistant 回归 **644 pass / 0 fail**；manifest `--check` exit 0（14 文件）。

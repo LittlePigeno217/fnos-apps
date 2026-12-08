@@ -267,8 +267,9 @@ const ACTION_HANDLERS = {
   getConfig: () => api.getConfig(),
   saveConfig: (body) => api.saveConfig(body),
   status: () => api.status(),
-  runOnce: (body) => api.runOnce(body.sites),
-  runAccount: (body) => api.runAccount(body.site, body.account_id),
+  // FC-15：界面上的手动签到显式标记为 manual → 不发飞书通知（定时/补签走默认 auto，照常发）
+  runOnce: (body) => api.runOnce(body.sites,{  trigger: "manual" }),
+  runAccount: (body) => api.runAccount(body.site, body.account_id,{  trigger: "manual" }),
   points: () => api.points(),
   siteTitles: () => api.siteTitles(),
   // 1.9.5：品牌名探测（读端点，?url= 单 URL → 清洗后品牌名）

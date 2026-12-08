@@ -316,6 +316,16 @@ class Server {
   }
 
   /** 立即执行签到：全部启用的站点；sites 参数可选（仅执行指定站点） */
+  /** FC-15：只有自动触发（定时/补签）发通知；界面上手动点的不发。 */
+  _shouldNotify(cfg, trigger) {
+    return !!(this._notifier && cfg && cfg.notify_enabled === true && trigger === "auto");
+  }
+
+  /** 归一化触发来源：只认显式标记，缺省按自动处理（避免漏发定时通知） */
+  _triggerOf(opts) {
+    return (opts && opts.trigger === "manual") ? "manual" : "auto";
+  }
+
   /** FC-10：可排队运行锁。批量/测试占用时，单账号运行排队等待而不是立即失败。 */
   _acquireRunLock(timeoutMs) {
     if (!this._running) {
@@ -368,7 +378,8 @@ class Server {
     }
   }
 
-  async runOnce(sitesArg) {
+  async runOnce(sitesArg, opts) {
+    const trigger = this._triggerOf(opts);   // FC-15：manual = 界面手动触发（不发通知）
     if (this._running) {
       return fail("签到正在执行中，请稍后再试");
     }
@@ -452,10 +463,12 @@ class Server {
         warnings.push("配置保存失败：会话/失败集变更未持久化");
       }
       const allOk = results.length > 0 && results.every((r) => r.status !== "执行失败");
-      if (this._notifier && cfg.notify_enabled) {
+      if (this._shouldNotify(cfg, trigger)) {
         const text = this._notifier.buildNotifyText("签到工具", results);
         const sent = await this._notifier.sendText(cfg.feishu_webhook, text);
         if (sent) this._log("签到通知已发送");
+      } else if (trigger === "manual") {
+        this._log("手动触发：本次签到不发送通知");
       }
       const payload = { results, summary: allOk ? "全部成功" : (results.length ? "部分成功" : "无启用的站点"), total: results.length, success_count: results.filter((r) => r.status !== "执行失败").length };
       if (warnings.length) payload.warnings = warnings;
@@ -471,7 +484,8 @@ class Server {
    * 复用 runOnce 的单账号执行逻辑（isConfigured → runCheckin → snapshotBalance → 落 history）。
    * 返回该账号结果（成功/已签到/失败原因 + reward/total），无该账号返回明确错误。
    */
-  async runAccount(site, accountId) {
+  async runAccount(site, accountId, opts) {
+    const trigger = this._triggerOf(opts);   // FC-15：手动单账号签到不发通知
     const adapter = ADAPTERS[site];
     if (!adapter) return fail(`未知站点：${site}`);
     if (accountId == null || accountId === "") return fail("缺少 account_id");
@@ -542,10 +556,12 @@ class Server {
         console.error(`单账号签到后配置落盘失败（session 续期未持久化）：${(e && e.message) || e}（${cp}）`);
         warnings.push("配置保存失败：会话/失败集变更未持久化");
       }
-      if (this._notifier && cfg.notify_enabled) {
+      if (this._shouldNotify(cfg, trigger)) {
         const text = this._notifier.buildNotifyText("签到工具", [result]);
         const sent = await this._notifier.sendText(cfg.feishu_webhook, text);
         if (sent) this._log("单账号签到通知已发送");
+      } else if (trigger === "manual") {
+        this._log("手动触发：本次单账号签到不发送通知");
       }
       const okRun = result.status !== "执行失败";
       const payload = { result, success_count: okRun ? 1 : 0, total: 1 };
