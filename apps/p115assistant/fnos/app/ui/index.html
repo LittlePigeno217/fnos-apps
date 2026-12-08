@@ -4,6 +4,21 @@
 <meta charset="utf-8">
 <title>115网盘助手</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script id="themeBoot">
+/* 主题首帧：在样式生效前定好 data-theme，避免"跟随系统亮色"的用户先看到一帧暗色。
+   pref = light | dark | system（记在 localStorage），eff = 实际渲染的 light | dark。
+   <html> 的静态标记不带 data-theme：脚本没跑起来时按暗色（与旧版观感一致）。 */
+(function(){
+  var K = "p115.theme", pref = "system", v = null;
+  try { v = localStorage.getItem(K); } catch (e) {}
+  if (v === "light" || v === "dark" || v === "system") pref = v;
+  var m = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
+  var eff = pref === "light" ? "light" : pref === "dark" ? "dark" : (m && m.matches ? "light" : "dark");
+  var d = document.documentElement;
+  d.setAttribute("data-theme", eff);
+  d.setAttribute("data-theme-pref", pref);
+})();
+</script>
 <style>
   /* ==========================================================================
      115网盘助手 · fnOS 原生风视觉层
@@ -138,6 +153,85 @@
   }
   html[data-density="comfortable"] {
     --density-row: 40px; --density-gap: 24px; --density-pad: 20px; --density-fs: 14px;
+  }
+
+  /* ==========================================================================
+     亮色主题（v1.8.3）：挂 html[data-theme="light"]，覆盖同一批颜色令牌。
+     原则：不是简单反色。暗色靠"白色半透明"做描边/高光/微光，浅底上会直接消失，
+     这里一律换深色系（rgba(31,35,41,x) 描边、rgba(16,24,40,x) 阴影/遮罩）；
+     遮罩浓度也要降（.62 的黑压在浅底上会糊成深灰块）。
+     文字令牌按实测对比度取值：正文 ≥4.5:1、次要 ≥3:1（见 tests/theme-light.test.js）。
+     :root 保持暗色初值不动（U2/B4/W5 快照锁的是 :root），亮色只在这里覆写。
+     ========================================================================== */
+  html[data-theme="light"] { color-scheme: light;
+    /* 底色层：页底浅灰、卡片纯白、侧栏白 —— 分层靠描边，不靠色差 */
+    --bg: #F5F6F8;
+    --card: #FFFFFF;
+    --sidebar: #FFFFFF;
+    --surface: #F1F3F5;
+    --surface-active: #E6E9EE;
+    --ink: #1F2329;
+    --muted: #596271;
+    --placeholder: #6B7480;
+    /* 描边 / 分隔 / 叠层：深色半透明，浅底可见 */
+    --border: rgba(31, 35, 41, .10);
+    --border-strong: rgba(31, 35, 41, .16);
+    --border-hover: rgba(31, 35, 41, .24);
+    --shadow-inset: rgba(31, 35, 41, .06);
+    --hover: rgba(31, 35, 41, .05);
+    --hover-faint: rgba(31, 35, 41, .035);
+    --track: rgba(31, 35, 41, .18);
+    --scroll-thumb: rgba(31, 35, 41, .16);
+    --scroll-thumb-hover: rgba(31, 35, 41, .28);
+    /* 阴影 / 遮罩：冷黑低透明度 */
+    --shadow: 0 1px 2px rgba(16, 24, 40, .08);
+    --shadow-pop: 0 8px 28px rgba(16, 24, 40, .14), 0 1px 2px rgba(16, 24, 40, .08);
+    --shade-soft: rgba(16, 24, 40, .06);
+    --shade-hair: rgba(16, 24, 40, .05);
+    --overlay: rgba(16, 24, 40, .40);
+    /* 强调色：填充沿用品牌蓝，hover/按下压深；文字色用深一档保 4.5:1 */
+    --accent: #1677FF;
+    --accent-deep: #0E56CC;
+    --accent-strong: #0A4CB8;
+    --accent-active: #08419E;
+    --accent-soft: rgba(22, 119, 255, .10);
+    --accent-text: #1450C8;
+    --accent-edge: rgba(22, 119, 255, .28);
+    --accent-edge-strong: rgba(22, 119, 255, .38);
+    --focus: 0 0 0 3px rgba(22, 119, 255, .28);
+    --on-accent: #FFFFFF;
+    /* 成功 / 警告 / 危险：填充压深、文字更深；淡底透明度整体下调 */
+    --ok: #2F9E12;
+    --ok-glow: rgba(47, 158, 18, .12);
+    --ok-border: rgba(47, 158, 18, .30);
+    --ok-text: #1F7A0C;
+    --warn: #D48806;
+    --warn-text: #8A5300;
+    --warn-tint: rgba(212, 136, 6, .12);
+    --danger: #D9363E;
+    --err: #C01717;
+    --danger-tint: rgba(193, 23, 23, .06);
+    --danger-tint-strong: rgba(193, 23, 23, .08);
+    --danger-tint-active: rgba(193, 23, 23, .12);
+    --danger-edge-soft: rgba(193, 23, 23, .20);
+    --danger-edge: rgba(193, 23, 23, .28);
+    --danger-edge-strong: rgba(193, 23, 23, .40);
+    --danger-ring: rgba(193, 23, 23, .24);
+    --danger-alt-tint: rgba(170, 32, 40, .05);
+    --danger-alt-edge: rgba(170, 32, 40, .20);
+    /* toast：浅底卡片 + 深字（暗色那套是深底白字，靠下面一条规则改字色） */
+    --toast-bg: #FFFFFF;
+    --toast-err-bg: #FFF1F0;
+    /* 终端 / 日志面板：浅底深字，等级色换成浅底安全色 */
+    --term-bg: #F7F8FA;
+    --term-ink: #1F2329;
+    --term-muted: #596271;
+    --log-head: #EDEFF2;
+    --log-time: #596271;
+    --log-type: #1450C8;
+    --log-error: #C01717;
+    --log-warn: #8A5300;
+    --log-info: #596271;
   }
 
   * { box-sizing: border-box; }
@@ -382,6 +476,24 @@
   .switch input:checked + .track { background: var(--accent); }
   .switch input:checked + .track::after { transform: translateX(18px); }
   .switch input:focus-visible + .track { box-shadow: var(--focus); }
+  /* 亮色：轨道是深色半透明，球改用卡片白，否则 --ink 会把球画成深色圆点 */
+  html[data-theme="light"] .switch .track::after { background: var(--card); }
+
+  /* ---------- 外观：三档主题分段控件（亮色 / 暗色 / 跟随系统） ---------- */
+  .theme-pick {
+    display: inline-flex; border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+    background: var(--card); overflow: hidden;
+  }
+  .theme-pick button {
+    appearance: none; -webkit-appearance: none; border: 0; margin: 0; cursor: pointer;
+    background: transparent; color: var(--muted); font: inherit; font-size: 12px; line-height: 1;
+    padding: var(--sp-2) var(--sp-3); border-left: 1px solid var(--border); white-space: nowrap;
+    transition: background .16s ease, color .16s ease;
+  }
+  .theme-pick button:first-child { border-left: 0; }
+  .theme-pick button:hover { background: var(--hover); color: var(--ink); }
+  .theme-pick button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+  .theme-pick button:focus-visible { outline: none; box-shadow: var(--focus); }
 
   /* ---------- 表格 ---------- */
   .table-wrap { overflow-x: auto; overscroll-behavior-x: contain; border-radius: var(--radius-sm); }
@@ -879,6 +991,9 @@
     animation: toast-in .16s ease-out;
   }
   .toast-err { background: var(--toast-err-bg); color: var(--err); }
+  /* 亮色：toast 是浅底卡片，字色改深（暗色那套是深底白字，走 --on-accent） */
+  html[data-theme="light"] .toast { color: var(--ink); border: 1px solid var(--border-strong); }
+  html[data-theme="light"] .toast-err { color: var(--err); border-color: var(--danger-edge); }
   @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 6px); } to { opacity: 1; transform: translate(-50%, 0); } }
 
   /* ---------- 单层滚动：上传 / 记录 / STRM 三页 ----------
@@ -1372,7 +1487,7 @@
       </button>
     </nav>
     <div class="sidebar-foot">
-      <span class="ver" id="appVersion">v1.8.2</span>
+      <span class="ver" id="appVersion">v1.8.3</span>
       <button class="btn btn-sm" id="hotfixMiniBtn" onclick="hotfixMiniClick()" title="检查并应用功能更新（免 fpk）">检查功能更新</button>
     </div>
     <div class="sidebar-foot-status" id="hotfixMiniStatus" hidden></div>
@@ -1872,6 +1987,22 @@
               <span class="grow"></span>
               <button class="btn primary" id="saveAllBtn" type="button" onclick="withBusy(this,()=>saveAllCfg())" disabled>保存全部更改</button>
             </div>
+          <div class="settings-group" id="appearanceGroup">
+            <header>外观</header>
+            <div class="setting-row">
+              <div class="setting-main">
+                <div class="setting-label">主题</div>
+                <div class="setting-desc">亮色 / 暗色 / 跟随系统。选择只记在本机浏览器，刷新与重启都保持；选「跟随系统」时随操作系统的明暗自动切换。</div>
+              </div>
+              <div class="setting-control">
+                <div class="theme-pick" id="themePick" role="group" aria-label="主题">
+                  <button type="button" data-theme-pref="light" aria-pressed="false">亮色</button>
+                  <button type="button" data-theme-pref="dark" aria-pressed="false">暗色</button>
+                  <button type="button" data-theme-pref="system" aria-pressed="false">跟随系统</button>
+                </div>
+              </div>
+            </div>
+          </div>
           <div class="settings-group">
             <header>服务与接入</header>
             <div class="setting-row">
@@ -4934,7 +5065,52 @@ function setAuth(text, on){
   renderAccount(on ? { authenticated:true, user_id: String(text||"").replace(/^已登录（用户 |）$/g,"") } : null);
 }
 
+/* ---- 主题：亮色 / 暗色 / 跟随系统 ----
+   三档只存用户偏好（localStorage: p115.theme），实际渲染由 resolveTheme 折算成
+   data-theme=light|dark；首帧已在 <head> 的内联脚本里定好，这里只负责后续切换与按钮态。 */
+const THEME_KEY = "p115.theme";
+const THEME_PREFS = ["light", "dark", "system"];
+function themeMql(){ return window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null; }
+function themePref(){
+  try { const v = localStorage.getItem(THEME_KEY); return THEME_PREFS.indexOf(v) >= 0 ? v : "system"; }
+  catch (e) { return "system"; }
+}
+function resolveTheme(pref){
+  if (pref === "light" || pref === "dark") return pref;
+  const m = themeMql();
+  return m && m.matches ? "light" : "dark";   // 读不到系统偏好时按暗色（与旧版观感一致）
+}
+function applyTheme(pref){
+  const eff = resolveTheme(pref);
+  const root = document.documentElement;
+  root.setAttribute("data-theme-pref", pref);
+  root.setAttribute("data-theme", eff);
+  document.querySelectorAll("#themePick [data-theme-pref]").forEach(function(b){
+    b.setAttribute("aria-pressed", String(b.getAttribute("data-theme-pref") === pref));
+  });
+}
+function setThemePref(pref){
+  if (THEME_PREFS.indexOf(pref) < 0) return;
+  try { localStorage.setItem(THEME_KEY, pref); } catch (e) {}
+  applyTheme(pref);
+}
+function initTheme(){
+  applyTheme(themePref());
+  const m = themeMql();
+  if (m){
+    const onSys = function(){ if (themePref() === "system") applyTheme("system"); };
+    if (m.addEventListener) m.addEventListener("change", onSys);
+    else if (m.addListener) m.addListener(onSys);
+  }
+  const pick = el("themePick");
+  if (pick) pick.addEventListener("click", function(ev){
+    const btn = ev.target && ev.target.closest ? ev.target.closest("[data-theme-pref]") : null;
+    if (btn) setThemePref(btn.getAttribute("data-theme-pref"));
+  });
+}
+
 async function boot(){
+  initTheme();
   await refreshDrive();
   const s = await call("status");
   if (s.success && s.data){ lastAuthStatus=s.data; applyAuthStatus(lastAuthStatus); renderAccount(s.data); }

@@ -110,9 +110,21 @@ function contrast(fgToken, bg) {
 // ── U1：:root 之外只剩身份色 ──────────────────────────────────
 test("U1 归并完成：:root 之外只剩 6 个身份色（#E8451C 随 brand 删除）", function () {
   const IDENTITY = new Set(["#e8451c", "#e5544a", "#ddae45", "#4ca968", "#7a5af8", "#b25c1b", "#7a8794"]);
+  // v1.8.3：亮色主题块是第二个"令牌定义处"，与 :root 一样不属于"散落在规则里的字面量"，
+  // 否则整套亮色令牌都会被判成未归并的硬编码（该块自身由 theme-light.test.js 检查）。
+  const lightAt = root.lines.findIndex((l) => l.trim().startsWith('html[data-theme="light"] {'));
+  let lightEnd = lightAt;
+  if (lightAt >= 0) {
+    let d = 0;
+    for (let i = lightAt; i < root.styleEnd; i += 1) {
+      d += (root.lines[i].match(/\{/g) || []).length - (root.lines[i].match(/\}/g) || []).length;
+      if (d <= 0) { lightEnd = i; break; }
+    }
+  }
   const found = [];
   for (let i = root.styleStart; i < root.styleEnd; i += 1) {
     if (i >= root.start && i <= root.end) continue;
+    if (lightAt >= 0 && i >= lightAt && i <= lightEnd) continue;
     for (const m of root.lines[i].matchAll(/#[0-9a-fA-F]{3,8}\b/g)) {
       found.push({ line: i + 1, hex: m[0].toLowerCase() });
     }
