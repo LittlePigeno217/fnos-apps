@@ -563,3 +563,75 @@ test("T10 开→关→删→再开→同步：投影不复活，云端零删除"
   assert.equal(server._intents().get(file).state, "pending", "删除意图应被记下");
   assert.equal(server._intents().get(file).armed, false, "P0 阶段意图只记录不执行");
 });
+
+// ── 1.7.10：一次性生成（once:<cid>）的记录也能解析云端坐标 ─────────
+
+test("OC1 一次性记录（带 source_path）删除时改用记录坐标，成功删云端", async () => {
+  const fakeClient = {
+    async getDirList(cid) {
+      return String(cid) === "900"
+        ? [{ n: "VERIFY-E2E.mp4", fid: "91", pc: "pcOnce", fc: "1", size: "3000000" }]
+        : [];
+    },
+    async deleteFile(ids) { (this.batches = this.batches || []).push(ids); return true; },
+  };
+  const ctx = makeServer({ fakeClient });
+  const filePath = path.join(ctx.outDir, "VERIFY-E2E.strm");
+  seedRecord(ctx.server, filePath, {
+    mapping_id: "once:900",
+    name: "VERIFY-E2E.mp4",
+    pickcode: "pcOnce",
+    cloud_dir: "/媒体库/_verify_e2e",
+    cloud_path: "/媒体库/_verify_e2e/VERIFY-E2E.mp4",
+    source_cid: "900",
+    source_path: "/媒体库/_verify_e2e",
+  });
+  const entry = ctx.server._getStrmRecords()["once:900:VERIFY-E2E.strm"];
+  const result = await ctx.watcher._deleteTrackedEntry(filePath, entry, ctx.store.getConfig());
+  assert.equal(result, "deleted", "应当真的删掉");
+  assert.deepEqual((fakeClient.batches || [])[0], ["91"], "第一批就是按 pickcode 命中的媒体 ID");
+});
+
+test("OC2 旧格式一次性记录（没有 source_path）行为不变：unresolved 且零删除", async () => {
+  const fakeClient = {
+    async getDirList() { return [{ n: "VERIFY-E2E.mp4", fid: "91", pc: "pcOnce", fc: "1" }]; },
+    async deleteFile(ids) { (this.batches = this.batches || []).push(ids); return true; },
+  };
+  const ctx = makeServer({ fakeClient });
+  const filePath = path.join(ctx.outDir, "legacy.strm");
+  seedRecord(ctx.server, filePath, {
+    mapping_id: "once:900",
+    name: "VERIFY-E2E.mp4",
+    pickcode: "pcOnce",
+    cloud_dir: "/媒体库/_verify_e2e",
+    cloud_path: "/媒体库/_verify_e2e/VERIFY-E2E.mp4",
+    source_cid: "900",
+  });
+  const entry = ctx.server._getStrmRecords()["once:900:legacy.strm"];
+  const result = await ctx.watcher._deleteTrackedEntry(filePath, entry, ctx.store.getConfig());
+  assert.equal(result, "unresolved", "缺坐标时按原逻辑只记录、不删");
+  assert.equal(fakeClient.batches, undefined, "绝不调用 deleteFile");
+});
+
+test("OC3 正常映射仍优先走映射（记录里的坐标即使错也不影响）", async () => {
+  const fakeClient = {
+    async getDirList(cid) {
+      if (String(cid) === "1") return [{ n: "D1", fid: "2", fc: "0" }];
+      if (String(cid) === "2") return [{ n: "a.mkv", fid: "9", pc: "pc1", fc: "1" }];
+      return [];
+    },
+    async deleteFile(ids) { (this.batches = this.batches || []).push(ids); return true; },
+  };
+  const ctx = makeServer({ fakeClient });
+  const filePath = path.join(ctx.outDir, "a.strm");
+  seedRecord(ctx.server, filePath, {
+    cloud_dir: "/Media/D1",
+    cloud_path: "/Media/D1/a.mkv",
+    source_cid: "999",                  // 故意错：映射存在时应被忽略
+    source_path: "/Wrong/Path",         // 故意错：映射存在时应被忽略
+  });
+  const entry = ctx.server._getStrmRecords()["m1:a.strm"];
+  const result = await ctx.watcher._deleteTrackedEntry(filePath, entry, ctx.store.getConfig());
+  assert.equal(result, "deleted");
+  assert.deepEqual((fakeClient.batches || [])[0], ["9"], "映射解析出的媒体 ID");
+});

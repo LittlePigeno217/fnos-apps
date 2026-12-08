@@ -2214,10 +2214,25 @@ class StrmDeleteWatcher {
     const mapping = mappings.find(
       (item) => item && typeof item === "object" && String(item.id || "") === mappingId
     );
-    if (!mapping) {
-      // 一次性任务的记录（once:<cid>）或映射已删除：没有稳定的源根可校验，放弃处理。
+    // 1.7.10：解析优先级 —— ①配置映射（存在即用，行为与以前完全一致）；
+    // ②记录自带的云端坐标（source_cid + source_path，供「对指定目录生成一次」的 once:<cid> 记录）；
+    // ③两者都没有 → unresolved（旧行为：只记录、绝不猜）。
+    const recSourcePath = String(entry.source_path || "").trim();
+    const recSourceCid = String(entry.source_cid || "").trim();
+    let sourcePath = "";
+    let sourceCid = "";
+    if (mapping){ 
+      sourcePath = String(mapping.source_path || mapping.source_name || "/");
+      // 映射存在时以映射的源 cid 为准（记录里的 source_cid 只在映射缺失时使用）。
+      sourceCid = String(mapping.source_cid || entry.source_cid || "0");
+    } else if (recSourcePath && /^[0-9]+$/.test(recSourceCid)) {
+      sourcePath = recSourcePath;
+      sourceCid = recSourceCid;
+      console.log("[STRM] 反向删除：映射 " + mappingId + " 不存在，改用记录自带云端坐标（" + recSourcePath + "）");
+    } else {
+      // 旧格式的一次性记录（没有 source_path）或映射已删除：仍按原逻辑放弃处理。
       // P0-2：这是「不知道删哪个」，不是「云端没有」→ unresolved（保留账本记录）。
-      console.warn(`[STRM] 反向删除跳过 ${filePath}：映射 ${mappingId || "(空)"} 不存在`);
+      console.warn("[STRM] 反向删除跳过 " + filePath + "：映射 " + (mappingId || "(空)") + " 不存在");
       this._server._noteResolveFailure(filePath, "mapping_missing", entry, "delete");
       return "unresolved";
     }
@@ -2227,7 +2242,6 @@ class StrmDeleteWatcher {
       this._server._noteResolveFailure(filePath, "cloud_dir_missing", entry, "delete");
       return "unresolved";
     }
-    const sourcePath = String(mapping.source_path || mapping.source_name || "/");
     const segments = relativeCloudSegments(sourcePath, entry.cloud_dir);
     if (segments === null) {
       console.warn(`[STRM] 反向删除跳过 ${filePath}：云目录 ${entry.cloud_dir || "(空)"} 不在映射源内`);
@@ -2235,7 +2249,6 @@ class StrmDeleteWatcher {
       return "unresolved";
     }
     const client = this._server._getClient();
-    const sourceCid = String(entry.source_cid || mapping.source_cid || "0");
     // chain[0] 是映射源目录根，永不删除；chain 末尾是媒体所在目录。
     const chain = [{ cid: sourceCid, name: null }];
     let parentCid = sourceCid;
@@ -5997,6 +6010,7 @@ class Server {
         cloud_path: target.file.cloudPath,
         cloud_dir: target.file.cloudDir,
         source_cid: String(sourceCid),
+        source_path: String(mapping.source_path || mapping.source_name || ""),
         target_dir: String(targetDir),
         synced_at: nowSec,
       });
@@ -6352,6 +6366,9 @@ class Server {
       cloud_path: String(entry.cloud_path || ""),
       cloud_dir: String(entry.cloud_dir || ""),
       source_cid: String(entry.source_cid || ""),
+      // 1.7.10：记录自带「源根路径」，一次性生成（once:<cid>）没有配置映射时可据此解析云端坐标。
+      // 旧记录没有这个字段 → 空串，解析逻辑自动退回映射（向后兼容）。
+      source_path: String(entry.source_path || (previous && previous.source_path) || ""),
       target_dir: String(entry.target_dir || ""),
       synced_at: parseInt(entry.synced_at, 10) || Math.floor(Date.now() / 1000),
       verify_state: sameFile ? String(previous.verify_state || "") : "",
@@ -7587,6 +7604,7 @@ class Server {
             cloud_path: cloudPath,
             cloud_dir: cloudDir,
             source_cid: targetCid,
+            source_path: String(mapping.source_path || mapping.source_name || ""),
             target_dir: String(targetDir),
             synced_at: Math.floor(Date.now() / 1000),
           });
