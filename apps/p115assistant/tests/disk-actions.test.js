@@ -35,7 +35,7 @@ test("D1 网盘工具栏有「新建文件夹」与「重命名」两个可见�
   assert.equal(html.indexOf('id="renameBtn"'), -1, "工具栏不再有重命名按钮");
   assert.match(html, /新建文件夹/);
   assert.match(html, /重命名/);
-  assert.match(html, /data-rename="\$\{escjs\(it\.id\)\}">重命名<\/button>/, "行内重命名按钮");
+  assert.match(html, /data-rename="\$\{escjs\(it\.id\)\}" aria-label="重命名"/, "行内重命名按钮（aria-label 留全称）");
   assert.match(html, /action=rn \+ rm;/, "目录行只有重命名与删除（单击整行进入）");
   assert.match(html, /rn \+ rm;/, "文件行插入重命名与删除按钮");
   assert.match(html, /const rm = `<button class="btn btn-sm btn-danger" data-del=/, "目录行与文件行都有删除按钮");
@@ -179,7 +179,10 @@ test("D11 表格布局：手机端不溢出、名称可省略、操作列完整�
     "#driveTable.ops{width:196px;}",
     "#driveTable.ops{width:184px;}",
     "#driveTable.col-size{display:none;}",
-    "#driveTabletd.ops.btn{height:34px;padding:08px;font-size:12px;}",
+    "#driveTabletd.ops.btn{height:34px;padding:07px;font-size:12px;white-space:nowrap;}",
+    "#driveTabletd.ops.lbl-full{display:none;}",
+    "#driveTabletd.ops.lbl-short{display:inline;}",
+    "#driveTabletd.ops.lbl-short{display:none;}",
     "#crumb.crumb-seg{max-width:40vw;}",
   ];
   must.forEach(function (needle) {

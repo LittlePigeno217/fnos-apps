@@ -419,6 +419,7 @@
   /* 操作列：按钮右对齐贴住列右缘，顺序与不换行保持不变 */
   #driveTable td.ops { text-align: right; white-space: nowrap; overflow: hidden; }
   #driveTable td.ops .btn + .btn { margin-left: 6px; }
+  #driveTable td.ops .lbl-short { display: none; }
   #driveTable th.ops { text-align: right; }
   #driveTable td.col-mtime { color: var(--muted); font-size: 12px; white-space: nowrap; }
   td.name { font-weight: 500; }
@@ -1245,7 +1246,9 @@
     /* <560：操作列收窄，名称列保留 */
     #driveTable .ops { width: 184px; }
     /* 手机：按钮加高到易点尺寸，三段仍单行不换行 */
-    #driveTable td.ops .btn { height: 34px; padding: 0 8px; font-size: 12px; }
+    #driveTable td.ops .btn { height: 34px; padding: 0 7px; font-size: 12px; white-space: nowrap; }
+    #driveTable td.ops .lbl-full { display: none; }
+    #driveTable td.ops .lbl-short { display: inline; }
     #driveTable td.ops .btn + .btn { margin-left: 4px; }
     #crumb .crumb-seg { max-width: 40vw; }
     #driveTable .col-size { display: none; }   /* 手机不显示大小列，宽度让给名称 */
@@ -5196,14 +5199,18 @@ async function refreshDrive(){
     const glyph = it.is_dir ? ICON_DIR : ICON_FILE;
     const name=it.name;
     const size=it.is_dir?"":fmtSize(it.size);
-    const rn = `<button class="btn btn-sm" data-rename="${escjs(it.id)}">重命名</button>`;
-    const rm = `<button class="btn btn-sm btn-danger" data-del="${escjs(it.id)}">删除</button>`;
+    // 长文案 / 手机短文案两套：只换字，功能与 aria-label 全称不变
+    const lbl = (full, short) => `<span class="lbl-full">${full}</span><span class="lbl-short">${short}</span>`;
+    const lnk = it.pickcode
+      ? `<button class="btn btn-sm" data-link="${escjs(it.pickcode)}" aria-label="获取下载链接" aria-expanded="false">${lbl("取链", "取链")}</button>`
+      : "";
+    const rn = `<button class="btn btn-sm" data-rename="${escjs(it.id)}" aria-label="重命名">${lbl("重命名", "改名")}</button>`;
+    const rm = `<button class="btn btn-sm btn-danger" data-del="${escjs(it.id)}" aria-label="删除">${lbl("删除", "删除")}</button>`;
     let action;
-    if (it.is_dir) {
+    if (it.is_dir){ 
       action=rn + rm;   // 目录：单击整行即进入，无需「打开」按钮
-    } else {
-      action=(it.pickcode?`<button class="btn btn-sm" data-link="${escjs(it.pickcode)}" aria-expanded="false">取链</button>`:"")+
-             rn + rm;
+    } else{ 
+      action=lnk + rn + rm;
     }
     tr.innerHTML=`<td class="name"><span class="glyph">${glyph}</span><span class="name" title="${escAttr(name)}">${esc(name)}</span></td>`+
                  `<td class="col-size size num"><span class="size">${size}</span></td>`+
