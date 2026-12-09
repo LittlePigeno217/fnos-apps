@@ -48,8 +48,8 @@ test("U1 交互行键盘可达（tabindex/role/Enter/Space/focus-visible）", ()
   assert.ok(html.includes('tr[role="button"]:focus-visible'), "必须有可见焦点环");
 });
 
-test("U2 统一错误条：六宿主 + 重试接线 + 失败不清内容", () => {
-  assert.equal((html.match(/class="ui-errorbar"/g) || []).length, 6, "上传/签到/STRM/设置/查重/网盘六个宿主");
+test("U2 统一错误条：五宿主 + 重试接线 + 失败不清内容", () => {
+  assert.equal((html.match(/class="ui-errorbar"/g) || []).length, 5, "上传/签到/STRM/设置/查重五个宿主");
   assert.match(fnSource("showErrorBar"), /data-retry/);
   assert.match(fnSource("retryErrorBar"), /ERR_RETRY\[key\]/);
   assert.ok((html.match(/showErrorBar\(/g) || []).length >= 15, "失败路径必须接错误条");
