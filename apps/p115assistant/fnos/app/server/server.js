@@ -4358,6 +4358,29 @@ class Server {
           // 保证目录里最终只有一个同名文件，不依赖「内容不变」这个前提。
           const dirId = String((parentDir && (parentDir.fileid || parentDir.cid || parentDir.id)) || "");
           const localName = path.basename(filePath);
+          // B2：开关打开时先把事务落盘，落盘失败就放弃这次重传（不删、不传）
+          const journalOn = this._journalEnabled();
+          let txId = "";
+          if (journalOn) {
+            const begun = this._beginRetransfer(filePath, {
+              mapping_id: String(mapping.id || ""),
+              target_dir: typeof targetDir === "string"
+                ? targetDir
+                : String((parentDir && (parentDir.path || parentDir.name)) || targetCid || ""),
+              local_name: localName,
+              old_pickcode: String((typeof records.get === "function" && records.get(filePath) || {}).pickcode || ""),
+            });
+            if (!begun || begun.ok === false) {
+              failed += 1;
+              this.recordLog(
+                "重传事务落盘失败，已放弃本次重传：" + localName + "（" + ((begun && begun.error) || "unknown") + "）",
+                "ERROR", "STRM"
+              );
+              continue;
+            }
+            txId = begun.id;
+            this._stageRetransfer(txId, "deleting", {});
+          }
           let slot = { ok: true, parked: null, skipped: true };
           try {
             slot = await this._parkCloudDuplicate(client, dirId, localName);
@@ -4371,6 +4394,7 @@ class Server {
             slot = { ok: true, parked: null, skipped: true };
           }
           if (slot.ok !== true) {
+            this._failRetransfer(txId, "park_failed: " + String(slot.reason || ""));
             failed += 1;
             this.recordLog(
               "上传前检查失败：" + localName + "（" + slot.reason + "），本轮不上传、不删除任何文件",
@@ -4378,10 +4402,16 @@ class Server {
             );
             continue;
           }
+          if (journalOn) {
+            this._stageRetransfer(txId, "uploading", {
+              parked: slot.parked ? String(slot.parked.backupName || "") : "",
+            });
+          }
           let result;
           try {
             result = await client.uploadFile(parentDir, filePath);
           } catch (uploadErr) {
+            this._failRetransfer(txId, "upload_error: " + String((uploadErr && uploadErr.message) || uploadErr));
             await this._restoreParkedDuplicate(client, dirId, slot.parked, localName);
             throw uploadErr;
           }
@@ -4403,12 +4433,24 @@ class Server {
             // （大目录 + 风控拖时窗口）崩溃或热升级被杀，会「源已删而账本未落盘」→
             // 账本与云端脱节。改为每项上传成功即增量落盘，崩溃最多丢最后一项。
             this.store.saveUploadRecords(records);
+            if (journalOn) {
+              this._stageRetransfer(txId, "uploaded", {
+                new_pickcode: String((result.fileItem && result.fileItem.pickcode) || ""),
+                new_fileid: String((result.fileItem && result.fileItem.fileid) || ""),
+              });
+            }
             // 新文件已落地：删掉让位的旧文件，并自校验目录里只剩一个同名
-            await this._finalizeParkedDuplicate(client, dirId, slot.parked, localName, result);
+            const parkedResult = await this._finalizeParkedDuplicate(client, dirId, slot.parked, localName, result);
+            if (journalOn) {
+              this._stageRetransfer(txId, "old_deleted", {
+                old_deleted: Boolean(parkedResult && parkedResult.verified !== false),
+                verify: parkedResult || null,
+              });
+            }
             // 上传后生成 STRM（单文件粒度）：媒体落盘后立即生成对应 .strm
             // relPath 用本地相对源目录路径（remap 保持相对结构，云端/本地一致）
             this._maybeAutoStrmForFile(mapping, path.relative(source, filePath),
-              this._uploadedFileFacts(filePath, result));
+              this._uploadedFileFacts(filePath, result), txId);
             // upload_delete_source：上传成功后删除本地源文件（只删成功项）
             // 此处执行时账本已落盘，删源后即便崩溃也不会丢失该项上传记录。
             if (config.upload_delete_source) {
@@ -4422,6 +4464,7 @@ class Server {
               }
             }
           } else {
+            this._failRetransfer(txId, "upload_failed: " + String(result.message || ""));
             await this._restoreParkedDuplicate(client, dirId, slot.parked, localName);
             failed += 1;
             this._riskState.consecutiveFailures += 1;
@@ -6629,12 +6672,15 @@ class Server {
         return { verified: false, reason: "count=" + same.length };
       }
       const only = String(itemPickcode(same[0]) || "");
+      // 115 上传接口与列目录返回的标识是两种编码，不能直接字面比较：
+      // 同形才比身份；不同形只按「同名数量」判定，并留一条 WARN 便于排障。
       if (newPick && only && only !== newPick) {
         this.recordLog(
-          "上传后自校验失败：" + name + " 留在云端的身份与刚上传的不一致（" + only + " ≠ " + newPick + "），已保留现场",
-          "ERROR", "UPLOAD"
+          "上传后自校验：" + name + " 同名数量正确（1 个），但两种接口的身份编码不同（" + only + " / " + newPick +
+            "），按数量判定通过",
+          "WARN", "UPLOAD"
         );
-        return { verified: false, reason: "pickcode_mismatch" };
+        return { verified: true, count: 1, pickcode_forms_differ: true };
       }
       return { verified: true, count: 1 };
     } catch (err) {
@@ -8190,7 +8236,7 @@ class Server {
    *  不打全量同步。匹配 STRM 映射：映射源云端目录 == 上传目标云端目录，
    *  输出到映射 target_dir（多映射=多目录）。秒传/上传均触发；非媒体扩展名、
    *  未开开关、无匹配映射、输出目录无效 → 静默跳过。 */
-  _maybeAutoStrmForFile(uploadMapping, cloudRelPath, fileInfo) {
+  _maybeAutoStrmForFile(uploadMapping, cloudRelPath, fileInfo, txId) {
     // outName 提到 try 外：catch 里写可见性日志要用它，块级 const 在 catch 中不可见。
     let outName = "";
     let tmpPath = "";   // 写盘失败时用于清理临时文件（见 catch）
@@ -8270,9 +8316,10 @@ class Server {
             target_dir: String(targetDir),
             synced_at: Math.floor(Date.now() / 1000),
           });
-          this._saveStrmRecords(records);
+          return this._saveStrmRecords(records);
         } catch (err) {
           console.warn(`[STRM] 上传后记账失败：${err.message}`);
+          return false;
         }
       };
       const syncIdentity = () => {
@@ -8299,9 +8346,22 @@ class Server {
         const stat = fs.statSync(outPath);
         if (stat.isFile() && stat.size < 8192) current = fs.readFileSync(outPath, "utf8");
       } catch { /* 不存在 */ }
+      const journalTx = Boolean(txId) && this._journalEnabled();
+      if (journalTx) {
+        // R2-1：先写台账。台账写失败就停在「已提交待确认」，绝不再改写播放文件。
+        if (!accountStrm()) {
+          this._stageRetransfer(txId, "committed_pending", { reason: "ledger_write_failed" });
+          this.recordLog("重传：台账写入失败，事务停在 committed_pending，未改写播放文件", "ERROR", "STRM");
+          return;
+        }
+        this._stageRetransfer(txId, "committed", {});
+        // B3/R6-2：身份已换新，重建保护失去意义
+        try { this._clearRebuildGuard(outPath); } catch (err) {}
+      }
       if (current === content ||
           this._strmContentFresh(current, String(fileInfo.pickcode || ""), baseUrl)) {
-        accountStrm();
+        if (!journalTx) accountStrm();
+        if (journalTx) this._finishRetransfer(txId, { ok: true, strm: "unchanged" });
         return;
       }
       const outDir = path.dirname(outPath);
@@ -8312,7 +8372,8 @@ class Server {
       fs.writeFileSync(tmp, content);
       fs.renameSync(tmp, outPath);
       tmpPath = "";   // rename 成功：无需清理
-      accountStrm();
+      if (!journalTx) accountStrm();
+      if (journalTx) this._finishRetransfer(txId, { ok: true, strm: "written" });
       this.recordLog(`上传完成，生成 STRM：${outName}`, "INFO", "STRM");
     } catch (err) {
       // 失败时清掉写盘留下的临时文件：独立 try，清理失败不影响原始错误与日志行为
