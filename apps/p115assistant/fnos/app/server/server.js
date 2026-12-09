@@ -4740,11 +4740,17 @@ class Server {
       : "上传记录和 115 上的文件对不上（这个位置的文件曾被换过）";
     try {
       if (policy === "adopt" && filePath) {
+        // 同名文件按「采用远端」处理：不是上传失败，要说清楚，避免用户以为没传上去
+        this.recordLog(
+          "已存在相同文件，本次未重新上传，已采用云端现有文件：" + path.basename(filePath),
+          "INFO", "UPLOAD"
+        );
         // 远端是权威：把记录的 Pickcode 改成远端现状。
         const adrecords = this.store.getUploadRecords();
         adrecords.updateMetadata(filePath, { pickcode: remotePickcode });
         this.store.saveUploadRecords(adrecords);
         console.warn(`【目录上传】身份冲突已按默认策略采用远端：${target}，下一轮增量会自动重新校验`);
+        this.recordLog("已存在相同文件，本次未重新上传，已采用云端现有文件：" + path.basename(String(target || "")), "INFO", "UPLOAD");
         return;
       }
       if (policy === "reupload" && filePath && target) {
