@@ -36,6 +36,8 @@ const { RebuildPending } = require("./rebuild-pending");
 const recordModel = require("./record-model");
 const { CheckinLedger } = require("./checkin-ledger");
 const { RetransferJournal } = require("./retransfer-journal");
+// v1.8.8：自动删除轮次台账（可查：每轮删了几条、几条转待确认及原因）
+const autoDeleteRuns = require("./auto-delete-runs");
 // 媒体账本子系统已于 2026-09-21 下线（FP-2）：ledger/ledger_verify/library_drop 三个 action、
 // server/ledger.js 与正文字段删除；仅保留 posixDirname 供 STRM 记录生成云目录使用。
 // 删除前已 grep 全仓库确认无其他引用（含 server.js 内 store/history 联动，无读点）。
@@ -622,6 +624,10 @@ class StrmDeleteWatcher {
     this._lastResult = "";
     this._inflightPickcodes = new Set();
     this._deletedThisTick = new Set();
+    // v1.8.8：本轮自动删除台账（轮内累计，轮末落盘；空轮不写）。
+    // _runSeen 让"同一路径一轮只记一次"，先给出的原因最准（证据判定 > 兜底守卫）。
+    this._runAcc = null;
+    this._runSeen = new Map();
     this._watchTargets = new Map();   // dir -> { watcher, ok, error }
     this._watchTimers = new Map();    // 绝对路径 -> 300ms 防抖定时器
     this._selfUnlinks = new Map();    // 绝对路径 -> 自清理标记过期定时器
@@ -1201,6 +1207,7 @@ class StrmDeleteWatcher {
   /** 已存在的墓碑在执行前被拦下（批量冷却中 / 输出根校验未过）：
    *  冻结为待确认 + 意图留痕 + WARN（不重复建墓碑）。返回统一结果 guard_blocked。 */
   _deferTombstone(tombstone, filePath, reason, source, ownerRoot) {
+    this._noteAutoDelete("pending", filePath, "guard:" + String(source || "defer"), reason);
     tombstone.state = "pending_confirm";
     tombstone.armed = false;
     tombstone.guard_reason = String(reason || "");
@@ -1790,7 +1797,66 @@ class StrmDeleteWatcher {
       guard_degraded: this._guardDegraded,
       // B4：自动删除开关的生效状态（界面据此显示开/关与触发条件）
       auto_delete: this._server._autoDeleteEffective(),
+      // v1.8.8：自动删除轮次台账（每轮删了几条、几条转待确认及原因）
+      auto_delete_runs: this.autoDeleteRunsReport(8),
     };
+  }
+
+  /** v1.8.8：开一轮自动删除台账（tick 或手动处理各一轮）。 */
+  _beginAutoDeleteRun(trigger) {
+    this._runAcc = {
+      trigger: trigger === "manual" ? "manual" : "tick",
+      deleted: 0, pending: 0, absent: 0, unresolved: 0, failed: 0,
+      reasons: {}, items: [],
+    };
+    this._runSeen = new Map();
+  }
+
+  /** 记一条结果：pending 按原因归类；同一路径一轮只记一次（先给出的原因最准）。 */
+  _noteAutoDelete(kind, filePath, reasonKey, detail) {
+    if (!this._runAcc) return;
+    const p = String(filePath || "");
+    const seenKey = kind + "|" + p;
+    if (this._runSeen.has(seenKey)) return;
+    this._runSeen.set(seenKey, true);
+    if (kind === "deleted") this._runAcc.deleted += 1;
+    else this._runAcc.pending += 1;
+    const rk = String(reasonKey || (kind === "deleted" ? "auto" : "pending"));
+    if (kind !== "deleted") this._runAcc.reasons[rk] = (this._runAcc.reasons[rk] || 0) + 1;
+    if (this._runAcc.items.length < autoDeleteRuns.MAX_ITEMS) {
+      this._runAcc.items.push({ path: p, kind, reason: rk, detail: String(detail || "").slice(0, 120) });
+    }
+  }
+
+  /** 只计数（云端本来就没有 / 坐标解析不出 / 调用失败）。 */
+  _bumpRun(field) {
+    if (!this._runAcc) return;
+    if (["absent", "unresolved", "failed"].indexOf(field) < 0) return;
+    this._runAcc[field] += 1;
+  }
+
+  /** 轮末落盘：有动作才写；写盘失败只告警，绝不影响删除主流程。 */
+  _flushAutoDeleteRun() {
+    const acc = this._runAcc;
+    this._runAcc = null;
+    this._runSeen = new Map();
+    if (!acc) return;
+    const total = acc.deleted + acc.pending + acc.absent + acc.unresolved + acc.failed;
+    if (!total) return;
+    let effective = false;
+    try { effective = this._server._autoDeleteEffective().enabled === true; } catch { /* 读不到按关闭记 */ }
+    const run = autoDeleteRuns.makeRun(Object.assign({}, acc, { tsMs: Date.now(), auto_delete: effective }));
+    const res = autoDeleteRuns.append(this._server.store.dir, run);
+    if (!res.written) console.warn("[STRM] 自动删除轮次台账写入失败：" + (res.reason || ""));
+  }
+
+  /** 状态接口用：最近若干轮 + 汇总（读盘失败只回空，不让状态接口整体报错）。 */
+  autoDeleteRunsReport(limit) {
+    try {
+      return autoDeleteRuns.report(this._server.store.dir, { limit: limit || 8, summaryRuns: 100 });
+    } catch (err) {
+      return { file: autoDeleteRuns.FILE_NAME, total: 0, runs: [], summary: null, error: err && err.message };
+    }
   }
 
   // ── 轮询（事件失败/停机兜底）──
@@ -1799,6 +1865,7 @@ class StrmDeleteWatcher {
     if (!this._running || this._ticking) return;
     this._ticking = true;
     this._deletedThisTick.clear();
+    this._beginAutoDeleteRun("tick");
     try {
       const config = this._server.store.getConfig();
       if (config.strm_reverse_delete !== true) return;
@@ -1936,6 +2003,7 @@ class StrmDeleteWatcher {
       this._lastTickAt = Date.now();
       this._lastResult = `本轮：删除 ${total.deleted}，跳过 ${total.skipped}，失败 ${total.failed}`;
     } finally {
+      this._flushAutoDeleteRun();
       this._ticking = false;
     }
   }
@@ -1946,6 +2014,7 @@ class StrmDeleteWatcher {
    *  扫描级待确认一起删掉（D13：E2 必须逐个/显式确认，不能被一个按钮扫走）。 */
   async retryPending(onlyPaths) {
     let summary = { processed: 0, deleted: 0, skipped: 0, failed: 0, confirmed: 0 };
+    this._beginAutoDeleteRun("manual");
     try {
       const config = this._server.store.getConfig();
       if (config.strm_reverse_delete !== true) return summary;
@@ -1993,6 +2062,8 @@ class StrmDeleteWatcher {
       this._lastResult = `手动处理：删除 ${summary.deleted}，跳过 ${summary.skipped}，失败 ${summary.failed}`;
     } catch (err) {
       console.warn(`[STRM] 反向删除手动处理异常：${err.message}`);
+    } finally {
+      this._flushAutoDeleteRun();
     }
     return summary;
   }
@@ -2131,11 +2202,13 @@ class StrmDeleteWatcher {
         if (result === "off") break;   // 处理中途关闭开关：保留墓碑，立即停手
         summary.processed += 1;
         if (result === "deleted") {
+          if (!tombstone.confirmed_at) this._noteAutoDelete("deleted", String(tombstone.path || key), "auto", "");
           summary.deleted += 1;
           if (pickcode) this._deletedThisTick.add(pickcode);
         } else if (result === "absent") {
           summary.absent += 1;
           summary.skipped += 1;
+          this._bumpRun("absent");
         } else if (result === "restored") {
           summary.restored += 1;
         } else if (result === "guard_blocked") {
@@ -2147,10 +2220,12 @@ class StrmDeleteWatcher {
           // 「云端确实没有」（absent）与「我们根本不知道该删哪个」（unresolved）。
           summary.unresolved += 1;
           summary.skipped += 1;
+          this._bumpRun("unresolved");
         }
       } catch (err) {
         summary.processed += 1;
         summary.failed += 1;
+        this._bumpRun("failed");
         this._recordTombstoneFailure(key, tombstone, err);
       } finally {
         if (pickcode) this._inflightPickcodes.delete(pickcode);
@@ -2314,6 +2389,7 @@ class StrmDeleteWatcher {
       else if (/^once:/.test(mappingId)) blockReason = "once_task";
       else if (Number(entry.rebuild_guard_until || 0) > Date.now()) blockReason = "rebuild_guard";
       if (blockReason) {
+        this._noteAutoDelete("pending", filePath, "guard:" + blockReason, "重传中/保护期，不自动删");
         this._server.recordLog(
           "反向删除已拦截（" + blockReason + "）：" + filePath + " 未自动删除，转人工确认",
           "WARN", "STRM"
@@ -2405,6 +2481,7 @@ class StrmDeleteWatcher {
         : baseDir;
       const verdict = this._autoDeleteVerdict(gateEntry, items, { mappingId, mapping, filePath, cloudDir });
       if (!verdict.ok) {
+        this._noteAutoDelete("pending", filePath, "evidence:" + verdict.reason, verdict.reason);
         this._server.recordLog(
           "自动删除未执行（" + verdict.reason + "），已转待确认：" + filePath,
           "INFO", "STRM"
