@@ -1681,6 +1681,7 @@ class StrmDeleteWatcher {
       this._tick().catch((err) => console.warn(`[STRM] 反向删除轮询异常：${err.message}`));
     }, this._intervalMs);
     this.syncWatchTargets();
+    try{  this._server._warnMappingTargetOverlaps(); } catch (err){  /* 告警失败不影响启动 */ }
     setImmediate(() => {
       this._tick().catch((err) => console.warn(`[STRM] 反向删除轮询异常：${err.message}`));
     });
@@ -4708,6 +4709,57 @@ class Server {
     return ok({ mappings });
   }
 
+  /** 输出目录重叠检查（B0/R10-1）：启用中的配对里，target_dir 相同或互为前缀都算冲突。
+   *  返回 [{ idA, idB, dirA, dirB, same }]。 */
+  _mappingTargetOverlaps(mappings) {
+    const norm = (p) => String(p || "").replace(/\\/g, "/").replace(/\/+$/, "");
+    const list = (Array.isArray(mappings) ? mappings : []).filter(
+      (m) => m && m.enabled !== false && norm(m.target_dir)
+    );
+    const out = [];
+    for (let i = 0; i < list.length; i += 1) {
+      for (let j = i + 1; j < list.length; j += 1) {
+        const a = norm(list[i].target_dir);
+        const b = norm(list[j].target_dir);
+        if (!a || !b) continue;
+        const same = a === b;
+        const nested = !same && (a.startsWith(b + "/") || b.startsWith(a + "/"));
+        if (!same && !nested) continue;
+        out.push({
+          idA: String(list[i].id || ""),
+          idB: String(list[j].id || ""),
+          nameA: String(list[i].name || ""),
+          nameB: String(list[j].name || ""),
+          dirA: a,
+          dirB: b,
+          same: same,
+        });
+      }
+    }
+    return out;
+  }
+
+  /** 启动时把"存量同目录"打成一条 WARN（不拦、不改配置、不写待确认）。 */
+  _warnMappingTargetOverlaps() {
+    try {
+      const config = this.store.getConfig();
+      const overlaps = this._mappingTargetOverlaps(config.strm_mappings);
+      if (!overlaps.length) return 0;
+      const sample = overlaps
+        .slice(0, 3)
+        .map((o) => `${o.nameA || o.idA} ↔ ${o.nameB || o.idB}${o.same ? "（同一目录）" : "（嵌套）"}：${o.same ? o.dirA : o.dirA + " / " + o.dirB}`)
+        .join("；");
+      this.recordLog(
+        `检测到 ${overlaps.length} 组配对指向同一输出目录（存量配置，继续可用）：${sample}。` +
+          "这些路径上若同一 .strm 被多条记录引用，反向删除不会自动执行，会转待确认。",
+        "WARN", "STRM"
+      );
+      return overlaps.length;
+    } catch (err) {
+      return 0;
+    }
+  }
+
   saveStrmMapping(payload) {
     payload = payload || {};
     try {
@@ -4734,6 +4786,20 @@ class Server {
       };
       if (existingIndex >= 0) mappings[existingIndex] = entry;
       else mappings.push(entry);
+      // B0/R10-1：只拦「这次保存新造出来的」同目录/嵌套冲突。
+      // 存量已经是双配对同目录的，编辑时照旧放行（否则用户现有配置改不动）。
+      const pairKey = (o) => [o.idA, o.idB].sort().join("|") + "|" + (o.same ? "same" : "nested") + "|" + o.dirA + "|" + o.dirB;
+      const beforePairs = new Set(this._mappingTargetOverlaps(config.strm_mappings).map(pairKey));
+      const freshOverlaps = this._mappingTargetOverlaps(mappings).filter((o) => !beforePairs.has(pairKey(o)));
+      if (freshOverlaps.length) {
+        const o = freshOverlaps[0];
+        const other = String(o.idA || "") === entryId ? o.nameB : o.nameA;
+        const where = o.same ? o.dirA : o.dirA + " / " + o.dirB;
+        return error(
+          `输出目录和配对「${other}」${o.same ? "是同一个目录" : "有包含关系"}：${where}。` +
+            "同一目录挂两个配对会让同一个 .strm 被两条记录引用，删除时可能认错云端文件；请换一个输出目录。"
+        );
+      }
       // 1.6.3：新增/修改 STRM 输出目录同样要过重叠校验（同上：改映射不能绕过硬拦）。
       const overlapError = this._uploadDeleteSourceConflict(
         Object.assign({}, config, { strm_mappings: mappings })
