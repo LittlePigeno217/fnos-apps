@@ -22,7 +22,7 @@ const DEFAULT_CONFIG = {
   enabled: false,
   records_sink_enabled: false,
   dup_enabled: true,
-  version: "1.8.6",
+  version: "1.8.7",
   rate_limit_profile: "balanced",
   cookie: "",
   tokens: {},
@@ -69,6 +69,8 @@ const DEFAULT_CONFIG = {
   strm_shadow_max_items: 20000,
   // B1：重传事务记录（默认关闭；关闭时不读写事务文件，行为与改造前一致）
   strm_retransfer_journal: false,
+  // B4：自动删除（五条证据全中才动手）。默认关闭；关闭时一律转待确认。
+  strm_auto_delete: false,
   strm_base_url: "",
   // STRM 播放模式（1.4.2）：redirect=302 直链（115 CDN，默认，等价 1.4.0）；
   // stream=由应用本地流代理（3668 https）转发 115 流，消除「115 直链完整 GET 单次有效 → 首播 403」。

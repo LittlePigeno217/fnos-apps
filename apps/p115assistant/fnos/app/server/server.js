@@ -227,6 +227,7 @@ const PUBLIC_CONFIG_FIELDS = new Set([
   "strm_intent_max_entries",
   "strm_shadow_ledger",
   "strm_retransfer_journal",
+  "strm_auto_delete",
   "strm_shadow_interval_seconds",
   "strm_shadow_max_items",
   "upload_conflict_policy",
@@ -267,6 +268,7 @@ const EDITABLE_CONFIG_FIELDS = new Set([
   "strm_intent_max_entries",
   "strm_shadow_ledger",
   "strm_retransfer_journal",
+  "strm_auto_delete",
   "strm_shadow_interval_seconds",
   "strm_shadow_max_items",
   "upload_conflict_policy",
@@ -1786,6 +1788,8 @@ class StrmDeleteWatcher {
       last_result: this._lastResult,
       // 1.6.3：本次运行内输出根守卫/熔断拦下的条目数（只读，便于排查挂载问题）
       guard_degraded: this._guardDegraded,
+      // B4：自动删除开关的生效状态（界面据此显示开/关与触发条件）
+      auto_delete: this._server._autoDeleteEffective(),
     };
   }
 
@@ -2270,6 +2274,35 @@ class StrmDeleteWatcher {
    *    "unresolved" 坐标解析不出（映射缺失 / 缺 cloud_dir / 不在映射源内）—— 保留账本
    *    抛错          调用失败（网络/接口异常）—— 由 _drainTombstones 记 failed
    *  本方法**不清理任何本地记录**：P0-1 要求调用方先写台账再清理。 */
+  /** B4：自动删除前的五条证据。全中才允许自动删，差一条返回原因。 */
+  _autoDeleteVerdict(entry, items, ctx) {
+    const missing = [];
+    // ① 同一映射
+    if (!ctx.mapping || String(ctx.mapping.id || "") !== String(ctx.mappingId || "")) missing.push("映射不一致");
+    // ② 同一云端目录（记录坐标必须等于这次解析出来的目录）
+    const norm = (v) => String(v || "").replace(/\\/g, "/").replace(/\/+$/, "");
+    const recDir = norm(entry.cloud_dir);
+    const curDir = norm(ctx.cloudDir);
+    if (!recDir || recDir !== curDir) missing.push("云目录不一致");
+    // ③ 目录内唯一同名
+    const name = String(entry.name || "");
+    const sameName = items.filter(
+      (raw) => raw && typeof raw === "object" && !U115Client._isDirectory(raw) && U115Client._itemName(raw) === name
+    );
+    if (!name) missing.push("记录没有文件名");
+    else if (sameName.length !== 1) missing.push(sameName.length === 0 ? "云端没有同名文件" : "同名文件不唯一");
+    // ④ 大小完全一致
+    const recSize = parseInt(entry.size, 10);
+    const cloudSize = sameName.length === 1
+      ? parseInt(sameName[0].size != null ? sameName[0].size : sameName[0].s, 10)
+      : NaN;
+    if (!(recSize > 0) || cloudSize !== recSize) missing.push("大小不一致");
+    // ⑤ 身份未被其它记录占用
+    if (this._server._pickcodeClaimedByOther(entry.pickcode, ctx.filePath)) missing.push("身份被其它记录占用");
+    if (missing.length) return { ok: false, reason: missing.join("、") };
+    return { ok: true, target: sameName[0] };
+  }
+
   async _deleteTrackedEntry(filePath, entry, config, options) {
     const allowNameFallback = !!(options && options.allowNameFallback === true);
     const mappingId = String(entry.mapping_id || "");
@@ -2346,8 +2379,42 @@ class StrmDeleteWatcher {
     const rawItems = await client.getDirList(parentCid);
     const items = Array.isArray(rawItems) ? rawItems : [];
     const pickcode = String(entry.pickcode || "");
-    let media = null;
-    if (pickcode) {
+    // B4：开关生效时，只有五条证据全中才自动删；差一条转待确认（等同关闭态的行为）
+    const autoState = this._server._autoDeleteEffective();
+    // 墓碑里可能没有 size / cloud_dir：判定时用台账记录补全（记录才是权威）
+    let gateEntry = entry;
+    try {
+      for (const v of Object.values(this._server._getStrmRecords())) {
+        if (!v || typeof v !== "object") continue;
+        if (String(v.path || "") !== filePath) continue;
+        gateEntry = Object.assign({}, entry, {
+          size: v.size != null ? v.size : entry.size,
+          cloud_dir: v.cloud_dir || entry.cloud_dir,
+          name: v.name || entry.name,
+          pickcode: v.pickcode || entry.pickcode,
+          mapping_id: v.mapping_id || entry.mapping_id,
+        });
+        break;
+      }
+    } catch (err) { /* 读不到账本就按墓碑字段判，宁可少删 */ }
+    let autoMedia = null;
+    if (autoState.enabled) {
+      const baseDir = String(sourcePath || "").replace(/\/+$/, "");
+      const cloudDir = segments.length
+        ? baseDir + "/" + segments.join("/")
+        : baseDir;
+      const verdict = this._autoDeleteVerdict(gateEntry, items, { mappingId, mapping, filePath, cloudDir });
+      if (!verdict.ok) {
+        this._server.recordLog(
+          "自动删除未执行（" + verdict.reason + "），已转待确认：" + filePath,
+          "INFO", "STRM"
+        );
+        return "deferred";
+      }
+      autoMedia = verdict.target;
+    }
+    let media = autoMedia;
+    if (!autoMedia && pickcode) {
       media = items.find(
         (raw) => raw && typeof raw === "object" && !U115Client._isDirectory(raw) &&
           itemPickcode(raw) === pickcode
@@ -2903,19 +2970,20 @@ class Server {
     return "";
   }
 
-  /** reupload 与 strm_reverse_delete 不得同开。
-   *  原因：重传会改变云端 pickcode，反向删除在 pickcode 失配时会按文件名兜底匹配，
-   *  可能把刚重传上来的新文件当成旧文件删掉（同名但不同身份）。 */
+  /** 1.8.7：重传覆盖与反向删除不再互斥（B4 放开）。
+   *  原先互斥是因为反向删除在身份失配时会按名字兜底，可能误删刚重传的新文件；
+   *  现在自动删除改由「五条证据」把门（默认关闭），互斥不再需要，只在两者同开时提示一句。 */
   _reuploadReverseDeleteConflict(config) {
+    // B4：不再拒绝同开。仅当两者同时打开且自动删除也开着时提示一次（不改配置、不阻断保存）。
     if (!config) return "";
     const policy = String(config.upload_conflict_policy || "ask");
-    if (policy !== "reupload" || config.strm_reverse_delete !== true) return "";
-    return (
-      "「身份冲突」选成「重传覆盖」时，不能同时开「反向删除」：" +
-      "重传会让云端文件换一个身份，而反向删除在身份对不上时会退回按文件名匹配，" +
-      "可能把刚重传上去的同名新文件当成旧的删掉。请把「身份冲突」改成「采用远端」或「先询问」，" +
-      "或关掉「反向删除」。"
-    );
+    if (policy === "reupload" && config.strm_reverse_delete === true) {
+      console.warn(
+        "[STRM] 「重传覆盖」与「反向删除」同时开启：自动删除仍受五条证据约束，" +
+          "差一条都会转待确认"
+      );
+    }
+    return "";
   }
 
   /** 保存前统一校验：返回 "" 表示通过；否则是可原样返回给用户的拒绝文案。 */
@@ -3760,6 +3828,50 @@ class Server {
 
   /** 重建投影是否被一票否决：墓碑（开关开启时）或删除意图（任何状态）任一命中即拦。
    *  四条重建通道（手动同步 / 上传空闲兜底全量 / 单文件即时生成 / 改配置自动同步）共用。 */
+  /** B4：自动删除是否真的生效。开关打开但前置条件不满足 → 按关闭处理并告警一次。
+   *  前置：反向删除已开、事务记录已开、至少一个启用的 STRM 配对。
+   *  即使有人直接改配置文件把开关写成 true，这里也会把它降级成「一律转待确认」。 */
+  _autoDeleteEffective() {
+    const cfg = this.store.getConfig();
+    if (cfg.strm_auto_delete !== true) return { enabled: false, reason: "switch_off" };
+    const problems = [];
+    if (cfg.strm_reverse_delete !== true) problems.push("反向删除未开启");
+    if (this._journalEnabled() !== true) problems.push("事务记录未开启");
+    const maps = Array.isArray(cfg.strm_mappings)
+      ? cfg.strm_mappings.filter((m) => m && typeof m === "object" && m.enabled !== false)
+      : [];
+    if (!maps.length) problems.push("没有启用的 STRM 配对");
+    if (problems.length) {
+      if (!this._autoDeleteWarned) {
+        this._autoDeleteWarned = true;
+        this.recordLog(
+          "自动删除开关已打开，但条件不满足（" + problems.join("、") +
+            "），本次运行按关闭处理：一律转待确认",
+          "WARN", "STRM"
+        );
+      }
+      return { enabled: false, reason: problems.join("、") };
+    }
+    return { enabled: true, reason: "" };
+  }
+
+  /** B4 证据⑤：该身份（pickcode）是否已被别的路径的记录占用。 */
+  _pickcodeClaimedByOther(pickcode, filePath) {
+    const pc = String(pickcode || "");
+    if (!pc) return false;
+    try {
+      const records = this._getStrmRecords();
+      for (const rec of Object.values(records)) {
+        if (!rec || typeof rec !== "object") continue;
+        if (String(rec.path || "") === String(filePath || "")) continue;
+        if (String(rec.pickcode || "") === pc) return true;
+      }
+    } catch (err) {
+      /* 读不到账本按未占用处理，交给其它证据把关 */
+    }
+    return false;
+  }
+
   /** 被删除意图挡住重建时：记一条能看懂的日志，并把路径放进「待重建」清单（界面给出口）。 */
   _noteProjectionBlocked(filePath, outName) {
     const label = String(outName || path.basename(String(filePath || "")) || "");

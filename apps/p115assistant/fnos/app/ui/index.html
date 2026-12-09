@@ -1524,7 +1524,7 @@
       </button>
     </nav>
     <div class="sidebar-foot">
-      <span class="ver" id="appVersion">v1.8.6</span>
+      <span class="ver" id="appVersion">v1.8.7</span>
       <button class="btn btn-sm" id="hotfixMiniBtn" onclick="hotfixMiniClick()" title="检查并应用功能更新（免 fpk）">检查功能更新</button>
     </div>
     <div class="sidebar-foot-status" id="hotfixMiniStatus" hidden></div>
@@ -2301,6 +2301,13 @@
                 <span class="lbl">运行状态</span>
                 <span class="muted" id="strmDeleteStatusLine" style="font-size:12px"></span>
                 <button class="btn btn-sm" id="strmForceCleanupBtn" onclick="forceStrmCleanup()" title="跳过清理安全阀，只删本地失效的播放文件">强制清理孤儿</button>
+              </div>
+              <div class="strm-guard-line" id="autoDeleteLine">
+                <label class="muted" style="font-size:12px;display:inline-flex;align-items:center;gap:4px">
+                  <input type="checkbox" id="autoDeleteToggle" onchange="toggleAutoDelete(this)">
+                  自动删除
+                </label>
+                <span class="muted" id="autoDeleteHint" style="font-size:12px"></span>
               </div>
               <div class="strm-guard-line" id="ledgerWriteLine" hidden>
                 <span class="lbl">台账写入</span>
@@ -5871,10 +5878,9 @@ async function saveUploadCfg(opts){
     upload_media_extensions: el("mediaExtensions").value.trim(),
     upload_sidecar_extensions: el("sidecarExtensions").value.trim(),
   };
-  // 1.6.3：重传覆盖 × 反向删除禁止同开（后端会拒绝，这里先给出可读原因）
+  // B4：重传覆盖 × 反向删除不再互斥；自动删除由「五条证据」把门，这里只提示一句
   if (updates.upload_conflict_policy === "reupload" && cfgSnapshot.strm_reverse_delete === true){
-    alert("禁止同时启用「重传覆盖」与「反向删除」。\n\n重传会更换云端文件身份，反向删除按文件名兜底匹配时会误删刚重传的新文件。\n\n请先关闭「反向删除」，或把「身份冲突」改为「采用远端」或「先询问」。");
-    return { ok:false, reason:"禁止同时启用「重传覆盖」与「反向删除」" };
+    console.warn("[STRM] 重传覆盖与反向删除同时开启：自动删除仍受五条证据约束");
   }
   const r = await call("save_config", "POST", updates);
   if (r.success){ cfgSnapshot.upload_conflict_policy = updates.upload_conflict_policy; clearDirty("upload", opts && opts.silent); hideErrorBar("upload"); return { ok:true }; }
@@ -5941,11 +5947,9 @@ async function toggleStrmReverseDelete(){
     cb.checked = false;
     return;
   }
-  // 1.6.3：与「重传覆盖」禁止同开（后端会拒绝，这里先拦并说清原因）
+  // B4：不再互斥，只在同开时提示（自动删除仍受五条证据约束）
   if (on && String(cfgSnapshot.upload_conflict_policy || "ask") === "reupload"){
-    cb.checked = false;
-    alert("禁止同时启用「反向删除」与「重传覆盖」。\n\n重传会更换云端文件身份，反向删除按文件名兜底匹配时会误删刚重传的新文件。\n\n请先把「身份冲突」改为「采用远端」或「先询问」，再启用反向删除。");
-    return;
+    console.warn("[STRM] 反向删除与重传覆盖同时开启：自动删除仍受五条证据约束");
   }
   const r = await call("save_config", "POST", { strm_reverse_delete: on });
   if (!r.success){
@@ -5967,6 +5971,32 @@ function renderStrmReverseBadge(on){
   b.title = enabled
     ? "反向删除已启用：删除本地 .strm 会连带删除云端媒体（进 115 回收站）"
     : "反向删除未启用：删本地 .strm 不动云端";
+}
+/* B4：自动删除开关的状态与触发条件说明（让人知道什么情况下它自己动手）。 */
+const AUTO_DELETE_RULES = "五条证据全中才自动删：同一配对、同一云端目录、目录内只有一个同名文件、大小完全一致、身份没被别的记录占用。差一条转待确认。";
+function renderAutoDeleteState(cfg) {
+  const cb = el("autoDeleteToggle");
+  const hint = el("autoDeleteHint");
+  if (!cb || !hint) return;
+  const on = !!(cfg && cfg.strm_auto_delete === true);
+  cb.checked = on;
+  hint.textContent = on ? "已开启：" + AUTO_DELETE_RULES : "已关闭：一律转待确认，不会自动删云端。";
+}
+async function toggleAutoDelete(cb) {
+  const on = !!cb.checked;
+  if (on && !confirm("开启后，满足五条证据时会自动删除云端文件（删除后进 115 回收站可找回）。\n\n" + AUTO_DELETE_RULES + "\n\n确认开启？")) {
+    cb.checked = false;
+    return;
+  }
+  const r = await call("save_config", "POST", { strm_auto_delete: on });
+  if (!r.success) {
+    alert("保存失败：" + (r.message || ""));
+    cb.checked = !on;
+    return;
+  }
+  if (typeof cfgSnapshot === "object" && cfgSnapshot) cfgSnapshot.strm_auto_delete = on;
+  renderAutoDeleteState(cfgSnapshot || { strm_auto_delete: on });
+  await refreshStrmDeleteStatus();
 }
 /* B1：台账写入是否出问题，必须能在这里看到（失败次数 + 最近错误）。事务记录只报未完成条数。 */
 function renderLedgerWriteState(d){
@@ -6022,6 +6052,7 @@ function renderStrmDeleteStatus(d){
   }
   if (btn) btn.disabled = !d || d.enabled !== true || !d.running;
   renderLedgerWriteState(d);
+  if (d && d.auto_delete) renderAutoDeleteState({strm_auto_delete: d.auto_delete.enabled === true});
   renderStrmDeleteConfirm(d);
   renderStrmRebuild(d);
 }
