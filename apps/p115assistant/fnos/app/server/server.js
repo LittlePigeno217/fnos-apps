@@ -4960,11 +4960,16 @@ class Server {
       const [targetResolved, targetErr] = this._authorizedLocalPath(targetDir);
       if (targetResolved === null) return error(targetErr);
       const existingIndex = mappings.findIndex((m) => String(m.id || "") === entryId);
+      // 源路径留空会让反向删除判「云目录不在映射源内」直接跳过：不静默保存，明确要求补全。
+      const sourceName = String(payload.source_name || "").trim();
+      if (!sourceName) {
+        return error("缺少源路径：请在上方「115 目录」里重新选择一次（选完会自动补全源路径）。留空会导致反向删除跳过该配对，删本地 .strm 时不动云端。");
+      }
       const entry = {
         id: entryId,
         name: String(payload.name || "STRM 配对").trim() || "STRM 配对",
         source_cid: sourceCid,
-        source_name: String(payload.source_name || "").trim(),
+        source_name: sourceName,
         target_dir: targetResolved,
         enabled: payload.enabled !== false,
       };

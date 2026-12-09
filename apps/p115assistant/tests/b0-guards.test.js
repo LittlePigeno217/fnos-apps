@@ -57,8 +57,8 @@ function save(server, payload) {
 
 test("B1 两个配对准同一输出目录：第二次拒绝", () => {
   const t = build();
-  assert.equal(t.server.saveStrmMapping({name: "A", source_cid: "1", target_dir: t.outA}).success, true);
-  const second = t.server.saveStrmMapping({name: "B", source_cid: "2", target_dir: t.outA});
+  assert.equal(t.server.saveStrmMapping({source_name: "/媒体库/t", name: "A", source_cid: "1", target_dir: t.outA}).success, true);
+  const second = t.server.saveStrmMapping({source_name: "/媒体库/t", name: "B", source_cid: "2", target_dir: t.outA});
   assert.equal(second.success, false, "同目录必须拒绝");
   assert.match(String(second.message), /同一个目录|同一目录/);
   const cfg = t.store.getConfig();
@@ -67,17 +67,17 @@ test("B1 两个配对准同一输出目录：第二次拒绝", () => {
 
 test("B2 嵌套目录：拒绝", () => {
   const t = build();
-  t.server.saveStrmMapping({name: "A", source_cid: "1", target_dir: t.outA});
+  t.server.saveStrmMapping({source_name: "/媒体库/t", name: "A", source_cid: "1", target_dir: t.outA});
   const sub = path.join(t.outA, "sub");
   fs.mkdirSync(sub, { recursive: true });
-  const second = t.server.saveStrmMapping({name: "B", source_cid: "2", target_dir: sub});
+  const second = t.server.saveStrmMapping({source_name: "/媒体库/t", name: "B", source_cid: "2", target_dir: sub});
   assert.equal(second.success, false, "嵌套也必须拒绝");
   assert.equal(t.store.getConfig().strm_mappings.length, 1);
 });
 
 test("B3 存量同目录：编辑已有配对不失效", () => {
   const t = build();
-  const a = t.server.saveStrmMapping({name: "A", source_cid: "1", target_dir: t.outA});
+  const a = t.server.saveStrmMapping({source_name: "/媒体库/t", name: "A", source_cid: "1", target_dir: t.outA});
   // 模拟存量：直接写进配置两条同目录（老版本保存下来的）
   const cfg = t.store.getConfig();
   cfg.strm_mappings = [
@@ -86,7 +86,7 @@ test("B3 存量同目录：编辑已有配对不失效", () => {
   ];
   t.store.updateConfig(cfg);
 
-  const edited = t.server.saveStrmMapping({ id: a.data.id, name: "A2", source_cid: "9", target_dir: t.outA });
+  const edited = t.server.saveStrmMapping({source_name: "/媒体库/t",  id: a.data.id, name: "A2", source_cid: "9", target_dir: t.outA });
   assert.equal(edited.success, true, "存量冲突编辑必须放行");
   const after = t.store.getConfig().strm_mappings;
   assert.equal(after.length, 2);
