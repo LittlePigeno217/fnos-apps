@@ -1,6 +1,6 @@
 {
-  "version": "1.8.4",
-  "generated_at": "2026-12-09T09:21:01Z",
+  "version": "1.8.5",
+  "generated_at": "2026-12-09T16:30:39Z",
   "files": {
     "server/checkin-ledger.js": {
       "sha256": "8e376182dc07daacef1030f29931ba442c2897de37e2a2d344d5ad358038b007",
@@ -27,8 +27,8 @@
       "size": 5820
     },
     "server/main.js": {
-      "sha256": "f5fbf286e092227e7e62a0b1544a3eaac0d99bbc83e047ade3def45b4a14b05d",
-      "size": 33911
+      "sha256": "8f8fe7989ff945ef11b277ec0f1aeada5ee3310537d89456ae35985b4e50bd21",
+      "size": 33967
     },
     "server/notify.js": {
       "sha256": "c259b045ad4766f4b5ef565d01502a5ac87fa9b55bf1e47f5f7a9e209af32e30",
@@ -50,25 +50,29 @@
       "sha256": "9972b5e5dd1072551c20fc4a8f8bda0161b9dc5d666c8584f499fe0069a4a26a",
       "size": 5086
     },
+    "server/retransfer-journal.js": {
+      "sha256": "4e004db4bdc59a41cfb3cd7ff4899354faede53d73e86b67482ad84def237962",
+      "size": 7405
+    },
     "server/server.js": {
-      "sha256": "fa15ad2ffdb21578619c8b43b606b46b6b3868b7ff8df2c5d05b2cee3f5f467c",
-      "size": 445370
+      "sha256": "c6daca169029fc654c4088f5dc0e77324309dab8ac6709b5a61d7eadab7e3433",
+      "size": 462800
     },
     "server/shadow.js": {
       "sha256": "e4e3ed37e07d7bad5617e41dbb1b69ba36e398288855963823071eec192b7d28",
       "size": 24972
     },
     "server/store.js": {
-      "sha256": "0621ae1a51f25b6695d6e4ad83289795a4272484aa13a90e82903b71ff3732e7",
-      "size": 19504
+      "sha256": "c99ec348c5ab5203ef006c91a24ddf1a0c2f195a95982604edfb1c77b926d659",
+      "size": 19645
     },
     "server/update.js": {
       "sha256": "9dd9275482b8e8b54ea88cc50a4b4d08d2313d84a997a521b1c8867b204029c3",
       "size": 2946
     },
     "www/index.html": {
-      "sha256": "3995b40e0acfa87663c66ae68931e9bede3e3995f9ab6f28db55f71eb604e9f5",
-      "size": 398057
+      "sha256": "706cba98be6807f52d417f6947a5d7d216aaedfdb2c08334dd60f6aa37001d39",
+      "size": 399324
     },
     "www/qrcode.js": {
       "sha256": "18ae399f81182bc9de916e9c77b195df20cc58d6f2d55a62b085a299f1bf1780",
