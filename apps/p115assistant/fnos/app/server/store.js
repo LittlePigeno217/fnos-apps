@@ -67,6 +67,8 @@ const DEFAULT_CONFIG = {
   strm_shadow_interval_seconds: 3600,
   // 单次观测的条目上限（超出只统计不落全量，防大库撑爆报告文件）
   strm_shadow_max_items: 20000,
+  // B1：重传事务记录（默认关闭；关闭时不读写事务文件，行为与改造前一致）
+  strm_retransfer_journal: false,
   strm_base_url: "",
   // STRM 播放模式（1.4.2）：redirect=302 直链（115 CDN，默认，等价 1.4.0）；
   // stream=由应用本地流代理（3668 https）转发 115 流，消除「115 直链完整 GET 单次有效 → 首播 403」。

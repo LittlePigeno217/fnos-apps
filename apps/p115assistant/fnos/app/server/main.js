@@ -84,6 +84,7 @@ const ACTIONS = new Map([
   ["upload_conflicts", ["GET", "uploadConflicts"]],
   ["upload_conflicts_resolve", ["POST", "resolveUploadConflicts"]],
   ["strm_delete_status", ["GET", "strmDeleteStatus"]],
+  ["retransfer_journal", ["GET", "retransferJournal"]],
   ["shadow_report", ["GET", "shadowReport"]],
   ["shadow_rebuild", ["POST", "shadowRebuild"]],
   ["strm_reverse_retry", ["POST", "strmReverseRetry"]],

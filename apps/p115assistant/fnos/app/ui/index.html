@@ -2302,6 +2302,10 @@
                 <span class="muted" id="strmDeleteStatusLine" style="font-size:12px"></span>
                 <button class="btn btn-sm" id="strmForceCleanupBtn" onclick="forceStrmCleanup()" title="跳过清理安全阀，只删本地失效的播放文件">强制清理孤儿</button>
               </div>
+              <div class="strm-guard-line" id="ledgerWriteLine" hidden>
+                <span class="lbl">台账写入</span>
+                <span class="muted" id="ledgerWriteHint" style="font-size:12px"></span>
+              </div>
               <div class="strm-guard-confirm" id="strmConfirmBox" hidden>
                 <div class="strm-guard-line">
                   <span style="font-size:12.5px;font-weight:600;color:var(--danger)">扫描发现本地缺失</span>
@@ -5964,6 +5968,32 @@ function renderStrmReverseBadge(on){
     ? "反向删除已启用：删除本地 .strm 会连带删除云端媒体（进 115 回收站）"
     : "反向删除未启用：删本地 .strm 不动云端";
 }
+/* B1：台账写入是否出问题，必须能在这里看到（失败次数 + 最近错误）。事务记录只报未完成条数。 */
+function renderLedgerWriteState(d){
+  const line = el("ledgerWriteLine");
+  const hint = el("ledgerWriteHint");
+  if (!line || !hint) return;
+  const lw = (d && d.ledger_write) || null;
+  const jr = (d && d.journal) || null;
+  const failures = lw ? Number(lw.failures) || 0 : 0;
+  const parts = [];
+  if (failures > 0){
+    parts.push("失败 " + failures + " 次");
+    if (lw.last_error) parts.push(String(lw.last_error).slice(0, 60));
+    if (lw.last_at) parts.push(String(lw.last_at).replace("T", " ").slice(0, 19));
+  } else {
+    parts.push("正常");
+  }
+  if (jr){
+    parts.push(jr.enabled === true
+      ? ("事务记录：" + (Number(jr.stats && jr.stats.open) || 0) + " 条未完成")
+      : "事务记录：关");
+  }
+  hint.textContent = parts.join(" · ");
+  hint.style.color = failures > 0 ? "var(--danger,#e5534b)" : "";
+  line.hidden = false;
+}
+
 function renderStrmDeleteStatus(d){
   if (d) renderStrmReverseBadge(d.enabled === true);
   const line = el("strmDeleteStatusLine");
@@ -5991,6 +6021,7 @@ function renderStrmDeleteStatus(d){
     }
   }
   if (btn) btn.disabled = !d || d.enabled !== true || !d.running;
+  renderLedgerWriteState(d);
   renderStrmDeleteConfirm(d);
   renderStrmRebuild(d);
 }

@@ -35,6 +35,7 @@ const { RebuildPending } = require("./rebuild-pending");
 // 默认关闭（P115_RECORDS_SINK），关闭时本模块不产生任何 IO、不建任何文件。
 const recordModel = require("./record-model");
 const { CheckinLedger } = require("./checkin-ledger");
+const { RetransferJournal } = require("./retransfer-journal");
 // 媒体账本子系统已于 2026-09-21 下线（FP-2）：ledger/ledger_verify/library_drop 三个 action、
 // server/ledger.js 与正文字段删除；仅保留 posixDirname 供 STRM 记录生成云目录使用。
 // 删除前已 grep 全仓库确认无其他引用（含 server.js 内 store/history 联动，无读点）。
@@ -225,6 +226,7 @@ const PUBLIC_CONFIG_FIELDS = new Set([
   "strm_intent_retention_days",
   "strm_intent_max_entries",
   "strm_shadow_ledger",
+  "strm_retransfer_journal",
   "strm_shadow_interval_seconds",
   "strm_shadow_max_items",
   "upload_conflict_policy",
@@ -264,6 +266,7 @@ const EDITABLE_CONFIG_FIELDS = new Set([
   "strm_intent_retention_days",
   "strm_intent_max_entries",
   "strm_shadow_ledger",
+  "strm_retransfer_journal",
   "strm_shadow_interval_seconds",
   "strm_shadow_max_items",
   "upload_conflict_policy",
@@ -2522,6 +2525,21 @@ class Server {
     this._browseCache = new Map();
     this._confirmCloudCache = new Map();   // 1.7.6：确认队列台账条目的云端实况缓存
     this._rebuildPendingStore = new RebuildPending({ dataDir: store.dir || store._dir || "" });
+    // B1：重传事务记录（默认关闭；关闭时既不读盘也不写盘，任何判断都不看它）
+    this._retransferJournal = new RetransferJournal({ dir: store.dir || store._dir || "" });
+    this._ledgerWriteFailures = 0;
+    this._ledgerWriteLastError = "";
+    this._ledgerWriteLastAt = 0;
+    // B2：启动对账（只标记未完成事务，不动云端、不动台账）。
+    // 放到下一拍执行：构造期日志通道还没就绪，立刻写会丢日志。
+    setImmediate(() => {
+      try {
+        const rec = this._reconcileRetransfers();
+        if (rec && rec.checked > 0) console.warn("[STRM] 启动对账：发现 " + rec.checked + " 条未完成重传");
+      } catch (err) {
+        /* 对账失败不影响启动 */
+      }
+    });
     this._checkinBusy = false;
     this._checkinToday = null;
     this._checkinCheckedDate = "";
@@ -4899,6 +4917,12 @@ class Server {
       job: this._strmJob,
       // 1.6.8：清理安全阀状态（只读）。tripped=最近一轮是否被拦；held 里是原因/比例/样例。
       cleanup_guard: this._cleanupGuardStatus(),
+      // B1：台账写入可见性（失败次数/最近错误）与事务记录摘要（开关关闭时只报 enabled=false）
+      ledger_write: this._ledgerWriteStatus(),
+      journal: {
+        enabled: this._journalEnabled(),
+        stats: this._journalEnabled() ? this._journalStatsSafe() : { total: 0, open: 0, byState: {}, load_error: "" },
+      },
     });
   }
 
@@ -7214,15 +7238,253 @@ class Server {
     }
   }
 
+  /** 台账写盘。返回 boolean：调用方可据此决定要不要继续下一步（B1 起失败必须可见）。 */
   _saveStrmRecords(records) {
     const tPerf = PERF.on ? Date.now() : 0;
     try {
       this.store.saveStrmRecords(records);
+      return true;
     } catch (err) {
-      console.warn(`[STRM] 保存记录失败：${err.message}`);
+      this._noteLedgerWriteFailure(err);
+      return false;
     } finally {
       if (tPerf) perfAdd("recordsWriteMs", "recordsWriteN", tPerf);
     }
+  }
+
+  /** 台账写失败：计数 + 一条 ERROR 日志，界面状态行会显示，绝不静默。 */
+  _noteLedgerWriteFailure(err) {
+    const message = String((err && err.message) || err || "未知错误");
+    this._ledgerWriteFailures += 1;
+    this._ledgerWriteLastError = message;
+    this._ledgerWriteLastAt = Date.now();
+    console.warn("[STRM] 保存记录失败（第 " + this._ledgerWriteFailures + " 次）：" + message);
+    try {
+      this.recordLog(
+        "台账写入失败（第 " + this._ledgerWriteFailures + " 次）：" + message + "；本次改动没落盘，下次同步会重试",
+        "ERROR", "STRM"
+      );
+    } catch (logErr) {
+      /* 日志再失败也不放大 */
+    }
+  }
+
+  /** 台账写入状态（界面/接口读取）。 */
+  _ledgerWriteStatus() {
+    return {
+      failures: this._ledgerWriteFailures,
+      last_error: this._ledgerWriteLastError,
+      last_at: this._ledgerWriteLastAt ? new Date(this._ledgerWriteLastAt).toISOString() : "",
+    };
+  }
+
+  // ── B1 事务记录：开关关闭时全部退化为 no-op，不读盘、不写盘、不参与任何判断 ──
+  _journalEnabled() {
+    return this.store.getConfig().strm_retransfer_journal === true;
+  }
+
+  _journalBegin(id, payload) {
+    if (!this._journalEnabled()) return { ok: true, disabled: true, gen: 0, id: String(id || "") };
+    try {
+      return this._retransferJournal.begin(id, payload);
+    } catch (err) {
+      this.recordLog("事务记录写入失败：" + ((err && err.message) || err) + "（本次重传按原流程继续）", "ERROR", "STRM");
+      return { ok: false, error: String((err && err.message) || err) };
+    }
+  }
+
+  _journalUpdate(id, state, patch) {
+    if (!this._journalEnabled()) return { ok: true, disabled: true };
+    try {
+      return this._retransferJournal.update(id, state, patch);
+    } catch (err) {
+      this.recordLog("事务记录更新失败：" + ((err && err.message) || err), "ERROR", "STRM");
+      return { ok: false, error: String((err && err.message) || err) };
+    }
+  }
+
+  _journalStage(id, patch) {
+    if (!this._journalEnabled()) return { ok: true, disabled: true };
+    try {
+      return this._retransferJournal.stage(id, patch);
+    } catch (err) {
+      this.recordLog("事务记录暂存失败：" + ((err && err.message) || err), "ERROR", "STRM");
+      return { ok: false, error: String((err && err.message) || err) };
+    }
+  }
+
+  /** B2：开启一条重传事务（落盘成功才允许后续动云端）。 */
+  _beginRetransfer(filePath, meta) {
+    const id = "rt-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+    const payload = Object.assign({
+      file: String(filePath || ""),
+      started_at: Date.now(),
+    }, meta || {});
+    const res = this._journalBegin(id, payload);
+    if (res && res.ok !== false) res.id = id;
+    return res;
+  }
+
+  _stageRetransfer(id, state, patch) {
+    if (!id) return { ok: true, skipped: true };
+    const payload = Object.assign({ state: String(state || "") }, patch || {});
+    return this._journalStage(id, payload);
+  }
+
+  _finishRetransfer(id, patch) {
+    if (!id || !this._journalEnabled()) return { ok: true, disabled: true };
+    try {
+      return this._retransferJournal.finish(id, patch || {});
+    } catch (err) {
+      this.recordLog("事务记录收尾失败：" + ((err && err.message) || err), "ERROR", "STRM");
+      return { ok: false };
+    }
+  }
+
+  _failRetransfer(id, reason) {
+    if (!id || !this._journalEnabled()) return { ok: true, disabled: true };
+    try {
+      return this._retransferJournal.fail(id, reason);
+    } catch (err) {
+      this.recordLog("事务记录置失败状态出错：" + ((err && err.message) || err), "ERROR", "STRM");
+      return { ok: false };
+    }
+  }
+
+  /** 启动对账：把上次没走完的事务标出来（只记录，不动云端、不动台账）。 */
+  _reconcileRetransfers() {
+    if (!this._journalEnabled()) return { checked: 0, disabled: true };
+    let open = [];
+    try {
+      open = this._retransferJournal.list({ open: true });
+    } catch (err) {
+      this.recordLog("重启对账读取事务失败：" + ((err && err.message) || err), "ERROR", "STRM");
+      return { checked: 0, error: String((err && err.message) || err) };
+    }
+    for (const entry of open) {
+      try {
+        this._retransferJournal.update(entry.id, entry.state, {
+          recovered_at: Date.now(),
+          interrupted: true,
+        });
+      } catch (err) {
+        /* 单条标记失败不影响其它 */
+      }
+      try {
+        this.recordLog(
+          "重启发现未完成的重传：" + String(entry.file || entry.id) + "，停在 " + String(entry.state || "") +
+            " 阶段（未做任何云端操作，请人工确认）",
+          "WARN", "STRM"
+        );
+      } catch (logErr) {
+        console.warn("[STRM] 重启发现未完成重传：" + String(entry.id) + " @ " + String(entry.state || ""));
+      }
+    }
+    return { checked: open.length };
+  }
+
+  /** B3：当前未完成重传涉及的本地路径（开关关闭时恒为空集）。 */
+  _retransferBusyPaths() {
+    const out = new Set();
+    if (!this._journalEnabled()) return out;
+    try {
+      for (const e of this._retransferJournal.list({ open: true })) {
+        const p = String((e && e.file) || "");
+        if (p) out.add(p);
+      }
+    } catch (err) {
+      /* 读不到就当没有：不因为事务文件坏了把同步整个卡死 */
+    }
+    return out;
+  }
+
+  /** B3/R6：给路径打 24 小时「待重建保护」（期间不自动删云端）。 */
+  _setRebuildGuard(paths, hours) {
+    const list = Array.isArray(paths) ? paths : [paths];
+    const span = (Number(hours) > 0 ? Number(hours) : 24) * 60 * 60 * 1000;
+    const until = Date.now() + span;
+    try {
+      const records = this._getStrmRecords();
+      let changed = 0;
+      for (const raw of list) {
+        let target = String(raw || "");
+        try { target = path.resolve(target); } catch (err) {}
+        for (const key of Object.keys(records)) {
+          const rec = records[key];
+          if (!rec) continue;
+          const recPath = String(rec.path || "");
+          let resolved = recPath;
+          try { resolved = path.resolve(recPath); } catch (err) {}
+          if (resolved !== target) continue;
+          rec.rebuild_guard_until = until;
+          changed += 1;
+        }
+      }
+      if (changed) this._saveStrmRecords(records);
+      return changed;
+    } catch (err) {
+      return 0;
+    }
+  }
+
+  /** B3/R6-2：重传提交后清掉该路径的重建保护（身份已换新，保护失去意义）。 */
+  _clearRebuildGuard(paths) {
+    const list = Array.isArray(paths) ? paths : [paths];
+    try {
+      const records = this._getStrmRecords();
+      let changed = 0;
+      for (const raw of list) {
+        let target = String(raw || "");
+        try { target = path.resolve(target); } catch (err) {}
+        for (const key of Object.keys(records)) {
+          const rec = records[key];
+          if (!rec || !rec.rebuild_guard_until) continue;
+          let resolved = String(rec.path || "");
+          try { resolved = path.resolve(resolved); } catch (err) {}
+          if (resolved !== target) continue;
+          delete rec.rebuild_guard_until;
+          changed += 1;
+        }
+      }
+      if (changed) this._saveStrmRecords(records);
+      return changed;
+    } catch (err) {
+      return 0;
+    }
+  }
+
+  _journalStatsSafe() {
+    try {
+      return this._retransferJournal.stats();
+    } catch (err) {
+      return { total: 0, open: 0, byState: {}, load_error: String((err && err.message) || err) };
+    }
+  }
+
+  _journalTransient(id) {
+    if (!this._journalEnabled()) return false;
+    try {
+      return this._retransferJournal.transient(id);
+    } catch (err) {
+      return false;
+    }
+  }
+
+  /** 事务记录只读接口（界面/排障用）。 */
+  retransferJournal(payload) {
+    const data = payload || {};
+    const enabled = this._journalEnabled();
+    let stats = { total: 0, open: 0, byState: {}, load_error: "" };
+    let entries = [];
+    if (enabled) {
+      try {
+        stats = this._retransferJournal.stats();
+        entries = this._retransferJournal.list({ open: data.open === true, limit: 50 });
+      } catch (err) {
+        stats.load_error = String((err && err.message) || err);
+      }
+    }
+    return ok({ enabled: enabled, stats: stats, entries: entries, ledger_write: this._ledgerWriteStatus() });
   }
 
   // ── 查重第 3 批：处理（回收区）、还原、审计 ──
