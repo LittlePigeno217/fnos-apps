@@ -789,6 +789,32 @@ class StrmDeleteWatcher {
     return this._snapshot;
   }
 
+  /** 上传成功后同步快照里该路径的云端身份（重传覆盖换 pickcode 后，反向删除才不会当成失配）。 */
+  updateSnapshotIdentity(filePath, identity) {
+    try {
+      const snapshot = this._ensureSnapshot();
+      let key = "";
+      try { key = path.resolve(String(filePath || "")); } catch (err) { key = ""; }
+      if (!key) return false;
+      const entry = snapshot[key];
+      if (!entry || typeof entry !== "object") return false;
+      const info = identity && typeof identity === "object" ? identity : {};
+      if (info.pickcode) entry.pickcode = String(info.pickcode);
+      if (info.name) entry.name = String(info.name);
+      if (info.cloud_dir) entry.cloud_dir = String(info.cloud_dir);
+      if (info.cloud_path) entry.cloud_path = String(info.cloud_path);
+      if (info.source_cid) entry.source_cid = String(info.source_cid);
+      const size = parseInt(info.size, 10) || 0;
+      if (size > 0) entry.size = size;
+      entry.seen_at = Date.now();
+      entry.identity_synced_at = Date.now();
+      this._saveSnapshot();
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
   _saveSnapshot() {
     const file = this._snapshotPath();
     if (!file) return;
@@ -4310,7 +4336,37 @@ class Server {
         }
         try {
           const parentDir = explicitParent || await client.ensureRemoteDir(remapRelativePath(filePath, source, targetDir));
-          const result = await client.uploadFile(parentDir, filePath);
+          // 重传前先让位：同名旧文件改名备份，上传成功后再删（失败可回滚），
+          // 保证目录里最终只有一个同名文件，不依赖「内容不变」这个前提。
+          const dirId = String((parentDir && (parentDir.fileid || parentDir.cid || parentDir.id)) || "");
+          const localName = path.basename(filePath);
+          let slot = { ok: true, parked: null, skipped: true };
+          try {
+            slot = await this._parkCloudDuplicate(client, dirId, localName);
+          } catch (parkErr) {
+            // 列目录/改名失败：不删除、不猜测，按原流程上传；自我校验会跳过
+            this.recordLog(
+              "上传前无法检查同名文件：" + localName + "（" + ((parkErr && parkErr.message) || parkErr) +
+                "），本次不删除任何文件，直接上传",
+              "WARN", "UPLOAD"
+            );
+            slot = { ok: true, parked: null, skipped: true };
+          }
+          if (slot.ok !== true) {
+            failed += 1;
+            this.recordLog(
+              "上传前检查失败：" + localName + "（" + slot.reason + "），本轮不上传、不删除任何文件",
+              "WARN", "UPLOAD"
+            );
+            continue;
+          }
+          let result;
+          try {
+            result = await client.uploadFile(parentDir, filePath);
+          } catch (uploadErr) {
+            await this._restoreParkedDuplicate(client, dirId, slot.parked, localName);
+            throw uploadErr;
+          }
           if (result.success) {
             if (result.reused) {
               reused += 1;
@@ -4329,12 +4385,12 @@ class Server {
             // （大目录 + 风控拖时窗口）崩溃或热升级被杀，会「源已删而账本未落盘」→
             // 账本与云端脱节。改为每项上传成功即增量落盘，崩溃最多丢最后一项。
             this.store.saveUploadRecords(records);
+            // 新文件已落地：删掉让位的旧文件，并自校验目录里只剩一个同名
+            await this._finalizeParkedDuplicate(client, dirId, slot.parked, localName, result);
             // 上传后生成 STRM（单文件粒度）：媒体落盘后立即生成对应 .strm
             // relPath 用本地相对源目录路径（remap 保持相对结构，云端/本地一致）
-            this._maybeAutoStrmForFile(mapping, path.relative(source, filePath), {
-              name: path.basename(filePath),
-              pickcode: String((result.fileItem && result.fileItem.pickcode) || ""),
-            });
+            this._maybeAutoStrmForFile(mapping, path.relative(source, filePath),
+              this._uploadedFileFacts(filePath, result));
             // upload_delete_source：上传成功后删除本地源文件（只删成功项）
             // 此处执行时账本已落盘，删源后即便崩溃也不会丢失该项上传记录。
             if (config.upload_delete_source) {
@@ -4348,6 +4404,7 @@ class Server {
               }
             }
           } else {
+            await this._restoreParkedDuplicate(client, dirId, slot.parked, localName);
             failed += 1;
             this._riskState.consecutiveFailures += 1;
             console.warn(`上传失败 ${path.basename(filePath)}：${result.message}`);
@@ -4561,16 +4618,13 @@ class Server {
         return;
       }
       if (policy === "reupload" && filePath && target) {
-        // 本地是权威：删掉远端那份（进回收站）、清掉本地记录，下一轮增量重新上传。
-        const fileItem = (await this._getClient().getItem(target)) || {};
-        const fileId = String(fileItem.fileid || "").trim();
-        if (fileId) {
-          await this._getClient().deleteFile(fileId);
-        }
+        // 本地是权威：清掉本地记录，让下一轮增量重新上传。
+        // 不再预先删除远端——上传时会先把同名旧文件改名备份，成功后再删、失败回滚，
+        // 避免「旧的已经没了、新的又没传上去」的空窗。
         const rurecords = this.store.getUploadRecords();
         rurecords.remove(filePath);
         this.store.saveUploadRecords(rurecords);
-        console.warn(`【目录上传】身份冲突已按默认策略删除远端并重传：${target}（远端文件进了 115 回收站，下一轮增量重新上传）`);
+        console.warn(`【目录上传】身份冲突已按默认策略重传：${target}（下一轮增量会先把旧文件改名备份再上传）`);
         return;
       }
     } catch (handlerErr) {
@@ -6459,6 +6513,185 @@ class Server {
   // ── STRM 记录读写 ──
   /** 统一写入/更新一条 .strm 账本（key=mappingId:rel）。
    * 同一 pickcode 视为同一文件，保留上一轮核对结果；换文件则清空核对状态。 */
+  /** 上传成功后把「该本地路径」的云端身份刷新成新值（重传覆盖会让 pickcode 变）。
+   *  幂等：值没变就不写盘；失败只记日志、绝不删原记录。 */
+  /** 上传成功后要写进台账的身份事实：name / pickcode / size / mtime。
+   *  fileItem 里只有 id 和 pickcode，size/mtime 以本地文件为准（上传成功即字节一致）。 */
+  /** 上传前把该目录里「同名旧文件」改名让位（不删除，可回滚）。 */
+  async _parkCloudDuplicate(client, dirId, localName) {
+    const name = String(localName || "");
+    if (!dirId || !name) return { ok: true, dirId: "", parked: null, skipped: true };
+    const items = await client.getDirList(dirId);
+    const same = (Array.isArray(items) ? items : []).filter(
+      (it) => it && typeof it === "object" && U115Client._isDirectory(it) !== true &&
+        U115Client._itemName(it) === name
+    );
+    if (same.length === 0) return { ok: true, dirId: dirId, parked: null };
+    if (same.length > 1) {
+      return {
+        ok: false,
+        dirId: dirId,
+        parked: null,
+        reason: "目录里已有 " + same.length + " 个同名文件，无法确定要换哪个，已中止（未删除任何文件）",
+      };
+    }
+    const target = same[0];
+    const id = String(U115Client._itemId(target) || "");
+    if (!id) return { ok: false, dirId: dirId, parked: null, reason: "同名文件缺少文件 ID" };
+    const backupName = name + ".p115-old-" + Date.now() + ".tmp";
+    await client.renameItem(id, backupName);
+    return {
+      ok: true,
+      dirId: dirId,
+      parked: { id: id, backupName: backupName, pickcode: String(itemPickcode(target) || "") },
+    };
+  }
+
+  /** 上传失败 → 把让位的旧文件改回原名（新文件已出现时不动，避免反而造出同名两份）。 */
+  async _restoreParkedDuplicate(client, dirId, parked, localName) {
+    if (!parked || !parked.id) return { restored: false, reason: "no_parked" };
+    try {
+      const items = await client.getDirList(dirId);
+      const occupied = (Array.isArray(items) ? items : []).some(
+        (it) => it && typeof it === "object" && U115Client._isDirectory(it) !== true &&
+          U115Client._itemName(it) === String(localName || "")
+      );
+      if (occupied) {
+        this.recordLog(
+          "上传失败但目录里已存在同名文件，旧文件保持改名状态 " + parked.backupName + "（未删除）",
+          "ERROR", "UPLOAD"
+        );
+        return { restored: false, reason: "occupied" };
+      }
+      await client.renameItem(parked.id, String(localName || ""));
+      return { restored: true };
+    } catch (err) {
+      this.recordLog(
+        "恢复旧文件名失败：" + parked.backupName + "（" + ((err && err.message) || err) + "），文件未删除，请手工改回",
+        "ERROR", "UPLOAD"
+      );
+      return { restored: false, reason: String((err && err.message) || err) };
+    }
+  }
+
+  /** 上传成功 → 删掉让位的旧文件，并自校验「该目录下只有一个同名文件」。 */
+  async _finalizeParkedDuplicate(client, dirId, parked, localName, result) {
+    const name = String(localName || "");
+    if (parked && parked.id) {
+      try {
+        await client.deleteFile([parked.id]);
+      } catch (err) {
+        this.recordLog(
+          "旧文件删除失败：" + parked.backupName + "（" + ((err && err.message) || err) +
+            "）；新文件已上传，旧文件仍以改名形式保留",
+          "ERROR", "UPLOAD"
+        );
+      }
+    }
+    if (!dirId || !name) return { verified: false, reason: "no_dir" };
+    try {
+      const items = await client.getDirList(dirId);
+      const same = (Array.isArray(items) ? items : []).filter(
+        (it) => it && typeof it === "object" && U115Client._isDirectory(it) !== true &&
+          U115Client._itemName(it) === name
+      );
+      const newPick = String((result && result.fileItem && result.fileItem.pickcode) || "");
+      if (same.length !== 1) {
+        this.recordLog(
+          "上传后自校验失败：" + name + " 在云端有 " + same.length +
+            " 个同名文件（应为 1），已保留现场未删除任何文件",
+          "ERROR", "UPLOAD"
+        );
+        return { verified: false, reason: "count=" + same.length };
+      }
+      const only = String(itemPickcode(same[0]) || "");
+      if (newPick && only && only !== newPick) {
+        this.recordLog(
+          "上传后自校验失败：" + name + " 留在云端的身份与刚上传的不一致（" + only + " ≠ " + newPick + "），已保留现场",
+          "ERROR", "UPLOAD"
+        );
+        return { verified: false, reason: "pickcode_mismatch" };
+      }
+      return { verified: true, count: 1 };
+    } catch (err) {
+      this.recordLog(
+        "上传后自校验无法执行：" + name + "（" + ((err && err.message) || err) + "），未做任何删除",
+        "WARN", "UPLOAD"
+      );
+      return { verified: false, reason: String((err && err.message) || err) };
+    }
+  }
+
+  _uploadedFileFacts(filePath, result) {
+    const item = (result && result.fileItem) || {};
+    let size = parseInt((item && item.size) || 0, 10) || 0;
+    let mtime = parseInt((item && item.mtime) || 0, 10) || 0;
+    if (!size || !mtime) {
+      try {
+        const st = fs.statSync(String(filePath || ""));
+        if (!size) size = Number(st.size) || 0;
+        if (!mtime) mtime = Math.round(Number(st.mtimeMs) || 0);
+      } catch (err) { /* 源文件已被删（如上传后删源）：保持 0，等下次同步补 */ }
+    }
+    return {
+      name: path.basename(String(filePath || "")),
+      pickcode: String((item && item.pickcode) || ""),
+      size: size,
+      mtime: mtime,
+    };
+  }
+
+  _syncStrmIdentityForPath(localPath, identity) {
+    const info = identity && typeof identity === "object" ? identity : {};
+    let target = "";
+    try{  target = path.resolve(String(localPath || "")); } catch (err){  target = ""; }
+    if (!target) return{  updated: 0, reason: "no_path" };
+    const nextPick = String(info.pickcode || "");
+    if (!nextPick) return{  updated: 0, reason: "no_pickcode" };
+    let updated = 0;
+    try {
+      const records = this._getStrmRecords();
+      const nowSec = Math.floor(Date.now() / 1000);
+      for (const key of Object.keys(records)) {
+        const rec = records[key];
+        if (!rec || typeof rec !== "object") continue;
+        let recPath = "";
+        try{  recPath = path.resolve(String(rec.path || "")); } catch (err){  recPath = ""; }
+        if (recPath !== target) continue;
+        // 只比较身份字段：synced_at 参与比较会让重跑永远「有变化」，破坏幂等
+        const want = {
+          pickcode: nextPick,
+          cloud_dir: String(info.cloud_dir || rec.cloud_dir || ""),
+          cloud_path: String(info.cloud_path || rec.cloud_path || ""),
+          source_cid: String(info.source_cid || rec.source_cid || ""),
+          size: parseInt(info.size, 10) || parseInt(rec.size, 10) || 0,
+          mtime: parseInt(info.mtime, 10) || 0,
+        };
+        let changed = false;
+        for (const field of Object.keys(want)) {
+          const before = rec[field] === undefined ? "" : rec[field];
+          if (String(before) !== String(want[field])) {
+            rec[field] = want[field];
+            changed = true;
+          }
+        }
+        if (!changed) continue;
+        rec.synced_at = nowSec;
+        rec.identity_synced_at = nowSec;
+        updated += 1;
+      }
+      if (updated > 0) this._saveStrmRecords(records);
+    } catch (err) {
+      this.recordLog(
+        "上传后更新 STRM 身份失败：" + path.basename(target) + "（" + ((err && err.message) || err) + "）；原记录保持不变",
+        "WARN", "STRM"
+      );
+      return{  updated: 0, error: String((err && err.message) || err) };
+    }
+    try{  this._strmDeleteWatcher.updateSnapshotIdentity(target, info); } catch (err){  /* 快照失败不影响台账 */ }
+    return{  updated: updated };
+  }
+
   _upsertStrmRecord(records, entry) {
     const mappingId = String(entry.mapping_id || "");
     const rel = String(entry.rel || "");
@@ -6654,6 +6887,8 @@ class Server {
   _dupLedgerPath() {
     return this.store.strmRecordsFilePath();
   }
+
+
   _dupLedgerMtime() {
     try { return fs.statSync(this._dupLedgerPath()).mtimeMs; }
     catch (err) { if (err.code === "ENOENT") return 0; throw err; }
@@ -7762,8 +7997,9 @@ class Server {
             rel: outName,
             path: outPath,
             name,
-            size: 0,
-            mtime: 0,
+            // 重传后身份含 size：这里记真值，避免 size 指纹被写成 0
+            size: parseInt(fileInfo.size, 10) || 0,
+            mtime: parseInt(fileInfo.mtime, 10) || 0,
             pickcode: String(fileInfo.pickcode || ""),
             cloud_path: cloudPath,
             cloud_dir: cloudDir,
@@ -7776,6 +8012,19 @@ class Server {
         } catch (err) {
           console.warn(`[STRM] 上传后记账失败：${err.message}`);
         }
+      };
+      const syncIdentity = () => {
+        // 同一路径可能有多个映射各记一条：上传成功后统一刷成新身份，
+        // 否则其它映射那条还停在旧 pickcode，反向删除依旧对不上。
+        this._syncStrmIdentityForPath(outPath, {
+          pickcode: String(fileInfo.pickcode || ""),
+          name,
+          size: parseInt(fileInfo.size, 10) || 0,
+          mtime: parseInt(fileInfo.mtime, 10) || 0,
+          cloud_dir: cloudDir,
+          cloud_path: cloudPath,
+          source_cid: String(targetCid || ""),
+        });
       };
       const expires = this._redirectSignExpires(); // TTL（v2）
       const sign = this.buildRedirectSignature(String(fileInfo.pickcode || ""), expires);
