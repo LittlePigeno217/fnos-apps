@@ -3715,7 +3715,7 @@ class Server {
     if (!key) return false;
     // 1.7.7：待重建中的路径，自动来源不再落「删除意图」（用户显式确认 tombstone 例外）。
     const autoSource = source !== "tombstone" && source !== "manual";
-    if (autoSource && this._isRebuildPending(key)) {
+    if (autoSource && this._isRebuildPending(key) && this._rebuildPendingReason(key) === "dismiss") {
       console.log(`[STRM] 待重建中，不记删除意图：${path.basename(key)}（来源 ${source || "sync"}）`);
       return false;
     }
@@ -3760,6 +3760,25 @@ class Server {
 
   /** 重建投影是否被一票否决：墓碑（开关开启时）或删除意图（任何状态）任一命中即拦。
    *  四条重建通道（手动同步 / 上传空闲兜底全量 / 单文件即时生成 / 改配置自动同步）共用。 */
+  /** 被删除意图挡住重建时：记一条能看懂的日志，并把路径放进「待重建」清单（界面给出口）。 */
+  _noteProjectionBlocked(filePath, outName) {
+    const label = String(outName || path.basename(String(filePath || "")) || "");
+    try {
+      this._markRebuildPending([filePath], "deleted_intent");
+    } catch (err) {
+      /* 标记失败不影响主流程 */
+    }
+    try {
+      this.recordLog(
+        "该路径有删除记录（删除意图保护），本次不重建播放文件：" + label +
+          "；如确认要重建，请在「反向删除」卡片下方「待重建」里点「放弃并重建」",
+        "WARN", "STRM"
+      );
+    } catch (err) {
+      /* 日志失败不影响主流程 */
+    }
+  }
+
   _projectionBlocked(filePath) {
     if (!filePath) return false;
     let key;
@@ -5119,6 +5138,19 @@ class Server {
     }
     return this._rebuildPendingStore;
   }
+  /** 待重建标记的来源（dismiss=用户点过放弃；deleted_intent=仅界面提示用）。 */
+  _rebuildPendingReason(filePath) {
+    try {
+      const key = String(filePath || "");
+      for (const item of this._rebuildPendingList()) {
+        if (String(item && item.path) === key) return String(item.reason || "");
+      }
+      return "";
+    } catch (err) {
+      return "";
+    }
+  }
+
   _isRebuildPending(filePath) {
     try { return this._rebuildPending().has(filePath); } catch { return false; }
   }
@@ -5980,7 +6012,7 @@ class Server {
           if (report) report({ phase: "write", skipped: 1 });
           if (!tombstoneSkipLogged.has(target.outputPath)) {
             tombstoneSkipLogged.add(target.outputPath);
-            console.log(`[STRM] 删除意图保护，跳过写回：${outName}`);
+            this._noteProjectionBlocked(target.outputPath, outName);
           }
           continue;
         }
@@ -8377,7 +8409,7 @@ class Server {
       }
       // 删除意图保护（墓碑 + 台账）：用户删掉的 .strm 不因上传兜底再生成。
       if (this._projectionBlocked(outPath)) {
-        console.log(`[STRM] 删除意图保护，跳过生成：${outName}`);
+        this._noteProjectionBlocked(outPath, outName);
         return;
       }
       // 写入即记账：反向删除只认账本/内容坐标；秒传即时生成的 .strm 必须立刻有记录，

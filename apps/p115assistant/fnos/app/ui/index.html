@@ -6027,6 +6027,20 @@ function renderStrmDeleteStatus(d){
 }
 // D13：待确认队列（扫描发现本地缺失）。只在用户点按钮时才操作云端。
 let strmConfirmPaths = [];
+/* 待重建清单里的出口：清除该路径的删除记录（云端不动），下次同步即可重建。 */
+async function dismissAndRebuild(p){
+  if (!p) return;
+  if (!confirm("放弃该路径的删除记录并重建播放文件？云端文件不会被删除。")) return;
+  const r = await call("strm_delete_resolve", "POST", { action: "dismiss", paths: [p] });
+  if (!r.success) {
+    alert("处理失败：" + (r.message || ""));
+    return;
+  }
+  const d = r.data || {};
+  alert("已放弃 " + (Number(d.dismissed) || 0) + " 条，下次生成会重建播放文件");
+  await refreshStrmDeleteStatus();
+}
+
 function renderStrmRebuild(d) {
   const box = el("strmRebuildBox");
   const list = el("strmRebuildList");
@@ -6053,8 +6067,16 @@ function renderStrmRebuild(d) {
     meta.className = "muted";
     meta.style.cssText = "font-size:11px;margin-left:6px";
     const at = Number(item.at) > 0 ? new Date(Number(item.at)).toLocaleString() : "-";
-    meta.textContent = " 标记于 " + at;
+    const reason = String(item.reason || "");
+    meta.textContent = " 标记于 " + at + (reason === "deleted_intent" ? " · 删除记录未清" : "");
     li.appendChild(meta);
+    const btn = document.createElement("button");
+    btn.className = "btn btn-sm";
+    btn.style.marginLeft = "8px";
+    btn.textContent = "放弃并重建";
+    btn.title = "清除该路径的删除记录，并允许下次同步重建播放文件（云端文件不动）";
+    btn.onclick = () => dismissAndRebuild(String(item.path || ""));
+    li.appendChild(btn);
     list.appendChild(li);
   }
 }
