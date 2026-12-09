@@ -1,0 +1,147 @@
+"use strict";
+
+/**
+ * B3 误删旁路收口：六条判定 + 关闭态保持现状
+ *
+ *   G1 重传中的路径集合（开关关闭恒为空）
+ *   G2 查重执行挡「正在重传」
+ *   G3 空目录清理让路
+ *   G4 人工删云端后身份过期 → 不自动删
+ *   G5 一次性任务记录（once:）→ 不自动删
+ *   G6 24 小时重建保护优先于自动删除
+ *   G7 开关关闭：以上全部不生效
+ *
+ * 运行：node --test tests/b3-delete-guards.test.js
+ */
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const Store = require("../fnos/app/server/store").Store;
+const Server = require("../fnos/app/server/server").Server;
+
+const DIRS = [];
+
+function build(flagOn) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "p115-b3-"));
+  DIRS.push(root);
+  const store = new Store(root);
+  store.updateConfig({ strm_retransfer_journal: flagOn === true });
+  const server = new Server(store);
+  const logs = [];
+  server.recordLog = (msg, level) => logs.push([level || "", String(msg)]);
+  return { root, store, server, logs };
+}
+
+function seedRecord(server, filePath, extra) {
+  const records = server._getStrmRecords();
+  records["k:" + filePath] = Object.assign({
+    mapping_id: "m1",
+    rel: path.basename(filePath),
+    path: filePath,
+    cloud_dir: "/媒体库/t",
+    source_cid: "111",
+    source_path: "/媒体库/t",
+    pickcode: "PC-OLD",
+    size: 10,
+  }, extra || {});
+  server._saveStrmRecords(records);
+}
+
+const MAP = { id: "m1", source_cid: "111", source_path: "/媒体库/t", target_dir: "/out" };
+const CFG = { strm_mappings: [MAP] };
+
+test.after(() => {
+  for (const dir of DIRS) {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
+  }
+});
+
+test("G1 重传中的路径集合：开关打开才有内容", () => {
+  const on = build(true);
+  const begun = on.server._beginRetransfer("/src/a.mkv", { mapping_id: "m1" });
+  assert.equal(on.server._retransferBusyPaths().has("/src/a.mkv"), true);
+  on.server._failRetransfer(begun.id, "test-done");
+  assert.equal(on.server._retransferBusyPaths().size, 0, "事务结束后不再算重传中");
+  const off = build(false);
+  off.server._beginRetransfer("/src/a.mkv", { mapping_id: "m1" });
+  assert.equal(off.server._retransferBusyPaths().size, 0, "关闭态恒为空集");
+});
+
+test("G2 查重执行：有重传在进行时直接拒绝", async () => {
+  const t = build(true);
+  t.server._beginRetransfer("/src/b.mkv", { mapping_id: "m1" });
+  const res = await t.server.dupExecute({ items: ["/src/b.mkv"], scope: "local" });
+  assert.equal(res.success, false);
+  assert.match(String(res.message), /正在重传/);
+});
+
+test("G3 空目录清理：有重传在进行时一个目录都不删", async () => {
+  const t = build(true);
+  t.server._beginRetransfer("/src/c.mkv", { mapping_id: "m1" });
+  let calls = 0;
+  const client = {
+    async getDirList() { calls += 1; return []; },
+    async deleteFile() { calls += 1; },
+  };
+  const chain = [{ cid: "111" }, { cid: "222", name: "sub" }];
+  const dirs = await t.server._strmDeleteWatcher._cleanupCloudDirs(client, chain, [], { upload_media_extensions: ".mkv" });
+  assert.equal(dirs, 0);
+  assert.equal(calls, 0, "不应该列目录也不应该删");
+});
+
+test("G4 人工删除后身份过期：反向删除不再自动删", async () => {
+  const t = build(true);
+  const file = "/out/a.strm";
+  seedRecord(t.server, file, { cloud_fileid: "999" });
+  t.server._getClient = () => ({ async deleteFile() { return true; } });
+  const res = await t.server.diskDelete({ file_ids: ["999"] });
+  assert.equal(res.success, true);
+  const rec = t.server._getStrmRecords()["k:" + file];
+  assert.equal(rec.identity_stale, true);
+  const verdict = await t.server._strmDeleteWatcher._deleteTrackedEntry(file, rec, CFG, {});
+  assert.equal(verdict, "deferred");
+});
+
+test("G5 一次性任务记录：不进入自动删除", async () => {
+  const t = build(true);
+  const file = "/out/once.strm";
+  seedRecord(t.server, file, { mapping_id: "once:3579901906656429134" });
+  const rec = t.server._getStrmRecords()["k:" + file];
+  const verdict = await t.server._strmDeleteWatcher._deleteTrackedEntry(file, rec, { strm_mappings: [] }, {});
+  assert.equal(verdict, "deferred");
+});
+
+test("G6 24 小时重建保护优先于自动删除", async () => {
+  const t = build(true);
+  const file = "/out/guard.strm";
+  seedRecord(t.server, file);
+  assert.equal(t.server._setRebuildGuard([file], 24), 1);
+  const rec = t.server._getStrmRecords()["k:" + file];
+  assert.ok(Number(rec.rebuild_guard_until) > Date.now());
+  const verdict = await t.server._strmDeleteWatcher._deleteTrackedEntry(file, rec, CFG, {});
+  assert.equal(verdict, "deferred");
+  t.server._clearRebuildGuard(file);
+  assert.equal(t.server._getStrmRecords()["k:" + file].rebuild_guard_until, undefined);
+});
+
+test("G7 开关关闭：四道拦截全部不生效", async () => {
+  const t = build(false);
+  const file = "/out/plain.strm";
+  seedRecord(t.server, file, { identity_stale: true, mapping_id: "once:111" });
+  t.server._setRebuildGuard([file], 24);
+  const rec = t.server._getStrmRecords()["k:" + file];
+  let verdict = "";
+  try {
+    verdict = await t.server._strmDeleteWatcher._deleteTrackedEntry(file, rec, CFG, {});
+  } catch (err) {
+    verdict = "threw:" + err.message;
+  }
+  assert.notEqual(verdict, "deferred", "关闭态不能被新护栏拦住");
+  const dup = await t.server.dupExecute({ items: [file], scope: "local" });
+  assert.doesNotMatch(String(dup.message || ""), /正在重传/);
+});
+

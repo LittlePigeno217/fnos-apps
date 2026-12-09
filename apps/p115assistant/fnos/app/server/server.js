@@ -2003,10 +2003,12 @@ class StrmDeleteWatcher {
       }))
       : null;
     let dismissed = 0;
+    const dismissedPaths = [];
     for (const [key, tombstone] of Object.entries(tombstones)) {
       if (!tombstone || typeof tombstone !== "object") continue;
       if (wanted && !wanted.has(key)) continue;
       if (!this._isPendingConfirm(tombstone)) continue;
+      dismissedPaths.push(key);
       delete tombstones[key];
       // 撤销意图：否则 _projectionBlocked 会继续拦着，文件永远不回来。
       this._server._reviveDeleteIntent(key);
@@ -2015,6 +2017,18 @@ class StrmDeleteWatcher {
     }
     if (dismissed > 0) {
       this._saveTombstones();
+      // B3/R6-1：放弃的路径给 24 小时「待重建保护」，期间不自动删云端
+      if (this._server._journalEnabled()) {
+        try {
+          this._server._setRebuildGuard(dismissedPaths, 24);
+        } catch (err) { /* 保护打不上不影响放弃 */ }
+      }
+      // B3/R6-1：放弃的路径给 24 小时「待重建保护」，期间不自动删云端
+      if (this._server._journalEnabled()) {
+        try {
+          this._server._setRebuildGuard(Array.from(dismissedPaths), 24);
+        } catch (err) { /* 保护打不上不影响放弃 */ }
+      }
       this._server.recordLog(`已放弃 ${dismissed} 条待确认删除，下次同步会重建投影`, "INFO", "STRM");
     }
     return { dismissed };
@@ -2189,6 +2203,13 @@ class StrmDeleteWatcher {
       // 用户在待确认队列里点过「删除云端」才会带 confirmed_at
       allowNameFallback: Boolean(tombstone.confirmed_at),
     });
+    if (result === "deferred") {
+      return this._deferTombstone(
+        tombstone, filePath,
+        "该路径正在重传或处于保护期，未自动删除，请确认",
+        "deferred", this._ownerRootFor(filePath)
+      );
+    }
     if (result === "identity_mismatch") {
       return this._deferTombstone(
         tombstone, filePath,
@@ -2252,6 +2273,21 @@ class StrmDeleteWatcher {
   async _deleteTrackedEntry(filePath, entry, config, options) {
     const allowNameFallback = !!(options && options.allowNameFallback === true);
     const mappingId = String(entry.mapping_id || "");
+    // B3：开关打开时，四种「可能误删」的情况一律不自动删，转人工确认
+    if (this._server._journalEnabled()) {
+      let blockReason = "";
+      if (this._server._retransferBusyPaths().has(filePath)) blockReason = "retransfer_busy";
+      else if (entry.identity_stale === true || String(entry.identity_stale) === "true") blockReason = "identity_stale";
+      else if (/^once:/.test(mappingId)) blockReason = "once_task";
+      else if (Number(entry.rebuild_guard_until || 0) > Date.now()) blockReason = "rebuild_guard";
+      if (blockReason) {
+        this._server.recordLog(
+          "反向删除已拦截（" + blockReason + "）：" + filePath + " 未自动删除，转人工确认",
+          "WARN", "STRM"
+        );
+        return "deferred";
+      }
+    }
     const mappings = Array.isArray(config.strm_mappings) ? config.strm_mappings : [];
     const mapping = mappings.find(
       (item) => item && typeof item === "object" && String(item.id || "") === mappingId
@@ -2381,6 +2417,11 @@ class StrmDeleteWatcher {
 
   async _cleanupCloudDirs(client, chain, deletedIds, config) {
     const sourceCid = String(chain[0].cid);
+    // B3/R8-1：有重传在进行时不动空目录（可能正是正在写的目录）
+    if (this._server._journalEnabled() && this._server._retransferBusyPaths().size > 0) {
+      console.warn("[STRM] 有文件正在重传，跳过空目录清理");
+      return 0;
+    }
     const parentCid = String(chain[chain.length - 1].cid);
     if (parentCid === sourceCid) return 0;  // 映射源目录根永不删除
     const mediaExts = extensionSet(config.upload_media_extensions);
@@ -3228,6 +3269,29 @@ class Server {
     return ok(undefined, `已改名为 ${name}`);
   }
 
+  /** B3/R9-1：网盘页人工删了云端文件，对应台账记录标 identity_stale（反向删除不得再按名字兜底）。 */
+  _markRecordsIdentityStale(fileIds) {
+    const ids = new Set((fileIds || []).map((v) => String(v || "")));
+    if (!ids.size) return 0;
+    try {
+      const records = this._getStrmRecords();
+      let changed = 0;
+      for (const key of Object.keys(records)) {
+        const rec = records[key];
+        if (!rec) continue;
+        const recId = String(rec.cloud_fileid || rec.fileid || "");
+        if (!recId || !ids.has(recId)) continue;
+        rec.identity_stale = true;
+        rec.stale_at = Math.floor(Date.now() / 1000);
+        changed += 1;
+      }
+      if (changed) this._saveStrmRecords(records);
+      return changed;
+    } catch (err) {
+      return 0;
+    }
+  }
+
   async diskDelete(payload) {
     const data = payload || {};
     let rawIds = data.file_ids || data.ids;
@@ -3247,6 +3311,11 @@ class Server {
       return error(`删除失败：${err.message}`);
     }
     this._invalidateBrowseCache();
+    // B3/R9-1：人工删除后，命中台账的记录标身份过期（只在事务开关打开时做，关闭态保持原样）
+    if (this._journalEnabled()) {
+      const stale = this._markRecordsIdentityStale(ids);
+      if (stale > 0) this.recordLog(`网盘页删除 ${ids.length} 项，已把 ${stale} 条台账记录标为身份过期`, "INFO", "STRM");
+    }
     return ok(undefined, `已删除 ${ids.length} 项`);
   }
 
@@ -5659,6 +5728,8 @@ class Server {
     // 本轮同步开始时刻：清理时晚于它的 .strm（或晚于它记账的记录）都算「本轮新增」，
     // 不参与失效清理——防止扫描 08:48 开始、09:32 秒传生成的新 .strm 被同一轮清理误删。
     const syncStartedAt = Date.now();
+    // B3/R3-1：本轮开始时快照一次「正在重传的路径」，后续清理/记账统一跳过
+    const busyPaths = this._retransferBusyPaths();
     const timing = this._strmTiming();   // 1.6.13：null = 关闭，后续全部 if (timing) 跳过
     const counts = { added: 0, updated: 0, removed: 0, skipped: 0, errors: 0, cleanup_skipped: 0, sidecars_removed: 0, sidecars_errors: 0, fixed_scrapes_removed: 0, fixed_scrapes_errors: 0, subtitles: 0, subtitles_skipped: 0, subtitles_errors: 0, scrapes: 0, scrapes_skipped: 0, scrapes_errors: 0 };
     const mappingId = String(mapping.id || sourceCid || "default");
@@ -6132,6 +6203,13 @@ class Server {
           : null;
         for (const candidate of cleanupCandidates) {
           const { fullPath, relPart } = candidate;
+          // B3/R3-1：正在重传的路径不算「云端已删」，本轮清理跳过它
+          if (busyPaths.size > 0 && busyPaths.has(fullPath)) {
+            counts.cleanup_skipped += 1;
+            if (report) report({ phase: "finalize", cleanup_skipped: 1 });
+            console.log("[STRM] 重传进行中，跳过失效清理：" + relPart);
+            continue;
+          }
           try {
             // ⚠️ 顺序不能反：**先删侧车、再删 .strm**。
             //    反过来的话，一旦侧车删失败就再也找不到这个媒体的文件名线索 → 永久残留；
@@ -6230,6 +6308,12 @@ class Server {
     //    文件没换过（同一 pickcode）就保留上一轮的核对结果，不必重问 115。
     const nowSec = Math.floor(Date.now() / 1000);
     for (const [outName, target] of expectedByRel) {
+      // B3/R3-1：正在重传的路径不写回（避免半轮同步把旧身份写回去）
+      if (busyPaths.size > 0 && busyPaths.has(outPath)) {
+        counts.skipped += 1;
+        if (report) report({ phase: "finalize", skipped: 1 });
+        continue;
+      }
       this._upsertStrmRecord(records, {
         mapping_id: mappingId,
         mapping_name: String(mapping.name || ""),
@@ -7131,6 +7215,10 @@ class Server {
   async dupExecute(payload) {
     if (this._dupBusy) return error("查重任务正在执行，请稍候");
     if (this.store.getConfig().dup_enabled === false) return error("查重功能未启用");
+    // B3/R4-1：有文件正在重传时不动查重（删本地源会让事务中途失败）
+    if (this._journalEnabled() && this._retransferBusyPaths().size > 0) {
+      return error("有文件正在重传，请等重传完成后再执行查重删除");
+    }
     // 严格拒绝旧请求契约，旧页面的预览请求绝不能变成实际移动。
     // 契约：只接受 items（必填）与 scope（批量必填）；其它键（dryRun/confirm 等旧契约）一律拒绝
     const payloadKeys = payload && typeof payload === "object" ? Object.keys(payload) : [];
