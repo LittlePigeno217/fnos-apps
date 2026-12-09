@@ -2155,7 +2155,17 @@ class StrmDeleteWatcher {
     if (!this._server._recordDeleteIntent(filePath, tombstone, "tombstone")) {
       throw new Error("删除意图台账写入失败，已中止本次删除");
     }
-    const result = await this._deleteTrackedEntry(filePath, tombstone, config);
+    const result = await this._deleteTrackedEntry(filePath, tombstone, config, {
+      // 用户在待确认队列里点过「删除云端」才会带 confirmed_at
+      allowNameFallback: Boolean(tombstone.confirmed_at),
+    });
+    if (result === "identity_mismatch") {
+      return this._deferTombstone(
+        tombstone, filePath,
+        "记录里的文件身份与云端对不上（可能被「重传覆盖」换过），未自动删除，请确认",
+        "identity-mismatch", this._ownerRootFor(filePath)
+      );
+    }
     // P0-1：先记账（写盘成功），再清墓碑/快照/账本。任何一步失败都保留证据。
     const stateByResult = { deleted: "deleted", absent: "absent", unresolved: "unresolved" };
     const outcomeState = stateByResult[result] || "unresolved";
@@ -2209,7 +2219,8 @@ class StrmDeleteWatcher {
    *    "unresolved" 坐标解析不出（映射缺失 / 缺 cloud_dir / 不在映射源内）—— 保留账本
    *    抛错          调用失败（网络/接口异常）—— 由 _drainTombstones 记 failed
    *  本方法**不清理任何本地记录**：P0-1 要求调用方先写台账再清理。 */
-  async _deleteTrackedEntry(filePath, entry, config) {
+  async _deleteTrackedEntry(filePath, entry, config, options) {
+    const allowNameFallback = !!(options && options.allowNameFallback === true);
     const mappingId = String(entry.mapping_id || "");
     const mappings = Array.isArray(config.strm_mappings) ? config.strm_mappings : [];
     const mapping = mappings.find(
@@ -2276,7 +2287,9 @@ class StrmDeleteWatcher {
           itemPickcode(raw) === pickcode
       );
     }
-    if (!media && entry.dup_exact !== true) {
+    if (!media && allowNameFallback === true && entry.dup_exact !== true) {
+      // 只有用户显式确认过（tombstone.confirmed_at）才允许按同名兜底：
+      // 重传覆盖会换掉云端身份，自动按名字匹配会把刚传上来的新文件当成旧文件删掉。
       const name = String(entry.name || "");
       if (name) {
         media = items.find(
@@ -2284,6 +2297,15 @@ class StrmDeleteWatcher {
             U115Client._itemName(raw) === name
         );
       }
+    }
+    if (!media && pickcode && entry.dup_exact !== true) {
+      // 同名但身份不同 = 很可能被「重传覆盖」换过 → 不删，交待确认；
+      // 连同名都没有才是真 absent（云端确实没有这个文件）。
+      const sameName = String(entry.name || "") ? items.find(
+        (raw) => raw && typeof raw === "object" && !U115Client._isDirectory(raw) &&
+          U115Client._itemName(raw) === String(entry.name || "")
+      ) : null;
+      if (sameName) return "identity_mismatch";
     }
     if (!media) {
       // P0-2：云端媒体已不存在（或已被替换）= absent，不报错、不重试。
