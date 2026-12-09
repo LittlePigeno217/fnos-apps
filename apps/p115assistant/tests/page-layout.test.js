@@ -9,17 +9,20 @@ function page(id) {
   assert.ok(start >= 0, id);
   return html.slice(start, html.indexOf('</section>', start));
 }
-test('PL1 链接配对先于概览和操作，一次生成只从更多进入', () => {
+test('PL1 链接配对先于概览和操作，一次生成在操作行可见', () =>{ 
   const h = page('link');
   assert.match(h, /id="strmList"[\s\S]*id="strmOverview"[\s\S]*runStrmSync\(\)[\s\S]*id="strmMore"/);
-  assert.match(h, /id="strmMore"[\s\S]*>对指定目录生成一次<\/button>[\s\S]*?<\/details>/);
+  assert.match(h, /id="strmGenerateBtn"[\s\S]*id="strmOnceBtn"[\s\S]*>对指定目录生成一次<\/button>[\s\S]*id="strmMore"/);
   for (const id of ['strmList','strmOverview','strmOnceCard','strmHelp']) assert.equal(h.split(`id="${id}"`).length, 2);
 });
 test('PL2 签到状态和按钮同区，结果走 toast，设置折叠', () => {
   const h = page('signin');
   assert.doesNotMatch(html, /signinSource|signinResult/);
   assert.match(h, /class="signin-head"[\s\S]*id="signinTodayState"[\s\S]*checkinNow\(\)/);
-  assert.match(h, /<details id="signinSettings"[^>]*>\s*<summary[^>]*>[^<]+<\/summary>[\s\S]*id="checkinEnabled"[\s\S]*id="checkinTimeRange"[\s\S]*saveSigninCfg\(\)[\s\S]*?<\/details>/);
+  // 设置与「立即签到」同一行：展开的控件也在这行里，不再用 details 上下铺开
+  assert.match(h, /class="signin-head"[\s\S]*id="signinCfgToggle"[\s\S]*id="signinCfg"[\s\S]*id="checkinEnabled"[\s\S]*id="checkinTimeRange"[\s\S]*saveSigninCfg\(\)[\s\S]*checkinNow\(\)/);
+  assert.doesNotMatch(h, /<details id="signinSettings"/, "设置不再占用独立的折叠行");
+  assert.match(html, /function toggleSigninCfg\(\)/);
   assert.match(html, /call\("checkin_now",[^\n]+showToast\(/);
 });
 test('PL3 网盘单行路径与单一上级，类型独立，取链在表格外展开', () => {

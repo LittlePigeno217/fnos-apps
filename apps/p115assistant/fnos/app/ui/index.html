@@ -38,6 +38,7 @@
     --sidebar: #0B0B0B;
     --ink: #E6E6E6;
     --muted: #A6A6A6;
+    --nav-icon: #C9CDD4;      /* 导航图标：比次要文字更实，1x 屏也看得清 */
     --border: rgba(255, 255, 255, .08);
     --hover: rgba(255, 255, 255, .06);
     --surface: #232323;
@@ -172,6 +173,7 @@
     --surface-active: #E6E9EE;
     --ink: #1F2329;
     --muted: #596271;
+    --nav-icon: #3F4754;      /* 导航图标（亮色）：深灰，白底上够实 */
     --placeholder: #6B7480;
     /* 描边 / 分隔 / 叠层：深色半透明，浅底可见 */
     --border: rgba(31, 35, 41, .10);
@@ -267,15 +269,22 @@
     border-right: 1px solid var(--border);
   }
   .nav { display: flex; flex-direction: column; gap: 2px; flex: 1; min-height: 0; overflow-y: auto; }
+  /* Momo 风格：图标 + 名称，当前项左侧竖条 + 淡底 */
   .nav button {
-    display: flex; align-items: center; gap: 10px; width: 100%;
-    padding: 0 10px; height: 38px; border: 0; border-radius: var(--radius-sm);
+    position: relative; display: flex; align-items: center; gap: 10px; width: 100%;
+    padding: 0 10px 0 11px; height: 38px; border: 0; border-radius: var(--radius-sm);
     background: transparent; color: var(--ink); font: inherit; font-size: 13px;
     text-align: left; cursor: pointer; transition: background .12s ease, color .12s ease;
   }
-  .nav button svg { width: 17px; height: 17px; flex: none; color: var(--muted); transition: color .12s ease; }
+  .nav button::before {
+    content: ""; position: absolute; left: 0; top: 50%; transform: translateY(-50%);
+    width: 3px; height: 0; border-radius: 2px; background: var(--accent);
+    transition: height .12s ease;
+  }
+  .nav button svg { width: 20px; height: 20px; flex: none; color: var(--nav-icon); transition: color .12s ease; }
   .nav button:hover { background: var(--hover); }
   .nav button.active { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+  .nav button.active::before { height: 20px; }
   .nav button.active svg { color: var(--accent-text); }
   .nav button:focus-visible { outline: none; box-shadow: var(--focus); }
 
@@ -571,10 +580,17 @@
   .progress { height: 6px; border-radius: 999px; background: var(--border); overflow: hidden; }
   .progress-fill { height: 100%; width: 0%; background: var(--accent); border-radius: inherit; transition: width .3s ease; }
   .strm-job-text { min-width: 0; font-weight: 400; color: var(--muted); overflow-wrap: anywhere; }
-  .signin-head { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; margin-bottom: var(--sp-4); }
-  .signin-hint { font-size: 12.5px; color: var(--muted); }
+  .signin-head { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; margin-bottom: var(--sp-3); }
+  .signin-hint { flex: 1 1 auto; min-width: 0; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .signin-meta { font-variant-numeric: tabular-nums; gap: var(--sp-2) var(--sp-3); }
-  .signin-settings { margin-block: var(--sp-3); }
+  /* 设置区与「立即签到」同一行：收起只是一个按钮，展开也只在这行里长出控件 */
+  .signin-cfg { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+  .signin-cfg[hidden] { display: none; }
+  .signin-cfg .signin-enable { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; }
+  .signin-cfg-time { width: 118px; flex: none; }
+  .signin-cfg-status { font-size: 11px; max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .signin-cfg-toggle { flex: none; white-space: nowrap; }
+  .signin-cfg-label-short { display: none; }
   /* 时间戳类指标比默认 .stat-v 略小，避免长日期撑破卡片 */
   #signinLastAt, #strmStatTime { font-size: 14px; font-weight: 600; white-space: nowrap; }
   .drive-result-slot { position: fixed; z-index: 60; inset-inline: var(--sp-4); bottom: var(--sp-4); width: min(calc(100% - 2 * var(--sp-4)), 42rem); margin-inline: auto; }
@@ -583,12 +599,14 @@
   .link-result-row { display: flex; gap: 8px; align-items: center; }
   .link-result-row .input { flex: 1; min-width: 0; }
   #upFailTable { table-layout: fixed; }
-  #upFailTable .col-file { overflow: hidden; }
-  #upFailTable .col-file .name { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
-  #upFailTable .col-reason { width: 34%; overflow: hidden; }
+  /* 失败清单：文件/原因可截断，时间与操作列定宽，按钮不会被挤出容器 */
+  #upFailTable .col-file { width: 32%; overflow: hidden; }
+  #upFailTable .col-file .name { display: inline-block; max-width: calc(100% - 4.6em); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+  #upFailTable .col-reason { width: auto; overflow: hidden; }
   #upFailTable .col-reason .mono, #upFailTable .col-reason .muted { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
-  #upFailTable .col-time { width: 148px; }
-  #upFailTable .ops { width: 76px; }
+  #upFailTable .col-time { width: 132px; }
+  #upFailTable .ops { width: 118px; white-space: nowrap; overflow: hidden; }
+  #upFailTable .ops .btn-sm + .btn-sm { margin-left: 6px; }
   #signinHistTable { table-layout: fixed; }
   #signinHistTable .col-when { width: 176px; }
   #signinHistTable .col-result { width: 76px; }
@@ -777,6 +795,7 @@
   .dup-orphans > summary { cursor: pointer; width: fit-content; max-width: 100%; }
   .dup-orphans-toggle { text-decoration: underline; }
   .dup-orphans-samples { position: absolute; inset-inline-start: 0; z-index: 2; width: min(100%, 40rem); max-height: 30vh; overflow-y: auto; margin: var(--sp-1) 0 0; padding: var(--sp-2); list-style: none; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); box-shadow: var(--shadow); }
+  .dup-orphans-actions { display: flex; align-items: center; gap: 8px; margin-top: var(--sp-2); }
   .dup-orphans-samples > li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dup-card .dup-metric { margin-inline-start: 0; margin-block-start: auto; }
   .dup-global-card.is-sel{  border-color: var(--accent); background: var(--surface); box-shadow: var(--focus); }
@@ -1291,21 +1310,22 @@
   .load-more.is-end .load-more-btn { display: none; }
 
   /* ---------- 响应式：三档外壳 ---------- */
-  /* 768–1279px：56px 图标栏 */
+  /* 768–1279px：侧栏带图标 + 名称（fnOS 内嵌窗默认落在这段，56px 纯图标栏会看不到文字） */
   @media (min-width: 768px) and (max-width: 1279.98px) {
-    .app { grid-template-columns: 56px minmax(0, 1fr); }
-    .sidebar { padding: 16px 6px var(--sp-3); align-items: center; }
+    .app { grid-template-columns: 176px minmax(0, 1fr); }
+    .sidebar { padding: 16px 10px var(--sp-3); align-items: stretch; }
     #driveTable .col-mtime { display: none; }
-    .nav { width: 100%; align-items: center; gap: 4px; overflow-x: hidden; }
+    .nav { width: 100%; align-items: stretch; gap: 2px; overflow-x: hidden; }
     .nav button {
-      position: relative; width: 44px; height: 40px; padding: 0;
-      justify-content: center; gap: 0; font-size: 0;
+      position: relative; width: 100%; height: 38px; padding: 0 10px 0 11px;
+      justify-content: flex-start; gap: 10px; font-size: 12.5px; text-align: left;
     }
-    .nav button svg { width: 19px; height: 19px; }
-    .sidebar-foot { width: 100%; flex-direction: column; gap: 6px; padding: 10px 0 2px; }
-    .sidebar-foot .ver { font-size: 9px; }
-    .sidebar-foot .btn-sm { margin-left: 0; width: 40px; height: 30px; padding: 0; font-size: 0; gap: 0; }
-    .sidebar-foot .btn-sm::before { content: "⟳"; font-size: 15px; line-height: 1; }
+    .nav button svg { width: 20px; height: 20px; }
+    .nav button.active::before { height: 20px; }
+    .sidebar-foot { width: 100%; flex-direction: row; gap: 8px; padding: var(--sp-3) 6px 2px; }
+    .sidebar-foot .ver { font-size: 10px; }
+    .sidebar-foot .btn-sm { margin-left: auto; width: auto; height: 30px; padding: 0 8px; font-size: 11px; gap: 6px; }
+    .sidebar-foot .btn-sm::before { content: none; }
     .sidebar-foot-status { display: none; }
   }
   /* <768px：顶部条 + 固定底栏（7 项 1:1，不删入口） */
@@ -1331,14 +1351,28 @@
       flex-direction: column; justify-content: center; gap: 3px; padding: 2px;
       font-size: 10px; text-align: center;
     }
-    .nav button svg { width: 18px; height: 18px; }
+    /* 手机底栏是横向排布：竖条改成顶部 2px 横条，避免与图标错位 */
+    .nav button::before { left: 50%; top: 0; transform: translateX(-50%); width: 18px; height: 0; }
+    .nav button.active::before { width: 18px; height: 2px; }
+    .nav button svg { width: 20px; height: 20px; }
     .sidebar-foot { border-top: 0; padding: 0; margin: 0 0 0 auto; flex: none; gap: 6px; }
     .sidebar-foot .ver { font-size: 10px; }
     .sidebar-foot .btn-sm { height: 30px; padding: 0 8px; font-size: 11px; }
     .sidebar-foot-status { display: none; }
     .main { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
     .page-crumb, .page-crumb-sep { display: none; }
-    .signin-head > .btn { flex: 1 1 100%; }
+    /* 签到头：窄屏折两行（按钮一行、展开的配置一行），保持紧凑 */
+    .signin-head { flex-wrap: wrap; gap: 8px; }
+    .signin-head > .btn { flex: 0 0 auto; }
+    .signin-hint { display: none; }
+    .signin-cfg { order: 3; flex: 1 1 100%; gap: 6px; }
+    .signin-cfg-time { width: 104px; }
+    .signin-cfg-toggle { order: 0; }
+    #signinRange { order: 1; }
+    #signinTodayState { order: 1; }
+    #signinNowBtn { order: 2; margin-left: auto; }
+    .signin-cfg-label-full { display: none; }
+    .signin-cfg-label-short { display: inline; }
     .drive-result-slot, .ui-errorbar { bottom: calc(56px + env(safe-area-inset-bottom) + var(--sp-2)); }
     .topbar { padding: var(--sp-3) 16px 0; }
     .content { padding: var(--sp-3) 16px 32px; padding-bottom: calc(56px + env(safe-area-inset-bottom) + 16px); }
@@ -1379,7 +1413,7 @@
     /* 底栏在窄屏保持单行：7 项等分，宽度不足时可横滑；data-tab 与点击绑定不受影响 */
     .nav { flex-wrap: nowrap; gap: 0; }
     .nav button { flex: 1 1 0; min-width: 44px; height: 48px; padding: 2px; }
-    .nav button svg { width: 18px; height: 18px; }
+    .nav button svg { width: 20px; height: 20px; }
     /* 窄屏列表：表格自身滚动，高度由 :has() 弹性链分配，不再写视口魔法数 */
     #tab-drive .table-wrap {
       min-height: 0;
@@ -1424,9 +1458,12 @@
     .upload-main-btn svg { display: none; }
   }
   @media (max-width: 380px) {
-    .nav button { font-size: 0; gap: 0; }
     .stat-grid { grid-template-columns: minmax(0, 1fr); }
     .upload-top { gap: var(--sp-1); }
+  }
+  /* 只在真放不下时（<300px）才把文字收成 0：320 以上两字名称只需 20px，可用宽度有 40px 以上 */
+  @media (max-width: 300px) {
+    .nav button { font-size: 0; gap: 0; }
   }
   /* 触屏：更新按钮至少 44×44；细指针保持原有紧凑尺寸 */
   @media (pointer: coarse) {
@@ -1458,31 +1495,31 @@
   <aside class="sidebar">
     <nav class="nav" id="tabs" aria-label="主导航">
       <button data-tab="drive" class="active" aria-current="page" title="网盘">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
         网盘
       </button>
       <button data-tab="upload" title="上传">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="m6 9 6-5 6 5"/><path d="M4 20h16"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="m6 9 6-5 6 5"/><path d="M4 20h16"/></svg>
         上传
       </button>
       <button data-tab="link" title="STRM">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="8" height="8" rx="4"/><path d="M10.8 13.2a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7.1-7.1l-.9.9"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="8" height="8" rx="4"/><path d="M10.8 13.2a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7.1-7.1l-.9.9"/></svg>
         STRM
       </button>
       <button data-tab="signin" title="签到">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M17 8H9.5a3.5 3.5 0 0 0 0 7H12a3.5 3.5 0 0 1 0 7H6"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M17 8H9.5a3.5 3.5 0 0 0 0 7H12a3.5 3.5 0 0 1 0 7H6"/></svg>
         签到
       </button>
       <button data-tab="records" title="日志">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 3"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 3"/></svg>
         日志
       </button>
       <button data-tab="dup" title="查重">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="10" height="10" rx="1.5"/><rect x="10" y="10" width="10" height="10" rx="1.5"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="10" height="10" rx="1.5"/><rect x="10" y="10" width="10" height="10" rx="1.5"/></svg>
         查重
       </button>
       <button data-tab="settings" title="设置">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.5a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.5a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.5a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.5a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"/></svg>
         设置
       </button>
     </nav>
@@ -1838,42 +1875,34 @@
         <div class="tab-stack">
           <div class="seg signin-card">
             <div class="signin-head">
-              <div class="grow">
-                <div class="signin-hint" id="signinAutoHint"></div>
+              <button class="btn signin-cfg-toggle" id="signinCfgToggle" type="button" aria-expanded="false" onclick="toggleSigninCfg()"><span class="signin-cfg-label-full">自动签到设置</span><span class="signin-cfg-label-short">设置</span></button>
+              <div class="signin-cfg" id="signinCfg" hidden>
+                <label class="signin-enable">
+                  <input type="checkbox" id="checkinEnabled" onchange="markDirty('signin')">
+                  <span class="muted">每日自动签到</span>
+                </label>
+                <input class="input mono signin-cfg-time" type="text" id="checkinTimeRange" placeholder="06:00-09:00"
+                       title="24 小时制，格式 HH:MM-HH:MM，如 06:00-09:00；通知见「设置 → 通知」"
+                       onchange="markDirty('signin')">
+                <button class="btn primary" id="signinSaveBtn" onclick="withBusy(this,()=>saveSigninCfg())">保存</button>
+                <span class="muted signin-cfg-status" id="signinCfgStatus"></span>
               </div>
+              <div class="signin-hint" id="signinAutoHint"></div>
               <span class="pill info" id="signinRange">06:00-09:00</span>
               <span class="pill neutral" id="signinTodayState">—</span>
-              <button class="btn primary" onclick="checkinNow()">
+              <button class="btn primary" id="signinNowBtn" onclick="checkinNow()">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></svg>
                 立即签到
               </button>
+            </div>
+            <div class="ui-errorbar" id="signinErrorBar" role="alert" hidden>
+              <span class="ui-errorbar-msg"></span>
+              <button class="btn btn-sm" onclick="retryErrorBar(this.dataset.retry)">重试</button>
             </div>
             <div class="toolbar signin-meta" id="signinStats">
               <span>最近签到 <b id="signinLastAt">—</b></span>
               <span>最近结果 <span class="pill neutral" id="signinLastResult">—</span></span>
             </div>
-            <details id="signinSettings" class="page-more signin-settings">
-              <summary class="btn">自动签到设置</summary>
-              <div class="field-row" style="margin-top:var(--sp-4);flex-wrap:wrap">
-                <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-                  <input type="checkbox" id="checkinEnabled" onchange="markDirty('signin')">
-                  <span class="muted">每日自动签到（时段内执行）</span>
-                </label>
-                <span class="muted" style="font-size:12px">（推送设置见「设置 → 通知」）</span>
-                <span class="grow"></span>
-                <span class="muted" style="width:84px;flex:none">签到时段</span>
-                <input class="input mono grow" type="text" id="checkinTimeRange" placeholder="06:00-09:00" style="max-width:160px" onchange="markDirty('signin')">
-              </div>
-              <p class="seg-note" style="margin-top:8px">24 小时制，格式 HH:MM-HH:MM，如 06:00-09:00。</p>
-              <div class="ui-errorbar" id="signinErrorBar" role="alert" hidden>
-                <span class="ui-errorbar-msg"></span>
-                <button class="btn btn-sm" onclick="retryErrorBar(this.dataset.retry)">重试</button>
-              </div>
-              <div class="field-row" style="margin-top:var(--sp-3);justify-content:flex-end">
-                <span class="muted" id="signinCfgStatus"></span>
-                <button class="btn primary" id="signinSaveBtn" onclick="withBusy(this,()=>saveSigninCfg())">保存设置</button>
-              </div>
-            </details>
             <div class="card card-flush" id="signinHistCard">
               <div class="card-header">
                 <span>最近签到记录</span>
@@ -1935,10 +1964,10 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
                 添加配对
               </button>
+              <button class="btn" id="strmOnceBtn" onclick="toggleOnceCard('strmOnceCard')">对指定目录生成一次</button>
               <details class="page-more" id="strmMore">
                 <summary class="btn">⋯ 更多</summary>
                 <div class="page-more-items">
-                  <button class="btn" onclick="toggleOnceCard('strmOnceCard'); this.closest('details').open=false">对指定目录生成一次</button>
                   <p class="seg-note">STRM 只在本地生成播放链接，媒体文件仍留在 115 云端。</p>
                   <p class="seg-note" id="strmHelp"></p>
                 </div>
@@ -2381,6 +2410,10 @@
           <details class="dup-orphans" id="dupOrphanLedger" hidden>
             <summary><span id="dupOrphanLedgerNote"></span> <span class="dup-orphans-toggle">查看</span></summary>
             <ul class="dup-orphans-samples" id="dupOrphanLedgerSamples"></ul>
+            <div class="dup-orphans-actions">
+              <button class="btn btn-sm" id="dupOrphanPruneBtn" type="button" onclick="dismissDupOrphans()">移除失效记录</button>
+              <span class="muted" id="dupOrphanPruneResult"></span>
+            </div>
           </details>
           <details class="dup-orphans" id="dupSuppress" hidden ontoggle="onDupSuppressToggle(this)">
             <summary><span id="dupSuppressNote">抑制清单</span> <span class="dup-orphans-toggle">查看</span></summary>
@@ -5844,6 +5877,15 @@ async function saveUploadCfg(opts){
   showErrorBar("upload", "保存失败：" + friendlyError(r), "upload");
   return { ok:false, reason:"保存失败：" + friendlyError(r) };
 }
+// 自动签到设置：和「立即签到」同一行，展开只在这行里长出控件，不把记录挤下去
+function toggleSigninCfg() {
+  const cfg = el("signinCfg"), btn = el("signinCfgToggle");
+  if (!cfg) return;
+  const open = cfg.hidden;
+  cfg.hidden = !open;
+  if (btn) btn.setAttribute("aria-expanded", String(open));
+}
+
 async function saveSigninCfg(opts){
   const range = el("checkinTimeRange").value.trim();
   const rangeMsg = validateField(el("checkinTimeRange"));
@@ -6476,7 +6518,7 @@ async function refreshUploadFailures(){
       `<td class="col-file" title="${escAttr(it.path)}"><span class="name">${esc(it.name)}</span> <span class="muted">${esc(it.mapping || "")}</span></td>`+
       `<td class="col-reason"><span class="mono" title="${escAttr(it.error || "")}">${esc(it.error || "未知原因")}</span></td>`+
       `<td class="col-time muted">${esc(time)}</td>`+
-      `<td class="ops"><button class="btn btn-sm" data-retry="${escAttr(it.path)}">重试</button></td>`+
+      `<td class="ops"><button class="btn btn-sm" data-retry="${escAttr(it.path)}">重试</button><button class="btn btn-sm btn-danger" data-dismiss="${escAttr(it.path)}" title="从失败清单移除，不再尝试">忽略</button></td>`+
     `</tr>`;
   }).join("");
 }
@@ -6486,16 +6528,27 @@ async function refreshUploadFailures(){
   if (!list || list.dataset.retryDelegated) return;
   list.dataset.retryDelegated = "1";
   list.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-retry]");
-    if (!btn) return;
-    retryUploadFailure(btn.dataset.retry || "");
+    const retryBtn = e.target.closest("[data-retry]");
+    if (retryBtn) { retryUploadFailure(retryBtn.dataset.retry || ""); return; }
+    const dismissBtn = e.target.closest("[data-dismiss]");
+    if (dismissBtn) void dismissUploadFailure(dismissBtn.dataset.dismiss || "");
   });
 })();
-async function retryUploadFailure(filePath){
+async function retryUploadFailure(filePath) {
   _lastRetryPath = filePath;
-  const r = await call("upload_failures_retry", "POST", { filePath });
-  if (r.success){ showToast("已重新加入上传队列", true); refreshUploadFailures(); uploadStatus(); hideErrorBar("upload"); }
-  else { showErrorBar("upload", "重试失败：" + friendlyError(r, "重试失败"), "uploadRetry"); }
+  const r = await call("upload_failures_retry", "POST", { filePath: filePath });
+  if (r.success) { showToast("已重新加入上传队列", true); refreshUploadFailures(); uploadStatus(); hideErrorBar("upload"); return; }
+  // 匹配不到配对时别让人卡住：说清原因，并指向同一行的「忽略」
+  const msg = friendlyError(r, "重试失败");
+  const hint = /不在任何配对/.test(msg) ? "可点该行「忽略」把它从清单移除。" : "";
+  showErrorBar("upload", "重试失败：" + msg + (hint ? "　" + hint : ""), "uploadRetry");
+}
+
+// 忽略（移除）单条失败记录：不让一条错误永久占着列表
+async function dismissUploadFailure(filePath) {
+  const r = await call("upload_failures_dismiss", "POST", { filePath: filePath });
+  if (r.success) { showToast("已从失败清单移除", true); hideErrorBar("upload"); refreshUploadFailures(); uploadStatus(); return; }
+  showErrorBar("upload", "移除失败：" + friendlyError(r, "移除失败"), "uploadRetry");
 }
 async function retryAllFailures(){
   const r = await call("upload_failures");
@@ -8324,6 +8377,34 @@ function renderDupOrphanLedger(orphan){
   note.textContent = `另有 ${count} 条记录对应的文件已不存在（可能已删除），不参与查重`;
   const samples = Array.isArray(orphan.samples) ? orphan.samples.filter(p=>typeof p === "string").slice(0,3) : [];
   list.innerHTML = samples.map(p=>'<li title="' + escAttr(p) + '">' + esc(p) + '</li>').join("");
+}
+
+/** 一键移除「文件已不存在」的失效记录：只删本地已消失的 .strm 账本条目，不动云端 */
+async function dismissDupOrphans() {
+  const btn = el("dupOrphanPruneBtn"), out = el("dupOrphanPruneResult");
+  if (btn && btn.disabled) return;
+  if (btn) { btn.disabled = true; btn.textContent = "正在清理…"; }
+  try {
+    const r = await call("dup_orphan_prune", "POST", { });
+    if (!r || !r.success) {
+      showErrorBar("dup", "清理失败：" + friendlyError(r, "请稍后重试"), "dupOrphan");
+      return;
+    }
+    hideErrorBar("dup");
+    const n = Number(r.data && r.data.removed) || 0;
+    if (out) out.textContent = n > 0 ? "已移除 " + n + " 条" : "没有失效记录了";
+    showToast(n > 0 ? "已移除 " + n + " 条失效记录" : "没有失效记录了", true);
+    if (n > 0) {
+      dupCurrentReport = null;   // 下次进入重新取报告
+      const box = el("dupOrphanLedger");
+      if (box) { box.hidden = true; box.open = false; }
+      const list = el("dupOrphanLedgerSamples"); if (list) list.innerHTML = "";
+    }
+  } catch (e) {
+    showErrorBar("dup", "清理失败：" + ((e && e.message) || "网络错误"), "dupOrphan");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "移除失效记录"; }
+  }
 }
 /* ---- 抑制清单（查重删除留下的"禁止重建"记录）：折叠区懒加载 + 单条移除 ---- */
 let dupSuppressItems = [];

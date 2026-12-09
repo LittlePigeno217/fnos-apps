@@ -3397,6 +3397,44 @@ class Server {
     }
   }
 
+  /** 统一分隔符并去掉尾斜杠：NAS 上既有 /，也可能从别的系统带进来 \\ */
+  _normLocalPath(p){
+    return String(p == null ? "" : p).replace(/\\/g, "/").replace(/\/{2,}/g, "/").replace(/\/+$/, "");
+  }
+
+  /** 找这条本地路径属于哪个上传配对：多配对嵌套时取最长的源目录（最具体） */
+  _uploadMappingForPath(filePath, config){
+    const target = this._normLocalPath(filePath);
+    if (!target) return null;
+    const list = (config && Array.isArray(config.upload_mappings)) ? config.upload_mappings : [];
+    let best = null;
+    let bestLen = -1;
+    for (const m of list){
+      if (!m || typeof m !== "object" || !m.source) continue;
+      const src = this._normLocalPath(m.source);
+      if (!src) continue;
+      if (target === src || target.startsWith(src + "/")){
+        if (src.length > bestLen) { best = m; bestLen = src.length; }
+      }
+    }
+    return best;
+  }
+
+  // POST 忽略（移除）单条上传失败记录：错误不会永久占着列表
+  dismissUploadFailure(payload){
+    const data = payload || {};
+    const filePath = String(data.filePath || data.path || "").trim();
+    if (!filePath) return error("缺少要忽略的文件路径");
+    const failures = this.store.getUploadFailures();
+    if (!Object.prototype.hasOwnProperty.call(failures, filePath)){
+      return error("该文件不在失败清单中（可能已被移除）");
+    }
+    delete failures[filePath];
+    this.store.saveUploadFailures(failures);
+    this.recordLog("已忽略上传失败项：" + path.basename(filePath), "INFO", "UPLOAD");
+    return ok({ filePath: filePath, remaining: Object.keys(failures).length });
+  }
+
   // GET 上传失败清单
   uploadFailures() {
     const failures = this.store.getUploadFailures();
@@ -3415,12 +3453,11 @@ class Server {
       return error("该文件不在失败清单中（可能已重试成功）");
     }
     const config = this.store.getConfig();
-    const sep = path.sep;
-    const mapping = (config.upload_mappings || []).find((m) => {
-      const src = String(m.source || "").replace(/\/+$/, "");
-      return filePath === src || filePath.startsWith(src + sep);
-    });
-    if (!mapping) return error("找不到这个文件属于哪个配对");
+    const mapping = this._uploadMappingForPath(filePath, config);
+    if (!mapping){
+      const total = (config.upload_mappings || []).filter((m) => m && m.source).length;
+      return error("该文件不在任何配对的源目录内（当前 " + total + " 个配对）。可在该行点「忽略」移除此项。");
+    }
     delete failures[filePath];
     this.store.saveUploadFailures(failures);
     const mappingId = String(mapping.id || mapping.name || "");
@@ -6780,6 +6817,59 @@ class Server {
       return ok({ results, scope: scopeLocalOnly ? "local" : (rawScope === "cloud" ? "cloud" : "default"), summary });
     } catch (err) { return error("查重处理失败："+err.message); }
     finally { this._dupQueueEnd(); this._dupBusy = false; }
+  }
+
+  /** 移除失效记录：账本里本地文件已不存在（ENOENT）的条目删掉，返回删了几条。
+   *  只处理「受管目录内的 .strm」，其它条目原样保留；写入用临时文件 + rename，避免半截账本。 */
+  async dupPruneOrphans() {
+    const file = this._dupLedgerPath();
+    let raw;
+    try {
+      raw = this._dupReadLedger(true);
+    } catch (err) {
+      if (err && err.code === "ENOENT") return ok({ removed: 0, remaining: 0 });
+      return error("读取记录账本失败：" + ((err && err.message) || err));
+    }
+    const config = this.store.getConfig();
+    const roots = this._dupRoots(config);
+    const removed = [];
+    for (const key of Object.keys(raw)) {
+      const rec = raw[key];
+      const p = String((rec && rec.path) || "");
+      if (!p || !path.isAbsolute(p)) continue;
+      const full = path.resolve(p);
+      if (!this._dupTrackedFile(full, roots)) continue;
+      try {
+        await fs.promises.lstat(full);
+      } catch (err) {
+        if (err && err.code === "ENOENT") { delete raw[key]; removed.push(full); }
+      }
+    }
+    if (!removed.length) {
+      this._dupResetOrphanReport();
+      return ok({ removed: 0, remaining: Object.keys(raw).length });
+    }
+    const tmp = file + ".tmp";
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(raw, null, 2), "utf8");
+      fs.renameSync(tmp, file);
+    } catch (err) {
+      try { fs.unlinkSync(tmp); } catch { /* 忽略 */ }
+      return error("清理失效记录失败：" + ((err && err.message) || err));
+    }
+    try { this._dupAuditAppend({ at: new Date().toISOString(), action: "orphan_prune", count: removed.length }); } catch { /* 审计失败不影响清理 */ }
+    this._dupResetOrphanReport();
+    return ok({ removed: removed.length, remaining: Object.keys(raw).length });
+  }
+
+  /** 清理后把缓存报告里的失效计数归零，刷新即可看到「另有 0 条」 */
+  _dupResetOrphanReport() {
+    try {
+      const rep = this._dupReadReport();
+      if (!rep) return;
+      rep.orphanLedger = { count: 0, samples: [] };
+      fs.writeFileSync(this._dupReportPath(), JSON.stringify(rep) + "\n");
+    } catch { /* 忽略：报告更新失败不影响清理结果 */ }
   }
   async dupReport() {
     if (this.store.getConfig().dup_enabled === false) return error("查重功能未启用");

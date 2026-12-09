@@ -211,7 +211,7 @@ test("W5 颜色令牌锁定（momo 暗色批 1 快照）", () => {
   const start = html.indexOf(":root");
   const end = html.indexOf("}", start) + 1;
   const sha = crypto.createHash("sha256").update(html.slice(start, end)).digest("hex");
-  assert.equal(sha, "98fc12a08682b5bf48f4d3be438220132e1cd701252cbe8e6e7267660a534d5d");
+  assert.equal(sha, "c4c637e99964d9c5bab716eacb577200297fd98ffc39720d777ed470d9b98a55");
 });
 
 test("W6 400 条日志：拉全量 2000 并在前端按升序窗口渲染", () => {

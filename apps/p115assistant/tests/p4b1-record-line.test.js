@@ -111,6 +111,7 @@ test("B4 颜色令牌锁定（momo 暗色批 1 快照）", () => {
     "--log-warn": "#FAAD14",
     "--mono": "var(--font-mono)",
     "--muted": "#A6A6A6",
+    "--nav-icon": "#C9CDD4",
     "--ok": "#49AA19",
     "--ok-border": "rgba(73, 170, 25, .32)",
     "--ok-glow": "rgba(73, 170, 25, .16)",

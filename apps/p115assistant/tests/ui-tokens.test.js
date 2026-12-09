@@ -308,7 +308,7 @@ test("U5 日志页 momo 版式 + 三档外壳骨架", function () {
     "@media (max-width: 560px)",
     "@media (max-width: 380px)",
     "position: sticky; top: 0; height: 100vh",
-    "grid-template-columns: 56px minmax(0, 1fr)",
+    "grid-template-columns: 176px minmax(0, 1fr)",
     "position: fixed; left: 0; right: 0; bottom: 0; z-index: 80",
     "padding-bottom: calc(64px + env(safe-area-inset-bottom))",
     ".page-crumb",
