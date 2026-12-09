@@ -1498,6 +1498,13 @@
     .strm-head .toolbar.strm-actions > details > summary.btn { width: 100%; justify-content: center; }
     #strmGenerateBtn { width: 100%; }
   }
+
+  @media (max-width: 560px) {
+    .theme-pick button { min-height: 44px; padding-block: 0; }
+    .switch { min-height: 44px; align-items: center; }
+    .so-toggle { min-height: 44px; padding: 0 var(--sp-3); }
+    .ui-errorbar .btn { min-height: 44px; min-width: 44px; }
+  }
 </style>
 </head>
 <body>
@@ -1534,7 +1541,7 @@
       </button>
     </nav>
     <div class="sidebar-foot">
-      <span class="ver" id="appVersion">v1.8.8</span>
+      <span class="ver" id="appVersion">v1.8.9</span>
       <button class="btn btn-sm" id="hotfixMiniBtn" onclick="hotfixMiniClick()" title="检查并应用功能更新（免 fpk）">检查功能更新</button>
     </div>
     <div class="sidebar-foot-status" id="hotfixMiniStatus" hidden></div>
@@ -1751,6 +1758,10 @@
       <!-- 网盘：位置 → 操作 → 列表 -->
       <section id="tab-drive" class="pane">
         <div class="tab-stack">
+          <div class="ui-errorbar" id="driveErrorBar" role="alert" hidden>
+            <span class="ui-errorbar-msg"></span>
+            <button class="btn btn-sm" onclick="retryErrorBar(this.dataset.retry)">重试</button>
+          </div>
           <div class="seg seg-nav">
             <button class="btn" onclick="goUp()" id="upBtn" disabled>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9 12 4l8 5"/><path d="M6 8v9a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8"/></svg>
@@ -4809,6 +4820,7 @@ const ERR_RETRY = {
   strmSync: function(){ return runStrmSync(); },
   strmOnce: function(){ return runStrmOnce(); },
   dup: function(){ return runDupScan(); },
+  drive: function(){ return refreshDrive(); },
   mappingSave: function(){ return _lastMappingSave ? saveMappingCard(_lastMappingSave) : undefined; }
 };
 let _lastRetryPath = "";
@@ -5476,11 +5488,13 @@ async function refreshDrive(){
     const msg = String(r.message || "");
     if (/(重新扫码|重新登录|登录超时|登录状态已失效|授权已失效|Cookie 已失效|未登录)/.test(msg)) qrAuthExpired=true;
     applyAuthStatus(lastAuthStatus);
+    showErrorBar("drive", msg || "加载失败", "drive");
     if (empty){ empty.className="empty-state empty-no-data"; empty.hidden=false;
       el("driveEmptyTitle").textContent="加载失败";
       el("driveEmptyDesc").innerHTML = esc(r.message||"加载失败")+" · <a href=\"javascript:void(0)\" onclick=\"refreshDrive()\">重试</a>"; }
     return;
   }
+  hideErrorBar("drive");
   if (qrAuthExpired){ qrAuthExpired=false; applyAuthStatus(lastAuthStatus); }
   if (!r.data.items.length){
     el("driveTable").hidden=true;
