@@ -5360,6 +5360,11 @@ class Server {
 
   // GET STRM 反向删除状态：前端状态行轮询（每 5s，仅 STRM 页签激活时）。
   async strmDeleteStatus() {
+    // 两秒缓存：界面轮询很密，台账统计不必每次都全量重算（同步期间尤其明显）
+    const nowMs = Date.now();
+    if (this._strmDeleteStatusCache && nowMs - this._strmDeleteStatusCache.at < 2000) {
+      return this._strmDeleteStatusCache.data;
+    }
     try {
       const status = this._strmDeleteWatcher.status();
       // 1.6.11（#18）：台账成分可见 —— pending 里有多少"从未尝试执行（attempts==0）"。
@@ -5367,7 +5372,9 @@ class Server {
       // 让界面能直接显示「云端还在/已不在 + 大小」。
       status.intent_ledger = this._intentLedgerSummary();
       await this._enrichConfirmCloud(status.confirm_queue);
-      return ok(status);
+      const result = ok(status);
+      this._strmDeleteStatusCache = { at: Date.now(), data: result };
+      return result;
     } catch (err) {
       return error(`读取反向删除状态失败：${err.message}`);
     }
@@ -5964,6 +5971,13 @@ class Server {
     const syncStartedAt = Date.now();
     // B3/R3-1：本轮开始时快照一次「正在重传的路径」，后续清理/记账统一跳过
     const busyPaths = this._retransferBusyPaths();
+    // 事件循环让出：同步里有大量同步文件调用，连续跑会把接口一起堵住
+    let lastYieldAt = Date.now();
+    const yieldIfDue = async () => {
+      if (Date.now() - lastYieldAt < 25) return;
+      lastYieldAt = Date.now();
+      await new Promise((resolve) => setImmediate(resolve));
+    };
     const timing = this._strmTiming();   // 1.6.13：null = 关闭，后续全部 if (timing) 跳过
     const counts = { added: 0, updated: 0, removed: 0, skipped: 0, errors: 0, cleanup_skipped: 0, sidecars_removed: 0, sidecars_errors: 0, fixed_scrapes_removed: 0, fixed_scrapes_errors: 0, subtitles: 0, subtitles_skipped: 0, subtitles_errors: 0, scrapes: 0, scrapes_skipped: 0, scrapes_errors: 0 };
     const mappingId = String(mapping.id || sourceCid || "default");
@@ -6195,6 +6209,7 @@ class Server {
     const sidecarFailed = new Set();
     for (const [outName, target] of expectedByRel) {
       if (this._strmCancelled()) break;
+      await yieldIfDue();
       try {
         // 删除意图优先（墓碑 + 台账，四条重建通道共用同一判定）：
         // 用户删掉的 .strm 绝不写回，否则删除意图被同步复活。
@@ -6436,6 +6451,7 @@ class Server {
             }
           : null;
         for (const candidate of cleanupCandidates) {
+          await yieldIfDue();
           const { fullPath, relPart } = candidate;
           // B3/R3-1：正在重传的路径不算「云端已删」，本轮清理跳过它
           if (busyPaths.size > 0 && busyPaths.has(fullPath)) {
@@ -6542,6 +6558,7 @@ class Server {
     //    文件没换过（同一 pickcode）就保留上一轮的核对结果，不必重问 115。
     const nowSec = Math.floor(Date.now() / 1000);
     for (const [outName, target] of expectedByRel) {
+      await yieldIfDue();
       // B3/R3-1：正在重传的路径不写回（避免半轮同步把旧身份写回去）
       if (busyPaths.size > 0 && busyPaths.has(outPath)) {
         counts.skipped += 1;
