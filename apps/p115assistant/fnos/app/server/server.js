@@ -9678,9 +9678,11 @@ class Server {
   records(payload) {
     try {
       const params = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : {};
-      const scope = String(params.scope || "").trim().toLowerCase();
+      // 兼容旧调用：不带 scope 时按运行日志处理（1.7 以前/第三方脚本都不传）
+      const scopeRaw = String(params.scope || "").trim().toLowerCase();
+      const scope = scopeRaw || "log";
       if (scope !== "task" && scope !== "log") {
-        return error("记录范围不合法，请刷新页面后重试");
+        return error("记录范围不合法：只能是 log 或 task");
       }
 
       const defaultLimit = scope === "task" ? 50 : 300;
@@ -9720,16 +9722,31 @@ class Server {
       const level = params.level == null ? "" : String(params.level).trim().toUpperCase();
       const source = params.source == null ? "" : String(params.source).trim().toUpperCase();
       const taskId = params.taskId == null ? "" : String(params.taskId).trim();
+      const baseList = list;   // 过滤前的全集，供 taskId 回退用
+      const keep = (rec) => {
+        if (!rec || typeof rec !== "object") return false;
+        if (event && String(rec.event || "").toUpperCase() !== event) return false;
+        if (level && String(rec.level || "").toUpperCase() !== level) return false;
+        if (source && String(rec.source || "").toUpperCase() !== source) return false;
+        if (taskId && String(rec.taskId == null ? "" : rec.taskId) !== taskId) return false;
+        if (sinceMs !== null && (Date.parse(rec.ts) || 0) < sinceMs) return false;
+        return true;
+      };
+      let taskIdFallback = false;
       if (event || level || source || taskId || sinceMs !== null) {
-        list = list.filter((rec) => {
-          if (!rec || typeof rec !== "object") return false;
-          if (event && String(rec.event || "").toUpperCase() !== event) return false;
-          if (level && String(rec.level || "").toUpperCase() !== level) return false;
-          if (source && String(rec.source || "").toUpperCase() !== source) return false;
-          if (taskId && String(rec.taskId == null ? "" : rec.taskId) !== taskId) return false;
-          if (sinceMs !== null && (Date.parse(rec.ts) || 0) < sinceMs) return false;
-          return true;
-        });
+        list = list.filter(keep);
+        // 日志视图带着已过期的 taskId 会把整页筛空（看起来就像「没有日志」）→ 回退到全部
+        if (scope === "log" && taskId && list.length === 0) {
+          taskIdFallback = true;
+          list = baseList.filter((rec) => {
+            if (!rec || typeof rec !== "object") return false;
+            if (event && String(rec.event || "").toUpperCase() !== event) return false;
+            if (level && String(rec.level || "").toUpperCase() !== level) return false;
+            if (source && String(rec.source || "").toUpperCase() !== source) return false;
+            if (sinceMs !== null && (Date.parse(rec.ts) || 0) < sinceMs) return false;
+            return true;
+          });
+        }
       }
 
       // cursor（向后）优先于 before（向前）：并存时忽略 before，不改变既有 cursor 契约。
@@ -9779,6 +9796,7 @@ class Server {
       });
       const data = { items, has_more: hasMore, next_cursor: nextCursor };
       if (scope === "log") data.prev_cursor = prevCursor; // task 不支持 before，不返回不可用游标
+      if (taskIdFallback) data.task_id_fallback = true;   // 过期 taskId 已回退为全部，界面可提示
       if (scope === "task") data.total = list.length;
       return ok(data);
     } catch (err) {

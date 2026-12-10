@@ -5,7 +5,7 @@
  *
  *   R1 scope=task 只返回任务类记录，与 scope=log 互补
  *   R2 scope=log 只返回日志类记录（含 level/event 过滤）
- *   R3 scope 缺失/非法 → success:false，不抛异常
+ *   R3 scope 缺失按 log 处理（兼容旧调用）；非法值仍 success:false，不抛异常
  *   R4 limit 默认值（task 50 / log 300）、自定义、超上限截断 2000
  *   R5 offset/cursor 分页：has_more 与 next_cursor 一致
  *   R6 item 同时含新字段与 toLegacy 兼容字段
@@ -173,10 +173,19 @@ test("R2 scope=log 只返回日志类记录，过滤参数生效", () => {
 });
 
 // ── R3：scope 必填且校验不抛 ────────────────────────────────────
-test("R3 scope 缺失/非法返回错误且不抛异常", () => {
+test("R3 scope 缺失按 log 处理，非法值仍报错且不抛异常", () => {
   const server = makeServer("r3");
-  const cases = [undefined, null, {}, { scope: "" }, { scope: "all" }, { scope: "TASKS" }];
-  for (const params of cases) {
+  // 缺省（undefined / null / 空对象 / 空串）= 老调用，按运行日志处理
+  const legacyCases = [undefined, null, {}, { scope: "" }];
+  for (const params of legacyCases) {
+    let res;
+    assert.doesNotThrow(() => { res = server.records(params); });
+    assert.equal(res.success, true, "缺省 scope 不应再报错");
+    assert.ok(Array.isArray(res.data.items), "缺省时按 log 返回 items");
+  }
+  // 明确写了非法值仍报错，避免误用被静默吞掉
+  const badCases = [{ scope: "all" }, { scope: "TASKS" }, { scope: "both" }];
+  for (const params of badCases) {
     let res;
     assert.doesNotThrow(() => { res = server.records(params); });
     assert.equal(res.success, false);
