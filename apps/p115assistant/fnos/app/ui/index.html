@@ -1534,7 +1534,7 @@
       </button>
     </nav>
     <div class="sidebar-foot">
-      <span class="ver" id="appVersion">v1.9.7</span>
+      <span class="ver" id="appVersion">v1.9.8</span>
       <button class="btn btn-sm" id="hotfixMiniBtn" onclick="hotfixMiniClick()" title="检查并应用功能更新（免 fpk）">检查功能更新</button>
     </div>
     <div class="sidebar-foot-status" id="hotfixMiniStatus" hidden></div>
@@ -2413,6 +2413,7 @@
               </div>
             </div>
           </div>
+          <div class="log-selfcheck muted" id="logSelfCheck" style="font-size:12px;padding:2px 4px;word-break:break-all"></div>
           <div class="records-timeline" id="recordsTimeline"></div>
           <div id="logSkeleton" aria-hidden="true">
             <div class="skeleton skeleton-line"></div>
@@ -4786,9 +4787,12 @@ async function call(name, method="GET", body=null, signal){
   if (body){ opt.headers["Content-Type"]="application/json"; opt.body=JSON.stringify(body); }
   let resp;
   try { resp = await fetch(API+name, opt); }
-  catch(_e){ return { success:false, message:"网络请求失败" }; }
+  catch(_e){ return { success:false, message:"网络请求失败（没连上）", __net:{ status:0, url:API+name } }; }
   let json = { success:false };
   try { json = await resp.json(); } catch(_e){}
+  if (!json || typeof json !== "object") json = { success:false };
+  // 自检用：带上状态码与请求地址（失败时也要有，便于区分「请求失败」和「真没数据」）
+  json.__net = { status: resp.status, url: API+name };
   if (!json.success && resp.status===401){ await refreshAuth(); }
   return json;
 }
@@ -7411,6 +7415,7 @@ async function hotfixMiniApply(){
   if (btn){ btn.disabled = false; }
 }
 /* ---- 日志 ---- */
+let logLoadFailed = false;  // 最近一次日志请求是否失败（失败 ≠ 没有日志）
 let logLoaded = [];         // 当前已加载日志（升序，含 id/_ts，便于「加载更早」）
 let logHasEarlier = false;
 let logEarlierLegacyOnly = false;
@@ -7609,7 +7614,9 @@ function updateLogChrome(all, items, atBottom){
     if (items.length){
       empty.hidden = true;
     } else {
-      empty.textContent = active ? "筛选后无匹配" : "还没有日志";
+      empty.textContent = logLoadFailed
+        ? "日志加载失败，详见上方提示（可点重试）"
+        : (active ? "筛选后无匹配" : "还没有日志");
       empty.hidden = false;
     }
   }
@@ -7721,21 +7728,37 @@ async function pollLog(){
   const prevT = box ? box.scrollTop : 0;
   const oldMaxTs = lastSeenLogTs;
   const oldMaxId = lastSeenLogId;
+  const selfCheck = el("logSelfCheck");
+  const startedAt = Date.now();
   let q = "records?scope=log&limit=2000";
   const src = el("logSourceSel") ? el("logSourceSel").value : "";
   if (src) q += "&source=" + encodeURIComponent(src);
   const since = logRangeSince();
   if (since) q += "&since=" + encodeURIComponent(since);
   const r = await call(q);
+  const elapsedMs = Date.now() - startedAt;
+  const net = (r && r.__net) || { status: 0, url: q };
   const err = el("logError");
   const retry = el("logRetryBtn");
+  const sk0 = el("logSkeleton");
+  const gotItems = (r && r.success && r.data && Array.isArray(r.data.items)) ? r.data.items.length : 0;
+  if (selfCheck){
+    selfCheck.textContent = "自检：最近一次请求 " + (net.url || q) +
+      " · 状态 " + (net.status || "无响应") +
+      " · 返回 " + gotItems + " 条 · 耗时 " + elapsedMs + "ms";
+  }
   if (!(r && r.success)){
-    const sk = el("logSkeleton");
-    if (sk) sk.hidden = true;
-    if (err){ err.hidden = false; err.textContent = "读取失败：" + ((r && r.message) || "未知错误"); }
+    // 明确区分：请求失败 ≠ 真没日志
+    logLoadFailed = true;
+    if (sk0) sk0.hidden = true;
+    const reason = (r && r.message) || (net.status ? ("HTTP " + net.status) : "未知错误");
+    if (err){ err.hidden = false; err.textContent = "日志加载失败：" + reason + "（" + (net.url || q) + "）"; }
     if (retry) retry.hidden = false;
+    const emptyBox = el("timelineEmpty");
+    if (emptyBox){ emptyBox.textContent = "日志加载失败，详见上方提示（可点重试）"; emptyBox.hidden = false; }
     return;
   }
+  logLoadFailed = false;
   if (err) err.hidden = true;
   if (retry) retry.hidden = true;
   const all = logItemsFromResponse(r).filter(x => !isLegacyRecord(x));
