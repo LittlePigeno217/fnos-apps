@@ -2306,6 +2306,8 @@ class StrmDeleteWatcher {
     if (!persisted) {
       throw new Error("删除结果未能写入意图台账，保留墓碑待重试");
     }
+    // 云端删除拿到确定结果 → 把抑制清单的 pending 改成明确状态（只补记录，不改删除行为）
+    try { this._server._dupSuppressMarkCloud(filePath, outcomeState); } catch { /* 回写失败不影响删除结果 */ }
     this._deleteTombstone(key);
     this._removeEntry(filePath);
     // unresolved：保留账本记录（坐标仍不可解析，删记录等于丢证据）。
@@ -7906,6 +7908,35 @@ class Server {
     this._dupSuppressWrite({ entries });
     return true;
   }
+  /** 云端删除拿到确定结果后回写抑制清单：pending → deleted/absent/unresolved。
+   *  只改记录字段，不触发云端动作，也不移除抑制项。 */
+  _dupSuppressMarkCloud(filePath, state) {
+    const key = path.resolve(String(filePath));
+    const data = this._dupSuppressRead();
+    const entry = data.entries.find((e) => path.resolve(e.path) === key);
+    if (!entry) return false;
+    entry.cloudDelete = String(state || "");
+    entry.cloud_checked_at = new Date().toISOString();
+    this._dupSuppressWrite({ entries: data.entries });
+    return true;
+  }
+
+  /** 只清理明确是测试残留的抑制项；真实媒体一律不动。 */
+  _dupSuppressPruneTest() {
+    const TEST_RE = /(_selftest|\/test-|test-movie|b0测试片|片C|VERIFY-E2E|p115-verify|p115-sidecar-TEST|_b0src|_fix3src|_verify_e2e|\/_t3|\/_b4)/i;
+    const data = this._dupSuppressRead();
+    const kept = [];
+    const removed = [];
+    for (const e of data.entries) {
+      const p = String(e.path || "");
+      if (TEST_RE.test(p)) removed.push(p); else kept.push(e);
+    }
+    if (removed.length && !this._dupSuppressWrite({ entries: kept })) {
+      return { ok: false, removed: 0, kept: kept.length, removedPaths: [] };
+    }
+    return { ok: true, removed: removed.length, kept: kept.length, removedPaths: removed };
+  }
+
   _dupSuppressedEntry(filePath) {
     const key = path.resolve(String(filePath));
     return this._dupSuppressRead().entries.find(e => path.resolve(e.path) === key) || null;
@@ -8250,7 +8281,75 @@ class Server {
     }
   }
 
-  /** 清空整份抑制清单（二期）：不接受任何客户端路径参数；空清单返回 cleared:0，不报错。 */
+  /** 清理抑制清单里的测试残留（只匹配明确测试路径；真实记录不动）。 */
+  dupSuppressPruneTest(payload) {
+    if (this.store.getConfig().dup_enabled === false) return error("查重功能未启用");
+    const data = payload && typeof payload === "object" ? payload : {};
+    if (Object.keys(data).length > 0) return error("该操作不需要任何参数");
+    try {
+      const r = this._dupSuppressPruneTest();
+      if (!r.ok) return error("抑制清单不可写，未做任何修改");
+      try { this.recordLog("清理测试抑制记录 " + r.removed + " 条，保留 " + r.kept + " 条", "INFO", "SYSTEM"); } catch { /* 日志失败不影响结果 */ }
+      return ok(r, "已清理 " + r.removed + " 条测试抑制记录");
+    } catch (err) {
+      return error("清理测试抑制记录失败：" + err.message);
+    }
+  }
+
+  /** 对账：把 pending 的抑制项按云端实际状态改成 absent/present（只读云端 + 改本地记录）。 */
+  async dupSuppressReconcile(payload) {
+    if (this.store.getConfig().dup_enabled === false) return error("查重功能未启用");
+    const body = payload && typeof payload === "object" ? payload : {};
+    if (Object.keys(body).length > 0) return error("该操作不需要任何参数");
+    const data = this._dupSuppressRead();
+    const targets = data.entries.filter((e) => String(e.cloudDelete || "") === "pending" && e.coords && e.coords.pickcode && e.coords.source_cid);
+    if (!targets.length) return ok({ checked: 0, absent: 0, present: 0, failed: 0 }, "没有待核对的记录");
+    const config = this.store.getConfig();
+    const mappings = Array.isArray(config.strm_mappings) ? config.strm_mappings : [];
+    const client = this._getClient();
+    let absent = 0, present = 0, failed = 0;
+    for (const e of targets) {
+      const coords = e.coords || {};
+      try {
+        const mapping = mappings.find((m) => m && String(m.id || "") === String(coords.mapping_id || ""));
+        const srcPath = String((mapping && (mapping.source_name || mapping.source_path)) || "").replace(/\/+$/, "");
+        let dir = String(coords.cloud_dir || "").replace(/\/+$/, "");
+        if (!dir) { failed += 1; continue; }
+        if (srcPath && (dir === srcPath || dir.indexOf(srcPath + "/") === 0)) dir = dir.slice(srcPath.length);
+        const segs = dir.split("/").filter(Boolean);
+        let cid = String(coords.source_cid || "");
+        let missing = false;
+        for (const name of segs) {
+          const items = await client.getDirList(cid);
+          const found = (Array.isArray(items) ? items : []).find((raw) =>
+            raw && typeof raw === "object" && U115Client._isDirectory(raw) && U115Client._itemName(raw) === name);
+          if (!found || !U115Client._itemId(found)) { missing = true; break; }
+          cid = String(U115Client._itemId(found));
+        }
+        if (!missing) {
+          const items = await client.getDirList(cid);
+          const hit = (Array.isArray(items) ? items : []).find((raw) =>
+            raw && typeof raw === "object" && !U115Client._isDirectory(raw) && itemPickcode(raw) === String(coords.pickcode));
+          if (hit) present += 1; else absent += 1;
+          e.cloudDelete = hit ? "present" : "absent";
+        } else {
+          absent += 1;
+          e.cloudDelete = "absent";
+        }
+        e.cloud_checked_at = new Date().toISOString();
+      } catch (err) {
+        failed += 1;
+      }
+    }
+    try {
+      this._dupSuppressWrite({ entries: data.entries });
+      this.recordLog("抑制清单核对完成：云端已无 " + absent + " 条，仍在云端 " + present + " 条，失败 " + failed + " 条", "INFO", "SYSTEM");
+    } catch (err) {
+      return error("核对结果写回失败：" + err.message);
+    }
+    return ok({ checked: targets.length, absent, present, failed }, "核对完成：" + absent + " 条云端已无，" + present + " 条仍在云端");
+  }
+
   dupSuppressClear(payload) {
     if (this.store.getConfig().dup_enabled === false) return error("查重功能未启用");
     const data = payload && typeof payload === "object" ? payload : {};

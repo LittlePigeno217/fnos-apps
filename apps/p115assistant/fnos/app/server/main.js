@@ -111,6 +111,8 @@ const ACTIONS = new Map([
   ["dup_suppress", ["GET", "dupSuppress"]],
   ["dup_suppress_remove", ["POST", "dupSuppressRemove"]],
   ["dup_suppress_clear", ["POST", "dupSuppressClear"]],
+  ["dup_suppress_prune_test", ["POST", "dupSuppressPruneTest"]],
+  ["dup_suppress_reconcile", ["POST", "dupSuppressReconcile"]],
   ["test_notify", ["POST", "testNotify"]],
 ]);
 
