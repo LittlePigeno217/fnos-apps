@@ -6518,7 +6518,10 @@ class Server {
           err.partialCounts = Object.assign({}, counts);
           throw err;
         }
-        console.warn(`[STRM] 写入失败 ${target.outputPath}：${err.message}`);
+        // 1.9.10：写入失败的报错带上出错位置（栈第一帧），否则「name is not defined」这类
+        //  ReferenceError 只有一句话，完全看不出是哪个变量在哪一行。
+        const __frame = String(err && err.stack || "").split("\n").find((line) => /\bat .*\(?\//.test(line));
+        console.warn(`[STRM] 写入失败 ${target.outputPath}：${err.message}${__frame ? "（" + __frame.trim() + "）" : ""}`);
         if (writeFailures.length < 20) writeFailures.push(`${outName}：${err.message}`);
       }
     }
