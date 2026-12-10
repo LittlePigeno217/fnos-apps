@@ -774,6 +774,7 @@ async function main(argv) {
     console.log(`302 播放中转端口已切换：0.0.0.0:${p}`);
   };
   console.log("后端已就绪");
+  try { if (server && typeof server.resetLoopStats === "function") server.resetLoopStats(); } catch (err) {}
 
   // 启动时按映射驱动恢复文件监听：有可用映射即常开，否则空闲不轮询（1.2.9 常驻化）。
   try {

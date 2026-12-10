@@ -5999,6 +5999,11 @@ class Server {
 
   /** 1.6.13：分段计时的容器。关闭时返回 null，所有记账点都被 `if (timing)` 跳过（零行为变化）。
    *  开销：每文件 2 次 Date.now()（9819 文件 ≈ 2 万次 ≈ 1–2 ms），可忽略。 */
+  /** 启动完成后重置事件循环直方图：启动期的初始化开销不该算进服务期指标。 */
+  resetLoopStats() {
+    try { if (__loopHist) __loopHist.reset(); } catch (err) {}
+  }
+
   /** M0：事件循环延迟（毫秒，自监控启动以来）。返回 null 表示监控不可用。 */
   _loopStats() {
     try {
@@ -6030,6 +6035,32 @@ class Server {
       dlMs: 0, dlN: 0,         // 侧车：下载
       cleanMs: 0, cleanN: 0,   // 清理：walkRemove + 安全阀 + 删除 + 固定名
     };
+  }
+
+  /** 写文件阶段的文件操作超时（毫秒）。超时 = 存储卡住，跳过该文件、下一轮再处理。 */
+  _strmFsTimeoutMs() {
+    const raw = Number(this.store.getConfig().strm_fs_timeout_ms);
+    if (Number.isFinite(raw) && raw >= 200 && raw <= 60000) return Math.round(raw);
+    return 5000;
+  }
+
+  /** 异步文件操作 + 超时。超时抛 code=FS_TIMEOUT 的错误，由调用方跳过该文件。
+   *  注意：底层调用无法真正取消（线程池里的那次 IO 还会跑完），但事件循环不再被堵。 */
+  async _fsOp(promise, label) {
+    const ms = this._strmFsTimeoutMs();
+    let timer = null;
+    const timeout = new Promise((resolve, reject) => {
+      timer = setTimeout(() => {
+        const err = new Error(`文件操作超时（${ms}ms）：${label}`);
+        err.code = "FS_TIMEOUT";
+        reject(err);
+      }, ms);
+    });
+    try {
+      return await Promise.race([promise, timeout]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   /** 毫秒 → 人类可读（保留 1 位小数，够判断量级） */
@@ -6116,7 +6147,7 @@ class Server {
       await new Promise((resolve) => setImmediate(resolve));
     };
     const timing = this._strmTiming();   // 1.6.13：null = 关闭，后续全部 if (timing) 跳过
-    const counts = { added: 0, updated: 0, removed: 0, skipped: 0, errors: 0, cleanup_skipped: 0, sidecars_removed: 0, sidecars_errors: 0, fixed_scrapes_removed: 0, fixed_scrapes_errors: 0, subtitles: 0, subtitles_skipped: 0, subtitles_errors: 0, scrapes: 0, scrapes_skipped: 0, scrapes_errors: 0 };
+    const counts = { added: 0, updated: 0, removed: 0, skipped: 0, errors: 0, fs_timeout_skipped: 0, cleanup_skipped: 0, sidecars_removed: 0, sidecars_errors: 0, fixed_scrapes_removed: 0, fixed_scrapes_errors: 0, subtitles: 0, subtitles_skipped: 0, subtitles_errors: 0, scrapes: 0, scrapes_skipped: 0, scrapes_errors: 0 };
     const mappingId = String(mapping.id || sourceCid || "default");
     // 进度回调（可选）：只报增量，由调用方累计；回调异常绝不影响同步主流程
     const report = typeof progress === "function"
@@ -6344,6 +6375,7 @@ class Server {
     const sidecarScrapeDone = new Set();
     // 1.6.4 性能：失败负缓存（作用域＝本次同步，Set 随函数返回即失效，不落盘、不跨会话）。
     const sidecarFailed = new Set();
+    const createdDirs = new Set();
     for (const [outName, target] of expectedByRel) {
       if (this._strmCancelled()) break;
       await yieldIfDue();
@@ -6360,12 +6392,31 @@ class Server {
           continue;
         }
         const tWrite = timing ? Date.now() : 0;
-        fs.mkdirSync(path.dirname(target.outputPath), { recursive: true });
         let current = "";
         try {
-          const stat = fs.statSync(target.outputPath);
-          if (stat.isFile() && stat.size < 8192) current = fs.readFileSync(target.outputPath, "utf8");
-        } catch { /* 不存在 */ }
+          const dirKey = path.dirname(target.outputPath);
+          if (!createdDirs.has(dirKey)) {
+            await this._fsOp(fs.promises.mkdir(dirKey, { recursive: true }), "mkdir");
+            createdDirs.add(dirKey);
+          }
+          // 直接读：不存在（ENOENT）按空内容处理，省掉一次 stat
+          current = await this._fsOp(fs.promises.readFile(target.outputPath, "utf8"), "read");
+          if (current.length >= 8192) current = "";   // 与原实现一致：超大内容视为无效，按需重写
+        } catch (err) {
+          if (err && (err.code === "ENOENT" || err.code === "EISDIR")) current = "";
+          if (err && err.code === "FS_TIMEOUT") {
+            // 存储卡住：跳过这个文件，下一轮同步再处理（不写、不删、不记账）
+            counts.fs_timeout_skipped += 1;
+            if (timing) { timing.writeMs += Date.now() - tWrite; timing.writeN += 1; }
+            console.warn(`[STRM] 文件操作超时，跳过 ${target.outputPath}：${err.message}（下一轮再处理）`);
+            this.recordLog(
+              "读取超时，已跳过该文件、下一轮同步再处理：" + path.basename(String(target.outputPath || "")),
+              "WARN", "STRM"
+            );
+            continue;
+          }
+          /* 不存在或其它错误：按原逻辑当空内容处理 */
+        }
         // 1.4.9：pickcode/基址一致且 expires 仍 >3 天 → 视为未变化。
         // 每日 expires 漂移不再触发全量重写，避免同步期间把用户删除的 .strm 复活。
         const writeSkip = current === target.content ||
@@ -6384,10 +6435,19 @@ class Server {
           }
           const tmp = `${target.outputPath}.${process.pid}.tmp`;
           try {
-            fs.writeFileSync(tmp, target.content);
-            fs.renameSync(tmp, target.outputPath);
+            await this._fsOp(fs.promises.writeFile(tmp, target.content), "write");
+            await this._fsOp(fs.promises.rename(tmp, target.outputPath), "rename");
           } catch (writeErr) {
-            try { fs.unlinkSync(tmp); } catch { /* 清理失败忽略 */ }
+            try { await fs.promises.unlink(tmp); } catch { /* 清理失败忽略 */ }
+            if (writeErr && writeErr.code === "FS_TIMEOUT") {
+              counts.fs_timeout_skipped += 1;
+              console.warn(`[STRM] 写入超时，跳过 ${target.outputPath}（下一轮再处理）`);
+              this.recordLog(
+                "写入超时，已跳过该文件、下一轮同步再处理：" + path.basename(String(target.outputPath || "")),
+                "WARN", "STRM"
+              );
+              continue;
+            }
             throw writeErr;
           }
         }
