@@ -1272,7 +1272,14 @@ class StrmDeleteWatcher {
   /** 递归扫描一个根目录下的全部 .strm，重建快照。
    *  坐标优先级：账本同路径记录 → .strm 内容参数（cloud_dir = 映射源路径 + 相对子目录）；
    *  两者都没有 → unresolved（只记一次日志，永不参与删除）。 */
-  _scanStrmRoot(rootInfo, recordsByPath, snapshot, diskPaths, scannedDirs) {
+  async _scanStrmRoot(rootInfo, recordsByPath, snapshot, diskPaths, scannedDirs) {
+    // 每 25ms 让出一次事件循环：全量遍历 882 目录 / 3000+ 文件不再把后端整段堵住
+    let lastYieldAt = Date.now();
+    const yieldIfDue = async () => {
+      if (Date.now() - lastYieldAt < 25) return;
+      lastYieldAt = Date.now();
+      await new Promise((resolve) => setImmediate(resolve));
+    };
     const root = rootInfo.dir;
     const mapping = rootInfo.mapping;
     let sourceBase = mapping
@@ -1284,9 +1291,10 @@ class StrmDeleteWatcher {
     const stack = [root];
     while (stack.length) {
       const dir = stack.pop();
+      await yieldIfDue();
       let entries;
       try {
-        entries = fs.readdirSync(dir, { withFileTypes: true });
+        entries = await fs.promises.readdir(dir, { withFileTypes: true });
       } catch {
         continue;   // 目录暂不可读：不计入 scannedDirs，本轮不做删除推断
       }
@@ -1300,11 +1308,12 @@ class StrmDeleteWatcher {
           continue;
         }
         if (typeof entry.isFile !== "function" || !entry.isFile()) continue;
+        await yieldIfDue();
         const lower = entry.name.toLowerCase();
         if (!lower.endsWith(".strm") || lower.endsWith(".tmp")) continue;
         diskPaths.add(fullPath);
         let st = null;
-        try { st = fs.statSync(fullPath); } catch { st = null; }
+        try { st = await fs.promises.stat(fullPath); } catch { st = null; }
         const previous = snapshot[fullPath];
         const record = recordsByPath.get(fullPath);
         let coords = null;
@@ -1321,7 +1330,7 @@ class StrmDeleteWatcher {
         }
         if (!coords || (!coords.pickcode && !coords.name)) {
           let text = "";
-          try { text = fs.readFileSync(fullPath, "utf8"); } catch { text = ""; }
+          try { text = await fs.promises.readFile(fullPath, "utf8"); } catch { text = ""; }
           const parsed = parseStrmCoordinates(text);
           if (parsed) {
             const relDir = posixDirname(path.relative(root, fullPath).split(path.sep).join("/"));
@@ -1866,6 +1875,13 @@ class StrmDeleteWatcher {
     this._ticking = true;
     this._deletedThisTick.clear();
     this._beginAutoDeleteRun("tick");
+    // 本轮内的让出节流：快照比对同样是几千次文件检查
+    let lastTickYield = Date.now();
+    const yieldTick = () => {
+      if (Date.now() - lastTickYield < 25) return false;
+      lastTickYield = Date.now();
+      return true;
+    };
     try {
       const config = this._server.store.getConfig();
       if (config.strm_reverse_delete !== true) return;
@@ -1904,7 +1920,7 @@ class StrmDeleteWatcher {
       const diskPaths = new Set();
       for (const rootInfo of roots) {
         try {
-          this._scanStrmRoot(rootInfo, recordsByPath, snapshot, diskPaths, scannedDirs);
+          await this._scanStrmRoot(rootInfo, recordsByPath, snapshot, diskPaths, scannedDirs);
         } catch (err) {
           console.warn(`[STRM] 反向删除：扫描 ${rootInfo.dir} 失败（本轮不做删除推断）：${err.message}`);
         }
@@ -1919,8 +1935,9 @@ class StrmDeleteWatcher {
       //    目标目录未挂载/不可读时保留快照，绝不误删云端。
       for (const filePath of Object.keys(snapshot)) {
         const entry = snapshot[filePath] || {};
+        if (yieldTick()) await new Promise((resolve) => setImmediate(resolve));
         let exists = false;
-        try { exists = fs.existsSync(filePath); } catch { exists = false; }
+        try { await fs.promises.access(filePath); exists = true; } catch { exists = false; }
         let underRoots = false;
         for (const info of roots) {
           if (pathWithinDirectory(info.dir, filePath)) { underRoots = true; break; }
