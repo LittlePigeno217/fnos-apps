@@ -319,6 +319,18 @@ const DUP_ID_STOPWORD_RE = new RegExp("\\b(?:" + DUP_ID_STOPWORDS.join("|") + ")
  *  为什么用全局而不是逐个函数传参：像快照读写、日志落盘发生在**别的对象/定时器**里
  *  （_strmDeleteWatcher 的 tick），它们同步阻塞事件循环、直接抬高整轮同步的墙钟时间，
  *  但并不在任何一段的调用栈里 —— 只能在发生处计数，再在映射结束时取差值。 */
+/** M0 观测：事件循环延迟直方图 + 云端等待累计（只读，不改变任何行为）。 */
+let __loopHist = null;
+try {
+  const { monitorEventLoopDelay } = require("node:perf_hooks");
+  __loopHist = monitorEventLoopDelay({ resolution: 20 });
+  __loopHist.enable();
+} catch (err) { __loopHist = null; }
+const CLOUD = { ms: 0, n: 0, max: 0 };
+function cloudAdd(ms) {
+  CLOUD.ms += ms; CLOUD.n += 1; if (ms > CLOUD.max) CLOUD.max = ms;
+}
+const CLOUD_BASE = 'c';
 const PERF = {
   on: false,
   recordsReadMs: 0, recordsReadN: 0,   // 账本读（records.json parse）
@@ -343,6 +355,7 @@ function perfSnapshot() {
     logMs: PERF.logMs, logN: PERF.logN,
     parseMs: PERF.parseMs, parseN: PERF.parseN,
     matchMs: PERF.matchMs, matchN: PERF.matchN,
+    cloudMs: CLOUD.ms, cloudN: CLOUD.n, cloudMax: CLOUD.max,
   };
 }
 // 逐目录监听上限：Node 的 recursive 监听不可靠，改为枚举子目录逐个 watch；超过上限只监听前 2000 个。
@@ -459,7 +472,20 @@ class FileWatcher {
     for (const mapping of mappings) {
       const mappingId = String(mapping.id || "");
       if (!mappingId) continue;
-      try { await this._scanMapping(mapping, config); } catch (err) {
+      try {
+        const __mT0 = Date.now();
+        const __mPerf0 = perfSnapshot();
+        await this._scanMapping(mapping, config);
+        const __mTotal = Date.now() - __mT0;
+        if (__mTotal >= 300) {
+          const d = (k) => Math.max(0, (PERF[k] || 0) - (__mPerf0[k] || 0));
+          console.log(
+            `[STRM][timing] 上传轮询 ${mapping.name} | 总计 ${this._server._fmtMs(__mTotal)}` +
+              ` | 账本读 ${this._server._fmtMs(d("recordsReadMs"))}/${d("recordsReadN")}次` +
+              ` | 快照写 ${this._server._fmtMs(d("snapWriteMs"))}/${d("snapWriteN")}次`
+          );
+        }
+      } catch (err) {
         console.warn(`[FileWatcher] 扫描映射 ${mapping.name} 异常：${err.message}`);
       }
     }
@@ -1954,6 +1980,9 @@ class StrmDeleteWatcher {
       const roots = this._collectScanRoots(config, records);
       const scannedDirs = new Set();
       const diskPaths = new Set();
+      // M0 观测：本轮遍历/账本/云端等待耗时，纯计量
+      const __tickT0 = Date.now();
+      const __tickPerf0 = perfSnapshot();
       for (const rootInfo of roots) {
         try {
           await this._scanStrmRoot(rootInfo, recordsByPath, snapshot, diskPaths, scannedDirs);
@@ -2055,6 +2084,21 @@ class StrmDeleteWatcher {
       this._saveTombstones();
       this._lastTickAt = Date.now();
       this._lastResult = `本轮：删除 ${total.deleted}，跳过 ${total.skipped}，失败 ${total.failed}`;
+      // M0 观测：轮询耗时拆细（只在本轮明显偏慢时输出一行）
+      try {
+        const __tickTotal = Date.now() - __tickT0;
+        if (__tickTotal >= 300) {
+          const d = (k) => Math.max(0, (PERF[k] || 0) - (__tickPerf0[k] || 0));
+          const cloudMs = Math.max(0, (CLOUD.ms || 0) - (__tickPerf0.cloudMs || 0));
+          const cloudN = Math.max(0, (CLOUD.n || 0) - (__tickPerf0.cloudN || 0));
+          console.log(
+            `[STRM][timing] 反向删除轮询 | 总计 ${this._server._fmtMs(__tickTotal)}` +
+              ` | 遍历 ${scannedDirs.size}目录/${diskPaths.size}文件` +
+              ` | 账本读 ${this._server._fmtMs(d("recordsReadMs"))} 快照写 ${this._server._fmtMs(d("snapWriteMs"))}` +
+              ` | 云端等待 ${this._server._fmtMs(cloudMs)}/${cloudN}次`
+          );
+        }
+      } catch (err) { /* 观测失败不影响轮询 */ }
     } finally {
       this._flushAutoDeleteRun();
       this._ticking = false;
@@ -2976,6 +3020,23 @@ class Server {
     ].join("\n");
   }
 
+  /** M0：给云端调用打点（只累计耗时，不改任何逻辑）。同实例只包一次。 */
+  _instrumentClient(client) {
+    if (!client || client.__perfWrapped) return client;
+    const original = client._request;
+    if (typeof original !== "function") return client;
+    client._request = async (...args) => {
+      const t0 = Date.now();
+      try {
+        return await original.apply(client, args);
+      } finally {
+        if (PERF.on) cloudAdd(Date.now() - t0);
+      }
+    };
+    client.__perfWrapped = true;
+    return client;
+  }
+
   _getClient() {
     const signature = this._clientSignatureFromConfig();
     if (this._client === null || signature !== this._clientSignature) {
@@ -2989,7 +3050,7 @@ class Server {
       });
       this._clientSignature = signature;
     }
-    return this._client;
+    return this._instrumentClient(this._client);
   }
 
   _onTokensChanged(tokens) {
@@ -3309,6 +3370,8 @@ class Server {
         client_type: client.clientType,
         login_client_type: config.login_client_type || "",
         user_id: cookieUserIdText(client),
+        // M0 观测：事件循环延迟（p50/p99/max，毫秒），只读
+        event_loop: this._loopStats(),
       });
     } catch (err) {
       console.error(`读取登录状态失败：${err.message}`);
@@ -5936,6 +5999,20 @@ class Server {
 
   /** 1.6.13：分段计时的容器。关闭时返回 null，所有记账点都被 `if (timing)` 跳过（零行为变化）。
    *  开销：每文件 2 次 Date.now()（9819 文件 ≈ 2 万次 ≈ 1–2 ms），可忽略。 */
+  /** M0：事件循环延迟（毫秒，自监控启动以来）。返回 null 表示监控不可用。 */
+  _loopStats() {
+    try {
+      if (!__loopHist) return null;
+      const toMs = (ns) => (Number(ns) || 0) / 1e6;
+      return {
+        p50: toMs(__loopHist.percentile(50)),
+        p99: toMs(__loopHist.percentile(99)),
+        max: toMs(__loopHist.max),
+        mean: toMs(__loopHist.mean),
+      };
+    } catch (err) { return null; }
+  }
+
   _strmTiming() {
     try {
       if (this.store.getConfig().strm_timing === false) {
@@ -5977,7 +6054,13 @@ class Server {
       parts.push(`侧车下载 ${this._fmtMs(timing.dlMs)}/${timing.dlN}次/${avg(timing.dlMs, timing.dlN)}ms`);
       parts.push(`清理 ${this._fmtMs(timing.cleanMs)}/${timing.cleanN}轮/${avg(timing.cleanMs, timing.cleanN)}ms`);
       const known = timing.scanMs + timing.writeMs + timing.sideMs + timing.dlMs + timing.cleanMs;
+      const p0c = timing.perf0 || {};
+      const cloudMs = Math.max(0, (CLOUD.ms || 0) - (p0c.cloudMs || 0));
+      const cloudN = Math.max(0, (CLOUD.n || 0) - (p0c.cloudN || 0));
+      parts.push(`云端等待 ${this._fmtMs(cloudMs)}/${cloudN}次(⊂扫描)`);
       parts.push(`其他 ${this._fmtMs(total - known)}`);
+      const loop = this._loopStats();
+      if (loop) parts.push(`事件循环 p99 ${Math.round(loop.p99)}ms/最大 ${Math.round(loop.max)}ms`);
       const line = `[STRM][timing] 映射 ${String((mapping && mapping.name) || "")} | ${parts.join(" | ")}`;
       console.log(line);
 
@@ -5999,6 +6082,7 @@ class Server {
         `内容解析 ${this._fmtMs(d("parseMs"))}/${dn("parseN")}次(⊂写)`,
       ];
       const residual = Math.max(0, (total - known) - (books + snaps + matches));
+      detail.push(`JSON合计 ${this._fmtMs(books + snaps)}`);
       const detailLine =
         `[STRM][timing] 明细 映射 ${String((mapping && mapping.name) || "")} | ` +
         detail.join(" | ") + ` | 其他未归类 ${this._fmtMs(residual)}`;
