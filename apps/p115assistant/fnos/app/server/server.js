@@ -479,7 +479,7 @@ class FileWatcher {
     const sidecarExts = extensionSet(config.upload_sidecar_extensions);
     const includeSidecars = config.upload_include_sidecars !== false;
 
-    this._scanDir(source, source, (relPath, stat) => {
+    await this._scanDirAsync(source, source, (relPath, stat) => {
       const suffix = path.extname(relPath).toLowerCase();
       if (!suffix) return;
       if (!mediaExts.has(suffix) && !(includeSidecars && sidecarExts.has(suffix))) return;
@@ -595,6 +595,42 @@ class FileWatcher {
         } catch { continue; }
       }
     }
+  }
+
+  /** 与 _scanDir 同规则（跳过隐藏项、只回调普通文件、同样的排序），
+   *  但改用异步读取并每 25ms 让出事件循环：上传监听器每 30 秒要遍历整个媒体库目录，
+   *  同步版本会把后端整段堵住。 */
+  async _scanDirAsync(baseDir, directory, callback) {
+    let lastYieldAt = Date.now();
+    const yieldIfDue = async () => {
+      if (Date.now() - lastYieldAt < 25) return;
+      lastYieldAt = Date.now();
+      await new Promise((resolve) => setImmediate(resolve));
+    };
+    const walk = async (dir) => {
+      let names;
+      try {
+        names = await fs.promises.readdir(dir, { withFileTypes: true });
+      } catch { return; }
+      names.sort();
+      for (const dirent of names) {
+        if (dirent.name.startsWith(".")) continue;  // 跳过隐藏文件/目录
+        const fullPath = path.join(dir, dirent.name);
+        const relPath = path.relative(baseDir, fullPath);
+        if (dirent.isDirectory()) {
+          await yieldIfDue();
+          await walk(fullPath);
+        } else if (dirent.isFile()) {
+          await yieldIfDue();
+          let stat = null;
+          try {
+            stat = await fs.promises.stat(fullPath);
+          } catch { continue; }
+          callback(relPath, stat);
+        }
+      }
+    };
+    await walk(directory);
   }
 }
 /**
