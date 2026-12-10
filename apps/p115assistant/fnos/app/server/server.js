@@ -252,6 +252,34 @@ const PUBLIC_CONFIG_FIELDS = new Set([
   "feishu_webhook",
 ]);
 
+// 日志里显示中文名，避免把配置键直接甩给用户（见 generated/log-technical-names.md）。
+const CONFIG_LABELS = {
+  enabled: "总开关", records_sink_enabled: "事务记录", dup_enabled: "查重功能",
+  rate_limit_profile: "限流策略", upload_mappings: "上传配对",
+  upload_include_sidecars: "附属文件", upload_generate_strm: "上传后生成播放文件",
+  upload_delete_source: "上传后删除源文件", strm_reverse_delete: "反向删除",
+  strm_delete_poll_seconds: "反向删除检查间隔", strm_delete_intent_record: "删除前记录事务",
+  strm_intent_poll_seconds: "事务复查间隔", strm_intent_retention_days: "事务记录保留天数",
+  strm_intent_max_entries: "事务记录条数上限", strm_shadow_ledger: "同步情况检查",
+  strm_retransfer_journal: "重传记录", strm_auto_delete: "自动删除",
+  strm_shadow_interval_seconds: "同步检查间隔", strm_shadow_max_items: "同步检查条目上限",
+  upload_conflict_policy: "身份冲突处理方式", upload_media_extensions: "媒体扩展名",
+  upload_sidecar_extensions: "附属文件扩展名", upload_risk_profile: "上传风控",
+  watch_enabled: "文件监听", strm_mappings: "播放文件配对", strm_incremental: "增量生成",
+  strm_copy_sidecar: "附带字幕与海报", strm_timing: "性能计时",
+  strm_cleanup_sidecars: "清理附属文件", strm_play_mode: "播放方式", strm_base_url: "播放地址",
+  relay_port: "中转端口", checkin_enabled: "自动签到", checkin_time_range: "签到时段",
+  checkin_notify: "签到通知", feishu_enabled: "飞书通知", feishu_webhook: "飞书机器人地址",
+};
+const DELETE_SOURCE_LABELS = {
+  sync: "同步清理", scan: "扫描清理", "scan-unresolved": "扫描清理（无法确认）",
+  watch: "文件监听", "watch-unresolved": "文件监听（无法确认）",
+  tombstone: "墓碑记录", sweep: "例行巡检",
+};
+const deleteSourceLabel = (s) => DELETE_SOURCE_LABELS[String(s || "sync")] || "同步清理";
+
+const configLabel = (k) => CONFIG_LABELS[String(k)] || String(k);
+
 // 只允许用户从界面改这些键。
 const EDITABLE_CONFIG_FIELDS = new Set([
   "enabled",
@@ -477,13 +505,10 @@ class FileWatcher {
         const __mPerf0 = perfSnapshot();
         await this._scanMapping(mapping, config);
         const __mTotal = Date.now() - __mT0;
-        if (__mTotal >= 300) {
+        if (__mTotal >= 2000) {
           const d = (k) => Math.max(0, (PERF[k] || 0) - (__mPerf0[k] || 0));
-          console.log(
-            `[STRM][timing] 上传轮询 ${mapping.name} | 总计 ${this._server._fmtMs(__mTotal)}` +
-              ` | 账本读 ${this._server._fmtMs(d("recordsReadMs"))}/${d("recordsReadN")}次` +
-              ` | 快照写 ${this._server._fmtMs(d("snapWriteMs"))}/${d("snapWriteN")}次`
-          );
+          console.log(`[文件监听] ${mapping.name} 本轮偏慢：用时 ${this._server._fmtMs(__mTotal)}，` +
+            `记录读取 ${this._server._fmtMs(d("recordsReadMs"))}，清单写入 ${this._server._fmtMs(d("snapWriteMs"))}`);
         }
       } catch (err) {
         console.warn(`[FileWatcher] 扫描映射 ${mapping.name} 异常：${err.message}`);
@@ -2087,15 +2112,14 @@ class StrmDeleteWatcher {
       // M0 观测：轮询耗时拆细（只在本轮明显偏慢时输出一行）
       try {
         const __tickTotal = Date.now() - __tickT0;
-        if (__tickTotal >= 300) {
+        if (__tickTotal >= 2000) {
           const d = (k) => Math.max(0, (PERF[k] || 0) - (__tickPerf0[k] || 0));
           const cloudMs = Math.max(0, (CLOUD.ms || 0) - (__tickPerf0.cloudMs || 0));
           const cloudN = Math.max(0, (CLOUD.n || 0) - (__tickPerf0.cloudN || 0));
           console.log(
-            `[STRM][timing] 反向删除轮询 | 总计 ${this._server._fmtMs(__tickTotal)}` +
-              ` | 遍历 ${scannedDirs.size}目录/${diskPaths.size}文件` +
-              ` | 账本读 ${this._server._fmtMs(d("recordsReadMs"))} 快照写 ${this._server._fmtMs(d("snapWriteMs"))}` +
-              ` | 云端等待 ${this._server._fmtMs(cloudMs)}/${cloudN}次`
+            `[自动检查] 本轮偏慢：用时 ${this._server._fmtMs(__tickTotal)}，` +
+              `检查 ${scannedDirs.size} 个目录 / ${diskPaths.size} 个文件，` +
+              `云端请求 ${cloudN} 次共 ${this._server._fmtMs(cloudMs)}`
           );
         }
       } catch (err) { /* 观测失败不影响轮询 */ }
@@ -2922,11 +2946,12 @@ class Server {
         warn: console.warn.bind(console),
         error: console.error.bind(console),
       };
-      console.log = (...args) =>{  self.recordLog(args.map(String).join(" "), "INFO"); originals.log(...args); };
-      console.info = (...args) =>{  self.recordLog(args.map(String).join(" "), "INFO"); originals.info(...args); };
-      console.debug = (...args) =>{  self.recordLog(args.map(String).join(" "), "DEBUG"); originals.debug(...args); };
-      console.warn = (...args) =>{  self.recordLog("⚠ " + args.map(String).join(" "), "WARN"); originals.warn(...args); };
-      console.error = (...args) =>{  self.recordLog("✗ " + args.map(String).join(" "), "ERROR"); originals.error(...args); };
+      // 日志降噪：console 只进进程日志文件，不再透传写入记录表（仅 error 保留一条，避免丢崩溃线索）。
+      console.log = (...args) =>{  originals.log(...args); };
+      console.info = (...args) =>{  originals.info(...args); };
+      console.debug = (...args) =>{  originals.debug(...args); };
+      console.warn = (...args) =>{  originals.warn(...args); };
+      console.error = (...args) =>{  self.recordLog("系统错误：" + args.map(String).join(" "), "ERROR", "SYSTEM"); originals.error(...args); };
     }
     // 启动读回：把上次运行的持久化日志载入内存环（须在 console hook 之后，读回本身不产生日志）。
     this._loadPersistedLog();
@@ -3319,7 +3344,7 @@ class Server {
       );
       this._client = null;
       this._clientSignature = null;
-      this.recordLog(`配置已保存：${Object.keys(updates).join(", ")}`, "INFO", "CONFIG");
+      this.recordLog(`[设置] 已保存 → ${Object.keys(updates).map(configLabel).join("、")}`, "INFO", "CONFIG");
       if (linkChanged) {
         clearTimeout(this._strmSyncTimer);
         this._strmSyncTimer = setTimeout(() => {
@@ -3892,7 +3917,7 @@ class Server {
       const running = this._fileWatcher.status().running;
       if (shouldWatch && !running) {
         this._fileWatcher.start();
-        this.recordLog("检测到上传映射，文件监听已自动开启", "INFO", "WATCH");
+        this.recordLog("检测到上传映射，文件监听已自动开启", "DEBUG", "WATCH");
       } else if (!shouldWatch && running) {
         this._fileWatcher.stop();
         this.recordLog("无可用上传映射，文件监听已自动关闭（空闲不轮询）", "INFO", "WATCH");
@@ -3929,7 +3954,7 @@ class Server {
         }
         this._strmDeleteWatcher.resetBaseline(reason);
         this._strmDeleteWatcher.start();
-        this.recordLog("STRM 反向删除监听已开启", "INFO", "STRM");
+        this.recordLog("反向删除监听已开启", "DEBUG", "STRM");
       } else if (shouldRun && status.interval_s !== desiredSeconds) {
         // 调整间隔不影响基准：不重置，避免把已排队意图误冻结。
         this._strmDeleteWatcher.stop();
@@ -3987,7 +4012,7 @@ class Server {
       const before = ledger.get(key);
       ledger.record(key, entry || {}, { source: source || "sync" });
       if (!before) {
-        this.recordLog(`已记录删除意图：${path.basename(key)}（来源 ${source || "sync"}）`, "INFO", "STRM");
+        this.recordLog(`[反向删除] 已记录待删：${path.basename(key)}（来自${deleteSourceLabel(source)}）`, "INFO", "STRM");
       }
       return true;
     } catch (err) {
@@ -4811,6 +4836,7 @@ class Server {
             throw uploadErr;
           }
           if (result.success) {
+            let deletedSource = false;
             if (result.reused) {
               reused += 1;
             } else {
@@ -4821,7 +4847,6 @@ class Server {
               pickcode: String((result.fileItem && result.fileItem.pickcode) || ""),
               name: path.basename(filePath),
             });
-            console.log(`已上传 ${path.basename(filePath)}（${result.reused ? "秒传" : "上传"}）`);
             this._riskState.consecutiveFailures = 0;
             this._clearUploadFailure(filePath);
             // TOP5：先把账本落盘、再删源。markUploaded 只改内存，若在整批结束前
@@ -4853,17 +4878,23 @@ class Server {
                 // 与增量清理链路一致：先告知监听器这是本应用自己删的，避免被当成用户删除写墓碑/触发反向删除
                 this._strmDeleteWatcher.noteSelfUnlink(filePath);
                 fs.unlinkSync(filePath);
-                console.log(`已删除源文件 ${path.basename(filePath)}（upload_delete_source）`);
+                deletedSource = true;
               } catch (delErr) {
-                console.warn(`删除源文件失败 ${path.basename(filePath)}：${delErr.message}`);
+                this.recordLog(`[上传] ${path.basename(filePath)} 删除源文件失败：${delErr.message}`, "WARN", "UPLOAD");
               }
             }
+            // 一个文件只记一条：上传结果 + 是否顺带删源
+            this.recordLog(
+              `[上传] ${path.basename(filePath)} → ${result.reused ? "秒传" : "已上传"}` +
+                (deletedSource ? "，已删除源文件" : ""),
+              "INFO", "UPLOAD"
+            );
           } else {
             this._failRetransfer(txId, "upload_failed: " + String(result.message || ""));
             await this._restoreParkedDuplicate(client, dirId, slot.parked, localName);
             failed += 1;
             this._riskState.consecutiveFailures += 1;
-            console.warn(`上传失败 ${path.basename(filePath)}：${result.message}`);
+            this.recordLog(`[上传] ${path.basename(filePath)} 失败：${result.message}`, "WARN", "UPLOAD");
           }
           // 风控冷却：上传后等待文件级间隔
           const delayMs = result.reused ? profile.instantIntervalMs : profile.fileIntervalMs;
@@ -4904,7 +4935,7 @@ class Server {
           failed += 1;
           this._riskState.consecutiveFailures += 1;
           this._recordUploadFailure(mapping, filePath, err.message);
-          console.warn(`上传异常 ${path.basename(filePath)}：${err.message}`);
+          this.recordLog(`[上传] ${path.basename(filePath)} 异常：${err.message}`, "WARN", "UPLOAD");
           await this._riskSleep(profile.fileIntervalMs);
         }
       }
@@ -5772,7 +5803,7 @@ class Server {
     });
     this._strmQueue.push(job);
     const queueLength = this._strmQueue.length;
-    this.recordLog(`STRM 同步任务已入队：${job.id}（队列 ${queueLength}）`, "INFO", "STRM");
+    this.recordLog(`[播放文件] 已加入生成队列 → 任务 #${String(job.id).split("-").pop()}（前面 ${Math.max(0, queueLength - 1)} 个）`, "INFO", "STRM");
     if (!this._strmWorkerActive) {
       this._strmWorkerActive = true;
       this._strmRunLoop().catch((err) => {
@@ -9017,7 +9048,7 @@ class Server {
       tmpPath = "";   // rename 成功：无需清理
       if (!journalTx) accountStrm();
       if (journalTx) this._finishRetransfer(txId, { ok: true, strm: "written" });
-      this.recordLog(`上传完成，生成 STRM：${outName}`, "INFO", "STRM");
+      console.debug(`[上传] ${outName} 已生成播放文件`);
     } catch (err) {
       // 失败时清掉写盘留下的临时文件：独立 try，清理失败不影响原始错误与日志行为
       if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { /* 清理失败忽略 */ } }

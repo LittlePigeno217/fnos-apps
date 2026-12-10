@@ -774,6 +774,16 @@ async function main(argv) {
     console.log(`302 播放中转端口已切换：0.0.0.0:${p}`);
   };
   console.log("后端已就绪");
+  // 日志降噪：启动只留一条汇总（端口 + 监听/自动检查状态），其余启动细节走进程日志。
+  try {
+    const addr = redirectServer && redirectServer.address ? redirectServer.address() : null;
+    const port = addr && addr.port ? addr.port : null;
+    api.recordLog(
+      "[系统] 已启动 → " + (port ? "播放中转端口 " + port + "，" : "") +
+        "文件监听与自动检查按设置恢复（版本 " + (api.store.getConfig().version || "") + "）",
+      "INFO", "SYSTEM"
+    );
+  } catch (err) { /* 汇总日志失败不影响启动 */ }
   try { if (server && typeof server.resetLoopStats === "function") server.resetLoopStats(); } catch (err) {}
 
   // 启动时按映射驱动恢复文件监听：有可用映射即常开，否则空闲不轮询（1.2.9 常驻化）。

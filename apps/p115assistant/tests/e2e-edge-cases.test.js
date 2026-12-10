@@ -253,7 +253,7 @@ test("E1b 上传删源前告知监听器：不写墓碑、不触发反向删除�
     const intents = server._intents().stats();
     const hasIntent = Object.keys(server._intents().entries ? server._intents().entries() : {}).length > 0;
     assert.equal(intents.total >= 0, true, "意图统计可读");
-    assert.equal(logs.some((l) => l.text.indexOf("已删除源文件 e1b.mkv") >= 0), true, "删源成功后应有日志");
+    assert.equal(logs.some((l) => l.text.indexOf("e1b.mkv") >= 0 && l.text.indexOf("已删除源文件") >= 0), true, "删源成功后应有日志");
   } finally {
     watcher.noteSelfUnlink = origNote;
   }

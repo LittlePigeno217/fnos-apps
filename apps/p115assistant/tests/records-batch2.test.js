@@ -259,7 +259,7 @@ test("B5 本批接入事件产出合法记录且 toLegacy 兼容", () => {
   });
 });
 
-test("B6 console hook 补齐 info/debug：DEBUG 进内存不落盘", () => {
+test("B6 console 透传降噪：info/debug/warn 不入库，error 入库", () => {
   withEnv("P115_RECORDS_SINK", undefined, () => {
     const dir = tempDir("console-hook");
     const server = makeServer(dir);
@@ -271,18 +271,15 @@ test("B6 console hook 补齐 info/debug：DEBUG 进内存不落盘", () => {
     console.error("批 2 console.error");
 
     const lines = server._logTail.slice(before);
-    assert.deepEqual(lines.map((e) => e.l), ["INFO", "DEBUG", "WARN", "ERROR"]);
-    assert.equal(lines[0].x, "批 2 console.info");
-    assert.equal(lines[1].x, "批 2 console.debug");
-    assert.equal(lines[2].x, "⚠ 批 2 console.warn", "旧面板 x 保留装饰前缀");
-    assert.equal(lines[3].x, "✗ 批 2 console.error", "旧面板 x 保留装饰前缀");
+    assert.deepEqual(lines.map((e) => e.l), ["ERROR"], "只有 error 入内存环");
+    assert.match(lines[0].x, /系统错误：批 2 console\.error/);
 
-    const runLog = fs.readFileSync(path.join(dir, "run-log.ndjson"), "utf8")
-      .trimEnd().split("\n").filter(Boolean).map((ln) => JSON.parse(ln));
-    const texts = runLog.map((e) => e.x);
-    assert.equal(texts.includes("批 2 console.debug"), false, "DEBUG 不落 run-log");
-    assert.equal(texts.includes("批 2 console.info"), true);
-    assert.equal(texts.includes("⚠ 批 2 console.warn"), true);
+    const runLogPath = path.join(dir, "run-log.ndjson");
+    const texts = fs.existsSync(runLogPath)
+      ? fs.readFileSync(runLogPath, "utf8").trimEnd().split("\n").filter(Boolean).map((ln) => JSON.parse(ln).x)
+      : [];
+    assert.equal(texts.some((t) => t.indexOf("console.info") >= 0), false, "info 不再透传入库");
+    assert.equal(texts.some((t) => t.indexOf("console.warn") >= 0), false, "warn 不再透传入库");
   });
 });
 
