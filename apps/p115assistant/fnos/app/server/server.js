@@ -8300,9 +8300,13 @@ class Server {
   async dupSuppressReconcile(payload) {
     if (this.store.getConfig().dup_enabled === false) return error("查重功能未启用");
     const body = payload && typeof payload === "object" ? payload : {};
-    if (Object.keys(body).length > 0) return error("该操作不需要任何参数");
+    for (const k of Object.keys(body)) {
+      if (k !== "limit") return error("只接受 limit 参数");
+    }
+    const limit = Math.min(100, Math.max(1, parseInt(body.limit, 10) || 40));
     const data = this._dupSuppressRead();
-    const targets = data.entries.filter((e) => String(e.cloudDelete || "") === "pending" && e.coords && e.coords.pickcode && e.coords.source_cid);
+    const all = data.entries.filter((e) => String(e.cloudDelete || "") === "pending" && e.coords && e.coords.pickcode && e.coords.source_cid);
+    const targets = all.slice(0, limit);
     if (!targets.length) return ok({ checked: 0, absent: 0, present: 0, failed: 0 }, "没有待核对的记录");
     const config = this.store.getConfig();
     const mappings = Array.isArray(config.strm_mappings) ? config.strm_mappings : [];
@@ -8340,6 +8344,9 @@ class Server {
       } catch (err) {
         failed += 1;
       }
+      if (absent + present + failed >= 10 && (absent + present + failed) % 10 === 0) {
+        try { this._dupSuppressWrite({ entries: data.entries }); } catch { /* 分批写失败留给末尾统一报错 */ }
+      }
     }
     try {
       this._dupSuppressWrite({ entries: data.entries });
@@ -8347,7 +8354,7 @@ class Server {
     } catch (err) {
       return error("核对结果写回失败：" + err.message);
     }
-    return ok({ checked: targets.length, absent, present, failed }, "核对完成：" + absent + " 条云端已无，" + present + " 条仍在云端");
+    return ok({ checked: targets.length, absent, present, failed, remaining: Math.max(0, all.length - targets.length) }, "核对完成：" + absent + " 条云端已无，" + present + " 条仍在云端，剩余 " + Math.max(0, all.length - targets.length) + " 条");
   }
 
   dupSuppressClear(payload) {
