@@ -1,6 +1,6 @@
 {
-  "version": "2.0.0",
-  "generated_at": "2026-12-10T19:25:57Z",
+  "version": "2.0.3",
+  "generated_at": "2026-12-11T01:00:57Z",
   "files": {
     "server/auto-delete-runs.js": {
       "sha256": "f304fb989caa92672781a2b2faeddf6925570ce52fb65abfb6d5c2b95c764310",
@@ -11,8 +11,8 @@
       "size": 5661
     },
     "server/client.js": {
-      "sha256": "dac0bb271613d718bfd0b5c0087d4d20e3977d14688521d07f3a30528ec69f43",
-      "size": 92187
+      "sha256": "43d280cef84f6837b3fc8c1d2b1781bedfc5ecd3ed0dbcc8630b8236da6b95c1",
+      "size": 92420
     },
     "server/crypto.js": {
       "sha256": "5a769debc5140ca5be4ca7afdfa0f66ed66f8b6508fe6fd777a78ca16b2d8612",
@@ -59,24 +59,32 @@
       "size": 7405
     },
     "server/server.js": {
-      "sha256": "b79597596dc6442254e11f41573b641bd96f74e68b10fd4661728a74cb67c1e9",
-      "size": 493109
+      "sha256": "ca71701beef23a1936151919641657e03d636952b2d53e301166f1cd73955e1b",
+      "size": 499896
     },
     "server/shadow.js": {
       "sha256": "e4e3ed37e07d7bad5617e41dbb1b69ba36e398288855963823071eec192b7d28",
       "size": 24972
     },
     "server/store.js": {
-      "sha256": "efff6d760478183d812be90c7758097576df3154c6cebf67abed8afb40d808ea",
-      "size": 19776
+      "sha256": "c146f184fb7b38428d68608c2dfc47edab2f45b3c5717afafe52db0707f52f66",
+      "size": 19934
+    },
+    "server/strm-dir-state.js": {
+      "sha256": "c486a5c9c40fe5d27f8974b23d363e2e5980037f500d01a1b1459f1f1ba02e31",
+      "size": 5450
     },
     "server/update.js": {
       "sha256": "9dd9275482b8e8b54ea88cc50a4b4d08d2313d84a997a521b1c8867b204029c3",
       "size": 2946
     },
+    "server/upload-incremental.js": {
+      "sha256": "056e8e1c84f0fe190093719c5c25d9b4a1e390abfba8bb696030f1f0f6c39f3a",
+      "size": 7923
+    },
     "www/index.html": {
-      "sha256": "1dbce85d45ad425e4da7982080fbedaf8934b7f68e3394649bea84c6e3d473a9",
-      "size": 407316
+      "sha256": "97982867d7f190fc99797af3c986416b76246a10c37c65f97a24577c48ff2091",
+      "size": 407462
     },
     "www/qrcode.js": {
       "sha256": "18ae399f81182bc9de916e9c77b195df20cc58d6f2d55a62b085a299f1bf1780",

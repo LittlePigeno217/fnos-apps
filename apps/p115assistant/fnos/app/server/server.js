@@ -23,6 +23,8 @@ const https = require("node:https");
 const { U115Client, U115AccessLimitError, U115AuthError, U115IncompleteListingError, sleep } = require("./client");
 const { Notifier } = require("./notify");
 const { Store } = require("./store");
+const { UploadDirty, UploadDirState } = require("./upload-incremental");
+const { StrmDirState, fingerprintOf } = require("./strm-dir-state");
 const { runShadow, formatReportLine } = require("./shadow");
 // P0-4：删除意图台账（只读记录，绝不调用 115）。关闭态删除也留证据，
 // 供重建判定一票否决「删了又回来」；同时承担 P0-1「先记账后清理」的落盘顺序。
@@ -230,6 +232,7 @@ const PUBLIC_CONFIG_FIELDS = new Set([
   "strm_shadow_ledger",
   "strm_retransfer_journal",
   "strm_auto_delete",
+  "strm_deep_scan_minutes",
   "strm_shadow_interval_seconds",
   "strm_shadow_max_items",
   "upload_conflict_policy",
@@ -299,6 +302,7 @@ const EDITABLE_CONFIG_FIELDS = new Set([
   "strm_shadow_ledger",
   "strm_retransfer_journal",
   "strm_auto_delete",
+  "strm_deep_scan_minutes",
   "strm_shadow_interval_seconds",
   "strm_shadow_max_items",
   "upload_conflict_policy",
@@ -457,6 +461,14 @@ class FileWatcher {
     this._interval = setInterval(() => this._tick(), this._intervalMs);
     this._started = true;
     setImmediate(() => this._tick());  // 立即跑第一轮
+    // P1 断点续跑：上次没传成功的文件所在映射，启动后立刻补跑一轮
+    try {
+      const ids = this._server._uploadDirty.mappingIds();
+      if (ids.length) {
+        for (const id of ids) this._server._uploadWorker.submit(id);
+        console.log(`[FileWatcher] 发现 ${ids.length} 个映射有未完成上传，已续跑`);
+      }
+    } catch (err) { /* 续跑失败由下一轮轮询兜底 */ }
     console.log(`[FileWatcher] 已启动，轮询间隔 ${this._intervalMs / 1000}s`);
   }
 
@@ -530,12 +542,13 @@ class FileWatcher {
     const sidecarExts = extensionSet(config.upload_sidecar_extensions);
     const includeSidecars = config.upload_include_sidecars !== false;
 
+    this._skippedDirs = 0;
     await this._scanDirAsync(source, source, (relPath, stat) => {
       const suffix = path.extname(relPath).toLowerCase();
       if (!suffix) return;
       if (!mediaExts.has(suffix) && !(includeSidecars && sidecarExts.has(suffix))) return;
       currentSnapshot.set(relPath, stat.size);
-    });
+    }, { mappingId });
 
     // 获取或初始化该映射的快照状态
     if (!this._snapshots.has(mappingId)) {
@@ -609,7 +622,15 @@ class FileWatcher {
         continue;
       }
       if (now - p.firstSeen >= this._stabilityMs) {
-        // 稳定 → 触发上传
+        // 稳定 → 记入脏集合（落盘，重启后可续传），再触发上传
+        try {
+          this._server._uploadDirty.add(path.join(source, relPath), {
+            size,
+            mappingId: String(mappingId),
+            targetCid: String(mapping.target_cid || ""),
+            reason: "watch",
+          });
+        } catch (err) { /* 脏集合写失败不影响上传 */ }
         pending.delete(relPath);
         hasNewFiles = true;
       }
@@ -619,6 +640,12 @@ class FileWatcher {
     snap.ts = now;
     snap.snapshot = currentSnapshot;
     snap.baseline = false;
+
+    // P1：本轮扫描结束把目录状态与脏集合落盘（下一轮/重启后据此跳过未变目录）
+    try {
+      this._server._uploadDirState.flush();
+      this._server._uploadDirty.flush();
+    } catch (err) { /* 状态落盘失败不影响上传 */ }
 
     // 有稳定新文件 → 触发一次扫描
     if (hasNewFiles) {
@@ -651,7 +678,9 @@ class FileWatcher {
   /** 与 _scanDir 同规则（跳过隐藏项、只回调普通文件、同样的排序），
    *  但改用异步读取并每 25ms 让出事件循环：上传监听器每 30 秒要遍历整个媒体库目录，
    *  同步版本会把后端整段堵住。 */
-  async _scanDirAsync(baseDir, directory, callback) {
+  async _scanDirAsync(baseDir, directory, callback, options) {
+    const opts = options || {};
+    const mappingId = String(opts.mappingId || "");
     let lastYieldAt = Date.now();
     const yieldIfDue = async () => {
       if (Date.now() - lastYieldAt < 25) return;
@@ -664,6 +693,19 @@ class FileWatcher {
         names = await fs.promises.readdir(dir, { withFileTypes: true });
       } catch { return; }
       names.sort();
+      // P1：目录 mtime + 直接子项数都没变、且没到深扫周期 → 整目录跳过逐文件 stat。
+      // 依据：目录 mtime 只在新增/删除/改名时变（内容改写不变），所以内容级改动由
+      // 周期深扫（默认 6 小时）与上传记录指纹兜底。
+      if (mappingId) {
+        let dirStat = null;
+        try { dirStat = await fs.promises.stat(dir); } catch { dirStat = null; }
+        const dirInfo = { mtimeMs: dirStat ? dirStat.mtimeMs : 0, childCount: names.length };
+        if (this._server._uploadDirState.canSkip(mappingId, dir, dirInfo)) {
+          this._skippedDirs = (this._skippedDirs || 0) + 1;
+          return;
+        }
+        this._server._uploadDirState.remember(mappingId, dir, dirInfo);
+      }
       for (const dirent of names) {
         if (dirent.name.startsWith(".")) continue;  // 跳过隐藏文件/目录
         const fullPath = path.join(dir, dirent.name);
@@ -2869,6 +2911,19 @@ class Server {
     // 使运行日志不因应用重启/热更而清空。上限与内存环一致（_logMax），追加累计到阈值压实一次界定文件大小。
     this._logMax = 2000;
     this._logFile = path.join(store.dir, "run-log.ndjson");
+    // P1 上传增量：脏集合（断点续跑）+ 目录状态（未变目录跳过逐文件 stat）
+    // P2：STRM 云端目录状态（uet 收敛 + 指纹交叉校验 + 深扫兜底）
+    this._strmDirState = new StrmDirState({
+      dataDir: store.dir,
+      // 深扫兜底周期可配（分钟）：uet 未变的目录也会在这个周期后强制下钻一次
+      wheelMs: () => {
+        const raw = Number(this.store.getConfig().strm_deep_scan_minutes);
+        const minutes = Number.isFinite(raw) && raw >= 1 ? raw : 1440;
+        return Math.max(60 * 1000, minutes * 60 * 1000);
+      },
+    });
+    this._uploadDirty = new UploadDirty({ dataDir: store.dir });
+    this._uploadDirState = new UploadDirState({ dataDir: store.dir });
     this._logAppendCount = 0;   // 自上次压实以来的追加条数（达 _logMax 触发压实）
     this._logPersistErr = false; // 落盘失败仅静默记一次标记，绝不经 console 输出（会递归回 recordLog）
     // 统一记录模型旁路 sink（批 1，灰度）：开关关闭时 _recordsSink 为 null，recordLog 走原路径零新增 IO。
@@ -3895,6 +3950,8 @@ class Server {
       active: this._uploadWorker.active(),
       pending: this._uploadWorker.pending(),
       risk: this._riskStatus(),
+      // P1：脏集合与目录状态（只读，界面可显示「待续传」条数）
+      dirty: this._uploadDirty.stats(),
     });
   }
 
@@ -4849,6 +4906,7 @@ class Server {
             });
             this._riskState.consecutiveFailures = 0;
             this._clearUploadFailure(filePath);
+            try { this._uploadDirty.remove(filePath); } catch (err) { /* 脏集合清理失败不影响上传 */ }
             // TOP5：先把账本落盘、再删源。markUploaded 只改内存，若在整批结束前
             // （大目录 + 风控拖时窗口）崩溃或热升级被杀，会「源已删而账本未落盘」→
             // 账本与云端脱节。改为每项上传成功即增量落盘，崩溃最多丢最后一项。
@@ -4894,6 +4952,7 @@ class Server {
             await this._restoreParkedDuplicate(client, dirId, slot.parked, localName);
             failed += 1;
             this._riskState.consecutiveFailures += 1;
+            try { this._uploadDirty.markAttempt(filePath, result.message || "上传失败"); } catch (e) { /* 忽略 */ }
             this.recordLog(`[上传] ${path.basename(filePath)} 失败：${result.message}`, "WARN", "UPLOAD");
           }
           // 风控冷却：上传后等待文件级间隔
@@ -4909,6 +4968,7 @@ class Server {
           if (err instanceof U115AccessLimitError) {
             // 参考插件 abort_on 模式：风控/授权错误立即中止整个扫描，不重试
             failed += 1;
+            try { this._uploadDirty.markAttempt(filePath, err.message); } catch (e) { /* 忽略 */ }
             this._recordUploadFailure(mapping, filePath, `风控中止：${err.message}`);
             this._riskPause(err.message);
             this.store.saveUploadRecords(records);
@@ -5791,11 +5851,22 @@ class Server {
     }
     mappings = mappings.filter((m) => m && typeof m === "object" && m.enabled !== false);
     if (!mappings.length) return error("没有已启用的配对");
+    // P2：全量只允许手动按钮触发；自动路径（定时/事件/补齐）请求 full 一律降级并告警
+    const modeRaw = String(payload.mode || "").trim().toLowerCase();
+    let mode = modeRaw === "full" ? "full" : "incremental";
+    if (mode === "full" && payload.confirm_full !== true) {
+      mode = "incremental";
+      this.recordLog(
+        "自动路径请求全量扫描已被降级为增量（全量只允许点「立即生成」触发）",
+        "WARN", "STRM"
+      );
+    }
     // 排队允许并发提交：不再用 _strmBusy 拒绝，改为串行队列
     const job = this._strmCreateJob(mappings);
     this._strmJobCtx.set(job.id, {
       mappings,
       baseUrl,
+      mode,
       incremental: config.strm_incremental !== false,
       mediaExts: extensionSet(config.upload_media_extensions),
       // 1.6.8：强制放行本轮清理安全阀（仅由 strm_cleanup_force 置 true）
@@ -5929,7 +6000,7 @@ class Server {
         const result = await this._runStrmMapping(
           client, mapping, sourceCid, targetResolved, ctx.baseUrl, ctx.incremental, ctx.mediaExts,
           (delta) => this._strmApplyProgress(job, delta),
-          { forceCleanup: ctx.forceCleanup === true }
+          { forceCleanup: ctx.forceCleanup === true, mode: ctx.mode || "incremental" }
         );
         for (const key of STRM_COUNT_KEYS) {
           totals[key] += Number(result[key] || 0);
@@ -6192,8 +6263,16 @@ class Server {
     // 刮削元数据（nfo/海报/背景等）→ 供播放器建立媒体库封面与简介。写 .strm 后按需下载。
     const sidecarMap = new Map(); // dirPrefix -> [{ name, pickcode, size, kind: "subtitle"|"scrape" }]
     const seenDirs = new Set();
-    const stack = [{ cid: sourceCid, prefix: "" }];
+    const stack = [{ cid: sourceCid, prefix: "", uet: 0 }];
     seenDirs.add(String(sourceCid));
+    // P2 增量：本轮真正列过的云端目录前缀（清理只在这些目录里动手）
+    const mode = String((options && options.mode) || "incremental");
+    const fullMode = mode === "full";
+    const scannedPrefixes = new Set([""]);
+    const skippedPrefixes = new Set();   // 因 uet 未变被跳过的云端目录（其下不改判失效）
+    const dirState = this._strmDirState;
+    const stateKey = String(mappingId || sourceCid);
+    let skippedCloudDirs = 0;
     // 1.6.3 W1：分页可能「静默不完整」（空 batch / 中途短页）。一旦客户端显式抛
     // U115IncompleteListingError，本轮必须整体放弃：不写回、不进清理、不删除任何东西。
     // 因为清理判定是「云端没扫到 = 已失效」，拿部分列表当全集就是删有效 .strm 的入口。
@@ -6204,6 +6283,26 @@ class Server {
       const tScan = timing ? Date.now() : 0;
       const items = await client.getDirList(current.cid);
       if (timing) { timing.scanMs += Date.now() - tScan; timing.scanN += 1; }
+      scannedPrefixes.add(String(current.prefix || ""));
+      // P2：人账本轮看到的目录状态（uet + 子项数 + 清单指纹），供下一轮收敛
+      try {
+        const fp = fingerprintOf(
+          items,
+          (it) => U115Client._itemName(it),
+          (it) => U115Client._itemSize(it) || 0,
+          (it) => U115Client._itemMtime(it) || 0
+        );
+        const prevFp = dirState.fingerprintOfPrev(stateKey, current.cid);
+        if (!fullMode && prevFp && prevFp !== fp && current.uet) {
+          // uet 说没变但我们仍然进来了，且清单指纹变了 → 改名/移动，照常处理本目录
+          console.log(`[STRM] 增量：目录清单指纹变化（uet 未变）→ 按已变更处理 cid=${current.cid}`);
+        }
+        dirState.remember(stateKey, current.cid, {
+          uet: current.uet || 0,
+          childCount: items.length,
+          fingerprint: fp,
+        });
+      } catch (err) { /* 状态记录失败不影响同步 */ }
       if (report) report({ phase: "scan", dirsScanned: 1, filesFound: items.length });
       for (const raw of items) {
         if (!raw || typeof raw !== "object") continue;
@@ -6213,7 +6312,14 @@ class Server {
         if (U115Client._isDirectory(raw)) {
           if (itemId && !seenDirs.has(itemId)) {
             seenDirs.add(itemId);
-            stack.push({ cid: itemId, prefix: current.prefix ? `${current.prefix}/${name}` : name });
+            const childPrefix = current.prefix ? `${current.prefix}/${name}` : name;
+            const childUet = U115Client._itemMtime(raw) || 0;
+            let enter = true;
+            try {
+              enter = dirState.shouldEnter(stateKey, itemId, childUet, null, fullMode);
+            } catch (err) { enter = true; }
+            if (enter) stack.push({ cid: itemId, prefix: childPrefix, uet: childUet });
+            else { skippedCloudDirs += 1; skippedPrefixes.add(childPrefix); }
           }
           continue;
         }
@@ -6598,6 +6704,17 @@ class Server {
           if (!name.toLowerCase().endsWith(".strm")) continue;
           const relPart = path.relative(targetDir, fullPath).split(path.sep).join("/");
           if (expectedByRel.has(relPart)) continue;
+          // P2 增量：本轮「因 uet 未变被跳过」的云端目录，其下的文件不改判失效；
+          // 云端已经不存在、或从没出现在列表里的目录不算跳过 → 照旧按失效清理。
+          if (!fullMode && skippedPrefixes.size) {
+            const relDir = path.posix.dirname(String(relPart).replace(/\\/g, "/"));
+            const dirKey = relDir === "." ? "" : relDir;
+            let underSkipped = false;
+            for (const p of skippedPrefixes) {
+              if (dirKey === p || dirKey.startsWith(p + "/")) { underSkipped = true; break; }
+            }
+            if (underSkipped) continue;
+          }
           if (ownedByOthers.has(fullPath)) continue;   // 别的映射的地盘，不碰
           // 本轮新增保护：本次同步开始前 5 秒内写入的 .strm，或本轮刚记账的记录，一律跳过。
           const record = recordsByPath.get(path.resolve(fullPath));
@@ -6836,6 +6953,14 @@ class Server {
       delete records[key];
     }
     this._saveStrmRecords(records);
+    try {
+      if (fullMode) dirState.markFull(Date.now());
+      dirState.flush();
+    } catch (err) { /* 状态落盘失败不影响同步 */ }
+    console.log(
+      `[STRM][sync] mode=${mode} 目录 扫 ${scannedPrefixes.size}/跳 ${skippedCloudDirs}` +
+        ` 文件 ${expectedByRel.size}`
+    );
     return this._strmTimingDone(mapping, timing, counts);
   }
 

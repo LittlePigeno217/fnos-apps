@@ -2258,7 +2258,9 @@ class U115Client {
   }
 
   static _itemMtime(item) {
-    for (const key of ["user_utime", "utime", "mtime", "tu", "t"]) {
+    // P1（2026-12-10 实测）：115 目录/文件项没有 mtime 字段，取到的 mtime 恒为 0；
+    // 真正可用的是 uet（最后修改）与 upt（创建/上传）。按可靠性顺序读，uet 优先。
+    for (const key of ["uet", "user_utime", "utime", "mtime", "upt", "tu", "t"]) {
       const value = item[key];
       if (value === undefined || value === null || value === "") continue;
       const parsed = Number(value);

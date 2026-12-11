@@ -22,7 +22,7 @@ const DEFAULT_CONFIG = {
   enabled: false,
   records_sink_enabled: false,
   dup_enabled: true,
-  version: "2.0.0",
+  version: "2.0.3",
   rate_limit_profile: "balanced",
   cookie: "",
   tokens: {},
@@ -71,6 +71,8 @@ const DEFAULT_CONFIG = {
   strm_retransfer_journal: false,
   // B4：自动删除（五条证据全中才动手）。默认关闭；关闭时一律转待确认。
   strm_auto_delete: false,
+  // 云端深扫兜底周期（分钟）：目录 uet 未变也会在这个周期后强制下钻一次。默认 24 小时。
+  strm_deep_scan_minutes: 1440,
   strm_base_url: "",
   // STRM 播放模式（1.4.2）：redirect=302 直链（115 CDN，默认，等价 1.4.0）；
   // stream=由应用本地流代理（3668 https）转发 115 流，消除「115 直链完整 GET 单次有效 → 首播 403」。
