@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * 版本显示：「版本 + 短提交号」。版本停在 2.0.6 不再随普通改动升，日常靠提交号区分。
+ * 版本显示：「版本 + 短提交号」。版本只在需要让老设备自动更新时才升，日常靠提交号区分。
  */
 
 const test = require("node:test");
@@ -26,9 +26,11 @@ test.after(() => {
   }
 });
 
-test("清单里有提交短号，版本仍是 2.0.6", () => {
+test("清单里有提交短号，版本与 VERSION 文件一致", () => {
   const m = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "runtime-manifest.json"), "utf8"));
-  assert.equal(m.version, "2.0.6", "版本已冻结在 2.0.6");
+  const fs2 = require("node:fs");
+  const declared = fs2.readFileSync(__dirname + "/../VERSION", "utf8").trim();
+  assert.equal(m.version, declared, "清单版本必须与 VERSION 文件一致");
   assert.match(String(m.commit || ""), /^[0-9a-f]{7,40}$/, "清单要带提交短号");
 });
 
