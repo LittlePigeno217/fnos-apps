@@ -73,8 +73,8 @@ test("Q2 6 个配置项全部 label + control 两列，标签列共用等宽规�
     const main = sliceBetween(row, '<div class="setting-main">', '<div class="setting-control"');
     assert.doesNotMatch(main, /style=/, `第 ${n} 行标签列无内联宽度，宽度统一来自共享规则`);
   });
-  assert.match(cssBlockAt(html, ".setting-main {"), /flex:\s*1 1 260px;\s*min-width:\s*0/, "标签列共享同一弹性宽度");
-  assert.match(cssBlockAt(html, ".setting-control {"), /flex:\s*0 0 auto[\s\S]*max-width:\s*100%/, "控件列共用同一宽度上限");
+  assert.match(cssBlockAt(html, ".setting-main {"), /flex:\s*1 1 260px;\s*min-width:\s*240px/, "标签列共享同一弹性宽度（含最小宽度）");
+  assert.match(cssBlockAt(html, ".setting-control {"), /flex:\s*0 1 auto[\s\S]*max-width:\s*100%/, "控件列共用同一宽度上限");
 });
 
 test("Q3 组间距 / 行距 / 卡头内边距使用设置页同一套 token", () => {

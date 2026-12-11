@@ -412,8 +412,15 @@
   .settings-savebar .grow { flex: 1 1 auto; }
   .settings-stack { display: flex; flex-direction: column; gap: var(--sp-5); }
   /* 文字列封顶：超出的空间不再全变空白，控件会跟着文字靠左 */
-  .setting-main { flex: 1 1 260px; min-width: 0; max-width: 720px; }
-  .setting-control { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; max-width: 100%; }
+  /* 文字列封顶：超出的空间不再全变空白，控件会跟着文字靠左 */
+  /* min-width 必留：控件区内容再长也不能把文字列压成一行一个字 */
+  .setting-main { flex: 1 1 260px; min-width: 240px; max-width: 720px; }
+  .setting-control { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; max-width: 100%; flex-wrap: wrap; }
+  /* 反向删除那行：下拉 + 按钮一行，提示文字单独一行并自动换行（不再撑成超长一行） */
+  .strm-mode-control { max-width: min(720px, 100%); }
+  /* 提示文字单独占一行：不挤控件区，也不会把文字列压窄 */
+  .strm-mode-row { flex-wrap: wrap; }
+  .setting-hint { flex: 1 1 100%; min-width: 0; font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.5; }
   /* 危险区独立成卡：描边提示，不做整块红底 */
   .settings-group.danger-zone { border-color: var(--danger-ring); }
   .settings-group.danger-zone > header { color: var(--err); }
@@ -1404,7 +1411,6 @@
     #tab-settings .strm-mode-control { flex-wrap: wrap; }
     /* 反向删除：下拉保持 180、按钮跟在同一行，提示文字另起一行 */
     #tab-settings .setting-row .strm-mode-control > select { flex: 0 0 180px !important; width: 180px !important; min-width: 0; }
-    #tab-settings .strm-mode-control > #strmModeHint { flex: 1 1 100%; }
     /* 保存行：按钮撑满，不再孤零零靠右留一大块空 */
     #tab-settings .setting-row.save-row { justify-content: stretch; }
     #tab-settings .setting-row.save-row .grow { flex: 0 0 0; }
@@ -2313,7 +2319,7 @@
               <span class="muted" id="strmCfgStatus"></span>
               <button class="btn primary" id="strmSaveBtn" onclick="withBusy(this,()=>saveStrmCfg())">保存设置</button>
             </div>
-            <div class="setting-row strm-risk-row">
+            <div class="setting-row strm-risk-row strm-mode-row">
               <div class="setting-main">
                 <div class="setting-label">反向删除 <span class="pill" id="strmReverseBadge" title="反向删除当前状态">未启用</span></div>
                 <div class="setting-desc">删掉本地播放文件，云端片子和字幕也会跟着删（115 回收站能找回）。<br>关掉后就不再跟着删了；关着期间删掉的文件不会被补做。</div>
@@ -2325,8 +2331,8 @@
                   <option value="auto">自动删除：条件全对才删</option>
                 </select>
                 <button class="btn btn-sm" id="strmReverseRetryBtn" onclick="retryStrmReverseDelete()" title="把排队中和失败的删除再试一次；等你决定的那些要单独确认" disabled>现在处理</button>
-                <span class="muted" id="strmModeHint" style="font-size:12px"></span>
               </div>
+              <div class="setting-hint" id="strmModeHint"></div>
             </div>
             <div class="strm-guard">
               <div class="strm-guard-line">

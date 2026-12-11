@@ -19,7 +19,8 @@ function mobileBlock() {
 }
 
 test("① 桌面文字列封顶 720", () => {
-  assert.match(HTML, /\.setting-main \{ flex: 1 1 260px; min-width: 0; max-width: 720px; \}/, "文字列要有 720 上限");
+  assert.match(HTML, /\.setting-main \{[^}]*max-width: 720px;[^}]*\}/, "文字列要有 720 上限");
+  assert.match(HTML, /\.setting-main \{[^}]*min-width: 240px;/, "文字列要有最小宽度，不能被控件挤成一字一行");
   assert.match(mobileBlock(), /#tab-settings \.setting-row:not\(\.save-row\) \.setting-main \{ flex: 1 1 100%; max-width: none; \}/, "手机端取消上限");
 });
 
@@ -38,7 +39,9 @@ test("③ 手机端输入框/下拉统一吃满宽度", () => {
 test("④ 反向删除：下拉 180 + 按钮同一行，提示换行", () => {
   const m = mobileBlock();
   assert.match(m, /#tab-settings \.setting-row \.strm-mode-control > select \{ flex: 0 0 180px !important; width: 180px !important;/, "下拉固定 180");
-  assert.match(m, /#tab-settings \.strm-mode-control > #strmModeHint \{ flex: 1 1 100%; \}/, "提示文字单独一行");
+  assert.match(m, /#tab-settings \.setting-row \.strm-mode-control > select \{ flex: 0 0 180px !important;/, "手机端下拉固定 180");
+  assert.match(HTML, /\.setting-hint \{[^}]*flex: 1 1 100%/, "提示文字单独占一行");
+  assert.match(HTML, /\.strm-mode-row \{ flex-wrap: wrap; \}/, "反向删除行允许换行，提示才有位置");
   assert.match(HTML, /class="setting-control strm-mode-control"/, "反向删除控件要有类名");
 });
 
