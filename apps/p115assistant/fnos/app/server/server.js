@@ -3190,7 +3190,8 @@ class Server {
   _buildInfo() {
     const fallback = { commit: "", label: "" };
     try {
-      const file = path.join(__dirname, "..", "..", "runtime-manifest.json");
+      // server 目录的上一层就是安装根：<install>/server/../runtime-manifest.json
+      const file = path.join(__dirname, "..", "runtime-manifest.json");
       const j = JSON.parse(require("fs").readFileSync(file, "utf8"));
       const commit = String((j && j.commit) || "").trim();
       const version = String((j && j.version) || "").trim();
@@ -3217,7 +3218,7 @@ class Server {
       // 界面显示用：版本 + 短提交号（构建时自动取；取不到就只有版本）
       const buildInfo = this._buildInfo();
       publicConfig.build_commit = buildInfo.commit;
-      publicConfig.build_label = buildInfo.label || ("v" + (publicConfig.function_version || publicConfig.version || ""));
+      publicConfig.build_label = buildInfo.label || ("v" + (publicConfig.version || publicConfig.function_version || ""));
       if (publicConfig.feishu_webhook) {
         publicConfig.feishu_webhook = mask(publicConfig.feishu_webhook);
       }
