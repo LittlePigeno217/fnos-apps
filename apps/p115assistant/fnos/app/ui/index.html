@@ -1122,12 +1122,12 @@
   .strm-head .toolbar + .toolbar { margin-top: 10px; }
   .strm-head .seg-note { margin-top: 10px; }
 
-  /* STRM 危险区：反向删除状态与「待确认」常驻卡首，不进任何折叠。
+  /* STRM 危险区：反向删除状态与「等你决定」常驻卡首，不进任何折叠。
      折叠里只留低频高代价的设置项（播放地址 / 代理端口 / 反向删除开关）。 */
   .strm-guard { padding: var(--sp-3) var(--pad-x); border-bottom: 1px solid var(--border); }
   .strm-guard-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; min-width: 0; }
   .strm-guard-line .lbl { color: var(--muted); }
-  /* v1.8.8：自动删除轮次记录（每轮删了几条、几条转待确认及原因） */
+  /* v1.8.8：自动处理轮次记录（每轮删了几条、几条等你决定及原因） */
   .auto-run-log { margin-top: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
   .auto-run-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px var(--sp-3); border-bottom: 1px solid var(--border); font-size: 12.5px; }
   .auto-run-head .lbl { color: var(--muted); }
@@ -1534,7 +1534,7 @@
       </button>
     </nav>
     <div class="sidebar-foot">
-      <span class="ver" id="appVersion">v2.0.5</span>
+      <span class="ver" id="appVersion">v2.0.6</span>
       <button class="btn btn-sm" id="hotfixMiniBtn" onclick="hotfixMiniClick()" title="检查并应用功能更新（免 fpk）">检查功能更新</button>
     </div>
     <div class="sidebar-foot-status" id="hotfixMiniStatus" hidden></div>
@@ -1934,7 +1934,7 @@
         </div>
       </section>
 
-      <!-- STRM：状态与主操作 → 任务/映射列表 → 高级设置与危险区（保存行、「待确认」常驻，不进折叠） -->
+      <!-- STRM：状态与主操作 → 任务/映射列表 → 高级设置与危险区（保存行、「等你决定」常驻，不进折叠） -->
       <section id="tab-link" class="pane" hidden>
         <div class="tab-stack">
           <div class="seg seg-flat strm-pairs">
@@ -2296,21 +2296,21 @@
             <div class="setting-row strm-risk-row">
               <div class="setting-main">
                 <div class="setting-label">反向删除 <span class="pill" id="strmReverseBadge" title="反向删除当前状态">未启用</span></div>
-                <div class="setting-desc">开启后，删掉本地播放文件，云端对应片子和字幕也会删除，可从 115 回收站找回；剧集删空时空目录一并删除。不能和「重传覆盖」同时打开。<br>注意：关闭后不再跟随本地删除，关闭期间删掉的文件不会被处理，重新开启也不补做。</div>
+                <div class="setting-desc">删掉本地播放文件，云端片子和字幕也会跟着删（115 回收站能找回）。<br>关掉后就不再跟着删了；关着期间删掉的文件不会被补做。</div>
               </div>
               <div class="setting-control" style="display:flex;align-items:center;gap:10px">
                 <label class="switch" title="启用反向删除">
                   <input type="checkbox" id="strmReverseDelete" onchange="toggleStrmReverseDelete()">
                   <span class="track"></span>
                 </label>
-                <button class="btn btn-sm" id="strmReverseRetryBtn" onclick="retryStrmReverseDelete()" title="重试待执行/失败的删除；扫描级待确认条目需在上方清单里单独确认" disabled>立即处理</button>
+                <button class="btn btn-sm" id="strmReverseRetryBtn" onclick="retryStrmReverseDelete()" title="把排队中和失败的删除再试一次；等你决定的那些要单独确认" disabled>现在处理</button>
               </div>
             </div>
             <div class="strm-guard">
               <div class="strm-guard-line">
-                <span class="lbl">运行状态</span>
+                <span class="lbl">当前状态</span>
                 <span class="muted" id="strmDeleteStatusLine" style="font-size:12px"></span>
-                <button class="btn btn-sm" id="strmForceCleanupBtn" onclick="forceStrmCleanup()" title="跳过清理安全阀，只删本地失效的播放文件">强制清理孤儿</button>
+                <button class="btn btn-sm" id="strmForceCleanupBtn" onclick="forceStrmCleanup()" title="跳过保护，只删本地已经失效的播放文件">清理多余播放文件</button>
               </div>
               <div class="strm-guard-line" id="autoDeleteLine">
                 <label class="muted" style="font-size:12px;display:inline-flex;align-items:center;gap:4px">
@@ -2321,37 +2321,60 @@
               </div>
               <div class="auto-run-log" id="autoRunLog" hidden>
                 <div class="auto-run-head">
-                  <span class="lbl">自动删除记录</span>
+                  <span class="lbl">最近的自动处理</span>
                   <span class="muted" id="autoRunSummary" style="font-size:12px"></span>
                   <span class="grow"></span>
-                  <span class="muted" style="font-size:11.5px">每轮一条，留最近 500 轮</span>
+                  <span class="muted" style="font-size:11.5px">每轮留一条，最多 500 轮</span>
                 </div>
                 <ul class="auto-run-list" id="autoRunList"></ul>
               </div>
               <div class="strm-guard-line" id="ledgerWriteLine" hidden>
-                <span class="lbl">台账写入</span>
+                <span class="lbl">删除记录保存</span>
                 <span class="muted" id="ledgerWriteHint" style="font-size:12px"></span>
               </div>
+              <details class="strm-advanced" id="strmAdvancedBox">
+                <summary>高级（一般不用改）</summary>
+                <div class="strm-guard-line">
+                  <span class="lbl">检查间隔（秒）</span>
+                  <input class="input" id="strmPollSeconds" type="number" min="3" max="600" style="width:90px">
+                  <span class="muted" style="font-size:12px">多久看一眼播放文件还在不在；越短发现越快，也越费磁盘。</span>
+                </div>
+                <div class="strm-guard-line">
+                  <span class="lbl">删除记录留几天</span>
+                  <input class="input" id="strmRetentionDays" type="number" min="1" max="3650" style="width:90px">
+                  <span class="muted" style="font-size:12px">删过的路径要留痕，免得它被同步又生成回来。</span>
+                </div>
+                <div class="strm-guard-line">
+                  <label class="muted" style="font-size:12px;display:inline-flex;align-items:center;gap:6px">
+                    <input type="checkbox" id="strmJournalToggle">重传时先记一笔
+                  </label>
+                  <span class="muted" style="font-size:12px">重传中途出错时，能看到停在哪一步。</span>
+                </div>
+                <div class="strm-guard-line">
+                  <button class="btn btn-sm" id="strmAdvancedSaveBtn" onclick="withBusy(this,()=>saveStrmAdvanced())">保存高级设置</button>
+                  <span class="muted" id="strmAdvancedStatus" style="font-size:12px"></span>
+                </div>
+              </details>
               <div class="strm-guard-confirm" id="strmConfirmBox" hidden>
                 <div class="strm-guard-line">
-                  <span style="font-size:12.5px;font-weight:600;color:var(--danger)">扫描发现本地缺失</span>
+                  <span style="font-size:12.5px;font-weight:600;color:var(--danger)">发现本地播放文件不见了</span>
                   <span class="muted" id="strmConfirmCount"></span>
                 </div>
                 <div class="field-row" style="margin-top:10px">
-                  <button class="btn btn-sm btn-danger" onclick="resolveStrmConfirm('confirm')">全部确认删除</button>
+                  <button class="btn btn-sm btn-danger" onclick="resolveStrmConfirm('confirm')">都删掉云端文件</button>
                   <span class="grow"></span>
-                  <button class="btn btn-sm" onclick="resolveStrmConfirm('dismiss')">全部放弃并重建</button>
+                  <button class="btn btn-sm" onclick="resolveStrmConfirm('dismiss')">都保留，重新生成播放文件</button>
                 </div>
                 <ul id="strmConfirmList" style="margin:10px 0 0 0;padding-left:18px;font-size:12px;max-height:180px;overflow:auto"></ul>
                 <p class="seg-note" style="margin-top:8px">这些是之前就删掉的文件，不是刚发生的。你点确认才动云端；点放弃就作废（会一并清除对应的重复记录）。</p>
               </div>
               <div class="strm-guard-confirm" id="strmRebuildBox" hidden>
                 <div class="strm-guard-line">
-                  <span style="font-size:12.5px;font-weight:600;color:var(--warn)">待重建（已放弃，等同步补回）</span>
+                  <span style="font-size:12.5px;font-weight:600;color:var(--warn)">等着重新生成</span>
                   <span class="muted" id="strmRebuildCount"></span>
                 </div>
                 <ul id="strmRebuildList" style="margin:10px 0 0 0;padding-left:18px;font-size:12px;max-height:140px;overflow:auto"></ul>
-                <p class="seg-note" style="margin-top:8px">这些路径已经点过「放弃并重建」：同步会把播放文件补回来，期间不会自动删云端；24 小时后自动失效。</p>
+                <p class="seg-note" style="margin-top:8px">这些是你选了保留的：下次生成会把播放文件补回来，期间不会自动删云端；24 小时后自动失效。</p>
               </div>
             </div>
           </div>
@@ -5961,12 +5984,12 @@ async function saveStrmCfg(opts){
   showErrorBar("strm", "保存失败：" + friendlyError(r), "strmSave");
   return { ok:false, reason:"保存失败：" + friendlyError(r) };
 }
-/* ---- STRM 反向删除（本地 .strm 已删 → 云端媒体进 115 回收站，1.4.9 事件驱动+墓碑） ---- */
+/* ---- STRM 反向删除（本地播放文件已删 → 云端媒体进 115 回收站） ---- */
 let strmDeleteTimer = null;   // 状态轮询定时器：仅 STRM 页签激活时存在
 async function toggleStrmReverseDelete(){
   const cb = el("strmReverseDelete");
   const on = cb && cb.checked === true;
-  if (on && !await confirmDanger("确认启用「反向删除」？\n\n删除本地 .strm 后，云端对应媒体、字幕/刮削会被移入 115 回收站；剧集目录空了也一并删除。\n\n可在 115 回收站恢复，请确认只删确实不要的内容。","反向删除")){
+  if (on && !await confirmDanger("确认开启反向删除？\n\n之后你删掉本地播放文件，云端片子和字幕也会进 115 回收站；整部剧删空了，空目录也会一起删。\n\n都能从 115 回收站找回，请只删确实不要的内容。","反向删除")){
     cb.checked = false;
     return;
   }
@@ -5996,18 +6019,18 @@ function renderStrmReverseBadge(on){
     : "反向删除未启用：删本地 .strm 不动云端";
 }
 /* B4：自动删除开关的状态与触发条件说明（让人知道什么情况下它自己动手）。 */
-const AUTO_DELETE_RULES = "五条证据全中才自动删：同一配对、同一云端目录、目录内只有一个同名文件、大小完全一致、身份没被别的记录占用。差一条转待确认。";
+const AUTO_DELETE_RULES = "五个条件全对才会自动删：同一个配对、同一个云端目录、那个目录里只有一个同名文件、大小完全一样、这个文件没被别的记录占用。差一条就停下来问你。";
 function renderAutoDeleteState(cfg) {
   const cb = el("autoDeleteToggle");
   const hint = el("autoDeleteHint");
   if (!cb || !hint) return;
   const on = !!(cfg && cfg.strm_auto_delete === true);
   cb.checked = on;
-  hint.textContent = on ? "已开启：" + AUTO_DELETE_RULES : "已关闭：一律转待确认，不会自动删云端。";
+  hint.textContent = on ? "已开启，" + AUTO_DELETE_RULES : "已关闭：只提醒你，不会自动删云端。";
 }
 async function toggleAutoDelete(cb) {
   const on = !!cb.checked;
-  if (on && !confirm("开启后，满足五条证据时会自动删除云端文件（删除后进 115 回收站可找回）。\n\n" + AUTO_DELETE_RULES + "\n\n确认开启？")) {
+  if (on && !confirm("开启后，五个条件全对时会自动删云端文件（删了能从 115 回收站找回）。\n\n" + AUTO_DELETE_RULES + "\n\n确认开启？")) {
     cb.checked = false;
     return;
   }
@@ -6021,7 +6044,7 @@ async function toggleAutoDelete(cb) {
   renderAutoDeleteState(cfgSnapshot || { strm_auto_delete: on });
   await refreshStrmDeleteStatus();
 }
-/* B1：台账写入是否出问题，必须能在这里看到（失败次数 + 最近错误）。事务记录只报未完成条数。 */
+/* 删除记录保存是否出问题，必须能在这里看到（失败次数 + 最近错误）。 */
 function renderLedgerWriteState(d){
   const line = el("ledgerWriteLine");
   const hint = el("ledgerWriteHint");
@@ -6059,7 +6082,7 @@ function renderAutoDeleteRuns(d){
     return;
   }
   const s = rep.summary || {};
-  if (sum) sum.textContent = `最近 ${Number(s.runs) || runs.length} 轮：删除 ${Number(s.deleted) || 0}，转待确认 ${Number(s.pending) || 0}`;
+  if (sum) sum.textContent = `最近 ${Number(s.runs) || runs.length} 轮：删了 ${Number(s.deleted) || 0}，等你决定 ${Number(s.pending) || 0}`;
   const pad = (n) => String(n).padStart(2, "0");
   const fmt = (ms) => { const t = new Date(ms); return `${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${pad(t.getHours())}:${pad(t.getMinutes())}`; };
   const LABELS = {
@@ -6075,7 +6098,7 @@ function renderAutoDeleteRuns(d){
   list.innerHTML = runs.slice(0, 5).map((r) => {
     const bits = [];
     if (Number(r.deleted)) bits.push(`<span class="pill ok">删 ${Number(r.deleted)}</span>`);
-    if (Number(r.pending)) bits.push(`<span class="pill warn">待确认 ${Number(r.pending)}</span>`);
+    if (Number(r.pending)) bits.push(`<span class="pill warn">等你决定 ${Number(r.pending)}</span>`);
     if (Number(r.absent)) bits.push(`<span class="pill neutral">云端已无 ${Number(r.absent)}</span>`);
     if (Number(r.unresolved)) bits.push(`<span class="pill neutral">坐标解析不出 ${Number(r.unresolved)}</span>`);
     if (Number(r.failed)) bits.push(`<span class="pill danger">失败 ${Number(r.failed)}</span>`);
@@ -6102,11 +6125,11 @@ function renderStrmDeleteStatus(d){
       // D13：扫描级缺失单独计数，它不会自动执行
       const pendingConfirm = Number(tb.pending_confirm) || 0;
       if (pending > 0 || failed > 0){
-        parts.push(`待处理 ${pending}${failed > 0 ? `（失败 ${failed}）` : ""}`);
+        parts.push(`排队中 ${pending}${failed > 0 ? `（没删成 ${failed}）` : ""}`);
       }
-      if (pendingConfirm > 0) parts.push(`待确认 ${pendingConfirm}`);
+      if (pendingConfirm > 0) parts.push(`等你决定 ${pendingConfirm}`);
       line.textContent = parts.join(" · ");
-      // 有失败墓碑时状态行标红，提示需要人工介入；有扫描级待确认时用警告色
+      // 有没删成的条目状态行标红；有等你决定的条目用警告色
       line.style.color = failed > 0
         ? "var(--danger,#e5534b)"
         : (pendingConfirm > 0 ? "var(--warn,#d29922)" : "");
@@ -6119,12 +6142,12 @@ function renderStrmDeleteStatus(d){
   renderStrmDeleteConfirm(d);
   renderStrmRebuild(d);
 }
-// D13：待确认队列（扫描发现本地缺失）。只在用户点按钮时才操作云端。
+// 等你决定的队列（发现本地播放文件不见了）。只在用户点按钮时才操作云端。
 let strmConfirmPaths = [];
 /* 待重建清单里的出口：清除该路径的删除记录（云端不动），下次同步即可重建。 */
 async function dismissAndRebuild(p){
   if (!p) return;
-  if (!confirm("放弃该路径的删除记录并重建播放文件？云端文件不会被删除。")) return;
+  if (!confirm("清掉这条删除记录，并让下次生成把播放文件补回来？云端文件不会被删除。")) return;
   const r = await call("strm_delete_resolve", "POST", { action: "dismiss", paths: [p] });
   if (!r.success) {
     alert("处理失败：" + (r.message || ""));
@@ -6162,13 +6185,13 @@ function renderStrmRebuild(d) {
     meta.style.cssText = "font-size:11px;margin-left:6px";
     const at = Number(item.at) > 0 ? new Date(Number(item.at)).toLocaleString() : "-";
     const reason = String(item.reason || "");
-    meta.textContent = " 标记于 " + at + (reason === "deleted_intent" ? " · 删除记录未清" : "");
+    meta.textContent = " 记录于 " + at + (reason === "deleted_intent" ? " · 还有删除记录没清" : "");
     li.appendChild(meta);
     const btn = document.createElement("button");
     btn.className = "btn btn-sm";
     btn.style.marginLeft = "8px";
-    btn.textContent = "放弃并重建";
-    btn.title = "清除该路径的删除记录，并允许下次同步重建播放文件（云端文件不动）";
+    btn.textContent = "重新生成";
+    btn.title = "清掉这条的删除记录，让下一次生成把播放文件补回来（云端文件不动）";
     btn.onclick = () => dismissAndRebuild(String(item.path || ""));
     li.appendChild(btn);
     list.appendChild(li);
@@ -6197,11 +6220,11 @@ function renderStrmDeleteConfirm(d){
     const li = document.createElement("li");
     li.style.marginBottom = "6px";
     li.style.wordBreak = "break-all";
-    // 1.7.6：两类来源分开标注 —— 待确认（墓碑）/ 台账意图（裸意图，以前既看不到也处理不了）
+    // 两类来源分开标注：文件消失的 / 只留了删除记录的
     const badge = document.createElement("span");
     badge.className = "pill " + (kind === "ledger" ? "warn" : "danger");
     badge.style.cssText = "font-size:10px;margin-right:6px";
-    badge.textContent = kind === "ledger" ? "台账意图" : "待确认";
+    badge.textContent = kind === "ledger" ? "删除记录" : "等你决定";
     li.appendChild(badge);
     const name = document.createElement("span");
     name.textContent = String(item.name || item.path || "");
@@ -6278,7 +6301,7 @@ async function resolveStrmConfirm(action, paths){
 async function retryStrmReverseDelete(){
   const btn = el("strmReverseRetryBtn");
   // 破坏性操作二次确认：与批量「全部确认删除」同一套措辞，避免误触直接删云端
-  if (!await confirmDanger("立即处理待执行/失败的删除？\n\n排队中的云端媒体、字幕/刮削会进入 115 回收站（可在回收站恢复）。扫描级「待确认」条目不在本次处理范围内，需在上方清单里单独确认。","立即处理")) return;
+  if (!await confirmDanger("现在处理排队中和没删成的那些？\n\n云端片子、字幕会进 115 回收站（能找回）。要你决定的那一栏不会被顺带处理，得单独确认。","现在处理")) return;
   if (btn) btn.disabled = true;
   try {
     const r = await call("strm_reverse_retry", "POST");
@@ -6292,6 +6315,36 @@ async function retryStrmReverseDelete(){
     await refreshStrmDeleteStatus();
   }
 }
+/* 高级项：只放三个真需要调的（检查间隔 / 记录保留天数 / 重传事务记录）。 */
+async function loadStrmAdvanced(){
+  const poll = el("strmPollSeconds"), days = el("strmRetentionDays"), journal = el("strmJournalToggle");
+  if (!poll || !days || !journal) return;
+  const r = await call("get_config");
+  if (!r || !r.success || !r.data) return;
+  const d = r.data;
+  if (document.activeElement !== poll) poll.value = String(Number(d.strm_delete_poll_seconds) || 10);
+  if (document.activeElement !== days) days.value = String(Number(d.strm_intent_retention_days) || 90);
+  journal.checked = d.strm_retransfer_journal === true;
+}
+async function saveStrmAdvanced(){
+  const pollEl = el("strmPollSeconds"), daysEl = el("strmRetentionDays"), journal = el("strmJournalToggle");
+  const note = el("strmAdvancedStatus");
+  if (!pollEl || !daysEl || !journal) return;
+  const poll = Math.min(600, Math.max(3, Math.round(Number(pollEl.value) || 10)));
+  const days = Math.min(3650, Math.max(1, Math.round(Number(daysEl.value) || 90)));
+  const r = await call("save_config", "POST", {
+    strm_delete_poll_seconds: poll,
+    strm_intent_retention_days: days,
+    strm_retransfer_journal: journal.checked === true,
+  });
+  if (note) note.textContent = r.success ? "已保存" : ("保存失败：" + (r.message || ""));
+  if (r.success){
+    pollEl.value = String(poll);
+    daysEl.value = String(days);
+    await refreshStrmDeleteStatus();
+  }
+}
+
 async function refreshStrmDeleteStatus(){
   const r = await call("strm_delete_status");
   if (!r.success || !r.data){ renderStrmDeleteStatus(null); return; }
@@ -6303,6 +6356,7 @@ async function refreshStrmDeleteStatus(){
 function startStrmDeletePoll(){
   if (strmDeleteTimer) return;
   refreshStrmDeleteStatus();
+  loadStrmAdvanced();
   strmDeleteTimer = setInterval(refreshStrmDeleteStatus, 5000);
 }
 function stopStrmDeletePoll(){
