@@ -25,6 +25,7 @@ const { Notifier } = require("./notify");
 const { Store } = require("./store");
 const { UploadDirty, UploadDirState } = require("./upload-incremental");
 const { StrmDirState, fingerprintOf } = require("./strm-dir-state");
+const { ProjectionState } = require("./projection-state");
 const { runShadow, formatReportLine } = require("./shadow");
 // P0-4：删除意图台账（只读记录，绝不调用 115）。关闭态删除也留证据，
 // 供重建判定一票否决「删了又回来」；同时承担 P0-1「先记账后清理」的落盘顺序。
@@ -986,6 +987,11 @@ class StrmDeleteWatcher {
     return this._tombstones;
   }
 
+  /** 只读快照：对比面板用（不触发落盘、不改状态）。 */
+  tombstonesSnapshot() {
+    return Object.assign({}, this._ensureTombstones());
+  }
+
   _saveTombstones() {
     const file = this._tombstonePath();
     if (!file) return;
@@ -1067,6 +1073,10 @@ class StrmDeleteWatcher {
     tombstone.baseline_at = this._loadBaseline() || Date.now();
     tombstones[key] = tombstone;
     this._saveTombstones();
+    this._server._dualWriteProjection(filePath, "missing", {
+      reason: origin === "snapshot" ? "轮询推断本地文件消失（待确认）" : "本地文件消失，待处理",
+      identity: entry || {},
+    });
     return tombstone;
   }
 
@@ -2913,6 +2923,8 @@ class Server {
     this._logFile = path.join(store.dir, "run-log.ndjson");
     // P1 上传增量：脏集合（断点续跑）+ 目录状态（未变目录跳过逐文件 stat）
     // P2：STRM 云端目录状态（uet 收敛 + 指纹交叉校验 + 深扫兜底）
+    // 反向删除重设计第一期：新投影状态表（只双写 + 对比，不参与任何判定）
+    this._projectionState = new ProjectionState({ dataDir: store.dir });
     this._strmDirState = new StrmDirState({
       dataDir: store.dir,
       // 深扫兜底周期可配（分钟）：uet 未变的目录也会在这个周期后强制下钻一次
@@ -4071,6 +4083,7 @@ class Server {
       if (!before) {
         this.recordLog(`[反向删除] 已记录待删：${path.basename(key)}（来自${deleteSourceLabel(source)}）`, "INFO", "STRM");
       }
+      this._dualWriteProjection(key, "deleted", { reason: "删除意图（来自" + deleteSourceLabel(source) + "）", identity: entry || {} });
       return true;
     } catch (err) {
       console.warn(`[STRM] 删除意图记录失败 ${key}：${err.message}`);
@@ -4079,10 +4092,107 @@ class Server {
     }
   }
 
+  /** 第一期：把状态同步写进新表。任何异常都吞掉 —— 新表只做观测，不能影响老逻辑。 */
+  _dualWriteProjection(filePath, state, patch) {
+    try { this._projectionState.set(filePath, state, patch); } catch (err) { /* 双写失败只丢观测数据 */ }
+  }
+
+  /** 旧数据侧推导出的状态（对比用，只读）：删除意图 > 墓碑 > 抑制清单 > 待重建 > 文件在不在。 */
+  _legacyProjectionState(filePath) {
+    const key = String(filePath || "");
+    if (!key) return null;
+    try { if (this._intents().blocking(key)) return "deleted"; } catch (err) {}
+    try {
+      const tb = this._strmDeleteWatcher.tombstoneFor(key);
+      if (tb) {
+        if (tb.state === "failed") return "failed";
+        if (tb.armed === false) return "held";
+        return "missing";
+      }
+    } catch (err) {}
+    try { if (this._dupSuppressCheck(key)) return "held"; } catch (err) {}
+    try { if (this._isRebuildPending(key)) return "held"; } catch (err) {}
+    return null;
+  }
+
+  /** 第一期对比面板：逐条比较「旧数据推出的状态」与「新状态表」，返回差异清单。 */
+  /** 第一期：把老数据里已有的条目一次性回填进新表，否则对比面板一开始全是「新表没有」的噪声。 */
+  _seedProjectionFromLegacy() {
+    try {
+      if (this._projectionState.backfilledAt()) return 0;
+      let n = 0;
+      const paths = new Set();
+      try { for (const x of this._intents().list()) paths.add(String(x && x.path || "")); } catch (err) { /* 忽略 */ }
+      try { for (const p of Object.keys(this._strmDeleteWatcher.tombstonesSnapshot())) paths.add(p); } catch (err) { /* 忽略 */ }
+      try { for (const e of this._dupSuppressRead().entries || []) paths.add(String(e.path || "")); } catch (err) { /* 忽略 */ }
+      try { for (const e of this._rebuildPendingList()) paths.add(String(e.path || "")); } catch (err) { /* 忽略 */ }
+      for (const p of paths) {
+        if (!p) continue;
+        const state = this._legacyProjectionState(p);
+        if (!state) continue;
+        if (this._projectionState.set(p, state, { reason: "首轮回填自老数据" })) n += 1;
+      }
+      this._projectionState.markBackfilled(Date.now());
+      this._projectionState.flush();
+      if (n > 0) this.recordLog(`投影状态表首轮回填：${n} 条（来自老数据）`, "INFO", "STRM");
+      return n;
+    } catch (err) {
+      return 0;
+    }
+  }
+
+  strmStateCompare() {
+    try {
+      this._seedProjectionFromLegacy();
+      const paths = new Set();
+      try { for (const p of this._intents().list().map((x) => x.path)) paths.add(p); } catch (err) {}
+      try { for (const p of Object.keys(this._strmDeleteWatcher.tombstonesSnapshot())) paths.add(p); } catch (err) {}
+      try { for (const e of this._projectionState.list()) paths.add(e.path); } catch (err) {}
+
+      const diffs = [];
+      for (const p of paths) {
+        const legacy = this._legacyProjectionState(p);
+        const next = this._projectionState.get(p);
+        const nextState = next ? next.state : null;
+        // 两边都没状态、或一边是 live 一边没记录（没记录表示老数据不关心），都不算差异
+        if (legacy === nextState) continue;
+        if (legacy === null && (nextState === "live" || nextState === null)) continue;
+        if (nextState === null && legacy === null) continue;
+        if (nextState === null && legacy === "held" && !paths.has(p)) continue;
+        diffs.push({
+          path: p,
+          legacy: legacy || "(无)",
+          next: nextState || "(无)",
+          legacy_reason: legacy ? "" : "老数据没有这条状态",
+          next_reason: next ? String(next.reason || "") : "",
+        });
+      }
+      this._projectionState.noteDiffCount(diffs.length);
+      const stats = this._projectionState.stats();
+      const since = Number(stats.zero_diff_since) || 0;
+      return ok({
+        checked: paths.size,
+        diff_count: diffs.length,
+        diffs: diffs.slice(0, 200),
+        zero_diff_since: since,
+        zero_diff_days: since ? Math.floor((Date.now() - since) / (24 * 3600 * 1000)) : 0,
+        ready_to_switch: Boolean(since) && Date.now() - since >= 14 * 24 * 3600 * 1000,
+        table: stats,
+      });
+    } catch (err) {
+      return error("状态对比失败：" + ((err && err.message) || err));
+    }
+  }
+
   /** 更新意图结果（deleted/absent/unresolved/failed），先落盘后返回。 */
   _markDeleteIntent(filePath, state, extra) {
     try {
       const ok = this._intents().mark(String(filePath || ""), state, extra || {});
+      // 第一期双写：意图终态映射到新状态表
+      const mapped = state === "deleted" || state === "absent" ? "deleted"
+        : state === "failed" ? "failed"
+        : "held";
+      this._dualWriteProjection(filePath, mapped, { reason: "删除意图结果：" + String(state || "") });
       if (!ok) {
         console.warn(`[STRM] 删除意图状态未能落盘：${filePath} → ${state}`);
       }
@@ -4096,7 +4206,9 @@ class Server {
   /** 用户把 .strm 放回来了 → 撤销意图，后续可正常重建。 */
   _reviveDeleteIntent(filePath) {
     try {
-      return this._intents().revive(String(filePath || ""));
+      const revived = this._intents().revive(String(filePath || ""));
+      if (revived) this._dualWriteProjection(filePath, "live", { reason: "文件回来了，撤销" });
+      return revived;
     } catch (err) {
       console.warn(`[STRM] 撤销删除意图失败 ${filePath}：${err.message}`);
       return false;
@@ -5553,13 +5665,23 @@ class Server {
     try { return this._rebuildPending().has(filePath); } catch { return false; }
   }
   _markRebuildPending(paths, reason) {
-    try { return this._rebuildPending().add(paths, reason); } catch (err) {
+    try {
+      const added = this._rebuildPending().add(paths, reason);
+      for (const p of Array.isArray(paths) ? paths : [paths]) {
+        this._dualWriteProjection(p, "held", { reason: "待重建（" + String(reason || "") + "）", hold_until: Date.now() + 24 * 3600 * 1000 });
+      }
+      return added;
+    } catch (err) {
       console.warn(`[STRM] 待重建标记写入失败：${err.message}`);
       return 0;
     }
   }
   _clearRebuildPending(filePath) {
-    try { return this._rebuildPending().clear(filePath); } catch { return false; }
+    try {
+      const cleared = this._rebuildPending().clear(filePath);
+      if (cleared) this._dualWriteProjection(filePath, "live", { reason: "重建完成" });
+      return cleared;
+    } catch { return false; }
   }
   _rebuildPendingList() {
     try { return this._rebuildPending().list(); } catch { return []; }
@@ -8311,6 +8433,7 @@ class Server {
     const entries = data.entries.filter((e) => path.resolve(e.path) !== key);
     entries.push({ path: key, reason: "dup_execute_trash", at: new Date().toISOString(), groupKey: String(groupKey || ""), ...handoff });
     if (!this._dupSuppressWrite({ entries })) throw new Error("抑制清单不可写");
+    this._dualWriteProjection(key, "held", { reason: "查重产物，先留着" });
   }
   _dupSuppressRemove(filePath) {
     const key = path.resolve(String(filePath));
@@ -8318,6 +8441,7 @@ class Server {
     const entries = data.entries.filter((e) => path.resolve(e.path) !== key);
     if (entries.length === data.entries.length) return false;
     this._dupSuppressWrite({ entries });
+    this._dualWriteProjection(key, "live", { reason: "抑制解除" });
     return true;
   }
   /** 云端删除拿到确定结果后回写抑制清单：pending → deleted/absent/unresolved。

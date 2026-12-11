@@ -22,7 +22,7 @@ const DEFAULT_CONFIG = {
   enabled: false,
   records_sink_enabled: false,
   dup_enabled: true,
-  version: "2.0.4",
+  version: "2.0.5",
   rate_limit_profile: "balanced",
   cookie: "",
   tokens: {},

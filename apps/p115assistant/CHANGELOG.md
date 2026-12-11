@@ -1,5 +1,19 @@
 # CHANGELOG
 
+## 2.0.5 (2026-12-10)
+
+### Added
+
+- **反向删除重设计第一期：新旧两套数据双写 + 对比面板**（不改判定、不动界面）。
+  - 新增 `projection-state.js`：投影状态表 `projection_state.json`，状态机
+    `live / missing / held / deleted / failed`，原子写、按天数淘汰。
+  - 老的五处数据照旧读写，同时在改动点写一份新表：删除意图 → `deleted`、撤销 → `live`、
+    墓碑 → `missing`、待重建 → `held`（带 `hold_until`）、查重抑制 → `held`、
+    意图终态 → `deleted/failed/held`。
+  - 首次调用对比接口时，把老数据已有条目一次性回填进新表，避免开局就是噪声差异。
+  - 新增只读接口 `strm_state_compare`：返回逐条差异、差异数、零差异起始时间、
+    以及「零差异是否已连续 14 天（可提前切）」的判断。
+
 ## 2.0.4 (2026-12-10)
 
 ### Changed
