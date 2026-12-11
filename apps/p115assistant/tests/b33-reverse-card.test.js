@@ -147,3 +147,35 @@ test("开关：开=直接删（两开关一起写），关=都关掉", async () 
   assert.deepEqual(save2[1], { strm_reverse_delete: false, strm_auto_delete: false });
 });
 
+
+test("紧凑版：标题+状态+开关同一行，说明收进悬停提示", () => {
+  const head = HTML.slice(HTML.indexOf('class="strm-reverse-head"'), HTML.indexOf('id="strmPendingBtn"'));
+  assert.match(head, /strm-reverse-title/, "要有标题");
+  assert.match(head, /id="strmReverseBadge"/, "标题旁要有状态词");
+  assert.match(head, /id="strmReverseSwitch"/, "开关在同一行");
+  assert.match(head, /title="[^"]*删掉本地播放文件/, "完整说明放悬停提示");
+  assert.equal(/setting-desc/.test(head), false, "这一块不再有常驻的说明大段");
+});
+
+test("紧凑版：有 N 项主色突出，0 项灰化不可点", async () => {
+  const { api, el } = makePage(payload());
+  api.renderStrmDeleteStatus(payload());
+  assert.equal(el("strmPendingBtn").textContent, "待处理 3 项");
+  assert.match(el("strmPendingBtn").className, /\bprimary\b/, "有 N 项要用主色");
+  assert.equal(el("strmPendingBtn").disabled, false);
+  assert.match(el("strmReverseBadge").textContent, /已开启 · 删了本地就删云端/);
+
+  api.renderStrmDeleteStatus({ enabled: true, auto_delete: { enabled: true }, confirm_queue: { items: [] }, rebuild_pending: [], auto_delete_runs: { runs: [] } });
+  assert.equal(el("strmPendingBtn").textContent, "暂无待处理");
+  assert.equal(/\bprimary\b/.test(el("strmPendingBtn").className), false, "0 项不该是主色");
+  assert.equal(el("strmPendingBtn").disabled, true);
+});
+
+test("紧凑版：上次处理是一行小字，带悬停全文", async () => {
+  const { api, el } = makePage(payload());
+  api.renderStrmDeleteStatus(payload());
+  assert.match(el("strmLastRun").textContent, /^上次处理（.+）：删掉 3 个，待你确认 1 条$/);
+  assert.equal(el("strmLastRun").title, el("strmLastRun").textContent, "悬停要能看全文");
+  assert.match(HTML, /\.strm-last-run \{[^}]*white-space: nowrap/, "小字不换行");
+  assert.match(HTML, /\.strm-last-run \{[^}]*text-overflow: ellipsis/, "超长省略号");
+});

@@ -1131,8 +1131,12 @@
      折叠里只留低频高代价的设置项（播放地址 / 代理端口 / 反向删除开关）。 */
   .strm-guard { padding: var(--sp-3) var(--pad-x); border-bottom: 1px solid var(--border); }
   /* 反向删除卡只留三样：开关 / 待处理入口 / 上次处理一句 */
+  /* 反向删除：标题+状态+开关一行 / 待处理入口 / 上次处理小字 */
+  .strm-reverse-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .strm-reverse-title { font-size: 13px; font-weight: 600; }
+  .strm-reverse-head .switch { margin-left: auto; }
   .strm-pending-line { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; margin-top: var(--sp-3); }
-  .strm-last-run { font-size: 12px; }
+  .strm-last-run { font-size: 12px; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .strm-pending-head { font-size: 12.5px; font-weight: 600; margin: var(--sp-3) 0 var(--sp-2); }
   .strm-pending-head:first-child { margin-top: 0; }
   .strm-pending-row { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) 0; border-top: 1px solid var(--border); }
@@ -2337,22 +2341,19 @@
           <div class="settings-group danger-zone">
             <header>删除与清理</header>
             <div class="strm-guard">
-            <div class="setting-row strm-reverse-row">
-            <div class="setting-main">
-            <div class="setting-label">反向删除</div>
-            <div class="setting-desc">删掉本地播放文件，云端对应的媒体文件和它的字幕、海报会一起删（进 115 回收站，能找回）。同目录的剧集封面只在这个目录一集不剩时才清；程序自己删的一律跳过。</div>
-            </div>
-            <div class="setting-control">
-            <label class="switch" title="反向删除开关">
-            <input type="checkbox" id="strmReverseSwitch" onchange="onStrmReverseToggle()">
-            <span class="track"></span>
-            </label>
-            </div>
+            <div class="strm-reverse-head" title="删掉本地播放文件，云端对应的媒体文件和它的字幕、海报会一起删（进 115 回收站，能找回）。同目录的剧集封面只在这个目录一集不剩时才清；程序自己删的一律跳过。">
+              <span class="strm-reverse-title">反向删除</span>
+              <span class="pill" id="strmReverseBadge">已关闭</span>
+              <span class="grow"></span>
+              <label class="switch" title="删掉本地播放文件，云端对应的媒体文件和它的字幕、海报会一起删（进 115 回收站，能找回）。同目录的剧集封面只在这个目录一集不剩时才清；程序自己删的一律跳过。 开关：开 = 删了本地就删云端">
+                <input type="checkbox" id="strmReverseSwitch" onchange="onStrmReverseToggle()">
+                <span class="track"></span>
+              </label>
             </div>
             <div class="strm-pending-line">
-            <button class="btn btn-sm" id="strmPendingBtn" onclick="openStrmPending()">待处理 0 项</button>
-            <span class="muted strm-last-run" id="strmLastRun">上次处理：暂无记录</span>
+              <button class="btn btn-sm" id="strmPendingBtn" onclick="openStrmPending()" disabled>暂无待处理</button>
             </div>
+            <div class="muted strm-last-run" id="strmLastRun" title="上次处理：暂无记录">上次处理：暂无记录</div>
             </div>
 
             
@@ -6119,12 +6120,29 @@ function strmPendingCounts(d){
 }
 
 function renderStrmPendingBadge(d){
+  const enabled = !!(d && d.enabled === true);
+  const autoOn = !!(d && d.auto_delete && d.auto_delete.enabled === true);
+  // 标题旁的状态词：开=会真删，只提醒=只记日志，关=不动
+  const badge = el("strmReverseBadge");
+  if (badge){
+    badge.textContent = enabled && autoOn ? "已开启 · 删了本地就删云端"
+      : (enabled ? "已开启 · 只记日志" : "已关闭");
+    badge.className = "pill" + (enabled && autoOn ? " bad" : "");
+  }
   const btn = el("strmPendingBtn");
   if (!btn) return;
   const c = strmPendingCounts(d);
-  btn.textContent = "待处理 " + c.total + " 项";
-  btn.classList.toggle("btn-danger", c.confirm.length > 0);
-  btn.disabled = !d || d.enabled !== true;
+  if (c.total > 0){
+    // 有 N 项：主色按钮，一眼看到要处理
+    btn.textContent = "待处理 " + c.total + " 项";
+    btn.className = "btn btn-sm primary";
+    btn.disabled = !enabled;
+  } else {
+    // 0 项：灰化、不可点
+    btn.textContent = "暂无待处理";
+    btn.className = "btn btn-sm";
+    btn.disabled = true;
+  }
 }
 
 function renderStrmLastRun(d){
@@ -6135,13 +6153,16 @@ function renderStrmLastRun(d){
   const last = runs[0];
   if (!last){
     box.textContent = "上次处理：暂无记录";
+    box.title = "上次处理：暂无记录";
     return;
   }
   const pad = (n) => String(n).padStart(2, "0");
   const t = new Date(Number(last.tsMs) || Date.parse(last.ts) || Date.now());
   const when = pad(t.getMonth() + 1) + "-" + pad(t.getDate()) + " " + pad(t.getHours()) + ":" + pad(t.getMinutes());
-  box.textContent = "上次处理（" + when + "）：删掉 " + (Number(last.deleted) || 0) +
+  const text = "上次处理（" + when + "）：删掉 " + (Number(last.deleted) || 0) +
     " 个，待你确认 " + (Number(last.pending) || 0) + " 条";
+  box.textContent = text;
+  box.title = text;   // 小字会截断，悬停看全文
 }
 
 async function onStrmReverseToggle(){
