@@ -3686,7 +3686,7 @@ class Server {
       this.recordLog("改名后同步台账失败：" + ((err && err.message) || err), "WARN", "STRM");
     }
     const extra = sync && sync.updated
-      ? `（已同步 ${sync.updated} 条记录，播放文件${sync.renamed} 个已改名）`
+      ? `（已同步 ${sync.updated} 条记录，播放文件 ${sync.renamed} 个已改名）`
       : "";
     return ok(sync || undefined, `已改名为 ${name}${extra}`);
   }
