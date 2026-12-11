@@ -2556,13 +2556,18 @@ class StrmDeleteWatcher {
   async _deleteTrackedEntry(filePath, entry, config, options) {
     const allowNameFallback = !!(options && options.allowNameFallback === true);
     const mappingId = String(entry.mapping_id || "");
-    // B3：开关打开时，四种「可能误删」的情况一律不自动删，转人工确认
-    if (this._server._journalEnabled()) {
+    // 四种「可能误删」的情况一律不自动删，转人工确认。
+    // 取消强耦合：这里自己查「是否正在重传」，不再依赖事务记录开关。
+    {
       let blockReason = "";
+      // ①「正在重传」恒查：不再依赖事务记录开关（取消强耦合）
       if (this._server._retransferBusyPaths().has(filePath)) blockReason = "retransfer_busy";
-      else if (entry.identity_stale === true || String(entry.identity_stale) === "true") blockReason = "identity_stale";
-      else if (/^once:/.test(mappingId)) blockReason = "once_task";
-      else if (Number(entry.rebuild_guard_until || 0) > Date.now()) blockReason = "rebuild_guard";
+      // ② 其余三道是 B3 的事务语义保护，仍只在事务记录打开时生效（保持原语义）
+      else if (this._server._journalEnabled()) {
+        if (entry.identity_stale === true || String(entry.identity_stale) === "true") blockReason = "identity_stale";
+        else if (/^once:/.test(mappingId)) blockReason = "once_task";
+        else if (Number(entry.rebuild_guard_until || 0) > Date.now()) blockReason = "rebuild_guard";
+      }
       if (blockReason) {
         this._noteAutoDelete("pending", filePath, "guard:" + blockReason, "重传中/保护期，不自动删");
         this._server.recordLog(
@@ -2737,7 +2742,7 @@ class StrmDeleteWatcher {
   async _cleanupCloudDirs(client, chain, deletedIds, config) {
     const sourceCid = String(chain[0].cid);
     // B3/R8-1：有重传在进行时不动空目录（可能正是正在写的目录）
-    if (this._server._journalEnabled() && this._server._retransferBusyPaths().size > 0) {
+    if (this._server._retransferBusyPaths().size > 0) {
       console.warn("[STRM] 有文件正在重传，跳过空目录清理");
       return 0;
     }
@@ -2888,6 +2893,23 @@ class Server {
     // B1：重传事务记录（默认关闭；关闭时既不读盘也不写盘，任何判断都不看它）
     this._retransferJournal = new RetransferJournal({ dir: store.dir || store._dir || "" });
     this._ledgerWriteFailures = 0;
+    // 旧配置升级：老版本里「自动删除 = 开」在新语义下风险更高，统一映射成「只提醒」，
+    // 用户要自动删必须自己再开一次（迁移只做一次，写标记后不再改配置）。
+    setImmediate(() => {
+      try {
+        const cfg0 = store.getConfig();
+        if (cfg0.strm_auto_delete_migrated !== true) {
+          const wasOn = cfg0.strm_auto_delete === true;
+          store.updateConfig({ strm_auto_delete: false, strm_auto_delete_migrated: true });
+          if (wasOn) {
+            this.recordLog(
+              "旧配置已升级：自动删除改为「只提醒」，需要自动删请重新打开开关",
+              "WARN", "STRM"
+            );
+          }
+        }
+      } catch (err) { /* 迁移失败按关闭处理即可，不阻塞启动 */ }
+    });
     this._ledgerWriteLastError = "";
     this._ledgerWriteLastAt = 0;
     // B2：启动对账（只标记未完成事务，不动云端、不动台账）。
@@ -2934,6 +2956,8 @@ class Server {
         return Math.max(60 * 1000, minutes * 60 * 1000);
       },
     });
+    // 取消强耦合：不依赖事务记录开关，重传进行中用内存集合自证（journal 只是附加来源）
+    this._retransferInFlight = new Map();   // path -> 过期时间（10 分钟兜底，防漏清）
     this._uploadDirty = new UploadDirty({ dataDir: store.dir });
     this._uploadDirState = new UploadDirState({ dataDir: store.dir });
     this._logAppendCount = 0;   // 自上次压实以来的追加条数（达 _logMax 触发压实）
@@ -4245,7 +4269,7 @@ class Server {
     if (cfg.strm_auto_delete !== true) return { enabled: false, reason: "switch_off" };
     const problems = [];
     if (cfg.strm_reverse_delete !== true) problems.push("反向删除未开启");
-    if (this._journalEnabled() !== true) problems.push("事务记录未开启");
+    // 取消强耦合：自动删除不再要求「事务记录」开关；是否正在重传由判定阶段自己查
     const maps = Array.isArray(cfg.strm_mappings)
       ? cfg.strm_mappings.filter((m) => m && typeof m === "object" && m.enabled !== false)
       : [];
@@ -4990,6 +5014,8 @@ class Server {
             txId = begun.id;
             this._stageRetransfer(txId, "deleting", {});
           }
+          // 取消强耦合：重传窗口内自己标记「正在重传」，判定阶段据此不自动删（不依赖事务记录开关）
+          this._markRetransferBusy(filePath);
           let slot = { ok: true, parked: null, skipped: true };
           try {
             slot = await this._parkCloudDuplicate(client, dirId, localName);
@@ -5024,6 +5050,7 @@ class Server {
             await this._restoreParkedDuplicate(client, dirId, slot.parked, localName);
             throw uploadErr;
           }
+          this._clearRetransferBusy(filePath);
           if (result.success) {
             let deletedSource = false;
             if (result.reused) {
@@ -5085,6 +5112,7 @@ class Server {
             failed += 1;
             this._riskState.consecutiveFailures += 1;
             try { this._uploadDirty.markAttempt(filePath, result.message || "上传失败"); } catch (e) { /* 忽略 */ }
+            this._clearRetransferBusy(filePath);
             this.recordLog(`[上传] ${path.basename(filePath)} 失败：${result.message}`, "WARN", "UPLOAD");
           }
           // 风控冷却：上传后等待文件级间隔
@@ -8306,18 +8334,42 @@ class Server {
   }
 
   /** B3：当前未完成重传涉及的本地路径（开关关闭时恒为空集）。 */
+  /** 正在重传的路径：内存集合（不依赖事务记录开关）+ 事务记录里未完成的（开关打开时才有）。 */
   _retransferBusyPaths() {
     const out = new Set();
-    if (!this._journalEnabled()) return out;
     try {
-      for (const e of this._retransferJournal.list({ open: true })) {
-        const p = String((e && e.file) || "");
-        if (p) out.add(p);
+      const now = Date.now();
+      for (const [p, until] of this._retransferInFlight || []) {
+        const key = String(p || "");
+        if (!key) continue;
+        if (Number(until) > now) out.add(key);
+        else this._retransferInFlight.delete(key);   // 过期自动清，防漏清残留
       }
-    } catch (err) {
-      /* 读不到就当没有：不因为事务文件坏了把同步整个卡死 */
+    } catch (err) { /* 内存集合异常也继续看事务记录 */ }
+    if (this._journalEnabled()) {
+      try {
+        for (const e of this._retransferJournal.list({ open: true })) {
+          const p = String((e && e.file) || "");
+          if (p) out.add(p);
+        }
+      } catch (err) {
+        /* 读不到就当没有：不因为事务文件坏了把同步整个卡死 */
+      }
     }
     return out;
+  }
+
+  /** 标记/清除「这条正在重传」：重传窗口前后各调一次（与事务记录开关无关）。 */
+  _markRetransferBusy(filePath) {
+    const key = String(filePath || "");
+    if (!key) return;
+    this._retransferInFlight.set(key, Date.now() + 10 * 60 * 1000);
+  }
+
+  _clearRetransferBusy(filePath) {
+    const key = String(filePath || "");
+    if (!key) return;
+    this._retransferInFlight.delete(key);
   }
 
   /** B3/R6：给路径打 24 小时「待重建保护」（期间不自动删云端）。 */

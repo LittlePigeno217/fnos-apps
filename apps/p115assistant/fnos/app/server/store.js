@@ -71,6 +71,8 @@ const DEFAULT_CONFIG = {
   strm_retransfer_journal: false,
   // B4：自动删除（五条证据全中才动手）。默认关闭；关闭时一律转待确认。
   strm_auto_delete: false,
+  // 一次性迁移标记：老配置里的「自动删除」升级后统一映射成「只提醒」
+  strm_auto_delete_migrated: false,
   // 云端深扫兜底周期（分钟）：目录 uet 未变也会在这个周期后强制下钻一次。默认 24 小时。
   strm_deep_scan_minutes: 1440,
   strm_base_url: "",

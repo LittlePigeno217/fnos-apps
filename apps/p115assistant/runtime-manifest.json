@@ -1,7 +1,7 @@
 {
   "version": "2.0.6",
-  "commit": "d23fbd4",
-  "generated_at": "2026-12-11T08:18:21Z",
+  "commit": "2366c7e",
+  "generated_at": "2026-12-11T08:26:16Z",
   "files": {
     "server/auto-delete-runs.js": {
       "sha256": "f304fb989caa92672781a2b2faeddf6925570ce52fb65abfb6d5c2b95c764310",
@@ -64,16 +64,16 @@
       "size": 7405
     },
     "server/server.js": {
-      "sha256": "ec88856be9a18259abb4b4b7ac8e299063032af6b8623656410b5cc023925963",
-      "size": 509012
+      "sha256": "c833e656d1242eb5beb766b82c6914d149b847286562725ca479a15b516a3d88",
+      "size": 511628
     },
     "server/shadow.js": {
       "sha256": "e4e3ed37e07d7bad5617e41dbb1b69ba36e398288855963823071eec192b7d28",
       "size": 24972
     },
     "server/store.js": {
-      "sha256": "0194a6210bba8a4f9b3b8d28f760ec5f6352c02472cf5ab0cfc70f5e876d7f37",
-      "size": 19934
+      "sha256": "59c94f1e6e3757771888ceb4cfc5275d74ca4f7ca16b8dd53ec36b55fde71ad5",
+      "size": 20072
     },
     "server/strm-dir-state.js": {
       "sha256": "c486a5c9c40fe5d27f8974b23d363e2e5980037f500d01a1b1459f1f1ba02e31",
