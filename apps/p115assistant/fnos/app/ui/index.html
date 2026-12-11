@@ -7620,10 +7620,10 @@ function updateLogChrome(all, items, atBottom){
     } else {
       empty.textContent = logLoadFailed
         ? "日志加载失败，详见上方提示（可点重试）"
-        : (active ? "筛选后无匹配"
-          : (logLastStats.raw > 0
-            ? "这 " + logLastStats.raw + " 条都是升级时导入的历史记录，运行日志里不单独显示"
-            : "还没有日志"));
+        : (logLastStats.raw > 0
+          ? "这 " + logLastStats.raw + " 条都是升级时导入的历史记录，运行日志里不单独显示" +
+            (active ? "（当前筛选条件下也没有匹配项）" : "")
+          : (active ? "筛选后无匹配" : "还没有日志"));
       empty.hidden = false;
     }
   }
@@ -7787,7 +7787,7 @@ async function pollLog(){
   const all = logIncludeLegacy ? rawAll : rawAll.filter(x => !isLegacyRecord(x));
   logLastStats = { raw: rawAll.length, shown: all.length, legacy: legacyCount };
   if (selfCheck && rawAll.length) {
-    selfCheck.textContent += " · 原始 " + rawAll.length + " 条 / 历史 " + legacyCount + " 条 / 显示 " + all.length + " 条";
+    selfCheck.textContent += " · 原始 " + rawAll.length + " 条 / 被历史过滤 " + legacyCount + " 条 / 实际显示 " + all.length + " 条";
   }
   const freshCount = countFreshLogs(
     all.filter(logLevelPass),

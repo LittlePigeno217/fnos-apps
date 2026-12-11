@@ -39,7 +39,7 @@ function makeEnv(items) {
   el("tab-records").hidden = false;
   const payload = { success: true, data: { items } };
   const factory = new Function("el", "call", "escapeHtml", "esc", "histDateKey", "logNow", "logFollowNext",
-    REGION + "\nreturn { pollLog, loaded: () => logLoaded, stats: () => logLastStats, includeLegacy: () => logIncludeLegacy };");
+    REGION + "\nreturn { pollLog, loaded: () => logLoaded, stats: () => logLastStats, includeLegacy: () => logIncludeLegacy, hideLegacyForTest: () => { logIncludeLegacy = false; } };");
   const api = factory(
     el,
     async () => payload,
@@ -93,12 +93,26 @@ test("全是升级导入的历史记录：兜底显示，不再显示成 0 条",
   assert.match(el("logLoadedNote").textContent, /含升级导入的历史记录/, "要说明这些是导入记录");
 });
 
+test("空状态：过滤后为 0 但原始不为 0 时说明是历史导入记录", async () => {
+  // 全部是 INFO 的历史记录：筛 ERROR 后必然为 0
+  const items = [
+    record("1797000000000-1", "2026-12-11T00:00:00.000Z", "INFO", "STRM", "历史一", { originId: "history:1" }),
+    record("1797000000000-2", "2026-12-11T00:01:00.000Z", "INFO", "UPLOAD", "历史二", { originId: "history:2" }),
+  ];
+  const { api, el } = makeEnv(items);
+  el("logLevelSel").value = "ERROR";
+  await api.pollLog();
+  const empty = el("timelineEmpty");
+  assert.equal(empty.hidden, false, "无数据可显示时空状态要露出来");
+  assert.match(empty.textContent, /都是升级时导入的历史记录/, "不能再说「还没有日志」：" + empty.textContent);
+});
+
 test("自检行给出三段统计，能看出被谁吃掉", async () => {
   const items = baseItems();
   items[0].originId = "history:1";
   const { api, el } = makeEnv(items);
   await api.pollLog();
   const text = el("logSelfCheck").textContent;
-  assert.match(text, /原始 3 条 \/ 历史 1 条 \/ 显示 2 条/, "自检行要写清原始/历史/显示：" + text);
+  assert.match(text, /原始 3 条 \/ 被历史过滤 1 条 \/ 实际显示 2 条/, "自检行口径要写清原始/被过滤/实际显示：" + text);
 });
 
