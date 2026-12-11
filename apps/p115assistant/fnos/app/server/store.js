@@ -319,16 +319,14 @@ class Store {
 
   /** 删掉已下线的配置键（迁移用）：只从持久化文件里移除，不改值语义。 */
   dropConfigKeys(keys) {
-    const config = this.getConfig();
-    let changed = false;
-    for (const key of keys || []) {
-      if (Object.prototype.hasOwnProperty.call(config, key)) {
-        delete config[key];
-        changed = true;
-      }
-    }
-    if (changed) this.saveConfig(config);
-    return changed;
+    // 只看「持久化文件里还有没有这些键」：getConfig 已经把下线的键过滤掉了，
+    // 所以必须回读原始文件判断，再整份重写（沿用 updateConfig 的安全往返）。
+    const raw = this._readJson(CONFIG_KEY);
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+    const stale = (keys || []).filter((key) => Object.prototype.hasOwnProperty.call(raw, key));
+    if (!stale.length) return false;
+    this.saveConfig(this.getConfig());
+    return true;
   }
 
   _encryptConfig(config) {
