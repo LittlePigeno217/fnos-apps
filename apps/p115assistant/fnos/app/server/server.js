@@ -3677,7 +3677,125 @@ class Server {
       return error(`改名失败：${err.message}`);
     }
     this._invalidateBrowseCache();
-    return ok(undefined, `已改名为 ${name}`);
+    // 改名必须同步台账：否则下次同步会把改名后的文件当新文件，
+    // 旧的播放文件没人认领 → 变成孤儿。
+    let sync = null;
+    try {
+      sync = await this._syncCloudRename(fileId, name);
+    } catch (err) {
+      this.recordLog("改名后同步台账失败：" + ((err && err.message) || err), "WARN", "STRM");
+    }
+    const extra = sync && sync.updated
+      ? `（已同步 ${sync.updated} 条记录，播放文件${sync.renamed} 个已改名）`
+      : "";
+    return ok(sync || undefined, `已改名为 ${name}${extra}`);
+  }
+
+  /**
+   * 网盘页改名后，把台账里指向这个云端文件的记录一起改名：
+   *  - strm 台账：name / cloud_path / rel / path（本地播放文件同步改名 + 内容里的 file_name 重写）
+   *  - 上传台账：条目里若存了云端文件名，一并更新
+   * 返回 { updated, renamed, skipped }：updated=改到的记录数，renamed=实际改名的本地文件数。
+   */
+  async _syncCloudRename(fileId, newName) {
+    const targetId = String(fileId || "").trim();
+    const nextName = String(newName || "").trim();
+    if (!targetId || !nextName) return { updated: 0, renamed: 0, skipped: 0 };
+
+    const records = this._getStrmRecords();
+    const hits = [];
+    for (const [key, rec] of Object.entries(records)) {
+      if (!rec || typeof rec !== "object") continue;
+      const recId = String(rec.cloud_fileid || rec.fileid || "");
+      if (recId && recId === targetId) hits.push([key, rec]);
+    }
+    let updated = 0;
+    let renamed = 0;
+    let skipped = 0;
+    const dirty = [];
+
+    for (const [key, rec] of hits) {
+      const oldName = String(rec.name || "");
+      if (oldName === nextName) { skipped += 1; continue; }
+      const oldCloudPath = String(rec.cloud_path || "");
+      const cloudDir = String(rec.cloud_dir || "") || (oldCloudPath ? path.posix.dirname(oldCloudPath) : "");
+      const newCloudPath = cloudDir ? path.posix.join(cloudDir, nextName) : nextName;
+
+      // rel 是「云端源根下的相对路径」：只换最后一段
+      const oldRel = String(rec.rel || "");
+      const newRel = oldRel ? path.posix.join(path.posix.dirname(oldRel), nextName) : nextName;
+
+      // 本地播放文件：同目录 + 按新名字重新算输出名
+      const oldPath = String(rec.path || "");
+      let newPath = oldPath;
+      if (oldPath) {
+        const dirLocal = path.dirname(oldPath);
+        newPath = path.join(dirLocal, strmOutName(nextName));
+      }
+
+      let localNote = "";
+      if (oldPath && newPath !== oldPath) {
+        try {
+          if (fs.existsSync(oldPath)) {
+            if (fs.existsSync(newPath)) {
+              // 目标已存在：不覆盖，交给后续同步去对账
+              localNote = "目标播放文件已存在，未改名";
+            } else {
+              fs.renameSync(oldPath, newPath);
+              renamed += 1;
+            }
+          }
+          // 内容里的 file_name 换成新名字（sign/pickcode/expires 保持不动）
+          const contentPath = fs.existsSync(newPath) ? newPath : (fs.existsSync(oldPath) ? oldPath : "");
+          if (contentPath) {
+            const raw = fs.readFileSync(contentPath, "utf8");
+            const next = raw.replace(/([?&]file_name=)([^&\s]*)/i, (m, head) => head + encodeURIComponent(nextName));
+            if (next !== raw) fs.writeFileSync(contentPath, next);
+          }
+        } catch (err) {
+          skipped += 1;
+          this.recordLog(
+            "改名后更新播放文件失败：" + path.basename(oldPath) + "（" + ((err && err.message) || err) + "）",
+            "WARN", "STRM"
+          );
+        }
+      }
+
+      const next = Object.assign({}, rec, {
+        name: nextName,
+        cloud_path: newCloudPath,
+        cloud_dir: cloudDir,
+        rel: newRel,
+        path: newPath,
+      });
+      delete records[key];
+      records[`${String(rec.mapping_id || "")}:${newRel}`] = next;
+      dirty.push(next);
+      updated += 1;
+      if (localNote) {
+        this.recordLog("改名后" + localNote + "：" + nextName, "WARN", "STRM");
+      }
+    }
+
+    if (updated) {
+      this._saveStrmRecords(records);
+      // 反向删除快照 + 查重抑制清单也要跟着改，否则会被当成「旧路径消失」
+      for (const rec of dirty) {
+        try {
+          this._strmDeleteWatcher.updateSnapshotIdentity(String(rec.path || ""), {
+            pickcode: rec.pickcode, cloud_path: rec.cloud_path, name: rec.name,
+          });
+        } catch (err) { /* 快照更新失败不影响台账 */ }
+      }
+    }
+
+    if (updated) {
+      this.recordLog(
+        "改名已同步台账：" + nextName + "（记录 " + updated + " 条，本地播放文件改名 " + renamed + " 个）",
+        "INFO", "STRM"
+      );
+    }
+    return { updated, renamed, skipped };
   }
 
   /** B3/R9-1：网盘页人工删了云端文件，对应台账记录标 identity_stale（反向删除不得再按名字兜底）。 */
