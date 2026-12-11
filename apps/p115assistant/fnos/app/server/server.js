@@ -3186,6 +3186,21 @@ class Server {
     return configVersion || "";
   }
 
+  /** 构建信息：版本 + 当前提交短号（清单在安装根，热更会一起更新）。 */
+  _buildInfo() {
+    const fallback = { commit: "", label: "" };
+    try {
+      const file = path.join(__dirname, "..", "..", "runtime-manifest.json");
+      const j = JSON.parse(require("fs").readFileSync(file, "utf8"));
+      const commit = String((j && j.commit) || "").trim();
+      const version = String((j && j.version) || "").trim();
+      if (!commit) return fallback;
+      return { commit, label: version ? `v${version} · ${commit}` : commit };
+    } catch (err) {
+      return fallback;
+    }
+  }
+
   getConfig() {
     try {
       const config = this.store.getConfig();
@@ -3199,6 +3214,10 @@ class Server {
       publicConfig.fpk_version = this._fpkVersion() || publicConfig.version || "";
       // 功能版本（热更清单版本；左下角显示用）
       publicConfig.function_version = this._functionVersion(publicConfig.version || "1.0.0");
+      // 界面显示用：版本 + 短提交号（构建时自动取；取不到就只有版本）
+      const buildInfo = this._buildInfo();
+      publicConfig.build_commit = buildInfo.commit;
+      publicConfig.build_label = buildInfo.label || ("v" + (publicConfig.function_version || publicConfig.version || ""));
       if (publicConfig.feishu_webhook) {
         publicConfig.feishu_webhook = mask(publicConfig.feishu_webhook);
       }

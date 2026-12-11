@@ -26,6 +26,7 @@
 """
 import argparse
 import datetime
+import subprocess
 import hashlib
 import json
 import os
@@ -120,6 +121,22 @@ def discover_files(root):
     return found
 
 
+def git_commit_sha():
+    """当前提交短号（构建时自动取，取不到就写 unknown）。"""
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        sha = (out.stdout or "").strip()
+        return sha or "unknown"
+    except Exception:
+        return "unknown"
+
+
 def build_manifest(version, slug):
     root = app_paths(slug)["ROOT"]
     files = {}
@@ -138,6 +155,7 @@ def build_manifest(version, slug):
         print(f"警告：无法映射的仓库文件：{', '.join(missing)}")
     return {
         "version": version,
+        "commit": git_commit_sha(),
         "generated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "files": files,
     }
@@ -257,10 +275,9 @@ def main():
 
     # 版本来源：--bump 递增 VERSION → 显式 VERSION → VERSION 文件
     if args.bump:
-        version = bump_version(load_version(slug))
-        write_version(slug, version)
-        sync_source_literals(version, slug, version_env)
-        print(f"功能版本已递增：VERSION -> {version}（源码版本字面量已同步）")
+        # 版本已冻结：普通改动不再升版本，版本号只在功能节点手动指定
+        version = load_version(slug)
+        print(f"--bump 已停用：版本保持 {version}（普通改动不再升版本；确需改版本请显式传版本号）")
     elif args.version:
         version = args.version
         verr = validate_version_line(version)
