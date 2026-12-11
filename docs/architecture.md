@@ -9,7 +9,13 @@
 > （fnos-apps）**，原 FnOS-APP 内容已并入，旧版归档 `Projects/archive/fnos-apps-20260920-184738/`
 > （只读）。正文中「FnOS-APP」「并存」「只读参考源」表述按历史背景理解；结构/引擎/发布流程设计
 > 部分仍为当前有效规范。开发/打包须同时符合 `docs/fnnas-app-requirements.md`（官方要求归纳，
-> 冲突时以官方为准）。当前功能版本：p115assistant 1.7.3、checkin 2.1.6（单一事实源=apps/<slug>/VERSION）。
+> 冲突时以官方为准）。当前功能版本：p115assistant 2.0.3、checkin 2.1.6（单一事实源=apps/<slug>/VERSION）。
+>
+> **修订说明（2026-12-10，补 p115assistant 运行时架构）**：新增 §8，记录 p115assistant 2.0.3 的
+> 进程结构、四条任务链、2.0.x 六个新模块（重传事务 / 上传增量 / 待重建标记 / STRM 目录状态 /
+> 自动删除记录 / 签到账本）与数据文件地图。此前本文只描述仓库结构与发布引擎，运行时架构散落在
+> `generated/` 的历史文档里。同时补充 `docs/path-convention.md`（路径写法约定）与
+> `docs/p115assistant-handover.md`（交接文档）。
 
 ## 0. 背景与目标
 
@@ -22,7 +28,7 @@
    各应用仅保留 meta/配置差异（单一事实源），不再每应用一份重复的 update/build 脚本。
 
 存量应用：
-- `p115assistant`（115网盘助手，功能版本 1.7.3）
+- `p115assistant`（115网盘助手，功能版本 2.0.3）
 - `checkin`（自用签到，功能版本 2.1.6）
 
 ## 1. 顶层目录树
@@ -64,6 +70,8 @@ fnos-apps/
 │   ├── fnnas-app-requirements.md    # fnOS 官方开发要求归纳（冲突时以官方为准）
 │   ├── p115assistant-strm-play-chain.md    # STRM 播放链权威说明
 │   ├── p115assistant-strm-remote-guide.md  # 外网自建反代播放指引
+│   ├── p115assistant-handover.md  # p115assistant 交接文档（2.0.3）
+│   ├── path-convention.md       # 源码/部署/数据/脚本路径写法约定
 │   ├── audit-open-items.md      # 未修问题清单（当前待办）
 │   └── archive/                 # 历史归档（只作留存，不按它核对现状）
 │       ├── migration-baseline.md        # 迁移基线快照（迁移已完成，数字失效）
@@ -341,3 +349,122 @@ git add -A && git commit
 - 展示配置和日志时隐藏密码、令牌、密钥、Cookie、连接串凭据。
 - 未经用户明确要求，不创建提交、不推送远程仓库。
 - 修改远程设备前强制备份到 `设备/业务/Backups/`（含时间戳），生成 SHA-256 清单。
+
+---
+
+## 8. p115assistant 运行时架构（2.0.3）
+
+> 路径约定：源码根 `apps/p115assistant/fnos/app/`；部署 `/vol1/@appcenter/p115assistant/`；数据 `/vol1/@appdata/p115assistant/`；脚本根 `scripts/`。
+> 本文 `server/…`、`ui/…` 均相对源码根；`www/…` 为部署后路径。
+
+### 8.1 进程与请求链路
+
+单进程、零第三方依赖（只用 `node:http/https/crypto/fs`），要求 Node ≥ 24。
+
+```
+fnOS 应用中心
+  └─ node main.js --socket <app.sock> --data <data目录> --log <app.log>
+       ├─ HTTP 服务（Unix socket，前端 www/index.html 静态资源）
+       ├─ 路由表：server/main.js 顶部 ACTION 映射（约 60–110 行）
+       ├─ Server 实例：server/server.js（单类，10532 行）
+       └─ 60s 调度：main.js 的 setInterval → Server.schedulerTick()（签到）
+```
+
+| 层 | 文件 | 职责 |
+| --- | --- | --- |
+| 入口/路由 | `server/main.js` | 解析 action、鉴权、分发、进程生命周期 |
+| 业务核心 | `server/server.js` | 上传、STRM、反向删除、查重、签到、状态接口 |
+| 115 客户端 | `server/client.js` | 登录、列表、上传、删除、302 取链 |
+| 存储 | `server/store.js` | 配置与各 JSON 文件读写（原子写） |
+| 限流 | `server/limiter.js` | 115 接口 1 QPS |
+| 记录模型 | `server/records.js`、`server/record-model.js` | 任务历史、日志环 |
+| 前端 | `ui/index.html`（部署为 `www/index.html`） | 单页应用，三个 `<script>` 块 |
+
+### 8.2 四条任务链
+
+| 链 | 触发 | 入口函数 | 产出 |
+| --- | --- | --- | --- |
+| 上传 | FileWatcher 30s 轮询 / 事件 / 手动 | `UploadWorker.submit` → 扫描 → `client.uploadFile` | 云端文件、`upload_records`、可选 `.strm` |
+| STRM 生成 | 手动 / 配置变更 2s / 上传后 5s 防抖 | `strmSync` → `_runStrmMapping` | `.strm` 文件、`strm_records` |
+| 反向删除 | `fs.watch` 事件（300ms 防抖）/ 10s 轮询 | `_tick` → `_processTombstone` → `_deleteTrackedEntry` | 云端进回收站、删除意图状态、`auto_delete_runs` |
+| 签到 | `schedulerTick` 每 60s | `checkinNow` | `checkin_ledger.ndjson`、历史、通知 |
+
+### 8.3 2.0.x 六个新模块
+
+| 模块 | 文件 | 数据文件 | 职责 | 关键约束 |
+| --- | --- | --- | --- | --- |
+| 重传事务 | `server/retransfer-journal.js` | `retransfer_journal.json` | 记录重传全过程，供重启对账 | 原子写；只写自有 JSON；终态保留 24h；不参与删除判定 |
+| 上传增量 | `server/upload-incremental.js` | `upload_dirty.json`、`upload_dir_state.json` | 脏集合（断点续跑）+ 目录状态（未变目录跳过逐文件 stat） | 目录 mtime 不变但内容可能变 → 默认 6h 强制深扫 |
+| 待重建标记 | `server/rebuild-pending.js` | `strm_rebuild_pending.json` | 「放弃并重建」后允许重建、禁止自动删 | TTL 24h；重建成功/重传提交后清除 |
+| STRM 目录状态 | `server/strm-dir-state.js` | `strm_dir_state.json` | 云端目录 `uet` + 子项数 + 指纹，决定是否下钻 | `uet` 未变但指纹变了按"变了"处理；默认 24h 兜底深扫（`strm_deep_scan_minutes`，默认 1440） |
+| 自动删除记录 | `server/auto-delete-runs.js` | `auto_delete_runs.ndjson` | 每轮删除计数与待确认原因 | 保留 500 轮；写盘失败不影响主流程 |
+| 签到账本 | `server/checkin-ledger.js` | `checkin_ledger.ndjson` | 签到记录独立落盘 | 启动迁移一次；支持压实/裁剪 |
+
+接线点（按函数名定位）：
+
+- `Server` 构造里实例化：`_retransferJournal`、`_uploadDirty`、`_uploadDirState`、`_strmDirState`、`_rebuildPendingStore`。
+- 上传成功/失败：`_uploadDirty.remove` / `markAttempt`。
+- 反向删除前置：`_retransferBusyPaths()`、`_isRebuildPending()`。
+- 自动删除判定：`_autoDeleteVerdict`（五证据）、`_autoDeleteEffective`（总开关条件）。
+- 状态接口：`strmDeleteStatus` 返回 `rebuild_pending`、`auto_delete`、`auto_delete_runs`。
+
+### 8.4 数据文件地图
+
+| 文件 | 归属模块 | 可否重建 |
+| --- | --- | --- |
+| `p115assistant_strm_records.json` | STRM 台账 | 可由全量同步重建（会丢 verify 状态） |
+| `strm_delete_intents.json` | 删除意图台账 | **不可**（重建=丢证据） |
+| `strm_delete_tombstones.json` | 墓碑 | 不可 |
+| `retransfer_journal.json` | 重传事务 | 可删（只影响对账） |
+| `strm_rebuild_pending.json` | 待重建标记 | 可删（会失去 24h 保护） |
+| `upload_dirty.json` / `upload_dir_state.json` | 上传增量 | 可删（触发全量重扫） |
+| `strm_dir_state.json` | 云端目录状态 | 可删（触发深扫） |
+| `auto_delete_runs.ndjson` | 删除轮次 | 可删（只影响统计） |
+| `checkin_ledger.ndjson` | 签到账本 | 不可（删了会重复签到） |
+
+### 8.5 两处增量策略
+
+**上传增量**（`upload-incremental.js`）
+
+- 脏集合：哪些文件还没传成功；重启后可续跑。
+- 目录状态：目录 `mtimeMs` + 直接子项数未变、且目录下无脏条目 → 跳过逐文件 `stat`。
+- 兜底：默认 6 小时强制深扫一次（内容改动不改父目录 mtime）。
+
+**STRM 增量**（`strm-dir-state.js`）
+
+- 云端目录记 `uet`（115 最后修改时间）、直接子项数、子项指纹（名字+大小+uet 的 SHA-1）。
+- 收敛：`uet` 相同且未到深扫周期 → 整支跳过。
+- 交叉校验：真的下钻时算指纹，`uet` 说没变但指纹变了 → 按"变了"处理（抓改名）。
+- 兜底：`strm_deep_scan_minutes`（默认 1440 分钟）强制下钻。
+
+### 8.6 安全阀
+
+| 机制 | 位置 | 规则 |
+| --- | --- | --- |
+| 五证据自动删 | `_autoDeleteVerdict` | 同映射 + 同云目录 + 同名唯一 + 大小完全一致 + pickcode 未被其它记录占用；缺一转待确认 |
+| 四种一律不自动删 | `_deleteTrackedEntry` | `retransfer_busy`、`identity_stale`、`once_task`、`rebuild_guard` |
+| 自动删除总开关 | `_autoDeleteEffective` | 默认 **false**；需同时满足：反向删除开 + 事务记录开 + 至少一个启用配对 |
+| 清理三道阀 | `_runStrmMapping` | 绝对数 10 / 比例 2% / 连续三轮变异系数 |
+| 熔断 | `_breakerActive` | 同根 30s 内失效超过 50 条 → 全批转人工 |
+| 抑制清单 | `_dupSuppressCheck` | 查重产物不重建投影 |
+| 重建一票否决 | `_projectionBlocked` | 墓碑 / 抑制清单 / 删除意图任一命中即不重建 |
+
+### 8.7 并发与已知债务
+
+**现状**：没有统一调度器。各任务用 `setInterval`/`setTimeout` 各自触发，靠 `_strmBusy`、`_dupBusy`、`_uploadWorker.active()` 做点对点互斥。
+
+**已知债务**：
+
+1. 目录遍历是**同步递归**（`readdirSync` + `statSync`），网络盘上单次 stat 数百毫秒，遍历期间事件循环被占住，状态接口可能超时。方案见 `generated/listener-redesign.md`。
+2. 反向删除轮询 10s、上传源轮询 30s，都是全量遍历，缺少增量与降频。
+3. `strm_deep_scan_minutes` 未登记中文名（`CONFIG_LABELS` 缺项），日志显示键名。
+
+### 8.8 可观测性
+
+| 通道 | 内容 |
+| --- | --- |
+| `strm_delete_status` | 反向删除运行态、墓碑分布、意图台账摘要、`rebuild_pending`、`auto_delete`、最近 8 轮 `auto_delete_runs` |
+| `status` | 应用状态、上传脏集合统计（`dirty`） |
+| `run-log.ndjson` | 运行日志环（2000 条，重启读回） |
+| `[STRM][timing]` 日志 | 同步分段耗时：扫描 / 写 / 侧车 / 清理 / 其余（含账本、快照、日志、云端等待） |
+| `auto_delete_runs.ndjson` | 每轮删除计数 + 待确认原因归类 + 最多 10 条明细 |

@@ -1,30 +1,52 @@
 # docs/ 索引
 
-按「现在要不要照它干」分三类。新建文档请归到对应类别，历史态一律进 `archive/`。
+## 路径约定（所有文档通用）
 
-## 当前规范（实现与文档冲突时以此为准）
+源码根 `apps/p115assistant/fnos/app/`；部署 `/vol1/@appcenter/p115assistant/`；数据 `/vol1/@appdata/p115assistant/`；脚本根 `scripts/`。
+
+写法细则、示例与"为什么不逐篇改"见 [`path-convention.md`](path-convention.md)。**新文档请在标题下复制那三行头部声明；既有文档不逐篇回改**，靠头部声明消歧。
+
+## 文档分区
+
+| 位置 | 放什么 | 规则 |
+| --- | --- | --- |
+| `docs/` | 现行规范、交接、待办 | 少量、常更新；实现与文档冲突时以这里为准 |
+| `docs/archive/` | 历史快照、已完成的方案稿 | 只读，不按它核对现状 |
+| `generated/` | 设计草稿、部署单、缺陷记录 | **不再新增**；新文档一律进 `docs/` 或 `docs/archive/` |
+
+---
+
+## 当前规范
 
 | 文件 | 内容 |
-|---|---|
-| [`architecture.md`](architecture.md) | 仓库结构、统一更新引擎、发布流程的唯一权威文档 |
+| --- | --- |
+| [`architecture.md`](architecture.md) | 仓库结构、更新引擎、发布流程的唯一权威文档；§8 为 p115assistant 2.0.3 运行时架构 |
+| [`path-convention.md`](path-convention.md) | 源码 / 部署 / 数据 / 脚本 / 文档互引的路径写法约定（新文档必读） |
+| [`p115assistant-handover.md`](p115assistant-handover.md) | p115assistant 交接文档（2.0.3）：任务链、六个新模块、数据地图、故障排查 |
+| [`p115assistant-strm-play-chain.md`](p115assistant-strm-play-chain.md) | STRM 播放链权威说明：生成、验签、302、缓存、事故教训 |
+| [`p115assistant-strm-remote-guide.md`](p115assistant-strm-remote-guide.md) | 外网自建反代播放指引 |
 | [`fnnas-app-requirements.md`](fnnas-app-requirements.md) | fnOS 官方开发要求归纳（冲突时以官方为准） |
 | [`add-app.md`](add-app.md) | 新增应用的脚手架与接入步骤 |
-| [`p115assistant-strm-play-chain.md`](p115assistant-strm-play-chain.md) | p115assistant STRM 播放链权威说明与事故教训 |
-| [`p115assistant-strm-remote-guide.md`](p115assistant-strm-remote-guide.md) | 外网自建反代播放指引 |
 
 ## 当前待办
 
 | 文件 | 内容 |
-|---|---|
-| [`audit-open-items.md`](audit-open-items.md) | 2026-09-21 审计复核后的未修/待确认项（修一项删一条） |
+| --- | --- |
+| [`open-items.md`](open-items.md) | 未完成事项合并版：p115assistant 3 项 + checkin 10 项；已修项集中在文末，只留结论与出处 |
 
-## 参考与历史（全部在 `archive/`，只作留存，不要按它们核对现状或施工）
+> 旧的两份待办（`audit-open-items.md` 与 `generated/115pan-open-defects.md`）已合并进 `open-items.md`：
+> 前者归档为 [`archive/audit-open-items-20261208.md`](archive/audit-open-items-20261208.md)，
+> 后者保留为编号 #1–#18 的历史出处。新增问题请登记到 `open-items.md`，不要另起一份。
+
+## 参考与历史（全部在 `archive/`，只作留存）
 
 | 文件 | 状态 |
-|---|---|
-| [`archive/checkin-center-redesign.md`](archive/checkin-center-redesign.md) | 2026-09-22 重构方案稿，主体已落地（路由分组 / 积分 / 交互登录 / 账号运维）；`auth.js` 已放弃 |
-| [`archive/checkin-ux-design.md`](archive/checkin-ux-design.md) | 2026-09-20 交互设计稿，P0 大部分落地、P2 扩展性已达成；朱印视觉方案后被推翻（现为绿色主题） |
-| [`archive/migration-baseline.md`](archive/migration-baseline.md) | 2026-09-20 迁移基线快照，迁移已完成，文中数字均已失效 |
-| [`archive/audit-20260921.md`](archive/audit-20260921.md) | 2026-09-21 全量审计快照（只读证据；未修项见 [`audit-open-items.md`](audit-open-items.md)） |
+| --- | --- |
+| [`archive/2026-12/INDEX.md`](archive/2026-12/INDEX.md) | 2026-12 批量归档（47 篇）：旧部署单、验证卡、清理方案、配置专题、UI 设计、缺陷记录、P0 记录、旧交接 |
+| [`archive/audit-open-items-20261208.md`](archive/audit-open-items-20261208.md) | 2026-12-08 的未修清单，已并入 `open-items.md`；保留作证据 |
+| [`archive/audit-20260921.md`](archive/audit-20260921.md) | 2026-09-21 全量审计快照（只读证据） |
+| [`archive/checkin-center-redesign.md`](archive/checkin-center-redesign.md) | 2026-09-22 签到中心重构方案，主体已落地；`auth.js` 已放弃 |
+| [`archive/checkin-ux-design.md`](archive/checkin-ux-design.md) | 2026-09-20 签到页交互稿，P0 大部分落地；朱印视觉方案后被推翻 |
+| [`archive/migration-baseline.md`](archive/migration-baseline.md) | 2026-09-20 迁移基线快照，数字已失效 |
 
 > 历史文档一律放 `archive/`；`docs/` 根只保留当前规范与当前待办，避免旧稿被当成现行规范。
