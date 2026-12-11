@@ -1737,6 +1737,15 @@ class StrmDeleteWatcher {
       console.warn(`[STRM] 反向删除：删除意图落盘失败，本次不改动云端：${path.basename(key)}`);
       return;
     }
+    // 「只提醒」档：只留意图与日志，不建墓碑、不动云端
+    try {
+      if (!this._server._autoDeleteEffective().enabled) {
+        this._server.recordLog(
+          "只提醒模式：本地播放文件已删，云端未改动（" + path.basename(key) + "）", "INFO", "STRM"
+        );
+        return true;
+      }
+    } catch (err) { /* 状态读不到就按原流程 */ }
     // 1.6.3：动云端前的两道闸门（此前只有单路径 existsSync，挂载一断就整批误删）。
     // 闸门 1：输出根必须可读且身份未变 —— 根不可读时的「文件不存在」不是删除证据。
     const ownerRoot = this._ownerRootFor(key);
@@ -2144,6 +2153,15 @@ class StrmDeleteWatcher {
         // 台账失败 → 不建墓碑、**也不删快照条目**，下一轮重新推断；绝不「先清证据再补记录」。
         if (!this._server._recordDeleteIntent(filePath, entry, "scan")) continue;
         delete snapshot[filePath];
+        // 「只提醒」档：扫描发现缺失也只留意图，不排队
+        try {
+          if (!this._server._autoDeleteEffective().enabled) {
+            this._server.recordLog(
+              "只提醒模式：本地播放文件不见了，云端未改动（" + path.basename(filePath) + "）", "INFO", "STRM"
+            );
+            continue;
+          }
+        } catch (err) { /* 读不到状态就按原流程 */ }
         // D13：扫描级缺失 = E2 → 待确认，不自动删除。
         this._addTombstone(filePath, entry, { origin: "snapshot", state: "pending_confirm" });
       }
@@ -2459,18 +2477,27 @@ class StrmDeleteWatcher {
       allowNameFallback: Boolean(tombstone.confirmed_at),
     });
     if (result === "deferred") {
-      return this._deferTombstone(
-        tombstone, filePath,
-        "该路径正在重传或处于保护期，未自动删除，请确认",
-        "deferred", this._ownerRootFor(filePath)
-      );
+      // 正在重传：跳过，不建待确认（下一轮还会再判）
+      this._server.recordLog("反向删除跳过（正在重传）：" + path.basename(filePath) + "，本次不删", "WARN", "STRM");
+      this._deleteTombstone(key);
+      this._removeEntry(filePath);
+      return "skipped";
     }
     if (result === "identity_mismatch") {
-      return this._deferTombstone(
-        tombstone, filePath,
-        "记录里的文件身份与云端对不上（可能被「重传覆盖」换过），未自动删除，请确认",
-        "identity-mismatch", this._ownerRootFor(filePath)
+      // 身份不一致（典型是重传覆盖换了文件）：跳过并记日志，不建待确认
+      this._server.recordLog(
+        "反向删除跳过（身份不一致，可能被重传覆盖换过）：" + path.basename(filePath) + "，未删除云端",
+        "WARN", "STRM"
       );
+      this._deleteTombstone(key);
+      this._removeEntry(filePath);
+      return "skipped";
+    }
+    if (result === "notify") {
+      // 只提醒档：不动云端，也不建待确认
+      this._deleteTombstone(key);
+      this._removeEntry(filePath);
+      return "skipped";
     }
     // P0-1：先记账（写盘成功），再清墓碑/快照/账本。任何一步失败都保留证据。
     const stateByResult = { deleted: "deleted", absent: "absent", unresolved: "unresolved" };
@@ -2559,27 +2586,13 @@ class StrmDeleteWatcher {
   async _deleteTrackedEntry(filePath, entry, config, options) {
     const allowNameFallback = !!(options && options.allowNameFallback === true);
     const mappingId = String(entry.mapping_id || "");
-    // 四种「可能误删」的情况一律不自动删，转人工确认。
-    // 取消强耦合：这里自己查「是否正在重传」，不再依赖事务记录开关。
-    {
-      let blockReason = "";
-      // ①「正在重传」恒查：不再依赖事务记录开关（取消强耦合）
-      if (this._server._retransferBusyPaths().has(filePath)) blockReason = "retransfer_busy";
-      // ② 其余三道是 B3 的事务语义保护，仍只在事务记录打开时生效（保持原语义）
-      else if (this._server._journalEnabled()) {
-        if (entry.identity_stale === true || String(entry.identity_stale) === "true") blockReason = "identity_stale";
-        // 一次性任务：自动档不删，用户显式确认过的照旧删（与改造前一致）
-        else if (/^once:/.test(mappingId) && !(options && options.confirmed === true)) blockReason = "once_task";
-        else if (Number(entry.rebuild_guard_until || 0) > Date.now()) blockReason = "rebuild_guard";
-      }
-      if (blockReason) {
-        this._noteAutoDelete("pending", filePath, "guard:" + blockReason, "重传中/保护期，不自动删");
-        this._server.recordLog(
-          "反向删除已拦截（" + blockReason + "）：" + filePath + " 未自动删除，转人工确认",
-          "WARN", "STRM"
-        );
-        return "deferred";
-      }
+    // 唯一保留的拦阻：这条正在重传（旧文件刚改名、新文件还没落）。
+    // 其余判定（五条证据、保护期、一次性任务）全部去掉：开关打开就直删。
+    if (this._server._retransferBusyPaths().has(filePath)) {
+      this._server.recordLog(
+        "反向删除跳过（正在重传）：" + filePath + "，本次不删，稍后重试", "WARN", "STRM"
+      );
+      return "deferred";
     }
     const mappings = Array.isArray(config.strm_mappings) ? config.strm_mappings : [];
     const mapping = mappings.find(
@@ -2639,43 +2652,9 @@ class StrmDeleteWatcher {
     const rawItems = await client.getDirList(parentCid);
     const items = Array.isArray(rawItems) ? rawItems : [];
     const pickcode = String(entry.pickcode || "");
-    // B4：开关生效时，只有五条证据全中才自动删；差一条转待确认（等同关闭态的行为）
-    const autoState = this._server._autoDeleteEffective();
-    // 墓碑里可能没有 size / cloud_dir：判定时用台账记录补全（记录才是权威）
-    let gateEntry = entry;
-    try {
-      for (const v of Object.values(this._server._getStrmRecords())) {
-        if (!v || typeof v !== "object") continue;
-        if (String(v.path || "") !== filePath) continue;
-        gateEntry = Object.assign({}, entry, {
-          size: v.size != null ? v.size : entry.size,
-          cloud_dir: v.cloud_dir || entry.cloud_dir,
-          name: v.name || entry.name,
-          pickcode: v.pickcode || entry.pickcode,
-          mapping_id: v.mapping_id || entry.mapping_id,
-        });
-        break;
-      }
-    } catch (err) { /* 读不到账本就按墓碑字段判，宁可少删 */ }
-    let autoMedia = null;
-    if (autoState.enabled) {
-      const baseDir = String(sourcePath || "").replace(/\/+$/, "");
-      const cloudDir = segments.length
-        ? baseDir + "/" + segments.join("/")
-        : baseDir;
-      const verdict = this._autoDeleteVerdict(gateEntry, items, { mappingId, mapping, filePath, cloudDir });
-      if (!verdict.ok) {
-        this._noteAutoDelete("pending", filePath, "evidence:" + verdict.reason, verdict.reason);
-        this._server.recordLog(
-          "自动删除未执行（" + verdict.reason + "），已转待确认：" + filePath,
-          "INFO", "STRM"
-        );
-        return "deferred";
-      }
-      autoMedia = verdict.target;
-    }
-    let media = autoMedia;
-    if (!autoMedia && pickcode) {
+    // 直删：按记录身份（pickcode）在目标目录里找文件；找不到就是云端已无
+    let media = null;
+    if (pickcode) {
       media = items.find(
         (raw) => raw && typeof raw === "object" && !U115Client._isDirectory(raw) &&
           itemPickcode(raw) === pickcode
@@ -2699,7 +2678,14 @@ class StrmDeleteWatcher {
         (raw) => raw && typeof raw === "object" && !U115Client._isDirectory(raw) &&
           U115Client._itemName(raw) === String(entry.name || "")
       ) : null;
-      if (sameName) return "identity_mismatch";
+      if (sameName) {
+        // 身份不一致（典型是「重传覆盖」换了文件）：跳过并记日志，不删、不转待确认
+        this._server.recordLog(
+          "反向删除跳过（身份不一致，可能被重传覆盖换过）：" + path.basename(filePath) + "，未删除云端",
+          "WARN", "STRM"
+        );
+        return "identity_mismatch";
+      }
     }
     if (!media) {
       // P0-2：云端媒体已不存在（或已被替换）= absent，不报错、不重试。
@@ -11003,18 +10989,46 @@ function relativeCloudSegments(sourcePath, cloudDir) {
 }
 
 /** .strm 同目录附属：同名字幕/刮削，加固定刮削文件名（movie.nfo/poster.jpg 等）。 */
+/**
+ * 反向删除时「只属于这个媒体」的附属文件判定（云端侧）。
+ * 只认四类，全部与这个媒体绑定：
+ *   ① 同名词幕：影片.srt/.ass/.ssa/.sup/.vtt
+ *   ② 同名刮削：影片.nfo/.jpg/.png/.webp
+ *   ③ 媒体全名前缀：影片.mkv.nfo / 影片.mp4-poster.jpg
+ *   ④ 成人库后缀式：影片-poster.jpg / -fanart / -thumb / -cover / -banner …
+ * 明确不删（目录级共用，删一集会毁掉整部剧的刮削）：
+ *   movie.nfo / tvshow.nfo / poster.* / fanart.* / backdrop.* / folder.* / season*.nfo
+ * 这些交给「整个目录已空」时的目录清理规则处理。
+ */
 function isStrmSidecar(name, mediaName) {
   const lower = String(name || "").toLowerCase();
   const mediaLower = String(mediaName || "").toLowerCase();
   if (!lower || !mediaLower || lower === mediaLower) return false;
+  // 目录级共用名：一律不删
+  if (FIXED_SCRAPE_NAMES.some((re) => re.test(name))) return false;
+  if (/^season\d*\.nfo$/i.test(lower)) return false;
+
   const ext = path.extname(lower);
   const base = path.basename(lower, ext);
-  const mediaBase = path.basename(mediaLower, path.extname(mediaLower));
+  const mediaExt = path.extname(mediaLower);
+  const mediaBase = path.basename(mediaLower, mediaExt);
+  if (!base || !mediaBase) return false;
+
+  // ① 同名词幕
   if (SUBTITLE_EXT.has(ext) && base === mediaBase) return true;
-  if ((ext === ".nfo" || ext === ".jpg" || ext === ".png" || ext === ".webp") && base === mediaBase) return true;
-  if (/^(movie|tvshow)\.nfo$/.test(lower)) return true;
-  if (/^(poster|fanart|backdrop|folder)\.(jpe?g|png|webp)$/.test(lower)) return true;
-  return /^season\d*\.nfo$/.test(lower);
+  // ② 同名刮削
+  const isScrapeExt = ext === ".nfo" || ext === ".jpg" || ext === ".png" || ext === ".webp";
+  if (isScrapeExt && base === mediaBase) return true;
+  // ③ 完整媒体名前缀：影片.mkv.nfo / 影片.mp4-poster.jpg
+  if (base === mediaBase + mediaExt) return true;                       // 影片.mkv.nfo
+  if (isScrapeExt || SUBTITLE_EXT.has(ext)) {
+    const prefix = mediaBase + mediaExt + "-";                          // 影片.mp4-poster
+    if (base.startsWith(prefix) && SCRAPE_SUFFIXES.includes(base.slice(prefix.length))) return true;
+  }
+  // ④ 成人库后缀式：影片-poster.jpg / 影片-fanart.png
+  const prefix = mediaBase + "-";
+  if (isScrapeExt && base.startsWith(prefix) && SCRAPE_SUFFIXES.includes(base.slice(prefix.length))) return true;
+  return false;
 }
 
 /** target 是否位于 base 目录之内（不含 base 自身）；反向删除用于防记录篡改。 */

@@ -51,6 +51,8 @@ function makeServer(opts) {
   const store = new Store(dir);
   store.updateConfig({
     strm_reverse_delete: o.reverse === true,
+    strm_auto_delete: o.auto === true,
+    strm_auto_delete_migrated: true,
     strm_mappings: [{ id: "m1", name: "m1", enabled: true, source_cid: "1", source_name: "/Media", target_dir: outDir }],
     upload_media_extensions: ".mkv,.mp4",
     strm_base_url: "http://127.0.0.1:3667",
@@ -145,7 +147,7 @@ test("C3 反向断言：正常删除 .strm 仍必须落 watch 意图（E1 主链
 });
 
 test("C4 反向断言（开关 ON）：正常删除仍必须建 armed 墓碑", async () => {
-  const { outDir, watcher } = makeServer({ reverse: true });
+  const { outDir, watcher } = makeServer({ reverse: true, auto: true });
   const target = path.join(outDir, "b.strm");
   seedRecord(watcher._server, target);
   watcher._rememberRootIdentities([outDir]);   // 守卫的身份基线（否则会降级成待确认）

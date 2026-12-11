@@ -6,7 +6,7 @@
  *   R1 身份不一致（模拟重传覆盖后）→ identity_mismatch，不调用 deleteFile
  *   R2 身份一致 → 正常删除
  *   R3 用户显式确认（allowNameFallback）→ 才允许按同名删
- *   R4 走墓碑时身份不一致 → 转 pending_confirm（待确认），不删云端
+ *   R4 走墓碑时身份不一致 → 直接跳过（记日志，不建待确认、不删云端）
  *
  * 运行：node --test tests/reverse-identity-guard.test.js
  */
@@ -109,7 +109,7 @@ test("R3 用户确认过才允许同名兜底", async () => {
   assert.deepEqual(deleted[0], ["9001"], "首个删除批次应是媒体文件");
 });
 
-test("R4 走墓碑：转待确认，不动云端", async () => {
+test("R4 走墓碑：身份不一致直接跳过（不再转待确认），不动云端", async () => {
   const t = build();
   const deleted = [];
   t.server._getClient = () => fakeClient(deleted);
@@ -131,9 +131,7 @@ test("R4 走墓碑：转待确认，不动云端", async () => {
   watcher._tombstones[p] = tombstone;
 
   const result = await watcher._processTombstone(p, tombstone);
-  assert.equal(result, "guard_blocked", "应走转待确认分支");
-  assert.equal(tombstone.state, "pending_confirm");
-  assert.equal(watcher._isPendingConfirm(tombstone), true);
+  assert.equal(result, "skipped", "身份不一致应跳过");
+  assert.equal(watcher._tombstones[p], undefined, "墓碑要撤掉，不再排队");
   assert.deepEqual(deleted, [], "云端不能被删");
-  assert.ok(intents.length > 0, "意图台账应记 pending");
 });

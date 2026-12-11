@@ -84,7 +84,7 @@ function makeServer() {
 
 function enableReverseDelete(server) {
   server._strmReverseDeleteLast = false;
-  server.store.updateConfig({ strm_reverse_delete: true });
+  server.store.updateConfig({ strm_reverse_delete: true, strm_auto_delete: true, strm_auto_delete_migrated: true });
   server._syncStrmDeleteWatcher();
 }
 

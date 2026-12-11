@@ -40,6 +40,8 @@ function makeEnv(opts) {
   };
   store.updateConfig({
     strm_reverse_delete: o.reverseDelete === true,
+    strm_auto_delete: o.reverseDelete === true,
+    strm_auto_delete_migrated: true,
     strm_mappings: [mapping],
     strm_copy_sidecar: false,
   });

@@ -30,6 +30,8 @@ function build(autoOn) {
   store.updateConfig({
     strm_retransfer_journal: true,
     strm_reverse_delete: true,
+    strm_auto_delete: true,
+    strm_auto_delete_migrated: true,
     strm_auto_delete: autoOn === true,
     strm_mappings: [MAP],
   });
@@ -111,7 +113,7 @@ test("E5 身份被其它记录占用：不自动删", () => {
   assert.match(v.reason, /身份被其它记录占用/);
 });
 
-test("E6 五条全中：真正删除云端文件", async () => {
+test("E6 新契约：身份一致直接删（不再走五条证据）；身份不一致跳过", async () => {
   const t = build(true);
   const deleted = [];
   // 身份不同（模拟重传换过），但同名唯一 + 大小一致 + 五条全中
@@ -120,11 +122,19 @@ test("E6 五条全中：真正删除云端文件", async () => {
     async deleteFile(ids) { deleted.push(...ids); },
   };
   t.server._getClient = () => client;
-  const res = await t.server._strmDeleteWatcher._deleteTrackedEntry("/out/a.strm", entryOf(), {
+  // ① 身份一致（pickcode 相同）→ 直接删，不再需要五条证据
+  const res = await t.server._strmDeleteWatcher._deleteTrackedEntry("/out/a.strm", entryOf({ pickcode: "PC-NEW" }), {
     strm_mappings: [MAP], upload_media_extensions: ".mkv",
   }, {});
   assert.equal(res, "deleted");
   assert.deepEqual(deleted, ["F1"]);
+
+  // ② 身份不一致（同名但 pickcode 变了）→ 跳过并记日志
+  const res2 = await t.server._strmDeleteWatcher._deleteTrackedEntry("/out/a.strm", entryOf(), {
+    strm_mappings: [MAP], upload_media_extensions: ".mkv",
+  }, {});
+  assert.equal(res2, "identity_mismatch", "身份不一致要跳过");
+  assert.deepEqual(deleted, ["F1"], "跳过时不得再删一次");
 });
 
 test("E7 开关关闭：一条都不删（零删除）", async () => {

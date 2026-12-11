@@ -219,7 +219,7 @@ test("T4 开→关→删→再开：历史删除不被追认，零云端调用",
 
   // 用户把开关重新打开：off(true→false 的上一态是 false) → on
   server._strmReverseDeleteLast = false;
-  server.store.updateConfig({ strm_reverse_delete: true });
+  server.store.updateConfig({ strm_reverse_delete: true, strm_auto_delete: true, strm_auto_delete_migrated: true });
   server._syncStrmDeleteWatcher();
 
   assert.ok(watcher._baselineAt > past, "开启时必须建立新基准");
@@ -254,7 +254,7 @@ test("T4 对照组：开启之后删的 .strm 仍会正常执行删除（修复�
   seedRecord(server, file, { cloud_dir: "/Media/sub", cloud_path: "/Media/sub/a.mkv" });
 
   server._strmReverseDeleteLast = null;
-  server.store.updateConfig({ strm_reverse_delete: true });
+  server.store.updateConfig({ strm_reverse_delete: true, strm_auto_delete: true, strm_auto_delete_migrated: true });
   server._syncStrmDeleteWatcher();
   const baseline = watcher._baselineAt;
 
@@ -362,7 +362,7 @@ test("T6 _processTombstone：先写台账再清墓碑/账本；台账写失败�
       async deleteFile() { return true; },
     },
   });
-  store.updateConfig({ strm_reverse_delete: true });
+  store.updateConfig({ strm_reverse_delete: true, strm_auto_delete: true, strm_auto_delete_migrated: true });
   // 1.6.3 输出根守卫需要身份基线：等价于 watcher 正常观测过一次输出根（本用例直接调 _processTombstone，不走 tick）。
   watcher._rememberRootIdentities([outDir]);
   const file = path.join(outDir, "sub", "a.strm");
@@ -527,7 +527,7 @@ test("T10 开→关→删→再开→同步：投影不复活，云端零删除"
   seedRecord(server, file, { cloud_dir: "/Media", cloud_path: "/Media/a.mkv" });
 
   // ① 开（第一次：进程启动语义）
-  store.updateConfig({ strm_reverse_delete: true });
+  store.updateConfig({ strm_reverse_delete: true, strm_auto_delete: true, strm_auto_delete_migrated: true });
   server._syncStrmDeleteWatcher();
   await watcher._tick();                    // 建立快照基线（文件还在，不会删）
   assert.equal(calls.del, 0);
@@ -541,7 +541,7 @@ test("T10 开→关→删→再开→同步：投影不复活，云端零删除"
   fs.unlinkSync(file);
 
   // ④ 再开：基准重置，不追认关闭期间的删除
-  store.updateConfig({ strm_reverse_delete: true });
+  store.updateConfig({ strm_reverse_delete: true, strm_auto_delete: true, strm_auto_delete_migrated: true });
   server._syncStrmDeleteWatcher();
   await watcher._tick();
   assert.equal(calls.del, 0, "重新开启不得追溯删除关闭期间删掉的 .strm");

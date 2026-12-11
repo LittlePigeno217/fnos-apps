@@ -80,7 +80,7 @@ function makeServer() {
 /** 开启开关并建立基准（等价于用户把开关从关拨到开）。 */
 function enableReverseDelete(server) {
   server._strmReverseDeleteLast = false;
-  server.store.updateConfig({ strm_reverse_delete: true });
+  server.store.updateConfig({ strm_reverse_delete: true, strm_auto_delete: true, strm_auto_delete_migrated: true });
   server._syncStrmDeleteWatcher();
 }
 
