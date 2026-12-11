@@ -5216,6 +5216,12 @@ class Server {
           // 保证目录里最终只有一个同名文件，不依赖「内容不变」这个前提。
           const dirId = String((parentDir && (parentDir.fileid || parentDir.cid || parentDir.id)) || "");
           const localName = path.basename(filePath);
+          // 逐条读取当前记录与冲突策略：文件变化的重传路径也要走三档，
+          // 不能「未变化时才问、变化了就直接覆盖云端」。
+          const conflictPolicy = String(config.upload_conflict_policy || "ask").trim();
+          const currentRecord = typeof records.get === "function" ? records.get(filePath) : null;
+          const recordedPickcode = String((currentRecord && currentRecord.pickcode) || "").trim();
+          const fileTargetPath = remapRelativePath(filePath, source, targetDir).replace(/\/+$/, "") + "/" + localName;
           // B2：开关打开时先把事务落盘，落盘失败就放弃这次重传（不删、不传）
           const journalOn = this._journalEnabled();
           let txId = "";
@@ -5243,7 +5249,20 @@ class Server {
           this._markRetransferBusy(filePath);
           let slot = { ok: true, parked: null, skipped: true };
           try {
-            slot = await this._parkCloudDuplicate(client, dirId, localName);
+            slot = await this._parkCloudDuplicate(client, dirId, localName, {
+              onSameName: (remote, remotePickcode) => {
+                // 记录里没有身份或远端没有身份 → 无从判定，按原路径上传
+                if (!recordedPickcode || !remotePickcode) return { proceed: true };
+                if (remotePickcode === recordedPickcode) return { proceed: true };
+                if (conflictPolicy === "ask") {
+                  return { proceed: false, reason: "identity_conflict_ask", policy: "ask" };
+                }
+                if (conflictPolicy === "adopt") {
+                  return { proceed: false, reason: "identity_conflict_adopt", policy: "adopt" };
+                }
+                return { proceed: true };   // reupload：照旧覆盖
+              },
+            });
           } catch (parkErr) {
             // 列目录/改名失败：不删除、不猜测，按原流程上传；自我校验会跳过
             this.recordLog(
@@ -5252,6 +5271,32 @@ class Server {
               "WARN", "UPLOAD"
             );
             slot = { ok: true, parked: null, skipped: true };
+          }
+          // 三档把上传拦在这里：不上传、不删除、不改云端（询问/采用远端两条）
+          if (slot && slot.deferred === true) {
+            conflicts += 1;
+            if (journalOn) this._failRetransfer(txId, "identity_policy: " + String(slot.policy || "ask"));
+            this._clearRetransferBusy(filePath);
+            const remotePc = String(slot.remotePickcode || "");
+            if (slot.policy === "adopt") {
+              try {
+                // 必须改本轮正在用的 records 实例：本轮结束会整体落盘，
+                // 另外开一份再存会被覆盖回去。
+                records.updateMetadata(filePath, { pickcode: remotePc });
+                this.store.saveUploadRecords(records);
+              } catch (err) { /* 记录改不动就下一轮再对账 */ }
+              this.recordLog(
+                "身份冲突（文件已变化）按「采用远端」处理：不上传、不删除，记录里的身份已改成云端现有文件：" +
+                  localName,
+                "INFO", "UPLOAD"
+              );
+            } else {
+              await this._handleIdentityConflict(
+                new Error("文件已变化，且云端同名文件的身份与记录对不上"),
+                filePath, fileTargetPath, currentRecord, { pickcode: remotePc }
+              );
+            }
+            continue;
           }
           if (slot.ok !== true) {
             this._failRetransfer(txId, "park_failed: " + String(slot.reason || ""));
@@ -7708,7 +7753,7 @@ class Server {
   /** 上传成功后要写进台账的身份事实：name / pickcode / size / mtime。
    *  fileItem 里只有 id 和 pickcode，size/mtime 以本地文件为准（上传成功即字节一致）。 */
   /** 上传前把该目录里「同名旧文件」改名让位（不删除，可回滚）。 */
-  async _parkCloudDuplicate(client, dirId, localName) {
+  async _parkCloudDuplicate(client, dirId, localName, options) {
     const name = String(localName || "");
     if (!dirId || !name) return { ok: true, dirId: "", parked: null, skipped: true };
     const items = await client.getDirList(dirId);
@@ -7717,6 +7762,30 @@ class Server {
         U115Client._itemName(it) === name
     );
     if (same.length === 0) return { ok: true, dirId: dirId, parked: null };
+    // 复用这次目录列表做身份冲突判定（不再多发一次请求，保证上传不变慢）：
+    // 调用方给 onSameName 时，先问一句再决定要不要让位。
+    const onSameName = options && typeof options.onSameName === "function" ? options.onSameName : null;
+    if (onSameName && same.length === 1) {
+      const remote = same[0];
+      const remotePickcode = String(itemPickcode(remote) || "");
+      let verdict = null;
+      try {
+        verdict = await onSameName(remote, remotePickcode);
+      } catch (err) {
+        verdict = { proceed: true };   // 判定本身出错就走原路径，绝不因此卡住上传
+      }
+      if (verdict && verdict.proceed === false) {
+        return {
+          ok: false,
+          deferred: true,
+          dirId: dirId,
+          parked: null,
+          reason: String(verdict.reason || "identity_conflict"),
+          remotePickcode: remotePickcode,
+          policy: String(verdict.policy || ""),
+        };
+      }
+    }
     if (same.length > 1) {
       return {
         ok: false,
