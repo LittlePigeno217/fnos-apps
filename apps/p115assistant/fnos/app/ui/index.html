@@ -7385,7 +7385,7 @@ async function saveCfgBool(ctlId, key){
   if (!r.success) el(ctlId).checked = !checked;
 }
 /* ---- 功能热更新（左下角入口，免 fpk） ---- */
-let hotfixState = { has_update: false, version: "" };
+let hotfixState = { has_update: false, version: "", changed: 0 };
 async function hotfixMiniClick(){
   if (hotfixState.has_update) return hotfixMiniApply();
   await hotfixMiniCheck();
@@ -7398,6 +7398,7 @@ async function hotfixMiniCheck(){
   const d = r.data || {};
   hotfixState.has_update = !!d.has_update;
   hotfixState.version = d.version || "";
+  hotfixState.changed = Array.isArray(d.changed) ? d.changed.length : 0;
   if (!r.success){
     if (st) st.textContent = (r.message || "检查失败") + "（可稍后重试）";
     if (btn) btn.disabled = false;
@@ -7414,7 +7415,20 @@ async function hotfixMiniCheck(){
 }
 async function hotfixMiniApply(){
   const btn = el("hotfixMiniBtn"), st = el("hotfixMiniStatus");
-  if (!await confirmDanger("应用功能热更新？\n将下载并替换运行时代码，完成后自动重启应用。","热更新")) return;
+  // 不再要求打字口令：一次确认弹窗，但把「会重启、期间短暂不可用、更新到哪个版本」说清楚。
+  const ver = hotfixState.version || "";
+  const files = Number(hotfixState.changed) || 0;
+  const okGo = await openPhraseDialog({
+    title: "应用功能更新" + (ver ? " · v" + ver : ""),
+    desc:
+      "将下载并替换运行时代码" + (ver ? "，更新到 v" + ver : "") +
+      (files ? "（" + files + " 个文件）" : "") + "。\n" +
+      "完成后会重启应用：重启期间应用会短暂不可用（大约十几秒），" +
+      "正在跑的同步/上传任务会被打断，未完成的会在重启后继续或重来。\n" +
+      "重启完成后，文件监听与自动检查会按设置自动恢复。",
+    okText: "更新并重启",
+  });
+  if (!okGo) return;
   if (btn) btn.disabled = true;
   if (st) st.textContent = "正在下载并应用，完成后自动重启…";
   const r = await call("apply_hotfix", "POST", {});
