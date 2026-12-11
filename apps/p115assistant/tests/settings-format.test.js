@@ -89,7 +89,8 @@ test("Q4 <768 设置页所有分组统一堆叠（含上传组）", () => {
   const mobile = cssBlockAt(html, "@media (max-width: 767.98px) {");
   assert.match(mobile, /#tab-settings \.setting-row:not\(\.save-row\)\s*\{\s*flex-wrap:\s*wrap;\s*row-gap:\s*var\(--sp-2\);\s*\}/,
     "非保存行统一允许换行");
-  assert.match(mobile, /#tab-settings \.setting-row:not\(\.save-row\) \.setting-main\s*\{\s*flex:\s*1 1 100%;\s*\}/,
+  // 标签列要占满整行（新增 max-width: none，取消桌面的 720 上限）
+  assert.match(mobile, /#tab-settings \.setting-row:not\(\.save-row\) \.setting-main\s*\{\s*flex:\s*1 1 100%;[^}]*\}/,
     "标签列占满整行，控件自然落到下一行");
   assert.doesNotMatch(mobile, /advUploadExt|adv-flat|adv-frow/, "堆叠规则按设置页生效，不是上传组专属");
 });

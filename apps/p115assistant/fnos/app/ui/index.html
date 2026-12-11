@@ -400,7 +400,7 @@
   }
   .setting-row:last-child { border-bottom: 0; }
   .setting-label { font-size: 13px; font-weight: 500; }
-  .setting-desc { font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.55; }
+  .setting-desc { font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.55; padding-right: 2px; }
   /* 保存行常驻在字段卡末尾：不进折叠、不单独成卡，改完立刻能点 */
   .setting-row.save-row { justify-content: flex-end; flex-wrap: wrap; gap: 8px; border-bottom: 0; }
   .settings-row { display: flex; align-items: center; gap: 8px; }
@@ -411,7 +411,8 @@
     background: color-mix(in srgb, var(--card) 92%, transparent); box-shadow: var(--shadow); }
   .settings-savebar .grow { flex: 1 1 auto; }
   .settings-stack { display: flex; flex-direction: column; gap: var(--sp-5); }
-  .setting-main { flex: 1 1 260px; min-width: 0; }
+  /* 文字列封顶：超出的空间不再全变空白，控件会跟着文字靠左 */
+  .setting-main { flex: 1 1 260px; min-width: 0; max-width: 720px; }
   .setting-control { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; max-width: 100%; }
   /* 危险区独立成卡：描边提示，不做整块红底 */
   .settings-group.danger-zone { border-color: var(--danger-ring); }
@@ -1388,7 +1389,26 @@
     .content { padding: var(--sp-3) 16px 32px; padding-bottom: calc(56px + env(safe-area-inset-bottom) + 16px); }
     /* 设置页 <768：所有分组的非操作行统一堆叠，标签在上、控件在下，避免横向挤压 */
     #tab-settings .setting-row:not(.save-row) { flex-wrap: wrap; row-gap: var(--sp-2); }
-    #tab-settings .setting-row:not(.save-row) .setting-main { flex: 1 1 100%; }
+    #tab-settings .setting-row:not(.save-row) .setting-main { flex: 1 1 100%; max-width: none; }
+    /* 控件区整行：开关靠右（与桌面一致），输入框/下拉吃满可用宽度，右边线整齐 */
+    /* 控件区整行：覆盖行内写死的 flex-basis（260/320 等），否则输入框还是半宽 */
+    #tab-settings .setting-row:not(.save-row) .setting-control {
+      flex: 1 1 100% !important; width: 100%; max-width: 100%; justify-content: flex-end;
+    }
+    /* 行内写死的宽度（96/260/320…）在手机上统一按「吃满」处理，否则右边线参差 */
+    #tab-settings .setting-row:not(.save-row) .setting-control > input:not([type=checkbox]),
+    #tab-settings .setting-row:not(.save-row) .setting-control > select {
+      flex: 1 1 100%; width: 100% !important; min-width: 0;
+    }
+    /* 反向删除：下拉和按钮同一行不折，提示文字单独一行 */
+    #tab-settings .strm-mode-control { flex-wrap: wrap; }
+    /* 反向删除：下拉保持 180、按钮跟在同一行，提示文字另起一行 */
+    #tab-settings .setting-row .strm-mode-control > select { flex: 0 0 180px !important; width: 180px !important; min-width: 0; }
+    #tab-settings .strm-mode-control > #strmModeHint { flex: 1 1 100%; }
+    /* 保存行：按钮撑满，不再孤零零靠右留一大块空 */
+    #tab-settings .setting-row.save-row { justify-content: stretch; }
+    #tab-settings .setting-row.save-row .grow { flex: 0 0 0; }
+    #tab-settings .setting-row.save-row .btn { flex: 1 1 0; min-width: 0; }
     .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .term-body { max-height: 50vh; }
     /* 第四批：<768 表格降列（修改时间 / 失败时间 / 签到详情） */
@@ -2298,7 +2318,7 @@
                 <div class="setting-label">反向删除 <span class="pill" id="strmReverseBadge" title="反向删除当前状态">未启用</span></div>
                 <div class="setting-desc">删掉本地播放文件，云端片子和字幕也会跟着删（115 回收站能找回）。<br>关掉后就不再跟着删了；关着期间删掉的文件不会被补做。</div>
               </div>
-              <div class="setting-control" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <div class="setting-control strm-mode-control" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
                 <select class="input" id="strmModeSelect" onchange="onStrmModeChange()" style="width:180px" title="反向删除的处理方式">
                   <option value="off">关闭：不跟着删云端</option>
                   <option value="notify">只提醒：等你决定</option>
