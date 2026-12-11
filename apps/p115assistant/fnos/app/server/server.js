@@ -240,6 +240,7 @@ const PUBLIC_CONFIG_FIELDS = new Set([
   "strm_copy_sidecar",
   "strm_timing",
   "strm_cleanup_sidecars",
+  "cleanup_after_hotfix",
   "strm_play_mode",
   "strm_base_url",
   "relay_port",
@@ -264,7 +265,7 @@ const CONFIG_LABELS = {
   upload_sidecar_extensions: "附属文件扩展名", upload_risk_profile: "上传风控",
   watch_enabled: "文件监听", strm_mappings: "播放文件配对", strm_incremental: "增量生成",
   strm_copy_sidecar: "附带字幕与海报", strm_timing: "性能计时",
-  strm_cleanup_sidecars: "清理附属文件", strm_play_mode: "播放方式", strm_base_url: "播放地址",
+  cleanup_after_hotfix: "热更后自动清理备份",   strm_cleanup_sidecars: "清理附属文件", strm_play_mode: "播放方式", strm_base_url: "播放地址",
   relay_port: "中转端口", checkin_enabled: "自动签到", checkin_time_range: "签到时段",
   checkin_notify: "签到通知", feishu_enabled: "飞书通知", feishu_webhook: "飞书机器人地址",
 };
@@ -307,6 +308,7 @@ const EDITABLE_CONFIG_FIELDS = new Set([
   "strm_copy_sidecar",
   "strm_timing",
   "strm_cleanup_sidecars",
+  "cleanup_after_hotfix",
   "strm_play_mode",
   "strm_base_url",
   "relay_port",
@@ -2916,6 +2918,17 @@ class Server {
       try {
         // P1：三个已下线的配置键（记录开关 / 复查间隔 / 条数上限）从配置文件里清掉
         store.dropConfigKeys(["strm_delete_intent_record", "strm_intent_poll_seconds", "strm_intent_max_entries"]);
+      } catch (err) { /* 清理失败不影响启动 */ }
+      try {
+        // 热更后自动清理：只删过期备份（patches/backup 留 5、manual-backup 留 3）与明确遗留
+        // （info.log / p115assistant_version / updates/*.fpk），绝不碰数据文件。
+        const cleanup = require("./cleanup");
+        const cfgCleanup = store.getConfig();
+        cleanup.maybeRunStartupCleanup({
+          dataDir: store.dir || store._dir || "",
+          enabled: cfgCleanup.cleanup_after_hotfix !== false,
+          log: (msg) => this.recordLog(msg, "INFO", "SYSTEM"),
+        });
       } catch (err) { /* 清理失败不影响启动 */ }
       try {
         const cfg0 = store.getConfig();

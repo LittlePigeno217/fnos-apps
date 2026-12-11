@@ -2354,6 +2354,18 @@
             <header>清理与安全</header>
             <div class="setting-row">
               <div class="setting-main">
+                <div class="setting-label">热更后自动清理备份</div>
+                <div class="setting-desc">每次热更重启后自动删掉过期备份（热更备份留最近 5 份、手动备份留最近 3 份）和明确没用的遗留文件（旧日志、旧版本标记、旧安装包）。<b>只删备份，绝不碰数据文件。</b></div>
+              </div>
+              <div class="setting-control">
+                <label class="switch" title="热更后自动清理备份">
+                  <input type="checkbox" id="cleanupAfterHotfix" onchange="toggleCleanupAfterHotfix(this)">
+                  <span class="track"></span>
+                </label>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-main">
                 <div class="setting-label">清空运行日志</div>
                 <div class="setting-desc">清空全部运行日志，操作不可恢复；当日签到记录会保留，不会重复签到。</div>
               </div>
@@ -7366,6 +7378,7 @@ async function loadAppSettings(d){
   if (el("checkinTimeRange")) el("checkinTimeRange").value = d.checkin_time_range || "06:00-09:00";
   if (el("relayPortInput")) el("relayPortInput").value = d.relay_port || 3667;
   renderStrmReverseBadge(d.strm_reverse_delete);
+  renderCleanupSwitch(d);
 }
 async function saveCfgBool(ctlId, key){
   // 兼容旧调用（不再有 onchange 引用）；新逻辑走 saveXxxCfg 页级保存
@@ -7824,6 +7837,24 @@ async function pollLog(){
   }
   if (atBottom) scrollLogToBottom();
 }
+/* 热更后自动清理备份：只删备份与遗留文件，不碰数据。 */
+function renderCleanupSwitch(cfg){
+  const cb = el("cleanupAfterHotfix");
+  if (!cb) return;
+  cb.checked = !cfg || cfg.cleanup_after_hotfix !== false;
+}
+async function toggleCleanupAfterHotfix(cb){
+  const on = !!(cb && cb.checked);
+  const r = await call("save_config", "POST", { cleanup_after_hotfix: on });
+  if (!r.success){
+    alert("保存失败：" + (r.message || ""));
+    if (cb) cb.checked = !on;
+    return;
+  }
+  if (typeof cfgSnapshot === "object" && cfgSnapshot) cfgSnapshot.cleanup_after_hotfix = on;
+  renderCleanupSwitch(cfgSnapshot);
+}
+
 async function clearLogs(){
   const ok = await openPhraseDialog({
     title: "清空运行日志",
