@@ -4039,20 +4039,82 @@ class Server {
     try {
       const config = this.store.getConfig();
       const shouldWatch = Boolean(config.enabled) && this._hasWatchableMappings(config);
-      const running = this._fileWatcher.status().running;
+      let running = this._fileWatcher.status().running;
       if (shouldWatch && !running) {
-        this._fileWatcher.start();
-        this.recordLog("检测到上传映射，文件监听已自动开启", "DEBUG", "WATCH");
+        try {
+          this._fileWatcher.start();
+          running = this._fileWatcher.status().running;
+          if (running) {
+            this.recordLog("检测到上传映射，文件监听已自动开启", "DEBUG", "WATCH");
+            this._watchStartRetries = 0;
+          } else {
+            this._noteWatchStartFailure("start 返回后仍未运行");
+          }
+        } catch (err) {
+          this._noteWatchStartFailure(err && err.message ? err.message : String(err));
+        }
       } else if (!shouldWatch && running) {
         this._fileWatcher.stop();
+        running = this._fileWatcher.status().running;
         this.recordLog("无可用上传映射，文件监听已自动关闭（空闲不轮询）", "INFO", "WATCH");
       }
-      // watch_enabled 兼容字段：跟随实际状态，不再由用户开关控制。
-      if (Boolean(config.watch_enabled) !== shouldWatch) {
-        this.store.updateConfig({ watch_enabled: shouldWatch });
+      // watch_enabled 是兼容字段：写的是「实际运行态」，不是「想不想监听」。
+      // 这样界面读到的状态与真实一致，不会出现「显示监听中、其实停着」。
+      if (Boolean(config.watch_enabled) !== running) {
+        this.store.updateConfig({ watch_enabled: running });
       }
+      // 想监听但没跑起来（例如启动时挂载还没就绪）→ 拉起重试定时器。
+      if (shouldWatch && !running) this._scheduleWatchRetry();
+      else this._clearWatchRetry();
     } catch (err) {
       console.warn(`同步文件监听状态失败：${err.message}`);
+    }
+  }
+
+  /** 想监听却没跑起来时的重试调度：每 60 秒重试一次，最多 30 次（约 30 分钟）。 */
+  _scheduleWatchRetry() {
+    if (this._watchRetryTimer) return;
+    this._watchStartRetries = Number(this._watchStartRetries) || 0;
+    this._watchRetryTimer = setInterval(() => {
+      const config = this.store.getConfig();
+      const shouldWatch = Boolean(config.enabled) && this._hasWatchableMappings(config);
+      if (!shouldWatch) { this._clearWatchRetry(); return; }
+      if (this._fileWatcher.status().running) { this._clearWatchRetry(); return; }
+      this._watchStartRetries += 1;
+      if (this._watchStartRetries > 30) {
+        this.recordLog(
+          "文件监听仍未恢复（已重试 30 次），请检查上传配对的本地目录是否可访问",
+          "ERROR", "WATCH"
+        );
+        this._clearWatchRetry();
+        return;
+      }
+      try {
+        this._fileWatcher.start();
+        if (this._fileWatcher.status().running) {
+          this.recordLog("文件监听已自动恢复（重试第 " + this._watchStartRetries + " 次）", "INFO", "WATCH");
+          this.store.updateConfig({ watch_enabled: true });
+          this._clearWatchRetry();
+        }
+      } catch (err) {
+        this._noteWatchStartFailure(err && err.message ? err.message : String(err));
+      }
+    }, 60000);
+    if (typeof this._watchRetryTimer.unref === "function") this._watchRetryTimer.unref();
+  }
+
+  _clearWatchRetry() {
+    if (this._watchRetryTimer) {
+      clearInterval(this._watchRetryTimer);
+      this._watchRetryTimer = null;
+    }
+  }
+
+  _noteWatchStartFailure(reason) {
+    this._watchStartRetries = Number(this._watchStartRetries) || 0;
+    // 前两次只写 WARN，之后每 5 次一条，避免刷屏
+    if (this._watchStartRetries < 2 || this._watchStartRetries % 5 === 0) {
+      this.recordLog("文件监听启动失败：" + reason + "（将每 60 秒自动重试）", "WARN", "WATCH");
     }
   }
 
@@ -4827,8 +4889,10 @@ class Server {
       // 常驻化后：running 反映 watcher 真实运行态；enabled 保留兼容字段（watch_enabled）。
       const running = this._fileWatcher.status().running;
       return ok({
-        enabled: Boolean(config.watch_enabled),
+        // enabled 与 running 同源：界面只可能看到真实状态，不会「显示监听中其实停着」
+        enabled: running,
         running,
+        wanted: Boolean(config.enabled) && this._hasWatchableMappings(config),
         has_mappings: this._hasWatchableMappings(config),
         watch: this._fileWatcher.status(),
         risk: this._riskStatus(),
