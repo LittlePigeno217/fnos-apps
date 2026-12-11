@@ -6165,6 +6165,60 @@ class Server {
     }
   }
 
+
+  /** 只负责把一个媒体条目对应的附件（字幕/刮削）落盘；由写 .strm 之前的预扫调用。
+   *  口径与原来逐个文件处理时完全一致：字幕按媒体名匹配、刮削按目录去重。 */
+  async _copySidecarsForTarget(client, target, outName, sidecarMap, counts, sidecarFailed, sidecarScrapeDone, timing, report) {
+    // 附带云端 sidecar（字幕 + 刮削）：同目录匹配 → 下载/跳过/计数，播放器自动加载。
+    // 无论 .strm 本次是否重写（内容一致跳过）都会检查 sidecar 自身状态：
+    // 既有的 size 一致 → 跳过计数；缺失/不同 → 补下载（覆盖上次失败或后添加的附件）。
+    const copySidecar =
+      this.store.getConfig().strm_copy_sidecar ??
+      this.store.getConfig().strm_add_subtitles !== false;
+    if (copySidecar) {
+      const relOut = String(outName).replace(/\\/g, "/");
+      const dirKey = path.posix.dirname(relOut);
+      const sidecars = sidecarMap.get(dirKey === "." ? "" : dirKey) || [];
+      if (sidecars.length) {
+        // 附属文件下载/跳过/失败同样计入任务进度（1.4.9 修复前端字幕/刮削数一直为 0）。
+        const before = {
+          subtitles: counts.subtitles,
+          subtitles_skipped: counts.subtitles_skipped,
+          subtitles_errors: counts.subtitles_errors,
+          scrapes: counts.scrapes,
+          scrapes_skipped: counts.scrapes_skipped,
+          scrapes_errors: counts.scrapes_errors,
+        };
+        const base = path.basename(relOut).replace(/\.strm$/i, "").toLowerCase();
+        const outDir = path.dirname(target.outputPath);
+        for (const sidecar of sidecars) {
+          if (sidecar.kind === "subtitle") {
+            if (path.basename(sidecar.name).replace(/\.[^.]+$/, "").toLowerCase() !== base) continue;
+            counts.subtitles_skipped += await this._copySidecarFile(client, sidecar, outDir, counts, "字幕", sidecarFailed, timing);
+          } else {
+            // 同一目录下所有媒体文件的 outDir 相同，刮削件的落盘路径也相同 → 每轮只处理一次。
+            // 判据不影响"哪些文件会被复制"：原来命中过的，改完仍由该目录的第一个媒体文件复制。
+            const scrapeKey = `${dirKey}\u0000${sidecar.pickcode || sidecar.name}`;
+            if (sidecarScrapeDone.has(scrapeKey)) continue;
+            sidecarScrapeDone.add(scrapeKey);
+            counts.scrapes_skipped += await this._copySidecarFile(client, sidecar, outDir, counts, "刮削", sidecarFailed, timing);
+          }
+        }
+        const delta = {
+          subtitles: counts.subtitles - before.subtitles,
+          subtitles_skipped: counts.subtitles_skipped - before.subtitles_skipped,
+          subtitles_errors: counts.subtitles_errors - before.subtitles_errors,
+          scrapes: counts.scrapes - before.scrapes,
+          scrapes_skipped: counts.scrapes_skipped - before.scrapes_skipped,
+          scrapes_errors: counts.scrapes_errors - before.scrapes_errors,
+        };
+        if (report && Object.values(delta).some((value) => value !== 0)) {
+          report(Object.assign({ phase: "write" }, delta));
+        }
+      }
+    }
+  }
+
   /** 毫秒 → 人类可读（保留 1 位小数，够判断量级） */
   _fmtMs(ms) {
     const v = Math.max(0, Number(ms) || 0);
@@ -6512,7 +6566,35 @@ class Server {
     const sidecarScrapeDone = new Set();
     // 1.6.4 性能：失败负缓存（作用域＝本次同步，Set 随函数返回即失效，不落盘、不跨会话）。
     const sidecarFailed = new Set();
+    // 1.10.x：先把封面/刮削/字幕全部落盘，再写 .strm。
+    // 这样播放器扫到播放文件时，同目录附件已经就位，不会出现「先有壳、后补图」。
     const createdDirs = new Set();
+    let sidecarLimitErr = null;
+    const copySidecarConfig =
+      this.store.getConfig().strm_copy_sidecar ?? this.store.getConfig().strm_add_subtitles !== false;
+    if (copySidecarConfig) {
+      for (const [sideOutName, sideTarget] of expectedByRel) {
+        if (this._strmCancelled() || sidecarLimitErr) break;
+        await yieldIfDue();
+        try {
+          await this._copySidecarsForTarget(
+            client, sideTarget, sideOutName, sidecarMap, counts, sidecarFailed, sidecarScrapeDone, timing, report
+          );
+        } catch (err) {
+          // 上游限流不是「附件失败」：必须原样上抛，由任务终态统一记 error（与写 .strm 同口径）
+          if (err instanceof U115AccessLimitError) {
+            // 限流不在预扫阶段立即中断：.strm 写入是本地操作，跑完再统一上抛，
+            // 这样计数口径与改造前一致（普通写失败照常累计，限流最后记 1 次）。
+            sidecarLimitErr = err;
+            break;
+          }
+          // 其它附件失败只影响附件，不挡 .strm 写入（与原行为一致：逐文件 try 里也是单独计数）
+          counts.errors += 1;
+          if (report) report({ phase: "write", errors: 1 });
+          console.warn(`[STRM] 附件写入失败 ${sideTarget.outputPath}：${err.message}`);
+        }
+      }
+    }
     for (const [outName, target] of expectedByRel) {
       if (this._strmCancelled()) break;
       await yieldIfDue();
@@ -6594,54 +6676,6 @@ class Server {
           try { existsNow = fs.existsSync(target.outputPath); } catch { existsNow = false; }
           if (existsNow) this._clearRebuildPending(target.outputPath);
         }
-        // 附带云端 sidecar（字幕 + 刮削）：同目录匹配 → 下载/跳过/计数，播放器自动加载。
-        // 无论 .strm 本次是否重写（内容一致跳过）都会检查 sidecar 自身状态：
-        // 既有的 size 一致 → 跳过计数；缺失/不同 → 补下载（覆盖上次失败或后添加的附件）。
-        const copySidecar =
-          this.store.getConfig().strm_copy_sidecar ??
-          this.store.getConfig().strm_add_subtitles !== false;
-        if (copySidecar) {
-          const relOut = String(outName).replace(/\\/g, "/");
-          const dirKey = path.posix.dirname(relOut);
-          const sidecars = sidecarMap.get(dirKey === "." ? "" : dirKey) || [];
-          if (sidecars.length) {
-            // 附属文件下载/跳过/失败同样计入任务进度（1.4.9 修复前端字幕/刮削数一直为 0）。
-            const before = {
-              subtitles: counts.subtitles,
-              subtitles_skipped: counts.subtitles_skipped,
-              subtitles_errors: counts.subtitles_errors,
-              scrapes: counts.scrapes,
-              scrapes_skipped: counts.scrapes_skipped,
-              scrapes_errors: counts.scrapes_errors,
-            };
-            const base = path.basename(relOut).replace(/\.strm$/i, "").toLowerCase();
-            const outDir = path.dirname(target.outputPath);
-            for (const sidecar of sidecars) {
-              if (sidecar.kind === "subtitle") {
-                if (path.basename(sidecar.name).replace(/\.[^.]+$/, "").toLowerCase() !== base) continue;
-                counts.subtitles_skipped += await this._copySidecarFile(client, sidecar, outDir, counts, "字幕", sidecarFailed, timing);
-              } else {
-                // 同一目录下所有媒体文件的 outDir 相同，刮削件的落盘路径也相同 → 每轮只处理一次。
-                // 判据不影响"哪些文件会被复制"：原来命中过的，改完仍由该目录的第一个媒体文件复制。
-                const scrapeKey = `${dirKey}\u0000${sidecar.pickcode || sidecar.name}`;
-                if (sidecarScrapeDone.has(scrapeKey)) continue;
-                sidecarScrapeDone.add(scrapeKey);
-                counts.scrapes_skipped += await this._copySidecarFile(client, sidecar, outDir, counts, "刮削", sidecarFailed, timing);
-              }
-            }
-            const delta = {
-              subtitles: counts.subtitles - before.subtitles,
-              subtitles_skipped: counts.subtitles_skipped - before.subtitles_skipped,
-              subtitles_errors: counts.subtitles_errors - before.subtitles_errors,
-              scrapes: counts.scrapes - before.scrapes,
-              scrapes_skipped: counts.scrapes_skipped - before.scrapes_skipped,
-              scrapes_errors: counts.scrapes_errors - before.scrapes_errors,
-            };
-            if (report && Object.values(delta).some((value) => value !== 0)) {
-              report(Object.assign({ phase: "write" }, delta));
-            }
-          }
-        }
       } catch (err) {
         counts.errors += 1;
         if (report) report({ phase: "write", errors: 1 });
@@ -6661,6 +6695,11 @@ class Server {
         console.warn(`[STRM] 写入失败 ${target.outputPath}：${err.message}${__frame ? "（" + __frame.trim() + "）" : ""}`);
         if (writeFailures.length < 20) writeFailures.push(`${outName}：${err.message}`);
       }
+    }
+    // 预扫阶段的限流：等 .strm 循环跑完再上抛（计数口径与改造前一致）
+    if (sidecarLimitErr) {
+      sidecarLimitErr.partialCounts = Object.assign({}, counts);
+      throw sidecarLimitErr;
     }
     // 写入阶段被取消：跳过失效清理与记账，已写文件由下次同步修正
     if (this._strmCancelled()) return this._strmTimingDone(mapping, timing, counts);
