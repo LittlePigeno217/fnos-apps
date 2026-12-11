@@ -158,6 +158,23 @@ function httpRequestError(method, url, status, response) {
   err.status = status;
   err.statusCode = status;
   err.response = response || null;
+  // 对象存储的策略性拒绝：重试没有意义（策略不会自愈），直接定死原因并标记不重试。
+  if (status === 403 || status === 401) {
+    const body = snippet || "";
+    const isOss = /aliyuncs\.com/i.test(String(url || ""));
+    if (/<Code>\s*SecondLevelDomainForbidden/i.test(body) || (isOss && /<Code>\s*AccessDenied/i.test(body))) {
+      const policyErr = new U115ApiError(
+        /SecondLevelDomainForbidden/i.test(body)
+          ? "115 对象存储拒绝了上传地址（必须用「桶名.域名」形态访问）。这是对方策略收紧，重试也不会成功；请升级到最新版本，或换时间段再试"
+          : "115 对象存储拒绝访问（签名或桶策略不认）。重试不会成功；请重新登录 115 或换账号后重试"
+      );
+      policyErr.name = "OssPolicyError";
+      policyErr.noRetry = true;      // 交给 _retryWithDelay：不再退避重试
+      policyErr.status = status;
+      policyErr.cause = err;
+      return policyErr;
+    }
+  }
   return err;
 }
 
@@ -1231,16 +1248,31 @@ class U115Client {
 
   // ───── OSS 分片上传 ─────
   async _getUploadToken() {
-    const payload = await this._request("GET", "/open/upload/get_token", {
-      rateLimitRoute: "upload_control",
-      timeout: this.uploadRequestTimeout * 1000,
-    });
-    const token = this._responseData(payload);
     const required = ["AccessKeyId", "AccessKeySecret", "SecurityToken", "endpoint"];
-    if (!token || typeof token !== "object" || required.some((key) => !token[key])) {
-      throw new U115ApiError("获取 115 上传凭证失败");
+    // 115 偶尔不返回对象存储凭证（可能是账号权限或接口波动）：
+    // 短退避重试 3 次（300 / 800 / 1500ms），仍拿不到就明确说原因，别让上层猜。
+    // 注意 sleep() 的单位是「秒」，不是毫秒
+    const delays = [0.3, 0.8, 1.5];
+    let lastReason = "";
+    for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+      const payload = await this._request("GET", "/open/upload/get_token", {
+        rateLimitRoute: "upload_control",
+        timeout: this.uploadRequestTimeout * 1000,
+      });
+      const token = this._responseData(payload);
+      if (token && typeof token === "object") {
+        const missing = required.filter((key) => !token[key]);
+        if (!missing.length) return token;
+        lastReason = "缺少字段 " + missing.join("/");
+      } else {
+        lastReason = "响应里没有凭证对象";
+      }
+      if (attempt < delays.length) await sleep(delays[attempt]);
     }
-    return token;
+    throw new U115ApiError(
+      "115 未返回对象存储凭证（" + (lastReason || "未知原因") + "），已短退避重试 3 次仍失败；" +
+      "常见于账号权限受限或 115 接口临时异常，本次跳过该文件，稍后再试"
+    );
   }
 
   /**
@@ -1288,10 +1320,18 @@ class U115Client {
   }
 
   // OSS 请求使用虚拟主机风格 URL：https://<bucket>.<host>/<object>
-  // 115 要求必须用三级域名（Third Level Domain），路径风格会返回 403。
+  // 115 要求必须用三级域名（Third Level Domain），路径风格会返回
+  // 403 SecondLevelDomainForbidden。
+  // 注意：115 有时直接返回「已带桶前缀」的 endpoint，这种情况不能再拼一次，
+  // 否则会变成 bucket.bucket.host（DNS 解析失败，报错更难懂）。
   static _ossEndpointUrl(endpoint, bucketName) {
     const u = new URL(endpoint);
-    return `${u.protocol}//${bucketName}.${u.host}`;
+    const host = String(u.host || "");
+    const bucket = String(bucketName || "").trim();
+    if (bucket && host.toLowerCase().startsWith(bucket.toLowerCase() + ".")) {
+      return `${u.protocol}//${host}`;
+    }
+    return `${u.protocol}//${bucket}.${host}`;
   }
 
   static _ossUrlPath(objectName) {
@@ -1444,6 +1484,7 @@ class U115Client {
         return await fn(attempt);
       } catch (err) {
         lastError = err;
+        if (err && err.noRetry === true) throw err;   // 策略性拒绝：不重试，直接上报原因
         if (attempt < attempts) {
           // 指数退避 + 上限（1.3.5）：EPIPE/连接重置等瞬时错误退避重试，退避封顶 30s，
           // 且 attempts 有界（uploadPartAttempts=3），超限即向上抛出——由上层扫描循环记入
@@ -2377,6 +2418,7 @@ function httpDownloadToFile(url, options, outputPath, onChunk) {
 
 module.exports = {
   U115Client,
+  httpRequestError,
   UploadResult,
   PlaybackCopy,
   U115AuthError,
