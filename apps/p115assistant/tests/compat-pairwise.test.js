@@ -139,7 +139,8 @@ for (const group of GROUPS) {
       assert.equal(cfg.upload_generate_strm, v[2] === 1, "A: upload_generate_strm 未生效");
       assert.equal(cfg.upload_delete_source, v[3] === 1, "A: upload_delete_source 未生效");
       assert.equal(cfg.strm_reverse_delete, v[5] === 1, "A: strm_reverse_delete 未生效");
-      assert.equal(cfg.strm_delete_intent_record, v[6] === 1, "A: strm_delete_intent_record 未生效");
+      // P1：记录开关已下线（恒开），这个维度改为校验「不再出现在配置里」
+      assert.equal(cfg.strm_delete_intent_record, undefined, "A: 记录开关应已下线");
       assert.equal(cfg.dup_enabled, v[7] === 1, "A: dup_enabled 未生效");
       assert.equal(cfg.strm_shadow_ledger, v[9] === 1, "A: strm_shadow_ledger 未生效");
       assert.equal(cfg.strm_timing, v[10] === 1, "A: strm_timing 未生效");

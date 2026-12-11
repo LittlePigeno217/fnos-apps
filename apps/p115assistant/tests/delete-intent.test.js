@@ -450,38 +450,27 @@ test("T7 通道③对照：无删除意图时单文件即时生成正常工作",
 test("T8 意图配置键：默认值、可编辑项可保存，保留天数已固定不可改", async () => {
   const { server, store } = makeServer();
   const config = store.getConfig();
-  assert.equal(config.strm_delete_intent_record, true, "默认开启记录（零云端副作用）");
-  assert.equal(config.strm_intent_poll_seconds, 30);
-  assert.equal(config.strm_intent_retention_days, 90);
-  assert.equal(config.strm_intent_max_entries, 500);
+  assert.equal(config.strm_intent_retention_days, 90, "保留天数固定 90 天");
+  // P1：记录开关 / 复查间隔 / 条数上限三个键已下线（记录恒开、间隔固定、条数只做兜底）
+  for (const gone of ["strm_delete_intent_record", "strm_intent_poll_seconds", "strm_intent_max_entries"]) {
+    assert.equal(Object.prototype.hasOwnProperty.call(config, gone), false, `${gone} 应已下线`);
+  }
 
   const saved = await server.saveConfig({
-    strm_delete_intent_record: true,
-    strm_intent_poll_seconds: "45",
     strm_intent_retention_days: "30",
-    strm_intent_max_entries: "120",
+    strm_reverse_delete: false,
   });
   assert.equal(saved && saved.success, true, `saveConfig 失败：${saved && saved.message}`);
   const after = new Store(store.dir).getConfig();
-  assert.equal(after.strm_intent_poll_seconds, 45);
   assert.equal(after.strm_intent_retention_days, 90, "保留天数固定 90 天，保存时传入的值不生效");
-  assert.equal(after.strm_intent_max_entries, 120);
   assert.equal(after.strm_reverse_delete, false, "不得因为记录意图而顺带打开反向删除");
 });
 
 test("T8 白名单：可编辑项保留，已固定的保留天数移出白名单", () => {
   const { EDITABLE_CONFIG_FIELDS, PUBLIC_CONFIG_FIELDS } = require("../fnos/app/server/server");
-  const keys = [
-    "strm_delete_intent_record",
-    "strm_intent_poll_seconds",
-    "strm_intent_max_entries",
-  ];
-  for (const key of keys) {
-    assert.ok(EDITABLE_CONFIG_FIELDS.has(key), `EDITABLE_CONFIG_FIELDS 缺少 ${key}`);
-    assert.ok(PUBLIC_CONFIG_FIELDS.has(key), `PUBLIC_CONFIG_FIELDS 缺少 ${key}`);
-  }
-  // 保留天数已固定 90 天：不再暴露，也不允许接口修改
-  for (const fixed of ["strm_intent_retention_days", "strm_delete_poll_seconds", "strm_retransfer_journal"]) {
+  // 保留天数已固定 90 天；记录开关 / 复查间隔 / 条数上限已下线：都不再暴露、不允许接口修改
+  for (const fixed of ["strm_intent_retention_days", "strm_delete_poll_seconds", "strm_retransfer_journal",
+                       "strm_delete_intent_record", "strm_intent_poll_seconds", "strm_intent_max_entries"]) {
     assert.equal(EDITABLE_CONFIG_FIELDS.has(fixed), false, `${fixed} 不应再可编辑`);
     assert.equal(PUBLIC_CONFIG_FIELDS.has(fixed), false, `${fixed} 不应再对外暴露`);
   }
@@ -509,14 +498,15 @@ test("T9 关闭态扫描：账本有、磁盘无 → 记意图且零云端调用
   assert.equal(server._intents().blocking(file), false, "恢复后必须撤销意图");
 });
 
-test("T9 关闭态：strm_delete_intent_record=false 时不记录（可关断）", async () => {
-  const { outDir, server } = makeServer();
-  server.store.updateConfig({ strm_delete_intent_record: false });
+test("T9 记录开关已下线：配置里写什么都照常记录（恒开）", async () => {
+  const { outDir, server, store } = makeServer();
+  store.updateConfig({ strm_delete_intent_record: false });   // 已下线的键，写了也不生效
+  assert.equal(Object.prototype.hasOwnProperty.call(store.getConfig(), "strm_delete_intent_record"), false);
   const file = path.join(outDir, "a.strm");
   seedRecord(server, file, {});
   const summary = await server._sweepIntents();
-  assert.equal(summary.missing, 0);
-  assert.equal(server._intents().blocking(file), false);
+  assert.equal(summary.missing, 1, "关闭态扫描仍要记意图");
+  assert.equal(server._intents().blocking(file), true);
 });
 
 // ───── T10 端到端：开 → 关 → 删 → 再开 → 全量同步，.strm 不回来、云端不动 ─────

@@ -225,9 +225,6 @@ const PUBLIC_CONFIG_FIELDS = new Set([
   "upload_generate_strm",
   "upload_delete_source",
   "strm_reverse_delete",
-  "strm_delete_intent_record",
-  "strm_intent_poll_seconds",
-  "strm_intent_max_entries",
   "strm_shadow_ledger",
   "strm_auto_delete",
   "strm_deep_scan_minutes",
@@ -259,9 +256,8 @@ const CONFIG_LABELS = {
   rate_limit_profile: "限流策略", upload_mappings: "上传配对",
   upload_include_sidecars: "附属文件", upload_generate_strm: "上传后生成播放文件",
   upload_delete_source: "上传后删除源文件", strm_reverse_delete: "反向删除",
-  strm_delete_poll_seconds: "反向删除检查间隔", strm_delete_intent_record: "删除前记录事务",
-  strm_intent_poll_seconds: "事务复查间隔", strm_intent_retention_days: "事务记录保留天数",
-  strm_intent_max_entries: "事务记录条数上限", strm_shadow_ledger: "同步情况检查",
+  strm_delete_poll_seconds: "反向删除检查间隔", strm_intent_retention_days: "事务记录保留天数",
+  strm_shadow_ledger: "同步情况检查",
   strm_retransfer_journal: "重传记录", strm_auto_delete: "自动删除",
   strm_shadow_interval_seconds: "同步检查间隔", strm_shadow_max_items: "同步检查条目上限",
   upload_conflict_policy: "身份冲突处理方式", upload_media_extensions: "媒体扩展名",
@@ -292,9 +288,6 @@ const EDITABLE_CONFIG_FIELDS = new Set([
   "upload_generate_strm",
   "upload_delete_source",
   "strm_reverse_delete",
-  "strm_delete_intent_record",
-  "strm_intent_poll_seconds",
-  "strm_intent_max_entries",
   "strm_shadow_ledger",
   "strm_auto_delete",
   "strm_deep_scan_minutes",
@@ -2921,6 +2914,10 @@ class Server {
         }
       } catch (err) { /* 固定值失败不影响启动 */ }
       try {
+        // P1：三个已下线的配置键（记录开关 / 复查间隔 / 条数上限）从配置文件里清掉
+        store.dropConfigKeys(["strm_delete_intent_record", "strm_intent_poll_seconds", "strm_intent_max_entries"]);
+      } catch (err) { /* 清理失败不影响启动 */ }
+      try {
         const cfg0 = store.getConfig();
         if (cfg0.strm_auto_delete_migrated !== true) {
           const wasOn = cfg0.strm_auto_delete === true;
@@ -3396,27 +3393,12 @@ class Server {
     if (Object.prototype.hasOwnProperty.call(updates, "strm_timing")) {
       updates.strm_timing = updates.strm_timing !== false;
     }
-    if (Object.prototype.hasOwnProperty.call(updates, "strm_delete_intent_record")) {
-      updates.strm_delete_intent_record = updates.strm_delete_intent_record !== false;
-    }
     // 1.6.9：连带清理侧车是破坏性能力，默认关。只有明确 true / "true" / 1 / "on" / "yes" 才开启，
     // 其余（false / 0 / "false" / 空串 / 缺省）一律视为关闭 —— 避免表单空值把它误开。
     if (Object.prototype.hasOwnProperty.call(updates, "strm_cleanup_sidecars")) {
       const raw = updates.strm_cleanup_sidecars;
       updates.strm_cleanup_sidecars =
         raw === true || raw === 1 || ["true", "1", "on", "yes"].includes(String(raw).trim().toLowerCase());
-    }
-    if (Object.prototype.hasOwnProperty.call(updates, "strm_intent_poll_seconds")) {
-      const raw = String(updates.strm_intent_poll_seconds === undefined ? "" : updates.strm_intent_poll_seconds).trim();
-      let seconds = 30;
-      if (raw !== "") {
-        if (!/^\d+$/.test(raw)) return error("删除意图扫描间隔必须为 10-300 秒");
-        seconds = parseInt(raw, 10);
-        if (!Number.isFinite(seconds) || seconds < 10 || seconds > 300) {
-          return error("删除意图扫描间隔必须为 10-300 秒");
-        }
-      }
-      updates.strm_intent_poll_seconds = seconds;
     }
     if (Object.prototype.hasOwnProperty.call(updates, "strm_intent_retention_days")) {
       const raw = String(updates.strm_intent_retention_days === undefined ? "" : updates.strm_intent_retention_days).trim();
@@ -3429,18 +3411,6 @@ class Server {
         }
       }
       updates.strm_intent_retention_days = days;
-    }
-    if (Object.prototype.hasOwnProperty.call(updates, "strm_intent_max_entries")) {
-      const raw = String(updates.strm_intent_max_entries === undefined ? "" : updates.strm_intent_max_entries).trim();
-      let maxEntries = 500;
-      if (raw !== "") {
-        if (!/^\d+$/.test(raw)) return error("删除意图条数上限必须为 10-20000");
-        maxEntries = parseInt(raw, 10);
-        if (!Number.isFinite(maxEntries) || maxEntries < 10 || maxEntries > 20000) {
-          return error("删除意图条数上限必须为 10-20000");
-        }
-      }
-      updates.strm_intent_max_entries = maxEntries;
     }
     if (!Object.keys(updates).length) {
       return error("没有可保存的配置项");
@@ -3467,10 +3437,7 @@ class Server {
         this._syncStrmDeleteWatcher();
       }
       // P0-4 删除意图台账：记录开关/间隔/保留期变更 → 重建台账（应用新保留期）并重排扫描。
-      if (["strm_delete_intent_record", "strm_intent_poll_seconds",
-           "strm_intent_retention_days", "strm_intent_max_entries"].some(
-        (k) => Object.prototype.hasOwnProperty.call(updates, k)
-      )) {
+      if (Object.prototype.hasOwnProperty.call(updates, "strm_intent_retention_days")) {
         this._intentLedger = null;
         this._syncIntentSweeper();
       }
@@ -4131,7 +4098,7 @@ class Server {
     try {
       const config = this.store.getConfig();
       retentionDays = parseInt(config.strm_intent_retention_days, 10);
-      maxEntries = parseInt(config.strm_intent_max_entries, 10);
+      maxEntries = 500;   // 已固定：按天数淘汰，条数上限只做兜底
     } catch { /* 配置暂不可读：走模块默认值 */ }
     this._intentLedger = new DeleteIntentLedger({
       dataDir: this.store.dir || this.store._dir || null,
@@ -4356,6 +4323,37 @@ class Server {
     }
   }
 
+  /** 统一入口：应用自己删的播放文件，按来源打标签。
+   *  source: upload_delete_source（上传后删源）| dup（查重清理）
+   *          | sync_cleanup（同步失效清理）| retransfer（重传换身份）
+   *  只做登记：让删除检测（事件 / 轮询）知道「这是自己人干的」，不参与任何删除判定。 */
+  _noteSelfDelete(filePath, source) {
+    const key = String(filePath || "");
+    if (!key) return false;
+    const label = {
+      upload_delete_source: "上传后删源",
+      dup: "查重清理",
+      sync_cleanup: "同步清理",
+      retransfer: "重传换身份",
+    }[String(source || "")] || String(source || "应用自删");
+    try {
+      this._strmDeleteWatcher.noteSelfUnlink(key);
+      this._strmDeleteWatcher.noteSelfCleaned(key);
+    } catch (err) { /* 监听器不可用也不影响主流程 */ }
+    try {
+      this.recordLog("应用自删（" + label + "）：" + path.basename(key), "DEBUG", "STRM");
+    } catch (err) { /* 日志失败不影响主流程 */ }
+    return true;
+  }
+
+  /** 删除没成功时把登记撤掉，避免「其实没删」却留下自删标签。 */
+  _clearSelfDelete(filePath) {
+    const key = String(filePath || "");
+    if (!key) return false;
+    try { this._strmDeleteWatcher.clearSelfUnlink(key); } catch (err) { /* 忽略 */ }
+    return true;
+  }
+
   _projectionBlocked(filePath) {
     if (!filePath) return false;
     let key;
@@ -4373,7 +4371,7 @@ class Server {
   }
 
   _intentSweepSeconds(config) {
-    const raw = parseInt((config || this.store.getConfig()).strm_intent_poll_seconds, 10);
+    const raw = 30;   // 已固定：合并进主轮询，不再单独配置
     if (!Number.isFinite(raw)) return 30;
     return Math.min(300, Math.max(10, raw));
   }
@@ -4382,7 +4380,7 @@ class Server {
   _syncIntentSweeper() {
     try {
       const config = this.store.getConfig();
-      const wanted = config.strm_delete_intent_record !== false && config.strm_reverse_delete !== true;
+      const wanted = config.strm_reverse_delete !== true;   // 记录开关已移除：恒开
       const seconds = this._intentSweepSeconds(config);
       if (!wanted) {
         if (this._intentSweepTimer) {
@@ -4420,7 +4418,7 @@ class Server {
     try {
       const config = this.store.getConfig();
       if (config.strm_reverse_delete === true) return summary;
-      if (config.strm_delete_intent_record === false) return summary;
+      // 记录开关已移除：恒开，不再有「关闭记录」这条分支
       const ledger = this._intents();
       const records = this._getStrmRecords();
       // 1.6.11（#17）：映射已删除的孤儿记录不再产生删除意图（避免台账被永久污染）
@@ -5124,8 +5122,8 @@ class Server {
             // 此处执行时账本已落盘，删源后即便崩溃也不会丢失该项上传记录。
             if (config.upload_delete_source) {
               try {
-                // 与增量清理链路一致：先告知监听器这是本应用自己删的，避免被当成用户删除写墓碑/触发反向删除
-                this._strmDeleteWatcher.noteSelfUnlink(filePath);
+                // 与本应用其它自删来源一致：先打「应用自删（上传后删源）」标签
+                this._noteSelfDelete(filePath, "upload_delete_source");
                 fs.unlinkSync(filePath);
                 deletedSource = true;
               } catch (delErr) {
@@ -7054,19 +7052,17 @@ class Server {
             //    反过来的话，一旦侧车删失败就再也找不到这个媒体的文件名线索 → 永久残留；
             //    而先删侧车失败时 .strm 还在，下一轮还会重试。
             if (sidecarCtx) this._removeMediaSidecars(sidecarCtx, candidate);
-            // 本应用自己的增量清理：标记后再删，目录监听不把它当成「用户删除」写墓碑。
-            this._strmDeleteWatcher.noteSelfUnlink(fullPath);
+            // 本应用自己的增量清理：先打「应用自删（同步清理）」标签再删；
+            // 同时登记给 _tick 的快照推断，并把路径记进本轮集合供账本清理豁免。
+            this._noteSelfDelete(fullPath, "sync_cleanup");
             fs.unlinkSync(fullPath);
-            // 1.6.5：同一件事也要登记给 _tick 的快照推断（它不查上面那个 15s 一次性标记），
-            // 并把路径记进本轮集合，供第 5 步的账本清理豁免（否则会落 source=sync 意图）。
-            this._strmDeleteWatcher.noteSelfCleaned(fullPath);
             removedByCleanup.add(path.resolve(fullPath));
             touchedDirs.add(path.dirname(fullPath));
             counts.removed += 1;
             if (report) report({ phase: "finalize", removed: 1 });
             console.log(`[STRM] 删除失效 STRM：${relPart}`);
           } catch (err) {
-            this._strmDeleteWatcher.clearSelfUnlink(fullPath);
+            this._clearSelfDelete(fullPath);
             counts.errors += 1;
             if (report) report({ phase: "finalize", errors: 1 });
             console.warn(`[STRM] 删除失败 ${relPart}：${err.message}`);
@@ -8845,7 +8841,7 @@ class Server {
     const self = !handoff;
     let suppressed = false;
     try {
-      if (self) watcher.noteSelfUnlink(p);
+      if (self) this._noteSelfDelete(p, "dup");
       // ① 抑制项同时带「查重自己删的」标记：反向删除看到就跳过，绝不判成用户删除
       this._dupSuppressAdd(p,groupKey,{
         cloudDelete: handoff ? "staged" : "skipped",
@@ -9421,6 +9417,8 @@ class Server {
         if (stat.isFile() && stat.size < 8192) current = fs.readFileSync(outPath, "utf8");
       } catch { /* 不存在 */ }
       const journalTx = Boolean(txId) && this._journalEnabled();
+      // 重传换身份：这条路径的播放文件马上会被改写，期间的短暂缺失不算用户删除
+      if (journalTx) this._noteSelfDelete(outPath, "retransfer");
       if (journalTx) {
         // R2-1：先写台账。台账写失败就停在「已提交待确认」，绝不再改写播放文件。
         if (!accountStrm()) {

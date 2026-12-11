@@ -53,12 +53,9 @@ const DEFAULT_CONFIG = {
   // 不管 strm_reverse_delete 是开是关，用户删 .strm 都记一条意图，用于
   //   ① 一票否决「删了又被同步重建」；② 后续阶段接执行器时的删除依据。
   // 关闭本键只影响「是否记录」，不会让已记录的意图消失。
-  strm_delete_intent_record: true,
   // 关闭态意图扫描间隔（秒，10-300）：只做账本 existsSync 对比，不调 115。
-  strm_intent_poll_seconds: 30,
   // 意图保留期：90 天或 500 条（先到者），只淘汰终态（deleted/absent/unresolved/failed）。
   strm_intent_retention_days: 90,
-  strm_intent_max_entries: 500,
   // P0 影子账本（1.6.0）：只读观测，把 strm 账本/上传账本/墓碑/快照推导成统一条目视图。
   // 不改变任何现有判定与行为，只在 <data>/shadow_report.json、shadow_items.json 落盘报告。
   // 关闭后不执行任何逻辑、不写任何文件，运行时行为与 1.5.0 完全一致。
@@ -318,6 +315,20 @@ class Store {
     }
     this.saveConfig(config);
     return config;
+  }
+
+  /** 删掉已下线的配置键（迁移用）：只从持久化文件里移除，不改值语义。 */
+  dropConfigKeys(keys) {
+    const config = this.getConfig();
+    let changed = false;
+    for (const key of keys || []) {
+      if (Object.prototype.hasOwnProperty.call(config, key)) {
+        delete config[key];
+        changed = true;
+      }
+    }
+    if (changed) this.saveConfig(config);
+    return changed;
   }
 
   _encryptConfig(config) {

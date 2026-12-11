@@ -2,6 +2,18 @@
 
 ## 未发布（2.0.6 内）
 
+### Changed
+
+- **P1：四种应用自删来源统一打标签**（上传删源 / 查重清理 / 同步失效清理 / 重传换身份），
+  统一走 `_noteSelfDelete(path, source)`：同时登记事件与轮询两套「自己人删的」标记，
+  并写一条「应用自删（来源）」的运行日志。删除检测看到标记一律跳过，判定行为不变。
+- **配置 8 个减到 5 个**：下线 `strm_delete_intent_record`（记录恒开）、
+  `strm_intent_poll_seconds`（固定并进主轮询）、`strm_intent_max_entries`（固定 500 兜底）。
+  启动时从配置文件里清掉这三个键；保留 `strm_reverse_delete`、`strm_auto_delete`、
+  `strm_delete_poll_seconds`、`strm_intent_retention_days`、`strm_retransfer_journal`。
+
+## 未发布（2.0.6 内）
+
 ### Fixed
 
 - **查重「只清本地」不再误删云端**：查重删除 .strm 时会给抑制项打上 `selfDeleted` 标记，
