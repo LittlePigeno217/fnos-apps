@@ -1704,6 +1704,16 @@ class StrmDeleteWatcher {
       if (this.tombstoneFor(key) || this._server._intents().get(key)) return true;
       entry = this._pickEntry({...dup.coords,name:"",dup_exact:true});
     } else entry = this._lookupTrackedEntry(key);
+    // B4：这条云端文件是用户在网盘页删的 → 不是「本地被删」，直接清账本，不排队、不删云端。
+    if (this._isCloudDeletedByUser(key, entry)) {
+      this.noteSelfCleaned(key);
+      this._removeEntry(key);
+      this._removeRecordByPath(key);
+      this._server.recordLog(
+        "跳过反向删除（云端文件是你在网盘页删的）：" + path.basename(key), "INFO", "STRM"
+      );
+      return false;
+    }
     if (!entry || (!entry.pickcode && !entry.name)) {
       // P0-5：这里原来是静默跳过（一条 WARN 之后 return），是「删了又回来」的成因之二：
       // 不落意图 → _projectionBlocked 不拦 → 下一次同步把 .strm 原样建回来，且无从查询。
@@ -2138,6 +2148,15 @@ class StrmDeleteWatcher {
             miss_count: prevMiss + 1,
             last_miss_at: Date.now(),
           });
+          continue;
+        }
+        // B4：云端文件是用户在网盘页删的 → 清掉本地残留与账本，不进待确认、不写意图
+        if (this._isCloudDeletedByUser(filePath, entry)) {
+          delete snapshot[filePath];
+          this._removeRecordByPath(filePath);
+          this._server.recordLog(
+            "跳过反向删除（云端文件是你在网盘页删的）：" + path.basename(filePath), "INFO", "STRM"
+          );
           continue;
         }
         // 查重「只清本地」留下的删除：带标记的直接跳过，不进待确认、不写意图
@@ -2801,6 +2820,21 @@ class StrmDeleteWatcher {
       dirs += 1;
     }
     return { dirs, shared };
+  }
+
+  /** B4：这条路径对应的云端文件，是不是用户在网盘页删掉的（台账里带标记）。 */
+  _isCloudDeletedByUser(filePath, entry) {
+    const marked = (rec) => !!(rec && (rec.cloud_deleted_by_user === true || rec.identity_stale === true));
+    if (marked(entry)) return true;
+    try {
+      const records = this._server._getStrmRecords();
+      for (const rec of Object.values(records)) {
+        if (!rec || typeof rec !== "object") continue;
+        if (String(rec.path || "") !== String(filePath || "")) continue;
+        if (marked(rec)) return true;
+      }
+    } catch (err) { /* 读不到账本按原流程 */ }
+    return false;
   }
 
   _removeEntry(filePath) {
@@ -3821,20 +3855,28 @@ class Server {
     return { updated, renamed, skipped };
   }
 
-  /** B3/R9-1：网盘页人工删了云端文件，对应台账记录标 identity_stale（反向删除不得再按名字兜底）。 */
-  _markRecordsIdentityStale(fileIds) {
-    const ids = new Set((fileIds || []).map((v) => String(v || "")));
-    if (!ids.size) return 0;
+  /**
+   * B4：网盘页人工删了云端文件 → 按 pickcode 命中台账记录并标记。
+   * 台账里只有 pickcode（从来没有 cloud_fileid），所以调用方必须先解析出 pickcode。
+   * 标记字段：cloud_deleted_by_user（权威）+ identity_stale/stale_at（兼容旧读法）。
+   */
+  _markRecordsCloudDeleted(pickcodes) {
+    const pcs = new Set((pickcodes || []).map((v) => String(v || "").trim()).filter(Boolean));
+    if (!pcs.size) return 0;
     try {
       const records = this._getStrmRecords();
       let changed = 0;
+      const now = Math.floor(Date.now() / 1000);
       for (const key of Object.keys(records)) {
         const rec = records[key];
-        if (!rec) continue;
-        const recId = String(rec.cloud_fileid || rec.fileid || "");
-        if (!recId || !ids.has(recId)) continue;
+        if (!rec || typeof rec !== "object") continue;
+        const pc = String(rec.pickcode || "").trim();
+        if (!pc || !pcs.has(pc)) continue;
+        if (rec.cloud_deleted_by_user === true) continue;
+        rec.cloud_deleted_by_user = true;
+        rec.cloud_deleted_at = now;
         rec.identity_stale = true;
-        rec.stale_at = Math.floor(Date.now() / 1000);
+        rec.stale_at = now;
         changed += 1;
       }
       if (changed) this._saveStrmRecords(records);
@@ -3855,18 +3897,30 @@ class Server {
     }
     const ids = [...new Set(rawIds.map((value) => String(value || "").trim()).filter(Boolean))];
     if (!ids.length) return error("没有要删的文件");
+    const client = this._getClient();
+    // B4：删除前先把 file_id 解析成 pickcode —— 台账里只存 pickcode，没有 file_id。
+    // 解析放在删除前，删完就查不到了。解析失败不影响删除，只是那一条无法标记。
+    const pickcodes = [];
+    for (const id of ids) {
+      try {
+        const item = await client.getItemById(id);
+        const pc = String((item && (item.pickcode || item.pc)) || "").trim();
+        if (pc) pickcodes.push(pc);
+      } catch (err) { /* 单个解析失败不阻断删除 */ }
+    }
     try {
-      await this._getClient().deleteFile(ids);
+      await client.deleteFile(ids);
     } catch (err) {
       this._invalidateBrowseCache();   // 1.6.6：失败也刷（部分成功/超时都可能不一致）
       console.error(`删除失败：${err.message}`);
       return error(`删除失败：${err.message}`);
     }
     this._invalidateBrowseCache();
-    // B3/R9-1：人工删除后，命中台账的记录标身份过期（只在事务开关打开时做，关闭态保持原样）
-    if (this._journalEnabled()) {
-      const stale = this._markRecordsIdentityStale(ids);
-      if (stale > 0) this.recordLog(`网盘页删除 ${ids.length} 项，已把 ${stale} 条台账记录标为身份过期`, "INFO", "STRM");
+    // B3/R9-1/B4：人工删了云端文件 → 按 pickcode 把台账记录标成「云端已被用户删除」。
+    // 标记之后，这个 .strm 将来消失时不会再被当成「用户删本地」去排队删云端。
+    const stale = this._markRecordsCloudDeleted(pickcodes);
+    if (stale > 0) {
+      this.recordLog(`网盘页删除 ${ids.length} 项，已把 ${stale} 条台账记录标为「云端已由你删除」`, "INFO", "STRM");
     }
     return ok(undefined, `已删除 ${ids.length} 项`);
   }

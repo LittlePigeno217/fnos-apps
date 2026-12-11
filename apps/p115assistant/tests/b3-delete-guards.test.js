@@ -40,6 +40,8 @@ function build(flagOn) {
 /** 假客户端：目标目录里正好有这条记录对应的媒体（用于验证「直删」不再被旧护栏拦住）。 */
 function mediaClient(seen) {
   return {
+    // B4：删除前会按 file_id 解析 pickcode（台账里只有 pickcode）
+    async getItemById() { return { pickcode: "PC-OLD", n: "a.mkv" }; },
     async getDirList() { return [{ n: "a.mkv", pc: "PC-OLD", fid: "1", fc: "1", fs: "10" }]; },
     async deleteFile(ids) { if (seen) seen.push(ids); return true; },
   };

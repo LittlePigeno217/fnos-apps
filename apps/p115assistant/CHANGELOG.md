@@ -4,6 +4,17 @@
 
 ### Fixed
 
+- **B4：网盘页删云端文件后的「标记身份过期」从没生效**。根因是台账里只存 `pickcode`，
+  从来没有 `cloud_fileid`，旧代码却按 file_id 匹配，命中数永远为 0。
+  现在：删除前先把 file_id 解析成 pickcode，删完按 pickcode 标记
+  `cloud_deleted_by_user / identity_stale`；之后这个 `.strm` 消失时直接清账本并记一条说明，
+  不再当成「用户删本地」去排队删云端。解析失败的条目照常删除，只是不标记。
+
+
+## 未发布（2.0.7 内）
+
+### Fixed
+
 - **功能版本一直显示 2.0.0**：根因是 `function_version` 读的是 `patches/current.json`
   （只记录「上次热更动作」，不热更就停在旧值）。现在按
   `runtime-manifest.json → VERSION → bootstrap 环境文件 → 配置版本` 取值，
