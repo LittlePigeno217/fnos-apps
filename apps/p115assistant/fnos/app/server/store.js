@@ -68,7 +68,7 @@ const DEFAULT_CONFIG = {
   // 单次观测的条目上限（超出只统计不落全量，防大库撑爆报告文件）
   strm_shadow_max_items: 20000,
   // B1：重传事务记录（默认关闭；关闭时不读写事务文件，行为与改造前一致）
-  strm_retransfer_journal: false,
+  strm_retransfer_journal: true,   // 恒开：重传期状态要留痕，不再提供开关
   // B4：自动删除（五条证据全中才动手）。默认关闭；关闭时一律转待确认。
   strm_auto_delete: false,
   // 一次性迁移标记：老配置里的「自动删除」升级后统一映射成「只提醒」

@@ -225,13 +225,10 @@ const PUBLIC_CONFIG_FIELDS = new Set([
   "upload_generate_strm",
   "upload_delete_source",
   "strm_reverse_delete",
-  "strm_delete_poll_seconds",
   "strm_delete_intent_record",
   "strm_intent_poll_seconds",
-  "strm_intent_retention_days",
   "strm_intent_max_entries",
   "strm_shadow_ledger",
-  "strm_retransfer_journal",
   "strm_auto_delete",
   "strm_deep_scan_minutes",
   "strm_shadow_interval_seconds",
@@ -295,13 +292,10 @@ const EDITABLE_CONFIG_FIELDS = new Set([
   "upload_generate_strm",
   "upload_delete_source",
   "strm_reverse_delete",
-  "strm_delete_poll_seconds",
   "strm_delete_intent_record",
   "strm_intent_poll_seconds",
-  "strm_intent_retention_days",
   "strm_intent_max_entries",
   "strm_shadow_ledger",
-  "strm_retransfer_journal",
   "strm_auto_delete",
   "strm_deep_scan_minutes",
   "strm_shadow_interval_seconds",
@@ -2565,7 +2559,8 @@ class StrmDeleteWatcher {
       // ② 其余三道是 B3 的事务语义保护，仍只在事务记录打开时生效（保持原语义）
       else if (this._server._journalEnabled()) {
         if (entry.identity_stale === true || String(entry.identity_stale) === "true") blockReason = "identity_stale";
-        else if (/^once:/.test(mappingId)) blockReason = "once_task";
+        // 一次性任务：自动档不删，用户显式确认过的照旧删（与改造前一致）
+        else if (/^once:/.test(mappingId) && !(options && options.confirmed === true)) blockReason = "once_task";
         else if (Number(entry.rebuild_guard_until || 0) > Date.now()) blockReason = "rebuild_guard";
       }
       if (blockReason) {
@@ -2896,6 +2891,21 @@ class Server {
     // 旧配置升级：老版本里「自动删除 = 开」在新语义下风险更高，统一映射成「只提醒」，
     // 用户要自动删必须自己再开一次（迁移只做一次，写标记后不再改配置）。
     setImmediate(() => {
+      try {
+        // 三个值固定不再暴露：轮询 10 秒、记录留 90 天、重传记录恒开
+        const cfgFixed = store.getConfig();
+        if (
+          Number(cfgFixed.strm_delete_poll_seconds) !== 10 ||
+          Number(cfgFixed.strm_intent_retention_days) !== 90 ||
+          cfgFixed.strm_retransfer_journal !== true
+        ) {
+          store.updateConfig({
+            strm_delete_poll_seconds: 10,
+            strm_intent_retention_days: 90,
+            strm_retransfer_journal: true,
+          });
+        }
+      } catch (err) { /* 固定值失败不影响启动 */ }
       try {
         const cfg0 = store.getConfig();
         if (cfg0.strm_auto_delete_migrated !== true) {
@@ -3331,6 +3341,10 @@ class Server {
     for (const [key, value] of Object.entries(payload)) {
       if (EDITABLE_CONFIG_FIELDS.has(key)) updates[key] = value;
     }
+    // 三个固定值不再暴露：每次保存都按固定值落库（外部传了也不认，历史旧值一并纠正）
+    updates.strm_delete_poll_seconds = 10;
+    updates.strm_intent_retention_days = 90;
+    updates.strm_retransfer_journal = true;
     // feishu_webhook 为 password 类型，fnOS 表单不回显当前值；空值表示“保持当前”，
     // 避免用户在运行设置修改其他项后误清空已有 Webhook（2026-09-18）。
     if (Object.prototype.hasOwnProperty.call(updates, "feishu_webhook") && !String(updates.feishu_webhook).trim()) {
@@ -3426,6 +3440,10 @@ class Server {
       if (comboError) return error(comboError);
       // 联动：STRM 基础连接变更 → 防抖 2s 自动触发一次同步重写（免等 watch）
       const before = this.store.getConfig();
+      // 三个固定值：不再对外暴露，外部传什么都按固定值落库
+      updates.strm_delete_poll_seconds = 10;
+      updates.strm_intent_retention_days = 90;
+      updates.strm_retransfer_journal = true;
       this.store.updateConfig(updates);
       const after = this.store.getConfig();
       this._syncWatcher();   // 常驻化：总开关（enabled）变更后对齐监听启停

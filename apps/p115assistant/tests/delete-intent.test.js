@@ -447,7 +447,7 @@ test("T7 通道③对照：无删除意图时单文件即时生成正常工作",
 
 // ───────────── T8 三处白名单 + saveConfig 端到端 ─────────────
 
-test("T8 意图配置键：默认值、updateConfig 持久化、saveConfig 端到端可保存", async () => {
+test("T8 意图配置键：默认值、可编辑项可保存，保留天数已固定不可改", async () => {
   const { server, store } = makeServer();
   const config = store.getConfig();
   assert.equal(config.strm_delete_intent_record, true, "默认开启记录（零云端副作用）");
@@ -464,22 +464,26 @@ test("T8 意图配置键：默认值、updateConfig 持久化、saveConfig 端�
   assert.equal(saved && saved.success, true, `saveConfig 失败：${saved && saved.message}`);
   const after = new Store(store.dir).getConfig();
   assert.equal(after.strm_intent_poll_seconds, 45);
-  assert.equal(after.strm_intent_retention_days, 30);
+  assert.equal(after.strm_intent_retention_days, 90, "保留天数固定 90 天，保存时传入的值不生效");
   assert.equal(after.strm_intent_max_entries, 120);
   assert.equal(after.strm_reverse_delete, false, "不得因为记录意图而顺带打开反向删除");
 });
 
-test("T8 白名单：四个新键同时在 EDITABLE / PUBLIC 集合中", () => {
+test("T8 白名单：可编辑项保留，已固定的保留天数移出白名单", () => {
   const { EDITABLE_CONFIG_FIELDS, PUBLIC_CONFIG_FIELDS } = require("../fnos/app/server/server");
   const keys = [
     "strm_delete_intent_record",
     "strm_intent_poll_seconds",
-    "strm_intent_retention_days",
     "strm_intent_max_entries",
   ];
   for (const key of keys) {
     assert.ok(EDITABLE_CONFIG_FIELDS.has(key), `EDITABLE_CONFIG_FIELDS 缺少 ${key}`);
     assert.ok(PUBLIC_CONFIG_FIELDS.has(key), `PUBLIC_CONFIG_FIELDS 缺少 ${key}`);
+  }
+  // 保留天数已固定 90 天：不再暴露，也不允许接口修改
+  for (const fixed of ["strm_intent_retention_days", "strm_delete_poll_seconds", "strm_retransfer_journal"]) {
+    assert.equal(EDITABLE_CONFIG_FIELDS.has(fixed), false, `${fixed} 不应再可编辑`);
+    assert.equal(PUBLIC_CONFIG_FIELDS.has(fixed), false, `${fixed} 不应再对外暴露`);
   }
 });
 
@@ -587,7 +591,7 @@ test("OC1 一次性记录（带 source_path）删除时改用记录坐标，成�
     source_path: "/媒体库/_verify_e2e",
   });
   const entry = ctx.server._getStrmRecords()["once:900:VERIFY-E2E.strm"];
-  const result = await ctx.watcher._deleteTrackedEntry(filePath, entry, ctx.store.getConfig());
+  const result = await ctx.watcher._deleteTrackedEntry(filePath, entry, ctx.store.getConfig(), { confirmed: true });
   assert.equal(result, "deleted", "应当真的删掉");
   assert.deepEqual((fakeClient.batches || [])[0], ["91"], "第一批就是按 pickcode 命中的媒体 ID");
 });
@@ -608,7 +612,7 @@ test("OC2 旧格式一次性记录（没有 source_path）行为不变：unresol
     source_cid: "900",
   });
   const entry = ctx.server._getStrmRecords()["once:900:legacy.strm"];
-  const result = await ctx.watcher._deleteTrackedEntry(filePath, entry, ctx.store.getConfig());
+  const result = await ctx.watcher._deleteTrackedEntry(filePath, entry, ctx.store.getConfig(), { confirmed: true });
   assert.equal(result, "unresolved", "缺坐标时按原逻辑只记录、不删");
   assert.equal(fakeClient.batches, undefined, "绝不调用 deleteFile");
 });
@@ -631,7 +635,7 @@ test("OC3 正常映射仍优先走映射（记录里的坐标即使错也不影�
     source_path: "/Wrong/Path",         // 故意错：映射存在时应被忽略
   });
   const entry = ctx.server._getStrmRecords()["m1:a.strm"];
-  const result = await ctx.watcher._deleteTrackedEntry(filePath, entry, ctx.store.getConfig());
+  const result = await ctx.watcher._deleteTrackedEntry(filePath, entry, ctx.store.getConfig(), { confirmed: true });
   assert.equal(result, "deleted");
   assert.deepEqual((fakeClient.batches || [])[0], ["9"], "映射解析出的媒体 ID");
 });

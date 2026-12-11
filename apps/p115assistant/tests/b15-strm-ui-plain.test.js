@@ -13,7 +13,7 @@ const path = require("node:path");
 const HTML = fs.readFileSync(path.join(__dirname, "..", "fnos", "app", "ui", "index.html"), "utf8");
 
 // 反向删除卡片 + 相关渲染函数（只看用户能看到的这段）
-const cardStart = HTML.indexOf('id="strmReverseDelete"');
+const cardStart = HTML.indexOf('id="strmModeSelect"');
 const cardEnd = HTML.indexOf('settings-group danger-zone', cardStart);
 const card = HTML.slice(cardStart - 2000, cardEnd > 0 ? cardEnd : cardStart + 6000);
 const scriptStart = HTML.indexOf('/* ---- STRM 反向删除');
@@ -35,29 +35,25 @@ test("自动删除条件必须说全五个，不能少成四个", () => {
   assert.equal(/四条|4 条/.test(rules), false, "不得写成四条");
 });
 
-test("主界面只留两个开关，其余收进「高级」折叠", () => {
-  assert.ok(card.includes('id="strmReverseDelete"'), "反向删除开关要在主界面");
-  assert.ok(card.includes('id="autoDeleteToggle"'), "自动删除开关要在主界面");
-  const advStart = card.indexOf('id="strmAdvancedBox"');
-  assert.ok(advStart > 0, "要有高级折叠");
-  const adv = card.slice(advStart);
-  assert.ok(card.includes("<details class=\"strm-advanced\""), "高级区必须是可折叠的，默认收起");
-  for (const id of ["strmPollSeconds", "strmRetentionDays", "strmJournalToggle"]) {
-    assert.ok(adv.includes('id="' + id + '"'), "高级区缺少：" + id);
+test("主界面只有一个三档开关，三个高级项都不再暴露", () => {
+  assert.ok(card.includes('id="strmModeSelect"'), "只能有一个三档选择控件");
+  const select = card.slice(card.indexOf('id="strmModeSelect"'), card.indexOf("</select>", card.indexOf('id="strmModeSelect"')));
+  for (const v of ["off", "notify", "auto"]) {
+    assert.ok(select.includes('value="' + v + '"'), "三档缺少：" + v);
   }
-  // 三个高级项不许出现在折叠之外
-  const beforeAdv = card.slice(0, advStart);
-  for (const id of ["strmPollSeconds", "strmRetentionDays", "strmJournalToggle"]) {
-    assert.equal(beforeAdv.includes('id="' + id + '"'), false, id + " 不应露在折叠外面");
+  for (const gone of ["autoDeleteToggle", "strmAdvancedBox", "strmPollSeconds", "strmRetentionDays", "strmJournalToggle"]) {
+    assert.equal(card.includes(gone), false, "不应再暴露：" + gone);
   }
 });
 
-test("每个开关都配一句「为什么」，且是人话", () => {
+test("三档每档都配一句人话说明", () => {
   assert.ok(card.includes("删掉本地播放文件，云端片子和字幕也会跟着删"), "反向删除缺一句原因");
-  assert.ok(card.includes("多久看一眼播放文件还在不在"), "检查间隔缺一句原因");
-  assert.ok(card.includes("删过的路径要留痕"), "记录保留缺一句原因");
-  assert.ok(card.includes("能看到停在哪一步"), "事务记录缺一句原因");
-  assert.ok(renderRegion.includes("只提醒你，不会自动删云端"), "自动删除关闭态缺一句说明");
+  const sel = card.slice(card.indexOf('id="strmModeSelect"'), card.indexOf("</select>", card.indexOf('id="strmModeSelect"')));
+  assert.ok(sel.includes("不跟着删云端"), "「关闭」档要说明结果");
+  assert.ok(sel.includes("等你决定"), "「只提醒」档要说明结果");
+  assert.ok(sel.includes("条件全对才删"), "「自动删除」档要说明条件");
+  assert.ok(renderRegion.includes("条件全对才自动删云端"), "自动档缺一句为什么");
+  assert.ok(renderRegion.includes("发现你删了播放文件会提醒"), "只提醒档缺一句为什么");
 });
 
 test("按钮文案也跟着换成动作词", () => {
