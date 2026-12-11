@@ -22,6 +22,7 @@
 | --- | --- |
 | [`architecture.md`](architecture.md) | 仓库结构、更新引擎、发布流程的唯一权威文档；§8 为 p115assistant 2.0.3 运行时架构 |
 | [`path-convention.md`](path-convention.md) | 源码 / 部署 / 数据 / 脚本 / 文档互引的路径写法约定（新文档必读） |
+| [`data-migration-checklist.md`](data-migration-checklist.md) | 数据迁移检查清单：动了数据结构就必须走完五问，发版前逐条勾 |
 | [`p115assistant-handover.md`](p115assistant-handover.md) | p115assistant 交接文档（2.0.3）：任务链、六个新模块、数据地图、故障排查 |
 | [`p115assistant-strm-play-chain.md`](p115assistant-strm-play-chain.md) | STRM 播放链权威说明：生成、验签、302、缓存、事故教训 |
 | [`p115assistant-strm-remote-guide.md`](p115assistant-strm-remote-guide.md) | 外网自建反代播放指引 |
