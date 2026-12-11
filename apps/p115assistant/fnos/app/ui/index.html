@@ -5263,7 +5263,7 @@ document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{
   else { stopDupQueuePoll(); stopDupCloudPolls(); closeDupGroupDialog(false); }
   if (b.dataset.tab === "upload"){ loadMappings(); loadExtensions(); startWatchPolling(); uploadStatus(); }
   if (b.dataset.tab === "settings"){ loadMappings(); loadExtensions(); loadStrmMappings(); startStrmDeletePoll(); }
-  if (b.dataset.tab === "link"){ loadStrmMappings(); startStrmDeletePoll(); }
+  if (b.dataset.tab === "link"){ loadStrmMappings(); startStrmDeletePoll(); void resumeStrmJob(); }
   if (b.dataset.tab === "signin"){ refreshSigninRange(); refreshSigninStatus(); }
   // T7：autofocus 只对初始可见元素生效；切到含文本输入的面板时聚焦首个主输入
   const paneEl = el("tab-"+b.dataset.tab);
@@ -7224,9 +7224,34 @@ let strmJobId = null;      // 本次提交的任务 id
 function strmJobTerminal(state){ return state === "done" || state === "error" || state === "cancelled"; }
 function stopStrmJobPoll(hideCard){
   if (strmJobTimer){ clearInterval(strmJobTimer); strmJobTimer = null; }
-  strmJobId = null;
+  // 注意：不清 strmJobId —— 切走再回来要靠它认出「还是那个任务」。
+  // 任务 id 只在任务本身结束时由 pollStrmJob 清理。
   if (hideCard){ const card = el("strmJobCard"); if (card) card.hidden = true; }
 }
+/** 切回 STRM 页 / 回到前台时用：从后端把当前任务进度拉回来并恢复轮询。 */
+async function resumeStrmJob(){
+  try {
+    const r = await call("strm_job");
+    if (!r || !r.success) return;
+    const d = r.data || {};
+    const job = d.job || null;
+    if (!job) return;                       // 没任务：保持卡片隐藏
+    strmJobId = job.id || strmJobId;
+    // 先把轮询接上，再渲染：渲染出问题也不能把进度显示彻底弄丢
+    if (!strmJobTerminal(job.state) && !strmJobTimer){
+      strmJobTimer = setInterval(pollStrmJob, 1000);
+    }
+    try {
+      renderStrmJob(job, Number(d.queue) || 0);
+    } catch (err) { /* 卡片渲染失败不影响轮询 */ }
+    if (strmJobTimer) pollStrmJob();
+  } catch (err) { /* 拉不到就等下一次轮询 */ }
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  const active = document.querySelector("#tabs button.active");
+  if (active && active.dataset.tab === "link") void resumeStrmJob();
+});
 // 第四批：任务状态 → 文案/配色（只做展示映射，不改变既有状态判定）
 function strmStateInfo(job){
   if (!job) return { label: "—", cls: "neutral" };
@@ -7378,6 +7403,7 @@ async function pollStrmJob(){
 }
 function finishStrmJob(job){
   stopStrmJobPoll(true);
+  strmJobId = null;   // 任务已结束：清掉 id，避免切页回来又把旧任务当成"当前任务"
   const box = el("strmResult");
   if (box){
     box.textContent = strmJobSummary(job);
