@@ -1700,6 +1700,11 @@ class StrmDeleteWatcher {
     const dup = this._server._dupSuppressedEntry?.(key);
     let entry;
     if (dup) {
+      // 查重「只清本地」产生的删除：带 selfDeleted 标记，一律当自己人，不进反向删除
+      if (dup.selfDeleted === true) {
+        this.noteSelfCleaned(key);
+        return false;   // 自己人删的：不排云端、不建墓碑
+      }
       if (dup.cloudDelete !== "pending" || config.strm_reverse_delete !== true || !dup.coords?.pickcode || !dup.coords?.source_cid) return false;
       if (this.tombstoneFor(key) || this._server._intents().get(key)) return true;
       entry = this._pickEntry({...dup.coords,name:"",dup_exact:true});
@@ -2131,6 +2136,15 @@ class StrmDeleteWatcher {
           });
           continue;
         }
+        // 查重「只清本地」留下的删除：带标记的直接跳过，不进待确认、不写意图
+        try {
+          const dupEntry = this._server._dupSuppressedEntry?.(filePath);
+          if (dupEntry && dupEntry.selfDeleted === true) {
+            this.noteSelfCleaned(filePath);
+            delete snapshot[filePath];
+            continue;
+          }
+        } catch (err) { /* 抑制清单不可读时按原逻辑继续 */ }
         // P0-1/P0-4：先把删除意图写进台账（落盘成功才继续）。
         // 台账失败 → 不建墓碑、**也不删快照条目**，下一轮重新推断；绝不「先清证据再补记录」。
         if (!this._server._recordDeleteIntent(filePath, entry, "scan")) continue;
@@ -8117,7 +8131,9 @@ class Server {
           const ledger = this._dupLedgerSnapshot(input);
           if (JSON.stringify(ledger.map(([,r])=>r)) !== JSON.stringify(entry.records)) { reject("账本条目变化，请重新扫描"); continue; }
           const coords = this._dupUnambiguousCoords(ledger.map(([,r])=>r),config,input);
-          const noCloud = (scopeLocalOnly === true) || item?.noCloud === true;
+          // 安全默认：只有明确选「本地+云端」才把云端交给反向删除；
+          // 单条提交没带范围时一律按「仅本地」处理（否则会把查重的「只清本地」变成删云端）
+          const noCloud = rawScope !== "cloud" || item?.noCloud === true;
           this._dupQueueMark(input, "deleting_local");
           const applied = await this._dupExecuteApply({path:input,groupKey,coords,diskId:entry.diskId,reverse:config.strm_reverse_delete === true,noCloud });
           results.push(applied);
@@ -8830,7 +8846,13 @@ class Server {
     let suppressed = false;
     try {
       if (self) watcher.noteSelfUnlink(p);
-      this._dupSuppressAdd(p,groupKey,{cloudDelete:handoff ? "staged" : "skipped",coords:null}); // ①
+      // ① 抑制项同时带「查重自己删的」标记：反向删除看到就跳过，绝不判成用户删除
+      this._dupSuppressAdd(p,groupKey,{
+        cloudDelete: handoff ? "staged" : "skipped",
+        coords: null,
+        origin: "dup",
+        selfDeleted: self,
+      });
       suppressed = true;
       // 在不可逆操作前紧邻复核文件身份，不跟随符号链接或删除新替换的文件。
       if (fs.realpathSync(p) !== p || this._dupDiskId(fs.lstatSync(p)) !== diskId) throw new Error("文件状态已变化，请重新扫描");

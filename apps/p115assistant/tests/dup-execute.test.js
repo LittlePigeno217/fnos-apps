@@ -314,7 +314,8 @@ test("E11 清账静默失败返回部分失败，保留抑制和审计且不触�
     assert.throws(()=>fs.statSync(p),{code:"ENOENT"});
     assert.deepEqual(store.getStrmRecords(),before);
     assert.equal(server._projectionBlocked(p),true);
-    assert.equal(server._dupSuppressedEntry(p).cloudDelete,"staged");
+    assert.equal(server._dupSuppressedEntry(p).cloudDelete,"skipped");
+    assert.equal(server._dupSuppressedEntry(p).selfDeleted,true,"缺省按仅本地处理，必须带标记");
     assert.equal(handoffs,0);assert.equal(server._intents().stats().total,0);
     assert.equal(fs.existsSync(path.join(dir,"trash")),false);
     const audit = auditItems(dir)[0];
@@ -467,7 +468,7 @@ for (const [number,total] of [[1,10],[2,3]]) {
   });
 }
 
-for (const [tag, reverse, missing, expected] of [["off",false,false,"n/a"],["on",true,false,"pending"],["no-coords",true,true,"skipped"]]) {
+for (const [tag, reverse, missing, expected] of [["off",false,false,"n/a"],["on",true,false,"skipped"],["no-coords",true,true,"skipped"]]) {
   test(`V2-${tag} 回收和监听器边界`, async () => {
     const {dir,media,files,server} = makeFixture(60, tag);
     const done = allowDir(media), watcher = server._strmDeleteWatcher, selected = files[1];
@@ -652,7 +653,7 @@ test("N1 noCloud=true + 反向删除开启 → 只删本地、云端零删除、
   assert.equal(sup.cloudDelete, "skipped", "抑制项必须标 skipped，不能 pending");
 });
 
-test("N2 noCloud 缺省 + 反向删除开启 → 行为与改动前一致（回归）", async () => {
+test("N2 noCloud 缺省 + 反向删除开启 → 按「仅本地」处理（安全默认，云端零删除）", async () => {
   const fixture = makeFixture(3, "nocloud-off");
   const files = fixture.files; const server = fixture.server;
   server.store.updateConfig({ strm_reverse_delete: true });
@@ -664,7 +665,12 @@ test("N2 noCloud 缺省 + 反向删除开启 → 行为与改动前一致（回�
   const row = r.data.results[0];
   assert.equal(row.ok, true, row.reason);
   assert.equal(fs.existsSync(p), false);
-  assert.doesNotMatch(String(row.reason || ""), /按用户要求仅删本地/, "缺省语义不得出现仅删本地文案");
+  assert.match(String(row.reason || ""), /按用户要求仅删本地/, "缺省必须是仅本地语义");
+  assert.notEqual(row.cloud, "pending", "缺省不得把云端交给反向删除");
+  const sup = server._dupSuppressedEntry(p);
+  assert.ok(sup, "抑制项仍要写");
+  assert.equal(sup.selfDeleted, true, "要带「查重自己删的」标记，反向删除据此跳过");
+  assert.equal(sup.cloudDelete, "skipped");
 });
 
 test("N3 超过单批上限 → 整批被拒且零删除", async () => {
