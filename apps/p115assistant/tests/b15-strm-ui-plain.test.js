@@ -26,13 +26,14 @@ test("卡片里不再出现内部术语", () => {
   }
 });
 
-test("自动删除条件必须说全五个，不能少成四个", () => {
-  const rules = renderRegion.slice(renderRegion.indexOf("AUTO_DELETE_RULES"), renderRegion.indexOf("AUTO_DELETE_RULES") + 400);
-  assert.ok(rules.includes("五个条件"), "文案要写明是五个条件");
-  for (const item of ["同一个配对", "同一个云端目录", "只有一个同名文件", "大小完全一样", "没被别的记录占用"]) {
-    assert.ok(rules.includes(item), "五个条件里少了：「" + item + "」");
-  }
-  assert.equal(/四条|4 条/.test(rules), false, "不得写成四条");
+test("自动档文案改成直删（不再提五个条件）", () => {
+  const rules = renderRegion.slice(renderRegion.indexOf("AUTO_DELETE_RULES"), renderRegion.indexOf("AUTO_DELETE_RULES") + 600);
+  assert.equal(/五个条件|条件全对/.test(rules), false, "不再走证据判定，文案不能还写五个条件");
+  assert.ok(rules.includes("删掉本地播放文件后，云端对应的媒体文件会一起删"), "要写清删什么");
+  assert.ok(rules.includes("同名词幕"), "要写清连带字幕");
+  assert.ok(rules.includes("115 回收站"), "要写清能不能恢复");
+  assert.ok(rules.includes("只有这个目录里一集都不剩时才会一起清掉"), "目录级共用文件的规则要写清");
+  assert.ok(rules.includes("程序自己删的"), "自删跳过要写清");
 });
 
 test("主界面只有一个三档开关，三个高级项都不再暴露", () => {
@@ -50,10 +51,10 @@ test("三档每档都配一句人话说明", () => {
   assert.ok(card.includes("删掉本地播放文件，云端片子和字幕也会跟着删"), "反向删除缺一句原因");
   const sel = card.slice(card.indexOf('id="strmModeSelect"'), card.indexOf("</select>", card.indexOf('id="strmModeSelect"')));
   assert.ok(sel.includes("不跟着删云端"), "「关闭」档要说明结果");
-  assert.ok(sel.includes("等你决定"), "「只提醒」档要说明结果");
-  assert.ok(sel.includes("条件全对才删"), "「自动删除」档要说明条件");
-  assert.ok(renderRegion.includes("条件全对才自动删云端"), "自动档缺一句为什么");
-  assert.ok(renderRegion.includes("发现你删了播放文件会提醒"), "只提醒档缺一句为什么");
+  assert.ok(sel.includes("只记日志，云端不动"), "「只提醒」档要说明结果");
+  assert.ok(sel.includes("删了本地就删云端"), "「自动删除」档要说明结果");
+  assert.ok(renderRegion.includes("删了本地就删云端"), "自动档缺一句说明");
+  assert.ok(renderRegion.includes("只记一条日志，云端一点不动"), "只提醒档缺一句说明");
 });
 
 test("按钮文案也跟着换成动作词", () => {
