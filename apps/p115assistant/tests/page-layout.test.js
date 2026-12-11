@@ -107,6 +107,6 @@ test('LN8 临时反馈浮层不占位，危险删除带确认短语', () => {
   assert.match(html, /\.ui-errorbar \{\s*position: fixed;/);
   assert.match(html, /function clearDirty\(area, silent\)\{[^}]+if \(silent !== true\) showToast\("已保存",true\)/);
   assert.match(html, /function deleteItem\(id, name, isDir\)\{/);
-  assert.match(html, /const phrase = isDir \? "删除目录" : "删除文件";/);
+  assert.doesNotMatch(html, /const phrase = isDir \? "删除目录" : "删除文件";/, "删除不再要求打字口令");
   assert.match(html, /openPhraseDialog\(\{/);
 });

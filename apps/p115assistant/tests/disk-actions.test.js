@@ -94,28 +94,31 @@ test("D7 fnOS 凭据仍被其它功能使用（辅助逻辑保留，未误删）
   assert.match(serverJs, /cfg\.fnos_password/);
 });
 
-test("D8 行内删除：目录/文件都有，且走强确认（名字 + 云端 + 回收站 + 口令）", () => {
+test("D8 行内删除：目录/文件都有，一次确认弹窗写清后果（名字 + 连带 + 可恢复）", () => {
   // 目录行：打开 + 重命名 + 删除
   assert.match(html, /action=rn \+ rm;/);
   // 文件行：取链 + 重命名 + 删除
   assert.match(html, /rn \+ rm;/);
   // 删除按钮不触发行默认动作
   assert.match(html, /if \(del\) \{ ev\.stopPropagation\(\); deleteItem\(del\.dataset\.del, it\.name, !!it\.is_dir\); return; \}/);
-  // 强确认文案：名字、云端、回收站、需输入口令
+  // 确认弹窗文案：名字、连带范围、可恢复性
   assert.match(html, /async function deleteItem\(id, name, isDir\)/);
-  assert.match(html, /const phrase = isDir \? "删除目录" : "删除文件";/);
-  assert.match(html, /不可撤销，只能从回收站恢复/);
+  // 不再要求打字口令：保持一次确认弹窗，但必须写清后果
+  assert.doesNotMatch(html, /const phrase = isDir \? "删除目录" : "删除文件";/, "删除文件/目录都不该再有打字口令");
+  assert.match(html, /该文件夹本身、它下面的所有子文件夹和所有文件都会被删除/);
+  assert.match(html, /只删这一个文件，不动同目录的其它文件/);
+  assert.match(html, /可从回收站找回/);
   assert.match(html, /function syncPhraseDialogState\(\)/);
   assert.match(html, /okBtn\.disabled = !matched \|\| previewBlocked;/);
   assert.match(html, /el\("uiDialogOk"\)\.disabled = needPhrase;/);
-  assert.match(html, /将删除云端/);
-  assert.match(html, /会移入 115 回收站/);
+  assert.match(html, /删除云端文件夹/);
+  assert.match(html, /都会进 115 回收站/);
   assert.match(html, /const dlg = openPhraseDialog\(/);
   assert.match(html, /if \(!confirmed\) return;/);
   assert.match(html, /call\("disk_delete","POST",\{file_ids:\[id\]\}\)/);
   // 目录专用文案：连带删除其下所有文件
-  assert.match(html, /该目录及其下所有文件都会被删除，进入 115 回收站。?/);
-  assert.match(html, /要删除的是目录「" \+ shown \+ "」/);
+  assert.match(html, /它下面的所有子文件夹和所有文件都会被删除/);
+  assert.match(html, /删除云端文件夹「" \+ shown \+ "」/);
   assert.match(html, /const desc = isDir/);
 });
 

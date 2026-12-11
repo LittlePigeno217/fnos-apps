@@ -5641,23 +5641,21 @@ async function loadDirPreview(dirId) {
 async function deleteItem(id, name, isDir){
   const kind = isDir ? "文件夹" : "文件";
   const shown = name || id;
-  const phrase = isDir ? "删除目录" : "删除文件";
-  // 目录比文件危险：明确写出「及其下所有文件都会被删除」，避免用户误以为只删空目录
+  // 不再要求打字口令，只保留一次确认弹窗；但后果必须写清：删什么、连带删什么、能不能恢复。
   const desc = isDir
-    ? "该目录及其下所有文件都会被删除，进入 115 回收站。" +
-      "不可撤销，只能从回收站恢复。" +
-      "要删除的是目录「" + shown + "」。" +
-      "请输入「" + phrase + "」确认。"
-    : "将删除云端文件「" + shown + "」。" +
-      "这是 115 网盘上的真实删除，会移入 115 回收站（可在回收站恢复）。" +
-      "请输入「" + phrase + "」确认。";
+    ? "删除云端文件夹「" + shown + "」：该文件夹本身、它下面的所有子文件夹和所有文件都会被删除，" +
+      "不是只删空目录。\n" +
+      "能恢复：这些内容都会进 115 回收站，可从回收站找回（应用里没有撤销按钮）。\n" +
+      "另外，本地对应的播放文件记录会一起失效，不会残留指向已删除文件的记录。"
+    : "删除云端文件「" + shown + "」：只删这一个文件，不动同目录的其它文件。\n" +
+      "能恢复：文件会进 115 回收站，可从回收站找回（应用里没有撤销按钮）。\n" +
+      "另外，本地对应的播放文件记录会一起失效，不会残留指向已删除文件的记录。";
   const dlg = openPhraseDialog({
     title: "删除" + kind + " · " + shown,
     desc: desc,
-    phrase: phrase,
-    okText: "删除",
+    okText: "确认删除",
   });
-  if (isDir) loadDirPreview(id);   // 打开即拉一次目录内容做预览
+  if (isDir) loadDirPreview(id);   // 打开即拉一次目录内容做预览（失败则禁止确认）
   const confirmed = await dlg;
   if (!confirmed) return;
   const r=await call("disk_delete","POST",{file_ids:[id]});
