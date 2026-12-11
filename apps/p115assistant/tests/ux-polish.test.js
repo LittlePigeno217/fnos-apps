@@ -90,7 +90,7 @@ test("U6 即时表单校验：blur 提示 + 提交强制校验", () => {
   }
   assert.match(fnSource("bindLiveValidation"), /addEventListener\("blur"/);
   assert.match(fnSource("boot"), /bindLiveValidation\(\)/);
-  for (const name of ["saveUploadCfg", "saveSigninCfg", "saveStrmCfg", "saveAppCfg"]) {
+  for (const name of ["saveUploadCfg", "saveSigninCfg", "saveStrmCfg", "saveRunCfg", "saveNotifyCfg"]) {
     assert.match(fnSource(name), /validateField\(/, name + " 提交时必须再校验");
   }
 });
@@ -101,7 +101,7 @@ test("U7 统一按钮 loading：withBusy 写 aria-busy 且覆盖主要提交按�
   assert.match(wb, /setAttribute\("aria-busy", "true"\)/);
   assert.match(wb, /finally/);
   assert.ok(html.includes('.btn[aria-busy="true"]'), "统一 loading 样式");
-  for (const action of ["saveSigninCfg","runStrmSync","cancelStrmJob","runStrmOnce","saveAppCfg","saveUploadCfg","saveStrmCfg","clearLogs","runDupScan","runDupSingleDelete"]) {
+  for (const action of ["saveSigninCfg","runStrmSync","cancelStrmJob","runStrmOnce","saveRunCfg","saveNotifyCfg","saveUploadCfg","saveStrmCfg","clearLogs","runDupScan","runDupSingleDelete"]) {
     assert.ok(html.includes("withBusy(this,()=>"+action+"("),action+" 保留防重入");
   }
   assert.match(fnSource("dupRenderFile"), /withBusy\(this,\(\)=>runDupSingleDelete/);
@@ -125,7 +125,7 @@ test("U8 回日志页恢复阅读位置（底部吸附 / 中途原位）", () =>
 test("U9 动词区分清空日志和不可还原的本地删除", () => {
   assert.equal(html.includes("删除全部运行日志"),false);
   assert.doesNotMatch(html,/runDupPurge|彻底删除超 14 天/);
-  assert.ok(html.includes("清空全部运行日志"));
+  assert.match(html, /清空运行日志/, "清空日志入口文案");
   assert.match(fnSource("clearLogs"), /okText:\s*"清空"/);
   assert.match(fnSource("runDupSingleDelete"), /本地文件将直接删除，不可还原/);
 });

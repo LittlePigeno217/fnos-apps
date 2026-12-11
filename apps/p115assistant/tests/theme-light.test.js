@@ -210,7 +210,7 @@ test("L4 三档主题：首帧脚本 + localStorage + 跟随系统 + 按钮态",
   assert.equal((pick.match(/aria-pressed="false"/g) || []).length, 3, "三个按钮都要有 aria-pressed 初始态");
   assert.match(html, /b\.setAttribute\("aria-pressed", String\(/, "选中态要回写到按钮");
   // 主题是本机偏好，不进服务端配置（保存条不该被它弄脏）
-  const pickBlock = html.slice(html.indexOf('id="themePick"'), html.indexOf("服务与接入"));
+  const pickBlock = html.slice(html.indexOf('id="themePick"'), html.indexOf('id="cfgEnabled"'));
   assert.equal(/markDirty\(/.test(pickBlock), false, "切主题不得触发配置保存（本机偏好，不进保存条）");
 });
 

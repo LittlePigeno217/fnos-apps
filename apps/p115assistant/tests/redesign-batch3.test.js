@@ -45,19 +45,15 @@ function sliceBetween(src, a, b) {
 test("S1 设置页危险项均为描边 danger，且含输入确认短语", () => {
   const settings = sliceBetween(html, 'id="tab-settings"', "</section>");
   assert.ok(settings.includes("settings-group danger-zone"), "危险区应独立成卡");
-  const btns = settings.split("\n").filter((l) => l.includes("<button") && (l.includes("clearLogs()") || l.includes("runDupPurge()")));
-  assert.equal(btns.length, 1, "设置页只保留清空日志一个危险操作入口");
-  assert.match(btns[0], /id="clearLogsBtn"[^\n]*clearLogs\(\)/, "设置页保留清空按钮和绑定");
+  // C：清空日志已从设置页移到日志页；设置页危险区只留开关类操作
+  assert.doesNotMatch(settings, /clearLogs\(|clearLogsBtn/, "设置页不再有清空日志入口");
+  assert.doesNotMatch(settings, /runDupPurge\(/, "设置页不直接处理查重回收");
   const records = sliceBetween(html, 'id="tab-records"', "</section>");
-  assert.doesNotMatch(records, /clearLogsBtn|clearLogs\(\)/, "日志页不得保留重复清空按钮");
+  assert.match(records, /id="clearLogsBtn"[^\n]*clearLogs\(\)/, "清空日志入口移到日志页");
   assert.doesNotMatch(settings, /runDupPurge\(\)/, "设置页只指向查重回收区，不再直接处理");
   const dup = sliceBetween(html, 'id="tab-dup"', "</section>");
   assert.match(dup,/id="dupAuditBox"/);
   assert.doesNotMatch(dup,/runDupPurge|restoreDupItem/);
-  for (const b of btns) {
-    assert.match(b, /class="btn btn-danger"/, "危险项必须是描边 danger 变体：" + b);
-    assert.ok(!/class="btn danger"/.test(b), "旧 danger 类名已并入 btn-danger：" + b);
-  }
   assert.ok(!/class="btn danger"/.test(settings), "设置页不得再出现旧 danger 类名");
 
   const clear = fnSourceFor(html, "clearLogs");

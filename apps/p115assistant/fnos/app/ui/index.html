@@ -402,7 +402,9 @@
   .setting-label { font-size: 13px; font-weight: 500; }
   .setting-desc { font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.55; padding-right: 2px; }
   /* 保存行常驻在字段卡末尾：不进折叠、不单独成卡，改完立刻能点 */
-  .setting-row.save-row { justify-content: flex-end; flex-wrap: wrap; gap: 8px; border-bottom: 0; }
+  .adv-card > .setting-row.save-row { border-top: 1px solid var(--border); }
+  .setting-row.save-row { justify-content: flex-end; flex-wrap: wrap; gap: 8px;
+    border-bottom: 0; border-top: 1px solid var(--border); margin-top: var(--sp-2); padding-top: var(--sp-3); }
   .settings-row { display: flex; align-items: center; gap: 8px; }
   /* 设置页最疏密度：组间 24px 明显大于组内 12px 行距 */
   /* 设置页保存条：吸顶，随时可见；无改动时按钮禁用 */
@@ -417,10 +419,7 @@
   .setting-main { flex: 1 1 260px; min-width: 240px; max-width: 720px; }
   .setting-control { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; max-width: 100%; flex-wrap: wrap; }
   /* 反向删除那行：下拉 + 按钮一行，提示文字单独一行并自动换行（不再撑成超长一行） */
-  .strm-mode-control { max-width: min(720px, 100%); }
   /* 提示文字单独占一行：不挤控件区，也不会把文字列压窄 */
-  .strm-mode-row { flex-wrap: wrap; }
-  .setting-hint { flex: 1 1 100%; min-width: 0; font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.5; }
   /* 危险区独立成卡：描边提示，不做整块红底 */
   .settings-group.danger-zone { border-color: var(--danger-ring); }
   .settings-group.danger-zone > header { color: var(--err); }
@@ -1096,8 +1095,6 @@
   .mapping-toolbar { margin: 10px 0 8px; }
 
   /* 高级设置卡：卡框由 .settings-group 提供；保存行常驻卡尾 */
-  .adv-card > .setting-row.save-row, .strm-risk-row { border-top: 1px solid var(--border); }
-  .strm-risk-row .setting-label { color: var(--err); }
 
 
 
@@ -1133,8 +1130,6 @@
   /* STRM 危险区：反向删除状态与「等你决定」常驻卡首，不进任何折叠。
      折叠里只留低频高代价的设置项（播放地址 / 代理端口 / 反向删除开关）。 */
   .strm-guard { padding: var(--sp-3) var(--pad-x); border-bottom: 1px solid var(--border); }
-  .strm-guard-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; min-width: 0; }
-  .strm-guard-line .lbl { color: var(--muted); }
   /* 反向删除卡只留三样：开关 / 待处理入口 / 上次处理一句 */
   .strm-pending-line { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; margin-top: var(--sp-3); }
   .strm-last-run { font-size: 12px; }
@@ -1146,10 +1141,6 @@
   .strm-pending-name { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .strm-pending-meta { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .strm-pending-actions { flex: 0 0 auto; display: flex; gap: var(--sp-2); flex-wrap: wrap; justify-content: flex-end; }
-  .strm-guard-confirm {
-    margin-top: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--radius);
-    border: 1px solid var(--danger-alt-edge); background: var(--danger-alt-tint);
-  }
 
   /* 历史卡尾：清空独立于常用操作，用分隔线 + 说明文字与「刷新」隔开 */
   .hist-foot {
@@ -1409,9 +1400,7 @@
       flex: 1 1 100%; width: 100% !important; min-width: 0;
     }
     /* 反向删除：下拉和按钮同一行不折，提示文字单独一行 */
-    #tab-settings .strm-mode-control { flex-wrap: wrap; }
     /* 反向删除：下拉保持 180、按钮跟在同一行，提示文字另起一行 */
-    #tab-settings .setting-row .strm-mode-control > select { flex: 0 0 180px !important; width: 180px !important; min-width: 0; }
     /* 保存行：按钮撑满，不再孤零零靠右留一大块空 */
     #tab-settings .setting-row.save-row { justify-content: stretch; }
     #tab-settings .setting-row.save-row .grow { flex: 0 0 0; }
@@ -2058,24 +2047,21 @@
               <span class="grow"></span>
               <button class="btn primary" id="saveAllBtn" type="button" onclick="withBusy(this,()=>saveAllCfg())" disabled>保存全部更改</button>
             </div>
-          <div class="settings-group" id="appearanceGroup">
-            <header>外观</header>
-            <div class="setting-row">
-              <div class="setting-main">
-                <div class="setting-label">主题</div>
-                <div class="setting-desc">亮色 / 暗色 / 跟随系统。选择只记在本机浏览器，刷新与重启都保持；选「跟随系统」时随操作系统的明暗自动切换。</div>
-              </div>
-              <div class="setting-control">
-                <div class="theme-pick" id="themePick" role="group" aria-label="主题">
-                  <button type="button" data-theme-pref="light" aria-pressed="false">亮色</button>
-                  <button type="button" data-theme-pref="dark" aria-pressed="false">暗色</button>
-                  <button type="button" data-theme-pref="system" aria-pressed="false">跟随系统</button>
-                </div>
-              </div>
-            </div>
-          </div>
           <div class="settings-group">
-            <header>服务与接入</header>
+            <header>运行</header>
+            <div class="setting-row">
+            <div class="setting-main">
+            <div class="setting-label">主题</div>
+            <div class="setting-desc">亮色 / 暗色 / 跟随系统。选择只记在本机浏览器，刷新与重启都保持；选「跟随系统」时随操作系统的明暗自动切换。</div>
+            </div>
+            <div class="setting-control">
+            <div class="theme-pick" id="themePick" role="group" aria-label="主题">
+            <button type="button" data-theme-pref="light" aria-pressed="false">亮色</button>
+            <button type="button" data-theme-pref="dark" aria-pressed="false">暗色</button>
+            <button type="button" data-theme-pref="system" aria-pressed="false">跟随系统</button>
+            </div>
+            </div>
+            </div>
             <div class="setting-row">
               <div class="setting-main">
                 <div class="setting-label">应用启用</div>
@@ -2098,6 +2084,11 @@
               </div>
             </div>
           </div>
+            <div class="setting-row save-row">
+              <span class="grow"></span>
+              <span class="muted" id="runCfgStatus"></span>
+              <button class="btn primary" id="runSaveBtn" onclick="withBusy(this,()=>saveRunCfg())">保存设置</button>
+            </div>
           <div class="settings-group">
             <header>通知</header>
             <div class="setting-row">
@@ -2107,7 +2098,7 @@
               </div>
               <div class="setting-control">
                 <label class="switch" title="飞书通知">
-                  <input type="checkbox" id="cfgFeishuEnabled" onchange="markDirty('settings')">
+                  <input type="checkbox" id="cfgFeishuEnabled" onchange="markDirty('notify')">
                   <span class="track"></span>
                 </label>
               </div>
@@ -2118,7 +2109,7 @@
                 <div class="setting-desc">机器人地址，已配置就留空不改</div>
               </div>
               <div class="setting-control" style="flex:0 1 260px;min-width:0">
-                <input class="input" type="password" id="feishuWebhook" placeholder="已配置请留空" style="width:100%" autofocus onchange="markDirty('settings')">
+                <input class="input" type="password" id="feishuWebhook" placeholder="已配置请留空" style="width:100%" autofocus onchange="markDirty('notify')">
               </div>
             </div>
             <div class="setting-row">
@@ -2128,7 +2119,7 @@
               </div>
               <div class="setting-control">
                 <label class="switch" title="签到结果通知">
-                  <input type="checkbox" id="checkinNotify" onchange="markDirty('settings')">
+                  <input type="checkbox" id="checkinNotify" onchange="markDirty('notify')">
                   <span class="track"></span>
                 </label>
               </div>
@@ -2141,7 +2132,7 @@
               <span class="grow"></span>
               <span class="muted" id="appCfgStatus"></span>
               <button class="btn" id="testNotifyBtn" onclick="testNotify()">发送测试通知</button>
-              <button class="btn primary" id="appSaveBtn" onclick="withBusy(this,()=>saveAppCfg())">保存设置</button>
+              <button class="btn primary" id="appSaveBtn" onclick="withBusy(this,()=>saveNotifyCfg())">保存设置</button>
             </div>
           </div>
           <div class="settings-group" id="advUploadExt">
@@ -2158,19 +2149,7 @@
                 </label>
               </div>
             </div>
-            <div class="setting-row">
-              <div class="setting-main">
-                <div class="setting-label">身份冲突</div>
-                <div class="setting-desc">不能和「反向删除」同时打开：重传会换掉云端文件身份，反向删除可能误删刚重传的文件</div>
-              </div>
-              <div class="setting-control">
-                <select id="upConflict" onchange="markDirty('upload')">
-                  <option value="ask">先询问（挂清单）</option>
-                  <option value="adopt">采用远端</option>
-                  <option value="reupload">重传覆盖</option>
-                </select>
-              </div>
-            </div>
+            
             <div class="setting-row">
               <div class="setting-main">
                 <div class="setting-label" title="每传一个文件停多久、每批传几个，用来降低被限速的风险">上传节奏</div>
@@ -2214,6 +2193,19 @@
               <div class="setting-control" style="flex:0 1 260px;min-width:0">
                 <input class="input mono" type="text" id="sidecarExtensions" placeholder=".nfo,.jpg,.jpeg,.png,.srt,.ass,…" autofocus onchange="markDirty('upload')" style="width:100%">
               </div>
+            </div>
+            <div class="setting-row">
+            <div class="setting-main">
+            <div class="setting-label">身份冲突</div>
+            <div class="setting-desc">不能和「反向删除」同时打开：重传会换掉云端文件身份，反向删除可能误删刚重传的文件</div>
+            </div>
+            <div class="setting-control">
+            <select id="upConflict" onchange="markDirty('upload')">
+            <option value="ask">先询问（挂清单）</option>
+            <option value="adopt">采用远端</option>
+            <option value="reupload">重传覆盖</option>
+            </select>
+            </div>
             </div>
             <div class="setting-row save-row">
               <span class="grow"></span>
@@ -2325,24 +2317,7 @@
               <span class="muted" id="strmCfgStatus"></span>
               <button class="btn primary" id="strmSaveBtn" onclick="withBusy(this,()=>saveStrmCfg())">保存设置</button>
             </div>
-            <div class="strm-guard">
-              <div class="setting-row strm-reverse-row">
-                <div class="setting-main">
-                  <div class="setting-label">反向删除</div>
-                  <div class="setting-desc">删掉本地播放文件，云端对应的媒体文件和它的字幕、海报会一起删（进 115 回收站，能找回）。同目录的剧集封面只在这个目录一集不剩时才清；程序自己删的一律跳过。</div>
-                </div>
-                <div class="setting-control">
-                  <label class="switch" title="反向删除开关">
-                    <input type="checkbox" id="strmReverseSwitch" onchange="onStrmReverseToggle()">
-                    <span class="track"></span>
-                  </label>
-                </div>
-              </div>
-              <div class="strm-pending-line">
-                <button class="btn btn-sm" id="strmPendingBtn" onclick="openStrmPending()">待处理 0 项</button>
-                <span class="muted strm-last-run" id="strmLastRun">上次处理：暂无记录</span>
-              </div>
-            </div>
+            
             <div class="dialog-backdrop" id="strmPendingDialog" hidden>
               <div class="dialog dialog-lg" role="dialog" aria-modal="true" aria-labelledby="strmPendingTitle">
                 <div class="dialog-head">
@@ -2357,29 +2332,42 @@
                   <button class="btn btn-sm" onclick="strmPendingForceCleanup(this)">清理多余播放文件</button>
                 </div>
               </div>
-            </div>
+                        
+          </div>
           <div class="settings-group danger-zone">
-            <header>清理与安全</header>
-            <div class="setting-row">
-              <div class="setting-main">
-                <div class="setting-label">热更后自动清理备份</div>
-                <div class="setting-desc">每次热更重启后自动删掉过期备份（热更备份留最近 5 份、手动备份留最近 3 份）和明确没用的遗留文件（旧日志、旧版本标记、旧安装包）。<b>只删备份，绝不碰数据文件。</b></div>
-              </div>
-              <div class="setting-control">
-                <label class="switch" title="热更后自动清理备份">
-                  <input type="checkbox" id="cleanupAfterHotfix" onchange="toggleCleanupAfterHotfix(this)">
-                  <span class="track"></span>
-                </label>
-              </div>
+            <header>删除与清理</header>
+            <div class="strm-guard">
+            <div class="setting-row strm-reverse-row">
+            <div class="setting-main">
+            <div class="setting-label">反向删除</div>
+            <div class="setting-desc">删掉本地播放文件，云端对应的媒体文件和它的字幕、海报会一起删（进 115 回收站，能找回）。同目录的剧集封面只在这个目录一集不剩时才清；程序自己删的一律跳过。</div>
             </div>
-            <div class="setting-row">
-              <div class="setting-main">
-                <div class="setting-label">清空运行日志</div>
-                <div class="setting-desc">清空全部运行日志，操作不可恢复；当日签到记录会保留，不会重复签到。</div>
-              </div>
-              <div class="setting-control">
-                <button class="btn btn-danger" id="clearLogsBtn" onclick="withBusy(this,()=>clearLogs())">清空日志</button>
-              </div>
+            <div class="setting-control">
+            <label class="switch" title="反向删除开关">
+            <input type="checkbox" id="strmReverseSwitch" onchange="onStrmReverseToggle()">
+            <span class="track"></span>
+            </label>
+            </div>
+            </div>
+            <div class="strm-pending-line">
+            <button class="btn btn-sm" id="strmPendingBtn" onclick="openStrmPending()">待处理 0 项</button>
+            <span class="muted strm-last-run" id="strmLastRun">上次处理：暂无记录</span>
+            </div>
+            </div>
+
+            
+            
+                      <div class="setting-row">
+            <div class="setting-main">
+            <div class="setting-label">热更后自动清理备份</div>
+            <div class="setting-desc">每次热更重启后自动删掉过期备份（热更备份留最近 5 份、手动备份留最近 3 份）和明确没用的遗留文件（旧日志、旧版本标记、旧安装包）。<b>只删备份，绝不碰数据文件。</b></div>
+            </div>
+            <div class="setting-control">
+            <label class="switch" title="热更后自动清理备份">
+            <input type="checkbox" id="cleanupAfterHotfix" onchange="toggleCleanupAfterHotfix(this)">
+            <span class="track"></span>
+            </label>
+            </div>
             </div>
           </div>
         </div>
@@ -2394,6 +2382,7 @@
               <span class="muted" id="logLoadedNote"></span>
               <button class="btn btn-sm" id="warnPlusBtn" aria-pressed="false" onclick="toggleWarnPlus()">仅警告及以上</button>
               <button class="btn btn-sm" id="logEarlierBtn" onclick="loadEarlierLogs()" hidden>加载更早</button>
+              <button class="btn btn-sm btn-danger" id="clearLogsBtn" onclick="withBusy(this,()=>clearLogs())">清空日志</button>
               <button class="btn" onclick="pollLog()">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 3v6h-6"/></svg>
                 刷新
@@ -5843,12 +5832,14 @@ async function loadExtensions(){
 // 上传附属文件开关：即时保存（upload_include_sidecars 由本页唯一持有）
 /* 手动保存模式：控件 onchange 只标记，各页设置区底部「保存设置」统一提交 */
 
-const SAVE_BTN = { upload:"uploadSaveBtn", signin:"signinSaveBtn", strm:"strmSaveBtn", settings:"appSaveBtn" };
-const SAVE_STATUS = { upload:"uploadCfgStatus", signin:"signinCfgStatus", strm:"strmCfgStatus", settings:"appCfgStatus" };
-const AREA_NAME = { settings:"服务与接入", upload:"上传", strm:"STRM", signin:"签到" };
+// 组内保存与「保存全部更改」并存；settings=运行组，notify=通知组（两组的字段不再混存）
+const SAVE_BTN = { upload:"uploadSaveBtn", signin:"signinSaveBtn", strm:"strmSaveBtn", settings:"runSaveBtn", notify:"appSaveBtn" };
+const SAVE_STATUS = { upload:"uploadCfgStatus", signin:"signinCfgStatus", strm:"strmCfgStatus", settings:"runCfgStatus", notify:"appCfgStatus" };
+const AREA_NAME = { settings:"运行", notify:"通知", upload:"上传", strm:"STRM", signin:"签到" };
 const DIRTY = new Set();
 const SAVE_FN = {
-  settings:()=>saveAppCfg({ silent:true }),
+  settings:()=>saveRunCfg({ silent:true }),
+  notify:()=>saveNotifyCfg({ silent:true }),
   upload:()=>saveUploadCfg({ silent:true }),
   strm:()=>saveStrmCfg({ silent:true }),
   signin:()=>saveSigninCfg({ silent:true }),
@@ -5882,7 +5873,7 @@ function clearDirty(area, silent){
 let saveAllBusy = false;
 async function saveAllCfg(){
   if (saveAllBusy) return;
-  const areas = ["settings","upload","strm","signin"].filter(a=>DIRTY.has(a));
+  const areas = ["settings","notify","upload","strm","signin"].filter(a=>DIRTY.has(a));
   if (!areas.length){ showToast("没有需要保存的更改", true); return; }
   saveAllBusy = true;
   const btn = el("saveAllBtn");
@@ -6333,23 +6324,48 @@ function startStrmDeletePoll(){
 function stopStrmDeletePoll(){
   if (strmDeleteTimer){ clearInterval(strmDeleteTimer); strmDeleteTimer = null; }
 }
-async function saveAppCfg(opts){
-  const port = el("relayPortInput").value.trim();
+async function saveRunCfg(opts){
   const portMsg = validateField(el("relayPortInput"));
-  const hookMsg = validateField(el("feishuWebhook"));
-  if (portMsg || hookMsg){ const msg = portMsg || hookMsg; showErrorBar("settings", msg, "settings"); return { ok:false, reason:msg }; }
+  if (portMsg){ showErrorBar("settings", portMsg, "settings"); return { ok:false, reason:portMsg }; }
   const updates = {
     enabled: el("cfgEnabled").checked === true,
-    relay_port: port,
+    relay_port: el("relayPortInput").value.trim(),
+  };
+  const r = await call("save_config", "POST", updates);
+  if (r.success){
+    clearDirty("settings", opts && opts.silent);
+    hideErrorBar("settings");
+    return { ok:true };
+  }
+  showErrorBar("settings", "保存失败：" + friendlyError(r), "settings");
+  return { ok:false, reason:"保存失败：" + friendlyError(r) };
+}
+
+async function saveNotifyCfg(opts){
+  const hookMsg = validateField(el("feishuWebhook"));
+  if (hookMsg){ showErrorBar("settings", hookMsg, "settings"); return { ok:false, reason:hookMsg }; }
+  const updates = {
     feishu_enabled: el("cfgFeishuEnabled").checked === true,
     checkin_notify: el("checkinNotify").checked === true,
   };
   const hook = el("feishuWebhook").value.trim();
-  if (hook) updates.feishu_webhook = hook; // 留空=保持当前
+  if (hook) updates.feishu_webhook = hook;   // 留空=保持当前
   const r = await call("save_config", "POST", updates);
-  if (r.success){ clearDirty("settings", opts && opts.silent); el("feishuWebhook").value = ""; saveStrmBase && saveStrmBase(); hideErrorBar("settings"); return { ok:true }; }
+  if (r.success){
+    clearDirty("notify", opts && opts.silent);
+    el("feishuWebhook").value = "";
+    hideErrorBar("settings");
+    return { ok:true };
+  }
   showErrorBar("settings", "保存失败：" + friendlyError(r), "settings");
   return { ok:false, reason:"保存失败：" + friendlyError(r) };
+}
+
+/** 兼容旧调用：两组一起存（保存全部更改走分区的 SAVE_FN，不依赖这里）。 */
+async function saveAppCfg(opts){
+  const a = await saveRunCfg(opts);
+  if (!a.ok) return a;
+  return saveNotifyCfg(opts);
 }
 /* ---- T7：关键表单回车提交（Enter 在主输入内触发对应保存）---- */
 const ENTER_SUBMIT = {

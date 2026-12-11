@@ -45,11 +45,11 @@ function harness(results, gate) {
   };
   const fn = new Function(
     "el", "showToast", "showErrorBar",
-    "saveAppCfg", "saveUploadCfg", "saveStrmCfg", "saveSigninCfg",
+    "saveRunCfg", "saveNotifyCfg", "saveUploadCfg", "saveStrmCfg", "saveSigninCfg",
     region() + "\nreturn { DIRTY, markDirty, clearDirty, updateDirtySummary, saveAllCfg };"
   );
   const api = fn(el, (t, ok) => toasts.push({ t, ok }), (a, m) => bars.push({ a, m }),
-    stub("settings"), stub("upload"), stub("strm"), stub("signin"));
+    stub("settings"), stub("notify"), stub("upload"), stub("strm"), stub("signin"));
   return { els, toasts, bars, calls, ...api };
 }
 

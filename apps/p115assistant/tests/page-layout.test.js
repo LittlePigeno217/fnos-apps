@@ -45,12 +45,17 @@ test('PL4 上传配对引导只在摘要，任务空态不重复', () => {
   assert.equal((h.match(/gotoSettingsUpload\(\)/g) || []).length, 1);
   assert.doesNotMatch(h.slice(h.indexOf('id="taskEmpty"'),h.indexOf('id="mappingBrief"')), /设置|gotoSettingsUpload/);
 });
-test('PL5 STRM 生成和反向删除归在同卡，原互斥判断保留', () => {
+test('PL5 分组归位：STRM 只放生成相关，反向删除在「删除与清理」组', () => {
   const h = page('settings');
-  const group = h.slice(h.indexOf('id="strmGenGroup"'), h.indexOf('class="settings-group danger-zone"'));
-  assert.match(group, /<header>STRM<\/header>[\s\S]*id="strmBaseUrl"[\s\S]*id="strmReverseSwitch"[\s\S]*id="strmPendingBtn"[\s\S]*id="strmLastRun"/);
-  assert.doesNotMatch(h.slice(h.indexOf('class="settings-group danger-zone"')), /id="strmPendingBtn"/);
-  assert.match(html, /async function onStrmReverseToggle\(\)/);
+  const strm = h.slice(h.indexOf('id="strmGenGroup"'), h.indexOf('class="settings-group danger-zone"'));
+  assert.match(strm, /<header>STRM<\/header>[\s\S]*id="strmBaseUrl"/);
+  assert.match(strm, /id="upGenStrm"/, "生成/删源跟着 STRM 组");
+  assert.doesNotMatch(strm, /strmReverseSwitch/, "反向删除不再混在 STRM 组");
+  const danger = h.slice(h.indexOf('class="settings-group danger-zone"'));
+  assert.match(danger, /<header>删除与清理<\/header>/);
+  assert.match(danger, /id="strmReverseSwitch"[\s\S]*id="strmPendingBtn"[\s\S]*id="strmLastRun"/);
+  assert.match(danger, /id="cleanupAfterHotfix"/);
+  assert.doesNotMatch(danger, /clearLogsBtn/, "清空日志已移到日志页");
 });
 test('PL6 查重预览和结果空时没有布局盒', () => {
   const h = page('dup');
