@@ -77,12 +77,13 @@ test("三档映射：关→两个都关；只提醒→只开反向删除；自�
   assert.equal(store.getConfig().strm_auto_delete, true);
 });
 
-test("界面上只有一个三档控件，三个固定项不再出现在表单里", () => {
+test("界面上只有一个开关，三个固定项不再出现在表单里", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "fnos", "app", "ui", "index.html"), "utf8");
-  assert.ok(html.includes('id="strmModeSelect"'), "要有三档控件");
+  assert.equal(html.includes('id="strmModeSelect"'), false, "不再暴露三档下拉");
+  assert.ok(html.includes('id="strmReverseSwitch"'), "要有一个开/关");
   for (const gone of ["strmPollSeconds", "strmRetentionDays", "strmJournalToggle", "autoDeleteToggle"]) {
     assert.equal(html.includes(gone), false, "不应再出现：" + gone);
   }
-  assert.ok(html.includes("onStrmModeChange"), "三档切换要接处理器");
+  assert.ok(html.includes("onStrmReverseToggle"), "开关要接处理器");
 });
 

@@ -48,8 +48,8 @@ test('PL4 上传配对引导只在摘要，任务空态不重复', () => {
 test('PL5 STRM 生成和反向删除归在同卡，原互斥判断保留', () => {
   const h = page('settings');
   const group = h.slice(h.indexOf('id="strmGenGroup"'), h.indexOf('class="settings-group danger-zone"'));
-  assert.match(group, /<header>STRM<\/header>[\s\S]*id="strmBaseUrl"[\s\S]*id="strmModeSelect"[\s\S]*id="strmDeleteStatusLine"/);
-  assert.doesNotMatch(h.slice(h.indexOf('class="settings-group danger-zone"')), /id="strmModeSelect"/);
+  assert.match(group, /<header>STRM<\/header>[\s\S]*id="strmBaseUrl"[\s\S]*id="strmReverseSwitch"[\s\S]*id="strmPendingBtn"[\s\S]*id="strmLastRun"/);
+  assert.doesNotMatch(h.slice(h.indexOf('class="settings-group danger-zone"')), /id="strmPendingBtn"/);
   assert.match(html, /String\(\(cfgSnapshot \|\| \{\}\)\.upload_conflict_policy \|\| "ask"\) === "reupload"/);
 });
 test('PL6 查重预览和结果空时没有布局盒', () => {

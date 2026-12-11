@@ -1135,16 +1135,17 @@
   .strm-guard { padding: var(--sp-3) var(--pad-x); border-bottom: 1px solid var(--border); }
   .strm-guard-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; min-width: 0; }
   .strm-guard-line .lbl { color: var(--muted); }
-  /* v1.8.8：自动处理轮次记录（每轮删了几条、几条等你决定及原因） */
-  .auto-run-log { margin-top: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
-  .auto-run-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px var(--sp-3); border-bottom: 1px solid var(--border); font-size: 12.5px; }
-  .auto-run-head .lbl { color: var(--muted); }
-  .auto-run-list { list-style: none; margin: 0; padding: 0; }
-  .auto-run-list li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px var(--sp-3); font-size: 12px; border-top: 1px solid var(--border); }
-  .auto-run-list li:first-child { border-top: 0; }
-  .auto-run-when { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .auto-run-bits { display: inline-flex; gap: 4px; flex-wrap: wrap; }
-  .auto-run-why { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+  /* 反向删除卡只留三样：开关 / 待处理入口 / 上次处理一句 */
+  .strm-pending-line { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; margin-top: var(--sp-3); }
+  .strm-last-run { font-size: 12px; }
+  .strm-pending-head { font-size: 12.5px; font-weight: 600; margin: var(--sp-3) 0 var(--sp-2); }
+  .strm-pending-head:first-child { margin-top: 0; }
+  .strm-pending-row { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) 0; border-top: 1px solid var(--border); }
+  .strm-pending-row:first-of-type { border-top: 0; }
+  .strm-pending-info { flex: 1 1 auto; min-width: 0; }
+  .strm-pending-name { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .strm-pending-meta { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .strm-pending-actions { flex: 0 0 auto; display: flex; gap: var(--sp-2); flex-wrap: wrap; justify-content: flex-end; }
   .strm-guard-confirm {
     margin-top: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--radius);
     border: 1px solid var(--danger-alt-edge); background: var(--danger-alt-tint);
@@ -1415,6 +1416,11 @@
     #tab-settings .setting-row.save-row { justify-content: stretch; }
     #tab-settings .setting-row.save-row .grow { flex: 0 0 0; }
     #tab-settings .setting-row.save-row .btn { flex: 1 1 0; min-width: 0; }
+    /* 待处理弹窗：手机上每条一行、按钮均分 */
+    .strm-pending-row { align-items: stretch; flex-wrap: wrap; }
+    .strm-pending-info { flex: 1 1 100%; }
+    .strm-pending-actions { flex: 1 1 100%; }
+    .strm-pending-actions .btn { flex: 1 1 0; min-width: 0; }
     .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .term-body { max-height: 50vh; }
     /* 第四批：<768 表格降列（修改时间 / 失败时间 / 签到详情） */
@@ -2319,63 +2325,39 @@
               <span class="muted" id="strmCfgStatus"></span>
               <button class="btn primary" id="strmSaveBtn" onclick="withBusy(this,()=>saveStrmCfg())">保存设置</button>
             </div>
-            <div class="setting-row strm-risk-row strm-mode-row">
-              <div class="setting-main">
-                <div class="setting-label">反向删除 <span class="pill" id="strmReverseBadge" title="反向删除当前状态">未启用</span></div>
-                <div class="setting-desc">删掉本地播放文件，云端片子和字幕也会跟着删（115 回收站能找回）。<br>关掉后就不再跟着删了；关着期间删掉的文件不会被补做。</div>
-              </div>
-              <div class="setting-control strm-mode-control" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-                <select class="input" id="strmModeSelect" onchange="onStrmModeChange()" style="width:180px" title="反向删除的处理方式">
-                  <option value="off">关闭：不跟着删云端</option>
-                  <option value="notify">只提醒：只记日志，云端不动</option>
-                  <option value="auto">自动删除：删了本地就删云端</option>
-                </select>
-                <button class="btn btn-sm" id="strmReverseRetryBtn" onclick="retryStrmReverseDelete()" title="把排队中和失败的删除再试一次；等你决定的那些要单独确认" disabled>现在处理</button>
-              </div>
-              <div class="setting-hint" id="strmModeHint"></div>
-            </div>
             <div class="strm-guard">
-              <div class="strm-guard-line">
-                <span class="lbl">当前状态</span>
-                <span class="muted" id="strmDeleteStatusLine" style="font-size:12px"></span>
-                <button class="btn btn-sm" id="strmForceCleanupBtn" onclick="forceStrmCleanup()" title="跳过保护，只删本地已经失效的播放文件">清理多余播放文件</button>
-              </div>
-              <div class="auto-run-log" id="autoRunLog" hidden>
-                <div class="auto-run-head">
-                  <span class="lbl">最近的自动处理</span>
-                  <span class="muted" id="autoRunSummary" style="font-size:12px"></span>
-                  <span class="grow"></span>
-                  <span class="muted" style="font-size:11.5px">每轮留一条，最多 500 轮</span>
+              <div class="setting-row strm-reverse-row">
+                <div class="setting-main">
+                  <div class="setting-label">反向删除</div>
+                  <div class="setting-desc">删掉本地播放文件，云端对应的媒体文件和它的字幕、海报会一起删（进 115 回收站，能找回）。同目录的剧集封面只在这个目录一集不剩时才清；程序自己删的一律跳过。</div>
                 </div>
-                <ul class="auto-run-list" id="autoRunList"></ul>
-              </div>
-              <div class="strm-guard-line" id="ledgerWriteLine" hidden>
-                <span class="lbl">删除记录保存</span>
-                <span class="muted" id="ledgerWriteHint" style="font-size:12px"></span>
-              </div>
-              <div class="strm-guard-confirm" id="strmConfirmBox" hidden>
-                <div class="strm-guard-line">
-                  <span style="font-size:12.5px;font-weight:600;color:var(--danger)">发现本地播放文件不见了</span>
-                  <span class="muted" id="strmConfirmCount"></span>
+                <div class="setting-control">
+                  <label class="switch" title="反向删除开关">
+                    <input type="checkbox" id="strmReverseSwitch" onchange="onStrmReverseToggle()">
+                    <span class="track"></span>
+                  </label>
                 </div>
-                <div class="field-row" style="margin-top:10px">
-                  <button class="btn btn-sm btn-danger" onclick="resolveStrmConfirm('confirm')">都删掉云端文件</button>
-                  <span class="grow"></span>
-                  <button class="btn btn-sm" onclick="resolveStrmConfirm('dismiss')">都保留，重新生成播放文件</button>
-                </div>
-                <ul id="strmConfirmList" style="margin:10px 0 0 0;padding-left:18px;font-size:12px;max-height:180px;overflow:auto"></ul>
-                <p class="seg-note" style="margin-top:8px">这些是之前就删掉的文件，不是刚发生的。你点确认才动云端；点放弃就作废（会一并清除对应的重复记录）。</p>
               </div>
-              <div class="strm-guard-confirm" id="strmRebuildBox" hidden>
-                <div class="strm-guard-line">
-                  <span style="font-size:12.5px;font-weight:600;color:var(--warn)">等着重新生成</span>
-                  <span class="muted" id="strmRebuildCount"></span>
-                </div>
-                <ul id="strmRebuildList" style="margin:10px 0 0 0;padding-left:18px;font-size:12px;max-height:140px;overflow:auto"></ul>
-                <p class="seg-note" style="margin-top:8px">这些是你选了保留的：下次生成会把播放文件补回来，期间不会自动删云端；24 小时后自动失效。</p>
+              <div class="strm-pending-line">
+                <button class="btn btn-sm" id="strmPendingBtn" onclick="openStrmPending()">待处理 0 项</button>
+                <span class="muted strm-last-run" id="strmLastRun">上次处理：暂无记录</span>
               </div>
             </div>
-          </div>
+            <div class="dialog-backdrop" id="strmPendingDialog" hidden>
+              <div class="dialog dialog-lg" role="dialog" aria-modal="true" aria-labelledby="strmPendingTitle">
+                <div class="dialog-head">
+                  <span id="strmPendingTitle">待处理</span>
+                  <span class="grow" style="flex:1"></span>
+                  <button class="btn btn-sm" onclick="closeStrmPending()">关闭</button>
+                </div>
+                <div class="dialog-body" id="strmPendingBody"></div>
+                <div class="dialog-foot">
+                  <button class="btn btn-sm" onclick="strmPendingRetryQueued(this)">处理排队的</button>
+                  <span class="grow" style="flex:1"></span>
+                  <button class="btn btn-sm" onclick="strmPendingForceCleanup(this)">清理多余播放文件</button>
+                </div>
+              </div>
+            </div>
           <div class="settings-group danger-zone">
             <header>清理与安全</header>
             <div class="setting-row">
@@ -6134,37 +6116,207 @@ function renderAutoDeleteRuns(d){
   box.hidden = false;
 }
 function renderStrmDeleteStatus(d){
-  if (d) renderStrmReverseBadge(d.enabled === true);
-  const line = el("strmDeleteStatusLine");
-  const btn = el("strmReverseRetryBtn");
-  if (line){
-    if (!d || d.enabled !== true){
-      line.textContent = "已关闭";
-      line.style.color = "";
-    } else {
-      const parts = [d.running ? "运行中" : "等待启动", `每 ${Number(d.interval_s) || 10}s 检查`];
-      const tb = d.tombstones || {};
-      const pending = Number(tb.pending != null ? tb.pending : d.pending) || 0;
-      const failed = Number(tb.failed) || 0;
-      // D13：扫描级缺失单独计数，它不会自动执行
-      const pendingConfirm = Number(tb.pending_confirm) || 0;
-      if (pending > 0 || failed > 0){
-        parts.push(`排队中 ${pending}${failed > 0 ? `（没删成 ${failed}）` : ""}`);
-      }
-      if (pendingConfirm > 0) parts.push(`等你决定 ${pendingConfirm}`);
-      line.textContent = parts.join(" · ");
-      // 有没删成的条目状态行标红；有等你决定的条目用警告色
-      line.style.color = failed > 0
-        ? "var(--danger,#e5534b)"
-        : (pendingConfirm > 0 ? "var(--warn,#d29922)" : "");
+  strmPendingData = d || null;
+  const enabled = !!(d && d.enabled === true);
+  const autoOn = !!(d && d.auto_delete && d.auto_delete.enabled === true);
+  const sw = el("strmReverseSwitch");
+  // 开关只表达「会不会真删」：只提醒档显示为关（点开会改成直接删）
+  if (sw) sw.checked = enabled && autoOn;
+  renderStrmPendingBadge(d);
+  renderStrmLastRun(d);
+  renderStrmPendingList(d);
+  renderStrmMode({ strm_reverse_delete: enabled, strm_auto_delete: autoOn });
+}
+
+/* ---- 反向删除：三样东西（开关 / 待处理入口 / 一句记录） ---- */
+let strmPendingData = null;
+let strmPendingTimer = null;
+
+function strmPendingCounts(d){
+  const d0 = d || {};
+  const cq = d0.confirm_queue && Array.isArray(d0.confirm_queue.items) ? d0.confirm_queue.items : [];
+  const rb = Array.isArray(d0.rebuild_pending) ? d0.rebuild_pending : [];
+  return { confirm: cq, rebuild: rb, total: cq.length + rb.length };
+}
+
+function renderStrmPendingBadge(d){
+  const btn = el("strmPendingBtn");
+  if (!btn) return;
+  const c = strmPendingCounts(d);
+  btn.textContent = "待处理 " + c.total + " 项";
+  btn.classList.toggle("btn-danger", c.confirm.length > 0);
+  btn.disabled = !d || d.enabled !== true;
+}
+
+function renderStrmLastRun(d){
+  const box = el("strmLastRun");
+  if (!box) return;
+  const rep = d && d.auto_delete_runs;
+  const runs = rep && Array.isArray(rep.runs) ? rep.runs : [];
+  const last = runs[0];
+  if (!last){
+    box.textContent = "上次处理：暂无记录";
+    return;
+  }
+  const pad = (n) => String(n).padStart(2, "0");
+  const t = new Date(Number(last.tsMs) || Date.parse(last.ts) || Date.now());
+  const when = pad(t.getMonth() + 1) + "-" + pad(t.getDate()) + " " + pad(t.getHours()) + ":" + pad(t.getMinutes());
+  box.textContent = "上次处理（" + when + "）：删掉 " + (Number(last.deleted) || 0) +
+    " 个，待你确认 " + (Number(last.pending) || 0) + " 条";
+}
+
+async function onStrmReverseToggle(){
+  const sw = el("strmReverseSwitch");
+  if (!sw) return;
+  const on = sw.checked === true;
+  if (on){
+    const ok = await confirmAction({
+      title: "开启反向删除",
+      desc: "开启后：删掉本地播放文件，会立刻删掉云端对应的媒体文件及其字幕、海报（进 115 回收站，可找回）。\n" +
+        "同目录的剧集封面只在这个目录一集不剩时才清；程序自己删的一律跳过。\n" +
+        "误删只能去 115 回收站找回。确认开启？",
+      okText: "开启",
+    });
+    if (!ok){ sw.checked = false; return; }
+  }
+  const r = await call("save_config", "POST", {
+    strm_reverse_delete: on,
+    strm_auto_delete: on,
+  });
+  if (!r || !r.success){
+    sw.checked = !on;
+    alert("保存失败：" + ((r && r.message) || ""));
+    return;
+  }
+  if (cfgSnapshot && typeof cfgSnapshot === "object"){
+    cfgSnapshot.strm_reverse_delete = on;
+    cfgSnapshot.strm_auto_delete = on;
+  }
+  await refreshStrmDeleteStatus();
+}
+
+/* ---- 待处理弹窗：一个入口，逐条处理 ---- */
+async function openStrmPending(){
+  const box = el("strmPendingDialog");
+  if (!box) return;
+  box.hidden = false;
+  if (!strmPendingTimer) strmPendingTimer = setInterval(refreshStrmDeleteStatus, 5000);
+  await refreshStrmDeleteStatus();
+}
+function closeStrmPending(){
+  const box = el("strmPendingDialog");
+  if (box) box.hidden = true;
+  if (strmPendingTimer){ clearInterval(strmPendingTimer); strmPendingTimer = null; }
+}
+
+function strmPendingRow(pathText, metaText, buttons){
+  const row = document.createElement("div");
+  row.className = "strm-pending-row";
+  const info = document.createElement("div");
+  info.className = "strm-pending-info";
+  const name = document.createElement("div");
+  name.className = "strm-pending-name";
+  name.textContent = pathText;
+  name.title = pathText;
+  const meta = document.createElement("div");
+  meta.className = "muted strm-pending-meta";
+  meta.textContent = metaText;
+  info.appendChild(name);
+  info.appendChild(meta);
+  const acts = document.createElement("div");
+  acts.className = "strm-pending-actions";
+  for (const b of buttons){
+    const btn = document.createElement("button");
+    btn.className = "btn btn-sm" + (b.danger ? " btn-danger" : "");
+    btn.textContent = b.text;
+    btn.onclick = b.onClick;
+    acts.appendChild(btn);
+  }
+  row.appendChild(info);
+  row.appendChild(acts);
+  return row;
+}
+
+function renderStrmPendingList(d){
+  const box = el("strmPendingDialog");
+  const body = el("strmPendingBody");
+  if (!box || !body || box.hidden) return;
+  const c = strmPendingCounts(d);
+  body.innerHTML = "";
+  if (!c.total){
+    const p = document.createElement("p");
+    p.className = "muted";
+    p.textContent = "暂无待处理。";
+    body.appendChild(p);
+    return;
+  }
+  if (c.confirm.length){
+    const h = document.createElement("div");
+    h.className = "strm-pending-head";
+    h.textContent = "等你决定（" + c.confirm.length + "）";
+    body.appendChild(h);
+    for (const item of c.confirm){
+      const p = String(item.path || "");
+      const name = p.split("/").pop() || p;
+      body.appendChild(strmPendingRow(name, "本地播放文件已不见 · " + p, [
+        { text: "删掉云端", danger: true, onClick: () => strmPendingAct("confirm", p, "删掉云端", true) },
+        { text: "保留并重新生成", onClick: () => strmPendingAct("dismiss", p, "保留并重新生成", false) },
+      ]));
     }
   }
-  if (btn) btn.disabled = !d || d.enabled !== true || !d.running;
-  renderLedgerWriteState(d);
-  if (d) renderStrmMode({ strm_reverse_delete: d.enabled === true, strm_auto_delete: d.auto_delete && d.auto_delete.enabled === true });
-  renderAutoDeleteRuns(d);
-  renderStrmDeleteConfirm(d);
-  renderStrmRebuild(d);
+  if (c.rebuild.length){
+    const h = document.createElement("div");
+    h.className = "strm-pending-head";
+    h.textContent = "等着重新生成（" + c.rebuild.length + "）";
+    body.appendChild(h);
+    for (const item of c.rebuild){
+      const p = String(item.path || "");
+      const name = p.split("/").pop() || p;
+      const at = Number(item.at) > 0 ? new Date(Number(item.at)).toLocaleString() : "-";
+      body.appendChild(strmPendingRow(name, "记录于 " + at + " · 下次生成会补回播放文件", [
+        { text: "立即重新生成", onClick: () => strmPendingAct("dismiss", p, "立即重新生成", false) },
+      ]));
+    }
+  }
+}
+
+async function strmPendingAct(action, pathText, label, isDelete){
+  const name = String(pathText || "").split("/").pop();
+  const ok = await confirmAction({
+    title: label,
+    desc: isDelete
+      ? "将从云端删掉「" + name + "」以及它的字幕/海报，进 115 回收站（可找回）。\n本地播放文件已经被删了，这次只是把云端也清掉。"
+      : "不会删除云端任何文件。\n会清掉这一条的处理记录，让下次生成把本地播放文件补回来。",
+    okText: label,
+  });
+  if (!ok) return;
+  const r = await call("strm_delete_resolve", "POST", { action, paths: [pathText] });
+  if (!r || !r.success){ alert("处理失败：" + ((r && r.message) || "")); return; }
+  await refreshStrmDeleteStatus();
+}
+
+async function strmPendingRetryQueued(btn){
+  if (btn) btn.disabled = true;
+  try {
+    const r = await call("strm_reverse_retry", "POST");
+    if (!r || !r.success) alert("处理失败：" + ((r && r.message) || ""));
+    await refreshStrmDeleteStatus();
+  } finally { if (btn) btn.disabled = false; }
+}
+
+async function strmPendingForceCleanup(btn){
+  if (btn) btn.disabled = true;
+  try {
+    const ok = await confirmAction({
+      title: "清理多余播放文件",
+      desc: "只删本地已经失效的播放文件，不动云端任何文件。\n被清掉的条目可能在下次同步时重新生成。",
+      okText: "开始清理",
+    });
+    if (!ok) return;
+    const r = await call("strm_cleanup_force", "POST", { force_cleanup: true });
+    if (!r || !r.success) alert("清理失败：" + ((r && r.message) || ""));
+    await refreshStrmDeleteStatus();
+  } finally { if (btn) btn.disabled = false; }
 }
 // 等你决定的队列（发现本地播放文件不见了）。只在用户点按钮时才操作云端。
 let strmConfirmPaths = [];

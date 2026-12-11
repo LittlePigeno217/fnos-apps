@@ -36,15 +36,11 @@ test("③ 手机端输入框/下拉统一吃满宽度", () => {
   assert.match(m, /width: 100% !important/, "行内写死的 96/260/320 要强制吃满");
 });
 
-test("④ 反向删除：下拉 180 + 按钮同一行，提示换行", () => {
+test("④ 待处理弹窗每条一行，窄屏按钮均分", () => {
   const m = mobileBlock();
-  assert.match(m, /#tab-settings \.setting-row \.strm-mode-control > select \{ flex: 0 0 180px !important; width: 180px !important;/, "下拉固定 180");
-  assert.match(m, /#tab-settings \.setting-row \.strm-mode-control > select \{ flex: 0 0 180px !important;/, "手机端下拉固定 180");
-  assert.match(HTML, /\.setting-hint \{[^}]*flex: 1 1 100%/, "提示文字单独占一行");
-  assert.match(HTML, /\.strm-mode-row \{ flex-wrap: wrap; \}/, "反向删除行允许换行，提示才有位置");
-  assert.match(HTML, /class="setting-control strm-mode-control"/, "反向删除控件要有类名");
+  assert.match(m, /\.strm-pending-actions \.btn \{ flex: 1 1 0; min-width: 0; \}/, "手机端按钮要均分");
+  assert.match(HTML, /\.strm-pending-row \{[^}]*border-top/, "每条一行分隔");
 });
-
 test("⑤ 说明文字右侧留 2px", () => {
   assert.match(HTML, /\.setting-desc \{[^}]*padding-right: 2px;/, "说明文字右侧要留 2px");
 });

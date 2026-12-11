@@ -13,9 +13,9 @@ const path = require("node:path");
 const HTML = fs.readFileSync(path.join(__dirname, "..", "fnos", "app", "ui", "index.html"), "utf8");
 
 // 反向删除卡片 + 相关渲染函数（只看用户能看到的这段）
-const cardStart = HTML.indexOf('id="strmModeSelect"');
+const cardStart = HTML.indexOf('id="strmReverseSwitch"');
 const cardEnd = HTML.indexOf('settings-group danger-zone', cardStart);
-const card = HTML.slice(cardStart - 2000, cardEnd > 0 ? cardEnd : cardStart + 6000);
+const card = HTML.slice(cardStart - 1200, cardEnd > 0 ? cardEnd : cardStart + 8000);
 const scriptStart = HTML.indexOf('/* ---- STRM 反向删除');
 const renderRegion = HTML.slice(scriptStart, scriptStart + 26000);
 
@@ -36,31 +36,28 @@ test("自动档文案改成直删（不再提五个条件）", () => {
   assert.ok(rules.includes("程序自己删的"), "自删跳过要写清");
 });
 
-test("主界面只有一个三档开关，三个高级项都不再暴露", () => {
-  assert.ok(card.includes('id="strmModeSelect"'), "只能有一个三档选择控件");
-  const select = card.slice(card.indexOf('id="strmModeSelect"'), card.indexOf("</select>", card.indexOf('id="strmModeSelect"')));
-  for (const v of ["off", "notify", "auto"]) {
-    assert.ok(select.includes('value="' + v + '"'), "三档缺少：" + v);
-  }
-  for (const gone of ["autoDeleteToggle", "strmAdvancedBox", "strmPollSeconds", "strmRetentionDays", "strmJournalToggle"]) {
-    assert.equal(card.includes(gone), false, "不应再暴露：" + gone);
+test("反向删除只剩三样：开关 / 待处理入口 / 一句记录", () => {
+  assert.equal(card.includes('id="strmModeSelect"'), false, "不再有三档下拉");
+  assert.ok(card.includes('id="strmReverseSwitch"'), "要有一个开关");
+  assert.ok(card.includes('id="strmPendingBtn"'), "要有一个待处理入口");
+  assert.ok(card.includes('id="strmLastRun"'), "要有一句上次处理记录");
+  for (const gone of ["strmConfirmBox", "strmRebuildBox", "autoRunLog", "ledgerWriteLine", "strmDeleteStatusLine", "strmForceCleanupBtn", "strmReverseRetryBtn"]) {
+    assert.equal(card.includes(gone), false, "设置页不该再出现：" + gone);
   }
 });
 
-test("三档每档都配一句人话说明", () => {
-  assert.ok(card.includes("删掉本地播放文件，云端片子和字幕也会跟着删"), "反向删除缺一句原因");
-  const sel = card.slice(card.indexOf('id="strmModeSelect"'), card.indexOf("</select>", card.indexOf('id="strmModeSelect"')));
-  assert.ok(sel.includes("不跟着删云端"), "「关闭」档要说明结果");
-  assert.ok(sel.includes("只记日志，云端不动"), "「只提醒」档要说明结果");
-  assert.ok(sel.includes("删了本地就删云端"), "「自动删除」档要说明结果");
-  assert.ok(renderRegion.includes("删了本地就删云端"), "自动档缺一句说明");
-  assert.ok(renderRegion.includes("只记一条日志，云端一点不动"), "只提醒档缺一句说明");
+test("开关 / 入口 / 记录都写清了做什么", () => {
+  assert.ok(card.includes("删掉本地播放文件，云端对应的媒体文件和它的字幕、海报会一起删"), "开关缺一句说明");
+  assert.ok(card.includes("进 115 回收站，能找回"), "要写清能不能恢复");
+  assert.ok(card.includes("同目录的剧集封面只在这个目录一集不剩时才清"), "目录级共用文件规则要写清");
+  assert.ok(card.includes("程序自己删的一律跳过"), "自删跳过要写清");
+  assert.ok(renderRegion.includes("待处理 "), "入口要显示多待处理");
 });
 
-test("按钮文案也跟着换成动作词", () => {
-  assert.ok(card.includes(">现在处理<"), "「立即处理」要改成「现在处理」");
-  assert.ok(card.includes("清理多余播放文件"), "「强制清理孤儿」要换成动作词");
-  assert.ok(card.includes("都删掉云端文件"), "待确认区的确认按钮要说清做什么");
-  assert.ok(card.includes("都保留，重新生成播放文件"), "放弃按钮要说清结果");
+test("按钮文案：入口与弹窗内动作都是动词", () => {
+  assert.ok(card.includes('openStrmPending()'), "待处理入口要能开弹窗");
+  assert.ok(renderRegion.includes("删掉云端"), "弹窗里要有「删掉云端」");
+  assert.ok(renderRegion.includes("保留并重新生成"), "弹窗里要有「保留并重新生成」");
+  assert.ok(renderRegion.includes("立即重新生成"), "弹窗里要有「立即重新生成」");
 });
 
