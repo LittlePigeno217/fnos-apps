@@ -10521,6 +10521,39 @@ class Server {
    * 经 RecordsSink.replaceAll 原子重写并同步内存环；无 sink 时直接重写 records.ndjson。
    * 返回 {cleared, kept, scope}：cleared 为删除条数，kept 为从目标集里豁免的当日签到条数。
    */
+  /** 记录条数（供「清空日志」弹窗显示影响面）：按日志/任务分开统计。 */
+  recordsCount() {
+    try {
+      const all = recordModel.readRecords({ dir: this.store.dir });
+      const list = Array.isArray(all) ? all : [];
+      let log = 0;
+      for (const rec of list) {
+        if (!recordModel.isTaskEvent(rec && rec.event)) log += 1;
+      }
+      return ok({ log, task: list.length - log, total: list.length });
+    } catch (err) {
+      console.error(`统计记录条数失败：${err.message}`);
+      return error("统计记录条数失败");
+    }
+  }
+
+  /** 某个 STRM 配对名下已有多少条台账记录（移除配对前提示用）。 */
+  strmMappingStats(payload) {
+    try {
+      const id = String((payload && payload.id) || "").trim();
+      if (!id) return error("请先选择要查看的 STRM 配对");
+      const records = this._getStrmRecords();
+      let count = 0;
+      for (const rec of Object.values(records)) {
+        if (rec && typeof rec === "object" && String(rec.mapping_id || "") === id) count += 1;
+      }
+      return ok({ id, records: count });
+    } catch (err) {
+      console.error(`统计 STRM 配对记录失败：${err.message}`);
+      return error("统计 STRM 配对记录失败");
+    }
+  }
+
   recordsClear(payload) {
     try {
       const params = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : {};

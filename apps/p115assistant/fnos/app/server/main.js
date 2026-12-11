@@ -101,6 +101,8 @@ const ACTIONS = new Map([
   ["log_tail", ["GET", "logTail"]],
   ["records", ["GET", "records"]],
   ["records_clear", ["POST", "recordsClear"]],
+  ["records_count", ["GET", "recordsCount"]],
+  ["strm_mapping_stats", ["GET", "strmMappingStats"]],
   ["dup_scan", ["POST", "dupScan"]],
   ["dup_orphan_prune", ["POST", "dupPruneOrphans"]],
   ["dup_report", ["GET", "dupReport"]],

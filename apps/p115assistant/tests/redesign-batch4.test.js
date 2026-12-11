@@ -127,7 +127,7 @@ test("T2 上传/同步危险操作：描边 danger + 有确认入口", () => {
   assert.ok(updateUpFn.includes('btn.classList.toggle("primary", !busy)'), "空闲态恢复 primary");
 
   const cancelUpFn = fnSourceFor(html, "cancelTask");
-  assert.ok(cancelUpFn.includes("confirmDanger("), "cancelTask 必须有二次确认");
+  assert.ok(cancelUpFn.includes("confirmAction("), "cancelTask 必须有二次确认（不再要求打字）");
   assert.ok(cancelUpFn.includes('call("task_cancel"'), "保留原取消接口契约");
 
   const cancelStrm = tagFor("strmJobCancelBtn");
@@ -136,7 +136,7 @@ test("T2 上传/同步危险操作：描边 danger + 有确认入口", () => {
   assert.ok(!/class="btn btn-sm danger"/.test(cancelStrm), "旧 danger 类名已并入 btn-danger");
 
   const cancelStrmFn = fnSourceFor(html, "cancelStrmJob");
-  assert.ok(cancelStrmFn.includes("confirmDanger("), "cancelStrmJob 必须有二次确认");
+  assert.ok(cancelStrmFn.includes("confirmAction("), "cancelStrmJob 必须有二次确认（不再要求打字）");
   assert.ok(cancelStrmFn.includes('call("strm_cancel"'), "保留原中止接口契约");
 });
 

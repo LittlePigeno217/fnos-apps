@@ -5047,6 +5047,15 @@ const TITLES = { drive:"网盘", upload:"上传", signin:"签到", link:"STRM", 
 
 /* ---- 顶栏账号菜单（人性化交互：右上角账号 → 信息/切换/退出/清凭据） ---- */
 function confirmDanger(msg, phrase){ return openPhraseDialog({title:"确认操作",desc:msg+"\n请输入「"+phrase+"」。",phrase,okText:"确认"}); }
+/* 一次确认、不要求打字；用于「可恢复或影响面小」的动作。 */
+function confirmAction(opts){
+  const o = opts && typeof opts === "object" ? opts : { desc: String(opts || "") };
+  return openPhraseDialog({
+    title: o.title || "确认操作",
+    desc: o.desc || "",
+    okText: o.okText || "确认",
+  });
+}
 /* ---- 轻量 toast：T5 测试通知 / 取消任务 的瞬时反馈（不打断当前操作） ---- */
 function showToast(text, ok){
   const box=document.createElement("div");
@@ -5106,7 +5115,13 @@ function renderAccount(d){
 }
 function acctLogin(){ closeAcct(); openQr(); }
 async function acctLogout(){
-  if(!await confirmDanger("确定退出登录？\n将清除 115 登录信息，上传与 STRM 需要重新登录。","退出登录")) return;
+  if(!await confirmAction({
+    title: "退出登录",
+    desc: "将清除本应用保存的 115 登录信息（1 个账号）。\n" +
+      "退出后上传、播放文件生成、取链都会暂停，直到重新登录。\n" +
+      "能恢复：重新扫码登录即可，云端文件与本地文件都不受影响。",
+    okText: "退出登录",
+  })) return;
   const r=await call("logout","POST",{});
   alert(r.message || (r.success ? "已退出登录" : "退出失败"));
   closeAcct(); qrAuthExpired=false; lastAuthStatus={ authenticated:false }; applyAuthStatus(lastAuthStatus); renderAccount(null); refreshDrive();
@@ -6251,14 +6266,20 @@ async function resolveStrmConfirm(action, paths){
   const targets = Array.isArray(paths) && paths.length ? paths : strmConfirmPaths.slice();
   if (!targets.length) return;
   if (action === "confirm"){
-    const okGo = await openPhraseDialog({title:"删除云端条目",desc:`将删除云端 ${targets.length} 个条目，文件会进 115 回收站。请输入「确认删除」。`,phrase:"确认删除",okText:"删除"});
+    const okGo = await confirmAction({
+      title: "删除云端 · " + targets.length + " 个条目",
+      desc: "将删除云端 " + targets.length + " 个条目（片子和字幕会一起处理）。\n" +
+        "能恢复：这些内容都会进 115 回收站，可从回收站找回（应用里没有撤销按钮）。",
+      okText: "删除云端",
+    });
     if (!okGo) return;
   } else {
-    // 1.7.6：两个动作都走口令强确认（放弃会解除重建拦截，不再用 window.confirm 弱确认）。
-    const okGo = await openPhraseDialog({
-      title: "放弃并重建",
-      desc: `放弃 ${targets.length} 个条目并重建本地 .strm？云端文件不会被动。请输入「放弃重建」。`,
-      phrase: "放弃重建", okText: "放弃并重建",
+    const okGo = await confirmAction({
+      title: "放弃并重建 · " + targets.length + " 个条目",
+      desc: "放弃 " + targets.length + " 个条目的删除，并允许下次生成把本地播放文件补回来。\n" +
+        "云端文件不会被动，也不会删除任何东西。\n" +
+        "附带影响：会一并清除这些路径对应的重复抑制记录。",
+      okText: "放弃并重建",
     });
     if (!okGo) return;
   }
@@ -6282,7 +6303,13 @@ async function resolveStrmConfirm(action, paths){
 async function retryStrmReverseDelete(){
   const btn = el("strmReverseRetryBtn");
   // 破坏性操作二次确认：与批量「全部确认删除」同一套措辞，避免误触直接删云端
-  if (!await confirmDanger("现在处理排队中和没删成的那些？\n\n云端片子、字幕会进 115 回收站（能找回）。要你决定的那一栏不会被顺带处理，得单独确认。","现在处理")) return;
+  if (!await confirmAction({
+    title: "现在处理",
+    desc: "将重试排队中和没删成的那些删除。\n" +
+      "云端片子和字幕会进 115 回收站，可从回收站找回。\n" +
+      "要你决定的那一栏不会被顺带处理，仍需单独确认。",
+    okText: "现在处理",
+  })) return;
   if (btn) btn.disabled = true;
   try {
     const r = await call("strm_reverse_retry", "POST");
@@ -6475,7 +6502,13 @@ function mappingRowEl(m){
     editBtn.textContent = on ? "完成" : "编辑";
   });
   tr.querySelector('[data-act="del"]').addEventListener("click", async ()=>{
-    if(!await confirmDanger(`移除配对「${m.name || ""}」？`,"移除配对")) return;
+    if(!await confirmAction({
+      title: "移除上传配对",
+      desc: "将移除上传配对「" + (m.name || "") + "」。\n" +
+        "只删这条配置：本地文件、云端文件、上传台账都不动。\n" +
+        "能恢复：重新添加同样的配对即可。",
+      okText: "移除配对",
+    })) return;
     if(m.id) await call("delete_upload_mapping", "POST", { id: m.id });
     mappingCards = mappingCards.filter(x => String(x.id) !== String(m.id));
     renderMappingCards();
@@ -6735,7 +6768,13 @@ function onUploadMainAction(btn){
   return withBusy(btn, ()=>sweep());
 }
 async function cancelTask(){
-  if(!await confirmDanger("取消当前上传任务？\n正在上传的文件会尽快停止，已上传内容不受影响。","取消上传")) return;
+  if(!await confirmAction({
+    title: "取消当前上传任务",
+    desc: "当前正在上传的文件会尽快停止。\n" +
+      "已上传完成的文件不受影响，队列会保留。\n" +
+      "能恢复：重新扫描即可继续。",
+    okText: "取消上传",
+  })) return;
   const btn=el("uploadMainBtn"), label=btn && btn.querySelector(".um-label");
   if(btn){ btn.disabled=true; btn.dataset.canceling="1"; if(label) label.textContent="取消中…"; }
   const r=await call("task_cancel","POST",{kind:"upload"});
@@ -7086,7 +7125,24 @@ function strmCardEl(m){
   const ena = wrap.querySelector('input[data-field="enabled"]');
   ena.addEventListener("change", ()=>{ m.enabled = ena.checked; saveStrmCard(m); });
   wrap.querySelector('[data-act="del"]').addEventListener("click", async ()=>{
-    if(!await confirmDanger(`移除 STRM 配对「${m.name || ""}」？`,"移除配对")) return;
+    let records = 0;
+    if (m.id){
+      try {
+        const st = await call("strm_mapping_stats?id=" + encodeURIComponent(m.id));
+        records = Number(st && st.success && st.data && st.data.records) || 0;
+      } catch (e) { records = 0; }
+    }
+    if(!await confirmAction({
+      title: "移除 STRM 配对",
+      desc: "将移除 STRM 配对「" + (m.name || "") + "」。\n" +
+        "只删这条配置：本地播放文件、云端文件都不会被删除。\n" +
+        (records > 0
+          ? "该名下已有 " + records + " 条记录。移除后这些记录会失去归属（文件仍在，但不再被这条配对管理），" +
+            "以后可能显示为「无主记录」。\n"
+          : "该名下暂无记录。\n") +
+        "能恢复：重新添加同样的配对即可（已有的播放文件会按新配对继续同步）。",
+      okText: "移除配对",
+    })) return;
     if(m.id) await call("delete_strm_mapping", "POST", { id: m.id });
     strmCards = strmCards.filter(x => String(x.id) !== String(m.id));
     renderStrmCards();
@@ -7303,7 +7359,13 @@ function finishStrmJob(job){
   loadStrmMappings();
 }
 async function cancelStrmJob(){
-  if (!await confirmDanger("中止 STRM 生成？\n已生成的文件会保留，正在处理的部分会尽快停下。","中止生成")) return;
+  if (!await confirmAction({
+    title: "中止 STRM 生成",
+    desc: "正在处理的生成任务会尽快停下。\n" +
+      "已生成的文件都保留，不会删除任何东西。\n" +
+      "能恢复：重新生成即可继续。",
+    okText: "中止生成",
+  })) return;
   const btn = el("strmJobCancelBtn");
   if (btn){ btn.disabled = true; btn.textContent = "中止中…"; }
   const r = await call("strm_cancel", "POST", {});
@@ -7868,9 +7930,18 @@ async function toggleCleanupAfterHotfix(cb){
 }
 
 async function clearLogs(){
+  // 保留口令（不可恢复），但把影响面写清：当前有多少条日志会被清掉。
+  let logCount = 0;
+  try {
+    const c = await call("records_count");
+    logCount = Number(c && c.success && c.data && c.data.log) || 0;
+  } catch (e) { logCount = 0; }
   const ok = await openPhraseDialog({
-    title: "清空运行日志",
-    desc: "将清空运行日志（当日签到会保留，不会重复签到）。\n口令：清空日志",
+    title: "清空运行日志" + (logCount ? " · " + logCount + " 条" : ""),
+    desc: "将清空运行日志" + (logCount ? "（当前 " + logCount + " 条）" : "") +
+      "，当日签到记录会保留，不会重复签到。\n" +
+      "不可恢复：清空后这些日志找不回来（应用里没有撤销按钮）。\n" +
+      "口令：清空日志",
     label: "请输入「清空日志」",
     phrase: "清空日志",
     okText: "清空",
@@ -8644,6 +8715,7 @@ async function dismissDupOrphans() {
 }
 /* ---- 抑制清单（查重删除留下的"禁止重建"记录）：折叠区懒加载 + 单条移除 ---- */
 let dupSuppressItems = [];
+let dupSuppressTotal = 0;   // 抑制清单总条数（清空弹窗显示影响面）
 let dupSuppressLoaded = false;
 function dupSuppressStateText(cloudDelete){
   const s = String(cloudDelete || "");
@@ -8662,6 +8734,7 @@ function renderDupSuppress(data){
   const items = Array.isArray(data && data.items) ? data.items : [];
   const total = Number.isFinite(Number(data && data.total)) ? Number(data.total) : items.length;
   dupSuppressItems = items;
+  dupSuppressTotal = total;
   box.hidden = false;
   note.textContent = total > 0 ? "抑制清单（" + total + " 条）" : "抑制清单";
   const btn = el("dupSuppressClearBtn");
@@ -8715,9 +8788,13 @@ async function onDupSuppressToggle(node){
 }
 async function clearDupSuppress(){
   if (!Array.isArray(dupSuppressItems) || dupSuppressItems.length === 0) return;
+  const total = Number(dupSuppressTotal) || dupSuppressItems.length;
   const ok = await openPhraseDialog({
-    title: "清空抑制清单",
-    desc: "不会删除云端文件。\n清空后这些文件可能在下次查重时重新出现并被提示删除。\n操作不可撤销。\n请输入「清空」确认。",
+    title: "清空抑制清单" + (total ? " · " + total + " 条" : ""),
+    desc: "将清空抑制清单" + (total ? "（当前 " + total + " 条）" : "") + "。\n" +
+      "不会删除云端文件，也不会还原任何已删内容。\n" +
+      "不可恢复：清空后这些记录找不回来；相关文件可能在下次查重时重新出现并被提示删除。\n" +
+      "请输入「清空」确认。",
     phrase: "清空",
     okText: "清空",
   });
@@ -8726,6 +8803,7 @@ async function clearDupSuppress(){
   if (!r || !r.success){ showErrorBar("dup", "清空失败：" + friendlyError(r, "请稍后重试"), "dupSuppressClear"); return; }
   hideErrorBar("dup");
   dupSuppressItems = [];
+  dupSuppressTotal = 0;
   const search = el("dupSuppressSearch"); if (search) search.value = "";
   renderDupSuppress({ total: 0, items: [] });
   showToast("已清空 " + ((r.data && r.data.cleared) || 0) + " 条抑制记录", true);
