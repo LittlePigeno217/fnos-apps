@@ -2,6 +2,17 @@
 
 ## 未发布（2.0.7 内）
 
+### Fixed
+
+- **功能版本一直显示 2.0.0**：根因是 `function_version` 读的是 `patches/current.json`
+  （只记录「上次热更动作」，不热更就停在旧值）。现在按
+  `runtime-manifest.json → VERSION → bootstrap 环境文件 → 配置版本` 取值，
+  `patches/current.json` 不再作为版本来源；热更写该文件时仍写入清单里的版本。
+  部署时同步把线上 `patches/current.json` 修正为当前版本。
+
+
+## 未发布（2.0.7 内）
+
 ### Changed
 
 - **原生 alert / confirm / prompt 全部清掉（19 → 0）**：

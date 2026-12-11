@@ -3245,18 +3245,28 @@ class Server {
     return "";
   }
 
-  // 功能版本：最近一次热更新应用的清单版本（patches/current.json）；从未热更新则 = fpk 初始版本
+  // 功能版本：优先信清单（runtime-manifest.json）和 VERSION，patches/current.json 不再当数据源
+  // （它只记录「上次热更动作」，长时间不热更就会停在旧值，不能代表当前版本）。
   _functionVersion(configVersion) {
-    try {
-      const p = path.join(this.store._dir || "", "patches", "current.json");
-      if (require("fs").existsSync(p)) {
-        const j = JSON.parse(require("fs").readFileSync(p, "utf8"));
-        if (j && /^\d+\.\d+\.\d+$/.test(String(j.version || ""))) return j.version;
-      }
-    } catch { /* 读不到视为未热更 */ }
-    return configVersion || "";
+    const reads = {
+      manifest: () => {
+        const j = JSON.parse(require("fs").readFileSync(
+          path.join(__dirname, "..", "runtime-manifest.json"), "utf8"
+        ));
+        return j && j.version;
+      },
+      versionFile: () => require("fs").readFileSync(path.join(__dirname, "..", "VERSION"), "utf8").trim(),
+      bootstrapEnv: () => {
+        const envPath = path.join(__dirname, "..", "config", "bootstrap", "p115assistant-version.env");
+        const m = require("fs").readFileSync(envPath, "utf8").match(/P115ASSISTANT_VERSION=([0-9.]+)/);
+        return m ? m[1] : "";
+      },
+    };
+    return resolveFunctionVersion(reads, configVersion);
   }
 
+  /** 纯函数：按「清单 → VERSION → bootstrap 环境文件 → 配置」顺序取第一个合法版本号。 */
+  // （放在类外也行；这里保留成独立函数方便单测）
   /** 构建信息：版本 + 当前提交短号（清单在安装根，热更会一起更新）。 */
   _buildInfo() {
     const fallback = { commit: "", label: "" };
@@ -11076,6 +11086,18 @@ function pathWithinDirectory(base, target) {
   return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
+/** 版本号解析：清单优先，其次 VERSION，其次 bootstrap 环境文件，最后配置里的版本。 */
+function resolveFunctionVersion(reads, configVersion) {
+  const ok = (v) => /^\d+\.\d+\.\d+$/.test(String(v || "").trim());
+  for (const key of ["manifest", "versionFile", "bootstrapEnv"]) {
+    try {
+      const v = reads && typeof reads[key] === "function" ? reads[key]() : "";
+      if (ok(v)) return String(v).trim();
+    } catch (err) { /* 读不到就试下一个来源 */ }
+  }
+  return ok(configVersion) ? String(configVersion).trim() : (configVersion || "");
+}
+
 function extensionSet(value) {
   if (typeof value === "string") {
     return new Set(
@@ -11148,4 +11170,5 @@ module.exports = {
   sanitizeStrmRel,
   strmOutName,
   parseStrmCoordinates,
+  resolveFunctionVersion,
 };
