@@ -199,6 +199,9 @@ async function applyHotfix(appDir, dataDir, creds) {
   const now = new Date().toISOString().replace(/[:.]/g, "-");
   const backupDir = path.join(dataDir, "patches", "backup", now);
   const applied = [];
+  // K1：多文件替换不是原子的。任何一步失败 → 把已替换的文件从备份回滚，
+  // 避免线上落在「新旧混合」状态（混合版本可能启动失败或行为不一致）。
+  try {
   for (const item of changedAll) {
     const { rel, info } = item;
     const p = path.join(appDir, rel);
@@ -227,6 +230,40 @@ async function applyHotfix(appDir, dataDir, creds) {
     fs.chmodSync(tmp, 0o744);
     fs.renameSync(tmp, p);
     applied.push(rel);
+  }
+  } catch (err) {
+    const rolled = [];
+    for (const rel of applied) {
+      const bak = path.join(backupDir, rel);
+      const p = path.join(appDir, rel);
+      try {
+        if (fs.existsSync(bak)) {
+          fs.copyFileSync(bak, p);      // 还原成旧版本
+          fs.chmodSync(p, 0o744);
+        } else {
+          fs.unlinkSync(p);             // 原本不存在的文件：删掉半成品
+        }
+        rolled.push(rel);
+      } catch (e) { /* 单个回滚失败不影响其余文件 */ }
+    }
+    try { fs.unlinkSync(path.join(appDir, "runtime-manifest.json.hotfix.tmp")); } catch { /* 忽略 */ }
+    try {
+      fs.mkdirSync(path.join(dataDir, "patches"), { recursive: true });
+      fs.writeFileSync(
+        path.join(dataDir, "patches", "rollback.json"),
+        JSON.stringify({
+          at: new Date().toISOString(),
+          version: manifest.version,
+          error: String((err && err.message) || err),
+          rolled_back: rolled,
+        }, null, 2)
+      );
+    } catch { /* 记录失败也继续抛错 */ }
+    const wrapped = new Error(
+      `热更失败，已回滚 ${rolled.length} 个已替换文件：${(err && err.message) || err}`
+    );
+    wrapped.rollback = { rolled };
+    throw wrapped;
   }
   // 记录
   fs.mkdirSync(path.join(dataDir, "patches"), { recursive: true });

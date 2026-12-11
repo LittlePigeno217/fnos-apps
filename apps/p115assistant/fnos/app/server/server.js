@@ -7298,6 +7298,9 @@ class Server {
         sample: cleanupCandidates.slice(0, 20).map((item) => item.relPart),
       });
       let sidecarCtx = null;
+      // D6 统计（强制清理的独立核对结果），在下面的 else 分支里累加
+      let verifiedGone = 0;
+      let verifySkipped = 0;
       // 1.6.10：本轮"确实删掉过 .strm"的目录（去重）——只有这些目录才可能触发固定名清理
       const touchedDirs = new Set();
       if (guard.trip) {
@@ -7354,9 +7357,55 @@ class Server {
               stats: { total: 0, maxPerMedia: 0, maxName: "" },
             }
           : null;
+        // D6：强制清理跳过安全阀后，删哪些不能只信"本轮扫描没看到它"。
+        // 每个候选都独立回查云端：确认云端确实没有这个媒体才删本地；查不到/查不动一律不删（fail-closed）。
+        const forceVerify = Boolean(options && options.forceCleanup);
+        let verifyBudget = forceVerify ? 200 : 0;
+        verifiedGone = 0;
+        verifySkipped = 0;
         for (const candidate of cleanupCandidates) {
           await yieldIfDue();
           const { fullPath, relPart } = candidate;
+          if (forceVerify) {
+            const rec = recordsByPath.get(path.resolve(fullPath));
+            const cloudPath = rec ? String(rec.cloud_path || "").trim() : "";
+            if (!cloudPath) {
+              verifySkipped += 1;
+              counts.cleanup_skipped += 1;
+              if (report) report({ phase: "finalize", cleanup_skipped: 1 });
+              this.recordLog("强制清理跳过（账本里没有云端坐标，无法独立核对）：" + relPart, "WARN", "STRM");
+              continue;
+            }
+            if (verifyBudget <= 0) {
+              verifySkipped += 1;
+              counts.cleanup_skipped += 1;
+              if (report) report({ phase: "finalize", cleanup_skipped: 1 });
+              continue;   // 超出本轮核对额度：剩下的留到下一轮
+            }
+            verifyBudget -= 1;
+            let exists = null;
+            try {
+              const item = await client.getItem(cloudPath);
+              exists = item ? true : false;
+            } catch (err) {
+              exists = null;    // 查不动 → 不删
+            }
+            if (exists === true) {
+              verifySkipped += 1;
+              counts.cleanup_skipped += 1;
+              if (report) report({ phase: "finalize", cleanup_skipped: 1 });
+              this.recordLog("强制清理跳过（云端文件还在）：" + relPart, "WARN", "STRM");
+              continue;
+            }
+            if (exists === null) {
+              verifySkipped += 1;
+              counts.cleanup_skipped += 1;
+              if (report) report({ phase: "finalize", cleanup_skipped: 1 });
+              this.recordLog("强制清理跳过（云端核对失败，按不删处理）：" + relPart, "WARN", "STRM");
+              continue;
+            }
+            verifiedGone += 1;
+          }
           // B3/R3-1：正在重传的路径不算「云端已删」，本轮清理跳过它
           if (busyPaths.size > 0 && busyPaths.has(fullPath)) {
             counts.cleanup_skipped += 1;
@@ -7385,6 +7434,12 @@ class Server {
             console.warn(`[STRM] 删除失败 ${relPart}：${err.message}`);
           }
         }
+      }
+      if (Boolean(options && options.forceCleanup) && (verifiedGone || verifySkipped)) {
+        this.recordLog(
+          `强制清理：独立核对通过 ${verifiedGone} 个、跳过 ${verifySkipped} 个（云端还在/核对失败/超出本轮额度）`,
+          verifiedGone ? "INFO" : "WARN", "STRM"
+        );
       }
       if (this._strmCancelled()) {
         // 1.6.5：取消恰好落在清理之后、第 5 步之前时，已删文件的记录还只在内存里。
@@ -9643,6 +9698,19 @@ class Server {
     }
   }
 
+  /** D7：上传后生成被跳过时，必须让人看见「为什么没生成」，同一原因每次启动只提示一次。 */
+  _noteAutoStrmSkip(reason, hint) {
+    try {
+      if (!this._autoStrmSkipLogged) this._autoStrmSkipLogged = new Set();
+      if (this._autoStrmSkipLogged.has(reason)) return;
+      this._autoStrmSkipLogged.add(reason);
+      this.recordLog(
+        "上传后生成播放文件已开启，但本次没有生成：" + hint + "（同一原因只提示一次）",
+        "WARN", "STRM"
+      );
+    } catch (err) { /* 日志失败不影响上传 */ }
+  }
+
   /** 单文件 STRM 生成（1.1.5）：媒体文件上传成功后立即生成对应 .strm，
    *  不打全量同步。匹配 STRM 映射：映射源云端目录 == 上传目标云端目录，
    *  输出到映射 target_dir（多映射=多目录）。秒传/上传均触发；非媒体扩展名、
@@ -9655,16 +9723,23 @@ class Server {
       if (this.store.getConfig().upload_generate_strm !== true) return;
       const config = this.store.getConfig();
       const targetCid = String(uploadMapping.targetCid || uploadMapping.target_cid || "");
-      if (!targetCid) return;
+      if (!targetCid) { this._noteAutoStrmSkip("no_target_cid", "上传配对没有目标目录"); return; }
       const mappings = Array.isArray(config.strm_mappings) ? config.strm_mappings : [];
       const mapping = mappings.find(
         (m) => m.enabled !== false && String(m.sourceCid || m.source_cid || "") === targetCid
       );
-      if (!mapping) return;
+      if (!mapping) {
+        this._noteAutoStrmSkip(
+          "no_mapping",
+          "上传目标目录不是任何 STRM 配对的源目录（去设置 → STRM 配对，把源目录选成这个上传目标目录）"
+        );
+        return;
+      }
       const targetDir = String(mapping.target_dir || mapping.targetDir || "").trim();
-      if (!targetDir) return;
+      if (!targetDir) { this._noteAutoStrmSkip("no_target_dir", "STRM 配对没有填输出目录"); return; }
       const [dirOK, dirErr] = this._authorizedLocalPath(targetDir);
       if (dirOK === null) {
+        this._noteAutoStrmSkip("bad_target_dir", "STRM 配对的输出目录不可用：" + dirErr);
         console.warn(`上传后生成 STRM 失败：输出目录无效 ${targetDir}：${dirErr}`);
         return;
       }
@@ -9674,6 +9749,7 @@ class Server {
       if (suffix === "" || !mediaExts.has(suffix)) return; // 只对媒体文件生成
       const baseUrl = this._resolveStrmBaseUrl();
       if (!baseUrl) {
+        this._noteAutoStrmSkip("no_base_url", "没填播放地址，也自动检测不到（去设置 → STRM 生成 → 播放地址）");
         console.warn("上传后生成 STRM 失败：无法确定 STRM 基础地址");
         return;
       }
@@ -9810,7 +9886,10 @@ class Server {
       const config = this.store.getConfig();
       if (config.upload_generate_strm !== true) return; // 尊重用户开关，关闭时不自动同步
       const mappings = config.strm_mappings;
-      if (!Array.isArray(mappings) || !mappings.some((m) => m && m.enabled !== false)) return;
+      if (!Array.isArray(mappings) || !mappings.some((m) => m && m.enabled !== false)) {
+        this._noteAutoStrmSkip("no_enabled_mapping", "没有任何启用的 STRM 配对，上传后不会生成播放文件");
+        return;
+      }
       // 防抖：一轮上传常提交多条映射，合并为一次全量同步，避免重复扫描云端目录树。
       if (this._uploadStrmSyncTimer) clearTimeout(this._uploadStrmSyncTimer);
       this._uploadStrmSyncTimer = setTimeout(() => {
@@ -9952,8 +10031,22 @@ class Server {
       if (Date.now() / 1000 > exp) return false; // 已过期
       return safeEq(this.buildRedirectSignature(normalized, String(expires).trim()));
     }
-    // v1 兼容：旧 STRM 无 expires 参数，按无 TTL 验签（迁移期保留可用性）
-    return safeEq(this.buildRedirectSignature(normalized));
+    // v1（无 expires）= 永久有效，等于签名一旦泄露就永久可用。
+    // 默认拒绝；只有显式打开 redirect_allow_v1（迁移期临时开关）才放行。
+    // 旧的 v1 播放文件会在下一轮同步时被判为「不新鲜」并重写成 v2。
+    let allowV1 = false;
+    try {
+      allowV1 = this.store.getConfig().redirect_allow_v1 === true;
+    } catch (err) { allowV1 = false; }
+    if (allowV1) return safeEq(this.buildRedirectSignature(normalized));
+    if (!this._v1RejectLogged) {
+      this._v1RejectLogged = true;
+      this.recordLog(
+        "已拒绝无过期时间的旧播放签名（v1）。旧播放文件会在下一轮同步自动重写为带 TTL 的新签名。",
+        "WARN", "LINK"
+      );
+    }
+    return false;
   }
 
   // ── 匿名 302 目标：验签通过后按播放器 UA 取链 ──

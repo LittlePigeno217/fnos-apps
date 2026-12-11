@@ -45,6 +45,9 @@ const DEFAULT_CONFIG = {
   // 1.6.9：清理失效 .strm 时连带删除「只属于该媒体」的侧车（默认关，破坏性能力）
   strm_cleanup_sidecars: false,
   cleanup_after_hotfix: true,   // 热更后自动清理过期备份与遗留文件（只删备份，不碰数据）
+  // 迁移期临时开关：旧 .strm 的 v1 播放签名没有 TTL（永久有效），默认拒绝；
+  // 打开后会放行 v1，仅用于旧文件还没来得及被同步重写时救急。
+  redirect_allow_v1: false,
   // STRM 反向删除（高风险，默认关闭）：本地 .strm 被删 → 云端对应媒体/字幕/刮削进 115 回收站。
   // 仅认 strm_records 账本，与上传源目录无关；删除全部走 115 回收站可恢复。
   strm_reverse_delete: false,

@@ -62,6 +62,8 @@ function makeServer(opts) {
       return String(cid) === "1" ? media : [];
     },
     async downloadFile() { return true; },
+    // D6：强制清理会独立回查云端；返回 null = 云端确实没有这个媒体
+    async getItem() { return null; },
   };
   server._getClient = () => fake;
   // 记录"删了哪些、按什么顺序"（删前会 noteSelfUnlink，顺序与删除顺序一致）
@@ -254,6 +256,12 @@ test("B2 强制放行 → 真的删掉（且登记了 noteSelfUnlink/noteSelfCle
     const t = new Date(Date.now() - 3600 * 1000);
     fs.utimesSync(f, t, t);
   }
+  const records = server._getStrmRecords();
+  for (let i = 0; i < 20; i += 1) {
+    const f = path.join(outDir, `s/${i}.strm`);
+    records["k:" + f] = { mapping_id: "m1", path: f, rel: `s/${i}.strm`, name: `${i}.mkv`, pickcode: `pc${i}`, cloud_path: `/Media/s/${i}.mkv`, cloud_dir: "/Media/s" };
+  }
+  server._saveStrmRecords(records);
   const counts = await server._runStrmMapping(
     server._getClient(), mapping, "1", outDir, "http://127.0.0.1:3667", true, new Set([".mkv"]), null,
     { forceCleanup: true }
@@ -515,6 +523,9 @@ test("B-new 集成：写失败 + 强制清理 → 一个文件都不删，job �
   const orphan = path.join(outDir, "stale/b.strm");
   fs.mkdirSync(path.dirname(orphan), { recursive: true });
   fs.writeFileSync(orphan, "x");
+  { const recs = server._getStrmRecords();
+    recs["k:" + orphan] = { mapping_id: "m1", path: orphan, rel: "stale/b.strm", name: "b.mkv", pickcode: "pcOrphan", cloud_path: "/Media/stale/b.mkv", cloud_dir: "/Media/stale" };
+    server._saveStrmRecords(recs); }
   const t = new Date(Date.now() - 3600 * 1000);
   fs.utimesSync(orphan, t, t);
 

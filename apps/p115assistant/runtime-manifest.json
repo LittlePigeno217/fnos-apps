@@ -1,7 +1,7 @@
 {
   "version": "2.0.7",
-  "commit": "a7695e5",
-  "generated_at": "2026-12-11T23:40:18Z",
+  "commit": "8de074f",
+  "generated_at": "2026-12-11T23:50:57Z",
   "files": {
     "server/auto-delete-runs.js": {
       "sha256": "f304fb989caa92672781a2b2faeddf6925570ce52fb65abfb6d5c2b95c764310",
@@ -24,8 +24,8 @@
       "size": 9885
     },
     "server/hotfix.js": {
-      "sha256": "b83c0a3f1d302ac8172a890ff6dcb5b618eb6b433fef36c91ad873f4115283b1",
-      "size": 13475
+      "sha256": "1bcf7ab544f96a01f9b111cdabda25fb37bc19a0fc1a98f683a9dd7f2fbc1b40",
+      "size": 14939
     },
     "server/intent-ledger.js": {
       "sha256": "01c5cc2c73ce47587b9d40c07b1df5563b96598e7f66a732220882f41f02fc84",
@@ -68,16 +68,16 @@
       "size": 7405
     },
     "server/server.js": {
-      "sha256": "6429363456be48b9f2fb739c2c679e9a8c8a2932c4522e1f7baea2d0fd77a715",
-      "size": 532939
+      "sha256": "6238087e7413b65ab0bb3fbe96d6ea932c53c3affcae075c27ad4a8e71ebc397",
+      "size": 537650
     },
     "server/shadow.js": {
       "sha256": "e4e3ed37e07d7bad5617e41dbb1b69ba36e398288855963823071eec192b7d28",
       "size": 24972
     },
     "server/store.js": {
-      "sha256": "a598d05f423379e616f27d96ad1d45f1f64ebff422b5c18c01f318529a2e871a",
-      "size": 20809
+      "sha256": "beac3bb78cdce30dfe7917b229fa50347709adfe97fb5b72f449b7032803433a",
+      "size": 21032
     },
     "server/strm-dir-state.js": {
       "sha256": "c486a5c9c40fe5d27f8974b23d363e2e5980037f500d01a1b1459f1f1ba02e31",
