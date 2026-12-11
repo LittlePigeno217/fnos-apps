@@ -127,7 +127,8 @@ test("L7 legacy 记录不渲染，整页旧记录提示", () => {
   const legacy = new Function(fnSource("isLegacyRecord") + "\nreturn isLegacyRecord;")();
   assert.equal(legacy({ originId: "history:1", id: "1796394086487-m1" }), true);
   assert.equal(legacy({ originId: undefined, id: "1796394086487-m1" }), false);
-  assert.match(fnSource("logStreamItems"), /filter\(x => x && !isLegacyRecord\(x\)\)/);
+  // 默认不渲染 legacy；只有「整批都是历史记录」时兜底显示（logIncludeLegacy）
+  assert.match(fnSource("logStreamItems"), /logIncludeLegacy \|\| !isLegacyRecord\(x\)/);
   assert.match(fnSource("loadEarlierLogs"), /logEarlierLegacyOnly/);
   assert.ok(html.includes("更早记录已归档，无法继续加载"));
 });
@@ -381,6 +382,8 @@ test("C11 超过 1500 条后「加载更早」真正进入 DOM 且视口不跳",
     "let logFollowPaused = false;",
     "let logScrollGuardUntil = 0;",
     "let lastRenderedUnits = [];",
+    "let logIncludeLegacy = false;",
+    "let logLastStats = { raw: 0, shown: 0, legacy: 0 };",
     "const TIMELINE_RENDER_LIMIT = 120;",
     "const LOG_MAX_ROWS = 300;",
     "const LOG_STORE_LIMIT = 1500;",

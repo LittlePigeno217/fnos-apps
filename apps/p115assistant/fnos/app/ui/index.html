@@ -7414,7 +7414,9 @@ async function hotfixMiniApply(){
 }
 /* ---- 日志 ---- */
 let logLoadFailed = false;  // 最近一次日志请求是否失败（失败 ≠ 没有日志）
-let logLoaded = [];         // 当前已加载日志（升序，含 id/_ts，便于「加载更早」）
+let logLoaded = [];
+let logIncludeLegacy = false;   // 本轮可见数据全是历史导入记录时，兜底把它们显示出来
+let logLastStats = { raw: 0, shown: 0, legacy: 0 };         // 当前已加载日志（升序，含 id/_ts，便于「加载更早」）
 let logHasEarlier = false;
 let logEarlierLegacyOnly = false;
 let logEarlierLoading = false;
@@ -7467,11 +7469,15 @@ function escapeHtml(s, attr){
 /* records item → legacy 行 + id/_ts（渲染仍用 t/l/y/x，额外字段只服务分页去重）。 */
 function logItemsFromResponse(r){
   const raw = (r && r.data && Array.isArray(r.data.items)) ? r.data.items : [];
-  return raw.map(it => {
+  return raw.map((it, idx) => {
     if (!it || typeof it !== "object") return null;
     const legacy = (it.legacy && typeof it.legacy === "object") ? it.legacy : it;
+    // 缺 id 时补一个稳定 id：合并去重只收带 id 的条目，没有 id 会整批被静默丢弃
+    // （现象就是「接口返回 2000 条、页面 0 条」）。
+    const tsMs = Date.parse(it.ts) || Number(legacy.ts) || 0;
+    const fallbackId = "auto-" + tsMs + "-" + idx;
     return Object.assign({}, legacy, {
-      id: it.id,
+      id: it.id || fallbackId,
       taskId: it.taskId || null,
       status: it.status || "",
       event: it.event || "",
@@ -7494,7 +7500,7 @@ function isLegacyRecord(x){
   return /^(history|log):/.test(o) || o.startsWith("legacy-") || String(x.id || "").includes("legacy");
 }
 function logStreamItems(){
-  return logLoaded.filter(x => x && !isLegacyRecord(x))
+  return logLoaded.filter(x => x && (logIncludeLegacy || !isLegacyRecord(x)))
     .sort((a, b) => (a._ts || 0) - (b._ts || 0) || String(a.id).localeCompare(String(b.id)));
 }
 function logLevelPass(rec){
@@ -7614,14 +7620,22 @@ function updateLogChrome(all, items, atBottom){
     } else {
       empty.textContent = logLoadFailed
         ? "日志加载失败，详见上方提示（可点重试）"
-        : (active ? "筛选后无匹配" : "还没有日志");
+        : (active ? "筛选后无匹配"
+          : (logLastStats.raw > 0
+            ? "这 " + logLastStats.raw + " 条都是升级时导入的历史记录，运行日志里不单独显示"
+            : "还没有日志"));
       empty.hidden = false;
     }
   }
   const clearBtn = el("clearLogFilterBtn");
   if (clearBtn) clearBtn.hidden = !(items.length === 0 && active);
   const note = el("logLoadedNote");
-  if (note) note.textContent = "已加载 " + all.length + " 条";
+  if (note) {
+    const suffix = logIncludeLegacy && logLastStats.legacy > 0
+      ? "（含升级导入的历史记录 " + logLastStats.legacy + " 条）"
+      : "";
+    note.textContent = "已加载 " + all.length + " 条" + suffix;
+  }
   const earlierBtn = el("logEarlierBtn");
   if (earlierBtn){
     earlierBtn.hidden = !(logHasEarlier || logEarlierLegacyOnly);
@@ -7671,6 +7685,8 @@ function renderLogStream(){
 }
 function reloadLogStream(){
   logLoaded = [];
+  logIncludeLegacy = false;
+  logLastStats = { raw: 0, shown: 0, legacy: 0 };
   timelineRenderFrom = null;
   logHasEarlier = false;
   logEarlierLegacyOnly = false;
@@ -7762,7 +7778,17 @@ async function pollLog(){
   if (selfCheck && r.data && r.data.task_id_fallback){
     selfCheck.textContent += " · 已忽略过期任务过滤";
   }
-  const all = logItemsFromResponse(r).filter(x => !isLegacyRecord(x));
+  const rawAll = logItemsFromResponse(r);
+  const legacyCount = rawAll.filter(x => isLegacyRecord(x)).length;
+  // 正常情况只用运行日志；如果这一批「全是升级导入的历史记录」，不再显示成 0 条，而是兜底显示并标注。
+  if (!logIncludeLegacy && rawAll.length > 0 && legacyCount === rawAll.length) {
+    logIncludeLegacy = true;
+  }
+  const all = logIncludeLegacy ? rawAll : rawAll.filter(x => !isLegacyRecord(x));
+  logLastStats = { raw: rawAll.length, shown: all.length, legacy: legacyCount };
+  if (selfCheck && rawAll.length) {
+    selfCheck.textContent += " · 原始 " + rawAll.length + " 条 / 历史 " + legacyCount + " 条 / 显示 " + all.length + " 条";
+  }
   const freshCount = countFreshLogs(
     all.filter(logLevelPass),
     oldMaxTs, oldMaxId
