@@ -1,7 +1,7 @@
 {
   "version": "2.0.7",
-  "commit": "8de074f",
-  "generated_at": "2026-12-11T23:50:57Z",
+  "commit": "adfbc20",
+  "generated_at": "2026-12-11T23:51:02Z",
   "files": {
     "server/auto-delete-runs.js": {
       "sha256": "f304fb989caa92672781a2b2faeddf6925570ce52fb65abfb6d5c2b95c764310",
