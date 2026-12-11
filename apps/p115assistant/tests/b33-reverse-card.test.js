@@ -58,7 +58,7 @@ function makePage(d, opts) {
     "function confirmAction(o) { return Promise.resolve(document.__confirm === true); }",
     "async function refreshStrmDeleteStatus(){ const r = await call(\"strm_delete_status\"); if (r && r.success) renderStrmDeleteStatus(r.data); }",
     "function renderStrmMode(){}",
-    slice("function renderStrmDeleteStatus(d){", "function renderStrmDeleteConfirm"),
+    slice("function renderStrmDeleteStatus(d){", "async function refreshStrmDeleteStatus("),
   ].join("\n");
   const api = new Function(code + ";\nreturn { renderStrmDeleteStatus, openStrmPending, closeStrmPending, strmPendingAct, onStrmReverseToggle, strmPendingCounts };")(el, call, document);
   return { api, el, calls };

@@ -31,7 +31,7 @@ test("8 处口令都改成一次确认：不再调用 confirmDanger", () => {
   const calls = [...HTML.matchAll(/confirmDanger\(/g)].map((m) => m.index);
   assert.equal(calls.length, 1, "confirmDanger 只应剩定义本身，不许有调用");
   // 逐个动作都必须走 confirmAction
-  for (const fn of ["acctLogout", "retryStrmReverseDelete", "resolveStrmConfirm", "cancelTask", "cancelStrmJob"]) {
+  for (const fn of ["acctLogout", "cancelTask", "cancelStrmJob"]) {
     const i = HTML.indexOf("function " + fn + "(");
     assert.ok(i > 0, "找不到函数：" + fn);
     const seg = HTML.slice(i, i + 4000);

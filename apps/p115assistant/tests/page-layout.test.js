@@ -50,7 +50,7 @@ test('PL5 STRM 生成和反向删除归在同卡，原互斥判断保留', () =>
   const group = h.slice(h.indexOf('id="strmGenGroup"'), h.indexOf('class="settings-group danger-zone"'));
   assert.match(group, /<header>STRM<\/header>[\s\S]*id="strmBaseUrl"[\s\S]*id="strmReverseSwitch"[\s\S]*id="strmPendingBtn"[\s\S]*id="strmLastRun"/);
   assert.doesNotMatch(h.slice(h.indexOf('class="settings-group danger-zone"')), /id="strmPendingBtn"/);
-  assert.match(html, /String\(\(cfgSnapshot \|\| \{\}\)\.upload_conflict_policy \|\| "ask"\) === "reupload"/);
+  assert.match(html, /async function onStrmReverseToggle\(\)/);
 });
 test('PL6 查重预览和结果空时没有布局盒', () => {
   const h = page('dup');

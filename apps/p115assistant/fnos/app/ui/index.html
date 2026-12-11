@@ -4910,10 +4910,12 @@ function openPhraseDialog(opts){
   el("uiDialogHint").textContent = "";
   setPhraseDialogPreview("none", "");
   el("uiDialogOk").textContent = opts.okText || "确认";
+  const cancelBtn = el("uiDialogCancel");
+  if (cancelBtn) cancelBtn.hidden = opts.hideCancel === true;
   box.dataset.phrase = needPhrase ? String(opts.phrase) : "";
   el("uiDialogOk").disabled = needPhrase;   // 需输口令时，先禁用（打对才可点）
   box.hidden = false;
-  el("uiDialogCancel").focus();
+  if (cancelBtn && cancelBtn.hidden) el("uiDialogOk").focus(); else el("uiDialogCancel").focus();
   return new Promise(function(resolve){ _dlgResolve = resolve; });
 }
 /** 预览状态：none / loading / ok / error；非 ok 时禁止提交（加载失败不许盲删） */
@@ -5055,6 +5057,15 @@ const TITLES = { drive:"网盘", upload:"上传", signin:"签到", link:"STRM", 
 
 /* ---- 顶栏账号菜单（人性化交互：右上角账号 → 信息/切换/退出/清凭据） ---- */
 function confirmDanger(msg, phrase){ return openPhraseDialog({title:"确认操作",desc:msg+"\n请输入「"+phrase+"」。",phrase,okText:"确认"}); }
+/** 自绘「知道了」提示：替代原生 alert（单按钮，不要求输入）。 */
+function showNotice(msg, title, okText){
+  return openPhraseDialog({
+    title: title || "提示",
+    desc: String(msg == null ? "" : msg),
+    okText: okText || "知道了",
+    hideCancel: true,
+  });
+}
 /* 一次确认、不要求打字；用于「可恢复或影响面小」的动作。 */
 function confirmAction(opts){
   const o = opts && typeof opts === "object" ? opts : { desc: String(opts || "") };
@@ -5131,7 +5142,8 @@ async function acctLogout(){
     okText: "退出登录",
   })) return;
   const r=await call("logout","POST",{});
-  alert(r.message || (r.success ? "已退出登录" : "退出失败"));
+  await showNotice(r.message || (r.success ? "已退出登录" : "退出失败"),
+    r.success ? "已退出登录" : "退出登录失败");
   closeAcct(); qrAuthExpired=false; lastAuthStatus={ authenticated:false }; applyAuthStatus(lastAuthStatus); renderAccount(null); refreshDrive();
 }
 /* ---- 顶栏全局状态胶囊（监听/上传/风控） ---- */
@@ -5980,7 +5992,11 @@ async function saveStrmCfg(opts){
   if (updates.upload_delete_source){
     const hit = await uploadDeleteSourceOverlap();
     if (hit){
-      alert(`禁止「上传后删除本地文件」与「输出目录」重叠。\n\n本地目录：${hit.source}\n输出目录：${hit.target}\n重叠：${hit.overlap}\n\n这会让字幕/刮削「下载 → 上传 → 删本地 → 再下载」形成死循环。请把输出目录改到本地目录之外，或关闭「上传后删除本地文件」。`);
+      await showNotice(
+        `本地目录：${hit.source}\n输出目录：${hit.target}\n重叠部分：${hit.overlap}\n\n` +
+        "为什么不让：这样字幕/刮削会「下载 → 上传 → 删本地 → 再下载」形成死循环。\n" +
+        "怎么改：把输出目录改到本地目录之外，或关闭「上传后删除本地文件」。",
+        "不能这样设置：两个目录重叠");
       return { ok:false, reason:"上传后删除本地文件与 STRM 输出目录重叠，已阻止保存" };
     }
   }
@@ -6021,34 +6037,6 @@ function renderStrmMode(cfg) {
     : (mode === "notify"
       ? "只记一条日志，云端一点不动；要真删得切到「自动删除」。"
       : "关着：本地删了也不动云端。");
-}
-async function onStrmModeChange() {
-  const sel = el("strmModeSelect");
-  if (!sel) return;
-  const mode = String(sel.value || "off");
-  if (mode === "auto" && !confirm("开启「自动删除」后：删掉本地播放文件就会立刻删云端，不再做条件判断。\n\n" + AUTO_DELETE_RULES + "\n\n误删只能去 115 回收站找回。确认开启？")) {
-    renderStrmMode(cfgSnapshot || {});
-    return;
-  }
-  const r = await call("save_config", "POST", {
-    strm_reverse_delete: mode !== "off",
-    strm_auto_delete: mode === "auto",
-  });
-  if (!r.success) {
-    alert("保存失败：" + (r.message || ""));
-    renderStrmMode(cfgSnapshot || {});
-    return;
-  }
-  if (typeof cfgSnapshot === "object" && cfgSnapshot) {
-    cfgSnapshot.strm_reverse_delete = mode !== "off";
-    cfgSnapshot.strm_auto_delete = mode === "auto";
-  }
-  renderStrmMode(cfgSnapshot || { strm_reverse_delete: mode !== "off", strm_auto_delete: mode === "auto" });
-  // 与「重传覆盖」同开只提示：自动档现在是直删，不做条件判定
-  if (mode !== "off" && String((cfgSnapshot || {}).upload_conflict_policy || "ask") === "reupload") {
-    console.warn("[STRM] 反向删除与重传覆盖同时开启：自动档直删云端");
-  }
-  await refreshStrmDeleteStatus();
 }
 /* 删除记录保存是否出问题，必须能在这里看到（失败次数 + 最近错误）。 */
 function renderLedgerWriteState(d){
@@ -6185,7 +6173,7 @@ async function onStrmReverseToggle(){
   });
   if (!r || !r.success){
     sw.checked = !on;
-    alert("保存失败：" + ((r && r.message) || ""));
+    await showNotice("原因：" + ((r && r.message) || "服务器没有返回具体原因"), "开关没有保存成功");
     return;
   }
   if (cfgSnapshot && typeof cfgSnapshot === "object"){
@@ -6291,7 +6279,11 @@ async function strmPendingAct(action, pathText, label, isDelete){
   });
   if (!ok) return;
   const r = await call("strm_delete_resolve", "POST", { action, paths: [pathText] });
-  if (!r || !r.success){ alert("处理失败：" + ((r && r.message) || "")); return; }
+  if (!r || !r.success){
+    await showNotice("原因：" + ((r && r.message) || "服务器没有返回具体原因") +
+      "\n这条还没被处理，可以稍后重试。", "处理失败：" + label);
+    return;
+  }
   await refreshStrmDeleteStatus();
 }
 
@@ -6299,7 +6291,10 @@ async function strmPendingRetryQueued(btn){
   if (btn) btn.disabled = true;
   try {
     const r = await call("strm_reverse_retry", "POST");
-    if (!r || !r.success) alert("处理失败：" + ((r && r.message) || ""));
+    if (!r || !r.success){
+      await showNotice("原因：" + ((r && r.message) || "服务器没有返回具体原因") +
+        "\n排队中的条目没有被删除。", "处理排队的失败");
+    }
     await refreshStrmDeleteStatus();
   } finally { if (btn) btn.disabled = false; }
 }
@@ -6314,196 +6309,16 @@ async function strmPendingForceCleanup(btn){
     });
     if (!ok) return;
     const r = await call("strm_cleanup_force", "POST", { force_cleanup: true });
-    if (!r || !r.success) alert("清理失败：" + ((r && r.message) || ""));
+    if (!r || !r.success){
+      await showNotice("原因：" + ((r && r.message) || "服务器没有返回具体原因") +
+        "\n本地文件没有被删除。", "清理失败");
+    }
     await refreshStrmDeleteStatus();
   } finally { if (btn) btn.disabled = false; }
 }
 // 等你决定的队列（发现本地播放文件不见了）。只在用户点按钮时才操作云端。
 let strmConfirmPaths = [];
 /* 待重建清单里的出口：清除该路径的删除记录（云端不动），下次同步即可重建。 */
-async function dismissAndRebuild(p){
-  if (!p) return;
-  if (!confirm("清掉这条删除记录，并让下次生成把播放文件补回来？云端文件不会被删除。")) return;
-  const r = await call("strm_delete_resolve", "POST", { action: "dismiss", paths: [p] });
-  if (!r.success) {
-    alert("处理失败：" + (r.message || ""));
-    return;
-  }
-  const d = r.data || {};
-  alert("已放弃 " + (Number(d.dismissed) || 0) + " 条，下次生成会重建播放文件");
-  await refreshStrmDeleteStatus();
-}
-
-function renderStrmRebuild(d) {
-  const box = el("strmRebuildBox");
-  const list = el("strmRebuildList");
-  const count = el("strmRebuildCount");
-  if (!box || !list) return;
-  const items = Array.isArray(d && d.rebuild_pending) ? d.rebuild_pending : [];
-  if (!items.length){
-    box.hidden = true;
-    list.innerHTML = "";
-    if (count) count.textContent = "";
-    return;
-  }
-  box.hidden = false;
-  if (count) count.textContent = "（" + items.length + "）";
-  list.innerHTML = "";
-  for (const item of items){
-    const li = document.createElement("li");
-    li.style.marginBottom = "4px";
-    li.style.wordBreak = "break-all";
-    const name = document.createElement("span");
-    name.textContent = String(item.path || "");
-    li.appendChild(name);
-    const meta = document.createElement("span");
-    meta.className = "muted";
-    meta.style.cssText = "font-size:11px;margin-left:6px";
-    const at = Number(item.at) > 0 ? new Date(Number(item.at)).toLocaleString() : "-";
-    const reason = String(item.reason || "");
-    meta.textContent = " 记录于 " + at + (reason === "deleted_intent" ? " · 还有删除记录没清" : "");
-    li.appendChild(meta);
-    const btn = document.createElement("button");
-    btn.className = "btn btn-sm";
-    btn.style.marginLeft = "8px";
-    btn.textContent = "重新生成";
-    btn.title = "清掉这条的删除记录，让下一次生成把播放文件补回来（云端文件不动）";
-    btn.onclick = () => dismissAndRebuild(String(item.path || ""));
-    li.appendChild(btn);
-    list.appendChild(li);
-  }
-}
-function renderStrmDeleteConfirm(d){
-  const box = el("strmConfirmBox");
-  const list = el("strmConfirmList");
-  const count = el("strmConfirmCount");
-  if (!box || !list) return;
-  const queue = (d && d.confirm_queue) || {};
-  const items = Array.isArray(queue.items) ? queue.items : [];
-  const total = Number(queue.total) || items.length;
-  strmConfirmPaths = items.map((item) => String(item.path || "")).filter(Boolean);
-  if (!d || d.enabled !== true || !items.length){
-    box.hidden = true;
-    list.innerHTML = "";
-    if (count) count.textContent = "";
-    return;
-  }
-  box.hidden = false;
-  if (count) count.textContent = total > items.length ? `（显示 ${items.length} / 共 ${total}）` : `（${total}）`;
-  list.innerHTML = "";
-  for (const item of items){
-    const kind = item.kind === "ledger" ? "ledger" : "tombstone";
-    const li = document.createElement("li");
-    li.style.marginBottom = "6px";
-    li.style.wordBreak = "break-all";
-    // 两类来源分开标注：文件消失的 / 只留了删除记录的
-    const badge = document.createElement("span");
-    badge.className = "pill " + (kind === "ledger" ? "warn" : "danger");
-    badge.style.cssText = "font-size:10px;margin-right:6px";
-    badge.textContent = kind === "ledger" ? "删除记录" : "等你决定";
-    li.appendChild(badge);
-    const name = document.createElement("span");
-    name.textContent = String(item.name || item.path || "");
-    li.appendChild(name);
-    const where = String(item.cloud_path || item.cloud_dir || "");
-    if (where){
-      const hint = document.createElement("div");
-      hint.className = "muted";
-      hint.style.cssText = "font-size:11px;margin-top:2px";
-      hint.textContent = "云端 " + where;
-      li.appendChild(hint);
-    }
-    const meta = document.createElement("div");
-    meta.className = "muted";
-    meta.style.cssText = "font-size:11px;margin-top:2px";
-    const bits = [];
-    if (Number(item.detected_at) > 0) bits.push("记录 " + new Date(Number(item.detected_at)).toLocaleString());
-    if (item.source) bits.push("来源 " + String(item.source));
-    if (item.cloud){
-      const c = item.cloud;
-      if (c.exists === true) bits.push("云端还在" + (Number(c.size) > 0 ? "（" + fmtSize(c.size) + "）" : ""));
-      else if (c.exists === false) bits.push("云端已不在");
-      else bits.push("云端未知" + (c.error ? "（" + c.error + "）" : ""));
-    }
-    if (Number(item.attempts) > 0) bits.push("已试 " + Number(item.attempts) + " 次");
-    if (item.last_error) bits.push("错误 " + String(item.last_error));
-    if (bits.length) meta.textContent = bits.join(" · ");
-    li.appendChild(meta);
-    const mkBtn = (label, action, danger) => {
-      const b = document.createElement("button");
-      b.className = "btn" + (danger ? " btn-danger" : "");
-      b.style.cssText = "font-size:11px;padding:1px 8px;margin-left:8px";
-      b.textContent = label;
-      b.onclick = () => resolveStrmConfirm(action, [item.path]);
-      return b;
-    };
-    li.appendChild(mkBtn("删除云端", "confirm", true));
-    li.appendChild(mkBtn("放弃并重建", "dismiss", false));
-    list.appendChild(li);
-  }
-}
-async function resolveStrmConfirm(action, paths){
-  const targets = Array.isArray(paths) && paths.length ? paths : strmConfirmPaths.slice();
-  if (!targets.length) return;
-  if (action === "confirm"){
-    const okGo = await confirmAction({
-      title: "删除云端 · " + targets.length + " 个条目",
-      desc: "将删除云端 " + targets.length + " 个条目（片子和字幕会一起处理）。\n" +
-        "能恢复：这些内容都会进 115 回收站，可从回收站找回（应用里没有撤销按钮）。",
-      okText: "删除云端",
-    });
-    if (!okGo) return;
-  } else {
-    const okGo = await confirmAction({
-      title: "放弃并重建 · " + targets.length + " 个条目",
-      desc: "放弃 " + targets.length + " 个条目的删除，并允许下次生成把本地播放文件补回来。\n" +
-        "云端文件不会被动，也不会删除任何东西。\n" +
-        "附带影响：会一并清除这些路径对应的重复抑制记录。",
-      okText: "放弃并重建",
-    });
-    if (!okGo) return;
-  }
-  const r = await call("strm_delete_resolve", "POST", { action, paths: targets });
-  if (!r.success){
-    alert("处理失败：" + (r.message || ""));
-    await refreshStrmDeleteStatus();
-    return;
-  }
-  const d = r.data || {};
-  if (action === "confirm"){
-    alert(`处理完成：删除 ${Number(d.deleted) || 0}，跳过 ${Number(d.skipped) || 0}，失败 ${Number(d.failed) || 0}`);
-  } else {
-    const suppressNote = Number(d.suppression_removed) > 0
-      ? `，并已一并清除 ${Number(d.suppression_removed)} 条对应的重复记录`
-      : ``;
-    alert(`已放弃 ${Number(d.dismissed) || 0} 条，下次生成会重建${suppressNote}`);
-  }
-  await refreshStrmDeleteStatus();
-}
-async function retryStrmReverseDelete(){
-  const btn = el("strmReverseRetryBtn");
-  // 破坏性操作二次确认：与批量「全部确认删除」同一套措辞，避免误触直接删云端
-  if (!await confirmAction({
-    title: "现在处理",
-    desc: "将重试排队中和没删成的那些删除。\n" +
-      "云端片子和字幕会进 115 回收站，可从回收站找回。\n" +
-      "要你决定的那一栏不会被顺带处理，仍需单独确认。",
-    okText: "现在处理",
-  })) return;
-  if (btn) btn.disabled = true;
-  try {
-    const r = await call("strm_reverse_retry", "POST");
-    if (!r.success){
-      alert("处理失败：" + (r.message || ""));
-      return;
-    }
-    const d = r.data || {};
-    alert(`处理完成：删除 ${Number(d.deleted) || 0}，跳过 ${Number(d.skipped) || 0}，失败 ${Number(d.failed) || 0}`);
-  } finally {
-    await refreshStrmDeleteStatus();
-  }
-}
-
 async function refreshStrmDeleteStatus(){
   const r = await call("strm_delete_status");
   if (!r.success || !r.data){ renderStrmDeleteStatus(null); return; }
@@ -7519,20 +7334,6 @@ function renderStrmJob(job, queue){
   card.classList.toggle("card-danger", !!(job && (job.state === "error" || job.state === "cancelled")));
   if (job && strmJobTerminal(job.state)) renderStrmOverview(job);
 }
-async function forceStrmCleanup(){
-  const ok = await openPhraseDialog({
-    title: "强制清理孤儿文件",
-    desc: "只删除本地失效的播放文件，不动云端任何文件。\n被清理的条目可能在下次同步时重新生成。\n操作不可撤销，确定继续？",
-    okText: "强制清理",
-  });
-  if (!ok) return;
-  const r = await call("strm_cleanup_force", "POST", { force_cleanup: true });
-  if (!r || !r.success){ showErrorBar("strm", "强制清理失败：" + friendlyError(r, "请稍后重试"), "strmForce"); return; }
-  hideErrorBar("strm");
-  showToast(r.data && r.data.queued ? "强制清理已加入同步队列" : "强制清理已触发", true);
-  pollStrmJob();
-}
-
 async function pollStrmJob(){
   if (!strmJobTimer) return;
   const r = await call("strm_job");
@@ -7643,7 +7444,6 @@ async function loadAppSettings(d){
   setCfgCheck("checkinNotify", d.checkin_notify);
   if (el("checkinTimeRange")) el("checkinTimeRange").value = d.checkin_time_range || "06:00-09:00";
   if (el("relayPortInput")) el("relayPortInput").value = d.relay_port || 3667;
-  renderStrmReverseBadge(d.strm_reverse_delete);
   renderCleanupSwitch(d);
 }
 async function saveCfgBool(ctlId, key){
@@ -8127,7 +7927,7 @@ async function toggleCleanupAfterHotfix(cb){
   const on = !!(cb && cb.checked);
   const r = await call("save_config", "POST", { cleanup_after_hotfix: on });
   if (!r.success){
-    alert("保存失败：" + (r.message || ""));
+    await showNotice("原因：" + (r.message || "服务器没有返回具体原因"), "保存失败");
     if (cb) cb.checked = !on;
     return;
   }
@@ -9327,8 +9127,17 @@ function renderOnceCards(){
 }
 async function runStrmOnce(){
   const s = onceSel.strm;
-  if (!s.source_cid || !s.target_dir){ alert("先选好 115 目录与输出目录"); return; }
-  if (!confirm(`对「${s.source_name || s.source_cid}」生成一次 STRM 到\n${s.target_dir}\n\n不保存为配对，只跑这一次。继续？`)) return;
+  if (!s.source_cid || !s.target_dir){
+    await showNotice("生成一次需要两个目录：115 上的源目录、本地输出目录。\n缺哪个就点哪个「选择」。", "还差目录没选");
+    return;
+  }
+  const okOnce = await confirmAction({
+    title: "生成一次 STRM",
+    desc: `源目录：${s.source_name || s.source_cid}\n输出目录：${s.target_dir}\n\n` +
+      "只会跑这一次，不保存成配对。已有播放文件会被更新，不会删除任何东西。",
+    okText: "开始生成",
+  });
+  if (!okOnce) return;
   const btn = el("strmOnceRunBtn");
   btn.disabled = true;
   el("strmOnceResult").textContent = "生成中…（大目录可能较慢，请勿关闭页面）";
