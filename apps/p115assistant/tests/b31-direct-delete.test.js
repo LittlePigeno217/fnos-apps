@@ -54,6 +54,8 @@ function mediaName() { return path.basename(MEDIA); }
 function cloudItems(mediaPc) {
   return [
     { n: "S01E01.mkv", pc: mediaPc, fid: "M1", fc: "1", s: 100 },
+    // 目录里还有第二集：用来验证「单媒体删除不动目录级共用文件」
+    { n: "S01E02.mkv", pc: "MC2", fid: "M2", fc: "1", s: 100 },
     { n: "S01E01.srt", pc: "SUB", fid: "S1", fc: "1", s: 10 },
     { n: "S01E01.nfo", pc: "NFO", fid: "N1", fc: "1", s: 10 },
     { n: "S01E01.mkv.nfo", pc: "NFO2", fid: "N2", fc: "1", s: 10 },
@@ -180,3 +182,50 @@ test("只提醒档：不建墓碑、不删云端，只记日志", async () => {
   assert.ok(logs.some((x) => x.includes("只提醒")), "要记一条只提醒日志");
 });
 
+
+test("目录级共用文件：目录里还有别的媒体 → 一个都不删", async () => {
+  const { server } = build();
+  const deleted = [];
+  server._getClient = () => ({
+    async getDirList(cid) {
+      if (String(cid) === "100") return [{ n: "剧", fid: "D1", fc: "0" }];
+      return [
+        { n: "S01E01.mkv", pc: "MC", fid: "M1", fc: "1", s: 100 },
+        { n: "S01E02.mkv", pc: "MC2", fid: "M2", fc: "1", s: 100 },
+        { n: "tvshow.nfo", pc: "TV", fid: "T1", fc: "1", s: 10 },
+        { n: "poster.jpg", pc: "POSTER", fid: "P2", fc: "1", s: 10 },
+      ];
+    },
+    async deleteFile(ids) { deleted.push(...ids.map(String)); return true; },
+  });
+  const res = await server._strmDeleteWatcher._deleteTrackedEntry("/Strm/剧/S01E01.strm", entry(), server.store.getConfig(), {});
+  assert.equal(res, "deleted");
+  assert.ok(deleted.includes("M1"));
+  assert.equal(deleted.includes("T1"), false, "还有别的媒体时 tvshow.nfo 不能删");
+  assert.equal(deleted.includes("P2"), false, "还有别的媒体时 poster.jpg 不能删");
+});
+
+test("目录级共用文件：目录里媒体数归零 → 一起删掉，然后删目录", async () => {
+  const { server } = build();
+  const deleted = [];
+  server._getClient = () => ({
+    async getDirList(cid) {
+      if (String(cid) === "100") return [{ n: "剧", fid: "D1", fc: "0" }];
+      return [
+        { n: "S01E01.mkv", pc: "MC", fid: "M1", fc: "1", s: 100 },
+        { n: "tvshow.nfo", pc: "TV", fid: "T1", fc: "1", s: 10 },
+        { n: "poster.jpg", pc: "POSTER", fid: "P2", fc: "1", s: 10 },
+        { n: "fanart.jpg", pc: "FAN", fid: "F1", fc: "1", s: 10 },
+        { n: "backdrop.jpg", pc: "BK", fid: "B1", fc: "1", s: 10 },
+        { n: "season1.nfo", pc: "SEA", fid: "SE1", fc: "1", s: 10 },
+      ];
+    },
+    async deleteFile(ids) { deleted.push(...ids.map(String)); return true; },
+  });
+  const res = await server._strmDeleteWatcher._deleteTrackedEntry("/Strm/剧/S01E01.strm", entry(), server.store.getConfig(), {});
+  assert.equal(res, "deleted");
+  for (const id of ["T1", "P2", "F1", "B1", "SE1"]) {
+    assert.ok(deleted.includes(id), "媒体归零后目录共用文件要一起删：" + id);
+  }
+  assert.ok(deleted.includes("D1"), "清完文件后目录本身也要删");
+});

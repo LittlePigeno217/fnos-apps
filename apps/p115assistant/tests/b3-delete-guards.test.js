@@ -97,8 +97,8 @@ test("G3 空目录清理：有重传在进行时一个目录都不删", async ()
     async deleteFile() { calls += 1; },
   };
   const chain = [{ cid: "111" }, { cid: "222", name: "sub" }];
-  const dirs = await t.server._strmDeleteWatcher._cleanupCloudDirs(client, chain, [], { upload_media_extensions: ".mkv" });
-  assert.equal(dirs, 0);
+  const cleaned = await t.server._strmDeleteWatcher._cleanupCloudDirs(client, chain, [], { upload_media_extensions: ".mkv" });
+  assert.equal(typeof cleaned === "object" ? cleaned.dirs : cleaned, 0);
   assert.equal(calls, 0, "不应该列目录也不应该删");
 });
 

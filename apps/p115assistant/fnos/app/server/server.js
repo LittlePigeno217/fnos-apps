@@ -2708,12 +2708,17 @@ class StrmDeleteWatcher {
     }
     await client.deleteFile(deleteIds);
     let dirs = 0;
+    let sharedScrape = 0;
     try {
-      dirs = await this._cleanupCloudDirs(client, chain, deleteIds, config);
+      const cleaned = await this._cleanupCloudDirs(client, chain, deleteIds, config);
+      dirs = cleaned && typeof cleaned === "object" ? cleaned.dirs : cleaned;
+      sharedScrape = cleaned && typeof cleaned === "object" ? cleaned.shared : 0;
     } catch (err) {
       console.warn(`[STRM] 反向删除：云端媒体已删，目录清理失败 ${filePath}：${err.message}`);
     }
-    const detail = `删除 1 个媒体 + ${sidecars} 个附属，目录 ${dirs} 个`;
+    const detail = `删除 1 个媒体 + ${sidecars} 个附属` +
+      (sharedScrape ? ` + ${sharedScrape} 个目录共用刮削件` : "") +
+      `，目录 ${dirs} 个`;
     try {
       this._server._appendHistory({
         ts: Date.now(),
@@ -2762,7 +2767,29 @@ class StrmDeleteWatcher {
       return false;
     };
     const sees = new Set([parentCid]);
-    if (await hasMedia(parentCid, sees)) return 0;
+    if (await hasMedia(parentCid, sees)) return { dirs: 0, shared: 0 };
+    // 该目录已无媒体：目录级共用刮削件（tvshow.nfo / poster.* / fanart.* / backdrop.* /
+    // season*.nfo / movie.nfo / folder.*）跟着一起删，再删目录本身。
+    let shared = 0;
+    try {
+      const dirItems = await listDir(parentCid);
+      const sharedIds = [];
+      for (const raw of dirItems) {
+        if (!raw || typeof raw !== "object" || U115Client._isDirectory(raw)) continue;
+        const id = String(U115Client._itemId(raw) || "");
+        const name = U115Client._itemName(raw);
+        if (!id || gone.has(id) || !name) continue;
+        if (!isDirectoryLevelScrape(name)) continue;
+        sharedIds.push(id);
+      }
+      if (sharedIds.length) {
+        await client.deleteFile(sharedIds);
+        for (const id of sharedIds) gone.add(id);
+        shared = sharedIds.length;
+      }
+    } catch (err) {
+      console.warn(`[STRM] 目录共用刮削件清理失败 ${parentCid}：${(err && err.message) || err}`);
+    }
     await client.deleteFile([parentCid]);
     let dirs = 1;
     // 逐级向上：父目录已完全为空且不是映射源根 → 删除，继续向上。
@@ -2773,7 +2800,7 @@ class StrmDeleteWatcher {
       await client.deleteFile([ancestorCid]);
       dirs += 1;
     }
-    return dirs;
+    return { dirs, shared };
   }
 
   _removeEntry(filePath) {
@@ -11000,6 +11027,14 @@ function relativeCloudSegments(sourcePath, cloudDir) {
  *   movie.nfo / tvshow.nfo / poster.* / fanart.* / backdrop.* / folder.* / season*.nfo
  * 这些交给「整个目录已空」时的目录清理规则处理。
  */
+/** 目录级共用刮削件：只在「该目录已无媒体」时整体清掉（单媒体删除时绝不碰）。 */
+function isDirectoryLevelScrape(name) {
+  const text = String(name || "");
+  if (!text) return false;
+  if (FIXED_SCRAPE_NAMES.some((re) => re.test(text))) return true;
+  return /^season\d*\.nfo$/i.test(text);
+}
+
 function isStrmSidecar(name, mediaName) {
   const lower = String(name || "").toLowerCase();
   const mediaLower = String(mediaName || "").toLowerCase();
