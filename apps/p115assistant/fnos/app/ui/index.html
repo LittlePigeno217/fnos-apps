@@ -1403,7 +1403,8 @@
   /* <768px：顶部条 + 固定底栏（7 项 1:1，不删入口） */
   @media (max-width: 767.98px) {
     .app { grid-template-columns: minmax(0, 1fr); }
-    .app:has(#tab-dup:not([hidden])) { align-content: start; }
+    /* 内容撑不满时不要把剩余高度摊到顶部条上（会留一大片空白） */
+    .app { align-content: start; }
     .sidebar {
       position: static; height: auto; flex-direction: row; align-items: center; gap: 8px;
       padding: 8px var(--sp-3); padding-top: max(8px, env(safe-area-inset-top));

@@ -45,3 +45,10 @@ test("跟随提示改成底部条，不再用浮动按钮", () => {
   assert.equal(/id="logNewBtn"[^>]*position:sticky/.test(section), false, "不再是浮动按钮");
   assert.match(HTML, /bar\.hidden = !logFollowPaused/);
 });
+
+test("手机端顶部不再被剩余高度撑开（内容从 69px 开始）", () => {
+  const mobile = HTML.slice(HTML.indexOf("@media (max-width: 767.98px)"));
+  assert.match(mobile, /\.app \{ align-content: start; \}/, "网格内容不足时不得把余高摊给顶部条");
+  assert.equal(/\.app:has\(#tab-dup:not\(\[hidden\]\)\) \{ align-content: start; \}/.test(HTML), false,
+    "旧的特例写法已替换为通用规则");
+});
