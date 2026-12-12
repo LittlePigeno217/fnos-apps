@@ -1273,6 +1273,21 @@
   .page-more-items { display: grid; gap: var(--sp-2); padding-top: var(--sp-2); }
   .page-more-items > button { justify-self: start; }
   #strmJobArea:not(:has(> :not([hidden]))) { display: none; }
+  .retransfer-card { padding-bottom: var(--sp-2); }
+  .retransfer-list { display: flex; flex-direction: column; }
+  .retransfer-row {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--sp-2);
+    padding: var(--sp-2) 0; border-bottom: 1px solid var(--line); align-items: baseline;
+  }
+  .retransfer-row:last-child { border-bottom: 0; }
+  .retransfer-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .retransfer-state { font-size: var(--fs-12); font-weight: 650; }
+  .retransfer-state.is-open { color: var(--accent-text); }
+  .retransfer-state.is-failed { color: var(--log-error); }
+  .retransfer-state.is-aborted { color: var(--log-warn); }
+  .retransfer-meta { color: var(--muted); font-size: var(--fs-11); grid-column: 1 / -1; }
+  .retransfer-done { margin-top: var(--sp-2); }
+  .retransfer-done > summary { cursor: pointer; color: var(--muted); font-size: var(--fs-12); }
   .strm-head .toolbar { margin-bottom: 0; }
   .strm-head .toolbar + .toolbar { margin-top: 10px; }
   .strm-head .seg-note { margin-top: 10px; }
@@ -2128,6 +2143,23 @@
       <section id="tab-link" class="pane" hidden>
         <div class="tab-stack">
             <div class="page-head"><p class="page-desc">管理配对与 STRM 生成；删本地 STRM 可连带清理网盘。</p></div>
+          <div class="seg ui-card retransfer-card" id="retransferCard">
+            <div class="card-header">
+              <span>重传记录</span>
+              <span class="grow"></span>
+              <span class="muted" id="retransferSummary">—</span>
+              <button class="btn btn-sm" onclick="loadRetransfer()">刷新</button>
+            </div>
+            <div class="retransfer-list" id="retransferList"></div>
+            <div class="empty-state empty-no-data" id="retransferEmpty" hidden>
+              <div class="empty-title">还没有重传记录</div>
+              <div class="empty-desc">文件被重传覆盖时，这里会显示进行中和失败的记录。</div>
+            </div>
+            <details class="retransfer-done" id="retransferDoneWrap" hidden>
+              <summary>已完成的记录 <span id="retransferDoneCount">0</span> 条</summary>
+              <div class="retransfer-list" id="retransferDoneList"></div>
+            </details>
+          </div>
           <div class="seg seg-flat strm-pairs">
             <div id="strmList"></div>
             <div class="empty-state empty-no-data" id="strmEmpty" hidden>
@@ -5456,7 +5488,7 @@ document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{
   else { stopDupQueuePoll(); stopDupCloudPolls(); closeDupGroupDialog(false); }
   if (b.dataset.tab === "upload"){ loadMappings(); loadExtensions(); startWatchPolling(); uploadStatus(); }
   if (b.dataset.tab === "settings"){ loadMappings(); loadExtensions(); loadStrmMappings(); startStrmDeletePoll(); }
-  if (b.dataset.tab === "link"){ loadStrmMappings(); startStrmDeletePoll(); void resumeStrmJob(); }
+  if (b.dataset.tab === "link"){ loadStrmMappings(); startStrmDeletePoll(); void resumeStrmJob(); void loadRetransfer(); }
   if (b.dataset.tab === "signin"){ refreshSigninRange(); refreshSigninStatus(); }
   // T7：autofocus 只对初始可见元素生效；切到含文本输入的面板时聚焦首个主输入
   const paneEl = el("tab-"+b.dataset.tab);
@@ -8044,6 +8076,52 @@ function applyLogCompact(box){
     if (!(w > 0)) continue;
     const fits = w <= avail;
     row.classList.toggle("ls-compact", fits);
+  }
+}
+/* J3：重传记录（只读列表；默认进行中/失败/被中断，已完成折叠；不提供重试入口） */
+const RETRANSFER_STATE_LABEL = {
+  begin: "进行中", deleting: "进行中", uploading: "进行中", uploaded: "进行中",
+  committed: "进行中", committed_pending: "进行中",
+  failed: "失败", aborted: "被中断", done: "已完成",
+};
+function retransferRowHtml(e){
+  const state = String(e.state || "");
+  const label = RETRANSFER_STATE_LABEL[state] || state || "未知";
+  const cls = state === "failed" ? "is-failed" : (state === "aborted" ? "is-aborted" : (state === "done" ? "" : "is-open"));
+  const name = String(e.local_name || e.file || e.id || "");
+  const at = e.finished_at || e.updated_at || e.created_at;
+  const when = at ? new Date(Number(at)).toLocaleString() : "";
+  const reason = String(e.reason || e.last_error || "");
+  return '<div class="retransfer-row">' +
+    '<span class="retransfer-name" title="' + escapeHtml(name, true) + '">' + escapeHtml(name) + '</span>' +
+    '<span class="retransfer-state ' + cls + '">' + escapeHtml(label) + '</span>' +
+    '<span class="retransfer-meta">' + escapeHtml([when, reason].filter(Boolean).join(" · ")) + '</span>' +
+    '</div>';
+}
+async function loadRetransfer(){
+  const list = el("retransferList");
+  const doneList = el("retransferDoneList");
+  const empty = el("retransferEmpty");
+  const summary = el("retransferSummary");
+  const doneWrap = el("retransferDoneWrap");
+  if (!list) return;
+  let r = null;
+  try { r = await call("retransfer_journal"); } catch (e) { r = null; }
+  const entries = (r && r.success && r.data && Array.isArray(r.data.entries)) ? r.data.entries : [];
+  const active = entries.filter((e) => String(e.state || "") !== "done");
+  const done = entries.filter((e) => String(e.state || "") === "done");
+  list.innerHTML = active.map(retransferRowHtml).join("");
+  if (doneList) doneList.innerHTML = done.map(retransferRowHtml).join("");
+  if (empty) empty.hidden = entries.length > 0;
+  if (summary){
+    const open = active.filter((e) => RETRANSFER_STATE_LABEL[String(e.state || "")] === "进行中").length;
+    const failed = active.filter((e) => String(e.state || "") === "failed").length;
+    summary.textContent = "进行中 " + open + " · 失败 " + failed + " · 已完成 " + done.length;
+  }
+  if (doneWrap){
+    doneWrap.hidden = done.length === 0;
+    const n = el("retransferDoneCount");
+    if (n) n.textContent = String(done.length);
   }
 }
 function reloadLogStream(){

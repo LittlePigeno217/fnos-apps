@@ -6,7 +6,7 @@
  * 设计约束：
  *  - 只写自己的一个 JSON 文件，不碰台账、不碰 .strm、不参与任何删除判定；
  *  - 原子写（tmp + fsync + rename），中途掉电只会读到「上一版完整 JSON」；
- *  - 终态（done/failed/aborted）保留 24 小时后自动丢弃，避免无限增长；
+ *  - 终态（done/failed/aborted）保留 7 天后自动丢弃；上限 500 条，进行中的事务永不淘汰；
  *  - 开关关闭时调用方根本不会实例化/不会调用，模块自身也不产生任何 IO。
  */
 
@@ -16,7 +16,7 @@ const path = require("path");
 const FILE_NAME = "retransfer_journal.json";
 const TERMINAL_STATES = new Set(["done", "failed", "aborted"]);
 const OPEN_STATES = new Set(["begin", "deleting", "uploading", "uploaded", "committed", "committed_pending"]);
-const DEFAULT_RETENTION_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_ENTRIES = 500;
 
 class RetransferJournal {
@@ -65,8 +65,13 @@ class RetransferJournal {
     }
     const keys = Object.keys(this._entries);
     if (keys.length > MAX_ENTRIES) {
-      keys.sort((a, b) => Number(this._entries[a].created_at || 0) - Number(this._entries[b].created_at || 0));
-      for (const key of keys.slice(0, keys.length - MAX_ENTRIES)) delete this._entries[key];
+      // 只淘汰终态；进行中的事务永不淘汰（上限可以短暂被突破，安全优先）
+      const removable = keys
+        .filter((k) => TERMINAL_STATES.has(String(this._entries[k] && this._entries[k].state)))
+        .sort((a, b) => Number(this._entries[a].finished_at || this._entries[a].updated_at || this._entries[a].created_at || 0)
+          - Number(this._entries[b].finished_at || this._entries[b].updated_at || this._entries[b].created_at || 0));
+      const overflow = keys.length - MAX_ENTRIES;
+      for (const key of removable.slice(0, overflow)) delete this._entries[key];
       changed = true;
     }
     return changed;

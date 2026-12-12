@@ -6,7 +6,7 @@
  *   J1 begin/stage/commit/finish 写入并能读回
  *   J2 新实例（模拟重启）能看到未完成事务
  *   J3 原子写：不留 .tmp，重复写文件始终是完整 JSON
- *   J4 终态超过 24 小时自动丢弃，未完成的不丢
+ *   J4 终态超过 7 天自动丢弃，未完成的不丢
  *   J5 transient 只对未完成状态为 true
  *
  * 运行：node --test tests/retransfer-journal.test.js
@@ -90,9 +90,9 @@ test("J3 原子写：不留 tmp，反复写后文件始终完整", () => {
   assert.equal(Object.keys(raw.entries).length, 20);
 });
 
-test("J4 终态 24 小时保留，未完成的不清理", () => {
+test("J4 终态 7 天保留，未完成的不清理", () => {
   const dir = tempDir();
-  const old = Date.now() - 25 * 60 * 60 * 1000;
+  const old = Date.now() - 8 * 24 * 60 * 60 * 1000;
   const j = new RetransferJournal({ dir: dir, now: () => old });
   j.begin("old-done", { file: "/m/old" });
   j.finish("old-done", {});
@@ -101,7 +101,7 @@ test("J4 终态 24 小时保留，未完成的不清理", () => {
 
   const later = new RetransferJournal({ dir: dir, now: () => Date.now() });
   const ids = later.list().map((e) => e.id);
-  assert.ok(!ids.includes("old-done"), "超过 24 小时的终态应被丢弃");
+  assert.ok(!ids.includes("old-done"), "超过 7 天的终态应被丢弃");
   assert.ok(ids.includes("old-open"), "未完成事务必须保留");
 });
 
