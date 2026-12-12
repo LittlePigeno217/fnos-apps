@@ -7973,20 +7973,17 @@ async function toggleCleanupAfterHotfix(cb){
 }
 
 async function clearLogs(){
-  // 保留口令（不可恢复），但把影响面写清：当前有多少条日志会被清掉。
+  // 一次确认即可（不再打口令），但影响面要写清：有多少条、不可恢复。
   let logCount = 0;
   try {
     const c = await call("records_count");
     logCount = Number(c && c.success && c.data && c.data.log) || 0;
   } catch (e) { logCount = 0; }
-  const ok = await openPhraseDialog({
+  const ok = await confirmAction({
     title: "清空运行日志" + (logCount ? " · " + logCount + " 条" : ""),
     desc: "将清空运行日志" + (logCount ? "（当前 " + logCount + " 条）" : "") +
       "，当日签到记录会保留，不会重复签到。\n" +
-      "不可恢复：清空后这些日志找不回来（应用里没有撤销按钮）。\n" +
-      "口令：清空日志",
-    label: "请输入「清空日志」",
-    phrase: "清空日志",
+      "不可恢复：清空后这些日志找不回来（应用里没有撤销按钮）。",
     okText: "清空",
   });
   if (!ok) return;

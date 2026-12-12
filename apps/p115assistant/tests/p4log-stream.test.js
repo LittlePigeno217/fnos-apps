@@ -155,8 +155,9 @@ test("C1 清空日志按钮带二次确认", () => {
   assert.ok(html.includes('id="clearLogsBtn"'));
   assert.ok(html.includes('onclick="withBusy(this,()=>clearLogs())"'));
   const fn = fnSource("clearLogs");
-  assert.match(fn, /openPhraseDialog\(\{/);
-  assert.match(fn, /phrase:\s*"清空日志"/);
+  assert.match(fn, /confirmAction\(\{/, "清空日志要一次确认弹窗");
+  assert.equal(/phrase:/.test(fn), false, "清空日志不再要求输入口令");
+  assert.match(fn, /不可恢复/, "要说明不可恢复");
 });
 
 test("C2 清空调用 records_clear scope=log", () => {

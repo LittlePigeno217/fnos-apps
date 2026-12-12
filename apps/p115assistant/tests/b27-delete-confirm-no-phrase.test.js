@@ -103,8 +103,9 @@ test("确认后才真删：走 disk_delete 且带对 id", async () => {
   assert.deepEqual(del.body, { file_ids: ["400"] });
 });
 
-test("页面里其它仍需口令的地方不受影响（清空日志等）", () => {
-  assert.match(HTML, /phrase:\s*"清空日志"/, "清空日志仍要口令");
+test("页面里仍需口令的地方不受影响（清空抑制清单）", () => {
+  assert.equal(/phrase:\s*"清空日志"/.test(HTML), false, "清空日志已改成一次确认，不再打口令");
+  assert.match(HTML, /phrase:\s*"清空"/, "清空抑制清单仍要口令");
   assert.match(HTML, /phrase !== "确认删除"/, "批量云端删除仍要口令");
 });
 

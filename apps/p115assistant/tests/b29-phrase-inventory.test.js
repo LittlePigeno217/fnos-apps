@@ -41,10 +41,11 @@ test("8 处口令都改成一次确认：不再调用 confirmDanger", () => {
   assert.ok((HTML.match(/confirmAction\(\{/g) || []).length >= 8, "至少 8 处使用一次确认");
 });
 
-test("清空日志仍要口令，并显示当前条数", () => {
+test("清空日志：一次确认即可，但仍要显示条数与不可恢复", () => {
   const i = HTML.indexOf("async function clearLogs(");
   const seg = HTML.slice(i, i + 2000);
-  assert.match(seg, /phrase: "清空日志"/, "清空日志必须保留口令");
+  assert.equal(/phrase:/.test(seg), false, "不再要求输入口令");
+  assert.match(seg, /confirmAction\(\{/, "走一次确认弹窗");
   assert.match(seg, /records_count/, "弹窗里要取当前日志条数");
   assert.match(seg, /当前 " \+ logCount \+ " 条/, "文案要写出条数");
   assert.match(seg, /不可恢复/, "要说明不可恢复");
@@ -90,3 +91,15 @@ test("后端两个计数接口：记录条数与配对记录数", () => {
   }
 });
 
+
+test("清空日志：一次确认 + 条数 + 不可恢复；抑制清单仍要口令", () => {
+  const i = HTML.indexOf("async function clearLogs(");
+  const seg = HTML.slice(i, HTML.indexOf("function fmtDupSize"));
+  assert.match(seg, /confirmAction\(\{/);
+  assert.equal(/label:\s*"请输入/.test(seg), false, "不再出现口令输入提示");
+  assert.match(seg, /当前 " \+ logCount \+ " 条/);
+  assert.match(seg, /不可恢复/);
+  assert.match(seg, /records_count/);
+  const sup = HTML.slice(HTML.indexOf("async function clearDupSuppress("), HTML.indexOf("async function clearDupSuppress(") + 1200);
+  assert.match(sup, /phrase:\s*"清空"/, "抑制清单的口令先留着");
+});

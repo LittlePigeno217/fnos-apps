@@ -68,9 +68,8 @@ test("U3 骨架补全：日志首屏 / 查重扫描 / 上传失败列表", () =>
 test("U4 危险操作不再使用 window.prompt", () => {
   assert.equal(html.includes("window.prompt"), false);
   assert.equal(/prompt\(/.test(html), false, "全文件不得再有 prompt(");
-  for (const name of ["clearLogs", "runDupSingleDelete"]) {
-    assert.match(fnSource(name), /openPhraseDialog\(\{/, name + " 必须走自绘弹窗");
-  }
+  assert.match(fnSource("clearLogs"), /confirmAction\(\{/, "清空日志要自绘确认弹窗（不再要口令）");
+  assert.match(fnSource("runDupSingleDelete"), /openPhraseDialog\(\{/, "单条删除仍走自绘弹窗");
 });
 
 test("U5 确认弹窗：默认焦点取消 / Esc / Tab 陷阱 / 口令提示", () => {

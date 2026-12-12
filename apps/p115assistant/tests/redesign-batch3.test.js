@@ -57,8 +57,7 @@ test("S1 设置页危险项均为描边 danger，且含输入确认短语", () =
   assert.ok(!/class="btn danger"/.test(settings), "设置页不得再出现旧 danger 类名");
 
   const clear = fnSourceFor(html, "clearLogs");
-  assert.match(clear, /openPhraseDialog\(\{/, "清空日志需弹确认框");
-  assert.match(clear, /phrase:\s*"清空日志"/, "清空日志确认短语必须校验");
+  assert.match(clear, /confirmAction\(\{/, "清空日志需一次确认弹窗（不再要口令）");
   assert.match(clear, /call\("records_clear", "POST", \{ scope: "log" \}\)/, "保留原提交调用");
 
 
