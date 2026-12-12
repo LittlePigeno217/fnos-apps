@@ -9399,7 +9399,14 @@ class Server {
     const auditFile = this._dupAuditFile();
     if (!reportFile || !auditFile) return error("数据目录不可用，无法清理");
     const before = this._dupClearGuardStats();
-    const groups = (() => { try { const r = this._dupReadReport(); return r && Array.isArray(r.groups) ? r.groups.length : 0; } catch { return 0; } })();
+    let groups = 0, files = 0;
+    try {
+      const r = this._dupReadReport();
+      if (r && Array.isArray(r.groups)) {
+        groups = r.groups.length;
+        files = r.groups.reduce((a, g) => a + (Array.isArray(g && g.files) ? g.files.length : 0), 0);
+      }
+    } catch { /* 读失败按 0 处理 */ }
     const auditN = this._dupAuditCount();
     const backup = {};
     for (const f of [reportFile, auditFile]) {
@@ -9427,7 +9434,7 @@ class Server {
       return error("清理被回滚：关键文件发生变化（" + changed.join("、") + "），已恢复查重历史");
     }
     this.recordLog(`清理查重历史：清空 ${groups} 组结果、${auditN} 条审计；抑制清单与台账未变`, "WARN", "DUP");
-    return ok({ groups, files: 0, audit: auditN }, `已清空查重历史（${groups} 组、${auditN} 条审计）`);
+    return ok({ groups, files, audit: auditN }, `已清空查重历史（${groups} 组、${files} 个文件、${auditN} 条审计）`);
   }
 
   _dupAuditCount() {
