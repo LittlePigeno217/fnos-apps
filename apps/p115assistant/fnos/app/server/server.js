@@ -3000,6 +3000,7 @@ class Server {
         const rec = this._reconcileRetransfers();
         if (rec && rec.checked > 0) console.warn("[STRM] 启动对账：发现 " + rec.checked + " 条未完成重传");
         this._scheduleSuppressReconcileOnce();
+        this._syncProjectionCompare();
       } catch (err) {
         /* 对账失败不影响启动 */
       }
@@ -4475,9 +4476,8 @@ class Server {
     }
   }
 
-  strmStateCompare() {
-    try {
-      this._seedProjectionFromLegacy();
+  _projectionCompareRun() {
+    this._seedProjectionFromLegacy();
       const paths = new Set();
       try { for (const p of this._intents().list().map((x) => x.path)) paths.add(p); } catch (err) {}
       try { for (const p of Object.keys(this._strmDeleteWatcher.tombstonesSnapshot())) paths.add(p); } catch (err) {}
@@ -4502,20 +4502,23 @@ class Server {
         });
       }
       this._projectionState.noteDiffCount(diffs.length);
+      this._projectionState.noteCompared(Date.now());
       const stats = this._projectionState.stats();
       const since = Number(stats.zero_diff_since) || 0;
-      return ok({
+      const lastAt = Number(stats.last_compared_at) || 0;
+      const comparedRecently = Boolean(lastAt) && Date.now() - lastAt <= 24 * 3600 * 1000;
+      return {
         checked: paths.size,
         diff_count: diffs.length,
         diffs: diffs.slice(0, 200),
         zero_diff_since: since,
         zero_diff_days: since ? Math.floor((Date.now() - since) / (24 * 3600 * 1000)) : 0,
-        ready_to_switch: Boolean(since) && Date.now() - since >= 14 * 24 * 3600 * 1000,
+        last_compared_at: lastAt,
+        compared_recently: comparedRecently,
+        ready_to_switch: comparedRecently && Boolean(since) && Date.now() - since >= 14 * 24 * 3600 * 1000,
         table: stats,
-      });
-    } catch (err) {
-      return error("状态对比失败：" + ((err && err.message) || err));
-    }
+        switched: this.store.getConfig().strm_projection_authoritative === true,
+      };
   }
 
   /** 更新意图结果（deleted/absent/unresolved/failed），先落盘后返回。 */
@@ -4649,6 +4652,19 @@ class Server {
     if (!filePath) return false;
     let key;
     try { key = path.resolve(String(filePath)); } catch { return false; }
+    // J2：切换后用新状态表判定；回退后继续用老表（墓碑 + 意图台账）
+    let switched = false;
+    try { switched = this.store.getConfig().strm_projection_authoritative === true; } catch { switched = false; }
+    if (switched) {
+      try {
+        const st = this._projectionState.get(key);
+        if (st && String(st.state) === "held") return true;
+      } catch { /* 新表不可读：退回老表判定 */ }
+      try {
+        if (this._dupSuppressCheck(key)) return true;
+      } catch { /* 抑制清单不可读：不拦 */ }
+      return false;
+    }
     try {
       if (this._strmDeleteWatcher.tombstoneFor(key)) return true;
     } catch { /* 墓碑不可读：继续看意图台账 */ }
@@ -5152,6 +5168,50 @@ class Server {
     } finally {
       this._shadowBusy = false;
     }
+  }
+
+  /** 对外：手动触发一次对比（返回最新结果）。 */
+  strmStateCompare() {
+    try {
+      return ok(this._projectionCompareRun());
+    } catch (err) {
+      return error("对比失败：" + err.message);
+    }
+  }
+
+  /** J2：新旧状态表对比。启动 60 秒后跑一次，之后每 12 小时一次。 */
+  _syncProjectionCompare() {
+    try {
+      clearTimeout(this._projectionCompareTimer);
+      this._projectionCompareTimer = setTimeout(() => {
+        try { this._projectionCompareRun(); } catch (err) { /* 对比失败不影响主流程 */ }
+        this._projectionCompareTimer = setInterval(() => {
+          try { this._projectionCompareRun(); } catch (err) { /* 同上 */ }
+        }, 12 * 3600 * 1000);
+        if (this._projectionCompareTimer.unref) this._projectionCompareTimer.unref();
+      }, 60 * 1000);
+      if (this._projectionCompareTimer.unref) this._projectionCompareTimer.unref();
+    } catch (err) { /* 不阻塞启动 */ }
+  }
+
+  /** J2：切到新状态表（必须先满足判据）。 */
+  strmStateSwitch() {
+    let data = null;
+    try { data = this._projectionCompareRun(); } catch (err) { return error("切换前对比失败：" + err.message); }
+    if (!data.ready_to_switch) {
+      return error("还不能切换：需要最近 24 小时比对过，且连续 14 天零差异（当前 "
+        + (data.compared_recently ? data.zero_diff_days + " 天零差异" : "最近 24 小时没有比对") + "）");
+    }
+    this.store.updateConfig({ strm_projection_authoritative: true });
+    this.recordLog("已切换到新状态表（可随时回退）", "WARN", "STRM");
+    return ok({ switched: true }, "已切换到新状态表");
+  }
+
+  /** J2：回退到老状态表。 */
+  strmStateRollback() {
+    this.store.updateConfig({ strm_projection_authoritative: false });
+    this.recordLog("已回退到老状态表", "WARN", "STRM");
+    return ok({ switched: false }, "已回退到老状态表");
   }
 
   /** 按配置启停影子账本定时器（启动恢复与 save_config 共用）。幂等。 */

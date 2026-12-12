@@ -2143,6 +2143,24 @@
       <section id="tab-link" class="pane" hidden>
         <div class="tab-stack">
             <div class="page-head"><p class="page-desc">管理配对与 STRM 生成；删本地 STRM 可连带清理网盘。</p></div>
+          <div class="seg ui-card projection-card" id="projectionCard">
+            <div class="card-header">
+              <span>新旧状态表对比</span>
+              <span class="grow"></span>
+              <span class="muted" id="projectionSummary">—</span>
+              <button class="btn btn-sm" onclick="loadProjectionCompare()">刷新对比</button>
+            </div>
+            <div class="toolbar projection-meta">
+              <span>比对了 <b id="projectionChecked">—</b> 条</span>
+              <span>差异 <b id="projectionDiff">—</b> 条</span>
+              <span>零差异连续 <b id="projectionDays">—</b> 天</span>
+              <span>最近比对 <span id="projectionLast">—</span></span>
+              <span class="grow"></span>
+              <button class="btn btn-sm primary" id="projectionSwitchBtn" disabled onclick="switchProjection()">切换到新状态表</button>
+              <button class="btn btn-sm" id="projectionRollbackBtn" hidden onclick="rollbackProjection()">回退到老状态表</button>
+            </div>
+            <div class="muted" id="projectionHint"></div>
+          </div>
           <div class="seg ui-card retransfer-card" id="retransferCard">
             <div class="card-header">
               <span>重传记录</span>
@@ -5488,7 +5506,7 @@ document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{
   else { stopDupQueuePoll(); stopDupCloudPolls(); closeDupGroupDialog(false); }
   if (b.dataset.tab === "upload"){ loadMappings(); loadExtensions(); startWatchPolling(); uploadStatus(); }
   if (b.dataset.tab === "settings"){ loadMappings(); loadExtensions(); loadStrmMappings(); startStrmDeletePoll(); }
-  if (b.dataset.tab === "link"){ loadStrmMappings(); startStrmDeletePoll(); void resumeStrmJob(); void loadRetransfer(); }
+  if (b.dataset.tab === "link"){ loadStrmMappings(); startStrmDeletePoll(); void resumeStrmJob(); void loadRetransfer(); void loadProjectionCompare(); }
   if (b.dataset.tab === "signin"){ refreshSigninRange(); refreshSigninStatus(); }
   // T7：autofocus 只对初始可见元素生效；切到含文本输入的面板时聚焦首个主输入
   const paneEl = el("tab-"+b.dataset.tab);
@@ -8124,6 +8142,48 @@ async function loadRetransfer(){
     const n = el("retransferDoneCount");
     if (n) n.textContent = String(done.length);
   }
+}
+/* J2：新旧状态表对比卡（只做观测与切换/回退；切换后由新表判定） */
+async function loadProjectionCompare(){
+  const r = await call("strm_state_compare");
+  const d = (r && r.success && r.data) ? r.data : null;
+  const set = (id, v) => { const e = el(id); if (e) e.textContent = String(v); };
+  if (!d){
+    set("projectionSummary", "对比失败");
+    set("projectionHint", (r && r.message) || "请稍后重试");
+    return;
+  }
+  set("projectionSummary", d.switched ? "已切换到新状态表" : "仍在用老状态表");
+  set("projectionChecked", d.checked || 0);
+  set("projectionDiff", d.diff_count || 0);
+  set("projectionDays", d.zero_diff_days || 0);
+  set("projectionLast", d.last_compared_at ? new Date(d.last_compared_at).toLocaleString() : "—");
+  const sw = el("projectionSwitchBtn"), rb = el("projectionRollbackBtn"), hint = el("projectionHint");
+  if (rb) rb.hidden = !d.switched;
+  if (sw){
+    sw.hidden = !!d.switched;
+    sw.disabled = !d.ready_to_switch;
+    sw.textContent = d.ready_to_switch ? "切换到新状态表" : "还不能切换";
+  }
+  if (hint){
+    hint.textContent = d.switched
+      ? "当前以新状态表判定；出现异常可点「回退到老状态表」。"
+      : (d.ready_to_switch
+        ? "满足判据：最近 24 小时比对过，且连续 14 天零差异。"
+        : (d.compared_recently
+          ? "连续零差异 " + (d.zero_diff_days || 0) + " 天，满 14 天可切换。"
+          : "最近 24 小时还没比对过；系统每 12 小时会自动比对一次。"));
+  }
+}
+async function switchProjection(){
+  const r = await call("strm_state_switch", "POST", {});
+  showToast(r && r.message ? r.message : "已切换", !!(r && r.success));
+  await loadProjectionCompare();
+}
+async function rollbackProjection(){
+  const r = await call("strm_state_rollback", "POST", {});
+  showToast(r && r.message ? r.message : "已回退", !!(r && r.success));
+  await loadProjectionCompare();
 }
 function reloadLogStream(){
   logLoaded = [];

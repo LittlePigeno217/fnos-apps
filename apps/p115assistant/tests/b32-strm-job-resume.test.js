@@ -85,7 +85,7 @@ test("没有任务时：不显示卡片、不轮询", async () => {
 });
 
 test("切页签与回到前台都接上了恢复逻辑", () => {
-  assert.match(HTML, /if \(b\.dataset\.tab === "link"\)\{ loadStrmMappings\(\); startStrmDeletePoll\(\); void resumeStrmJob\(\); void loadRetransfer\(\); \}/, "切回 STRM 页要恢复并刷新重传记录");
+  assert.match(HTML, /if \(b\.dataset\.tab === "link"\)\{ loadStrmMappings\(\); startStrmDeletePoll\(\); void resumeStrmJob\(\); void loadRetransfer\(\); void loadProjectionCompare\(\); \}/, "切回 STRM 页要恢复并刷新重传/对比卡");
   assert.match(HTML, /if \(active && active\.dataset\.tab === "link"\) void resumeStrmJob\(\);/, "回到前台也要恢复");
 });
 

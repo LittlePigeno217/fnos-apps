@@ -202,9 +202,21 @@ class ProjectionState {
       total: Object.keys(d.entries).length,
       by,
       zero_diff_since: Number(d.zero_diff_since) || 0,
+      last_compared_at: Number(d.last_compared_at) || 0,
       saveError: this._saveError,
       writes: this._writes,
     };
+  }
+
+  /** 记录最近一次自动对比时间（判据「最近 24 小时比对过」靠它）。 */
+  noteCompared(ts) {
+    const d = this._load();
+    d.last_compared_at = Number(ts) || this._now();
+    this._saveSoon();
+  }
+
+  lastComparedAt() {
+    return Number(this._load().last_compared_at) || 0;
   }
 
   /** 对比结果为零时记下「从什么时候开始一直零」；不为零就清零。 */
