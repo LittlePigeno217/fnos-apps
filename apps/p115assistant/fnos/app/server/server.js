@@ -3426,6 +3426,26 @@ class Server {
     updates.strm_delete_poll_seconds = 10;
     updates.strm_intent_retention_days = 90;
     updates.strm_retransfer_journal = true;
+    // A3：不认识的键不能"静默成功"——以前强制写 3 个固定值，导致任何 payload 都更新非空、
+    // 拼错键名也返回"配置已保存"，用户以为改了其实没改。
+    const ignoredKeys = Object.keys(payload).filter((key) => !EDITABLE_CONFIG_FIELDS.has(key));
+    if (Object.keys(payload).length && ignoredKeys.length === Object.keys(payload).length) {
+      // 固定值仍要纠正落库（它们不该停在历史值），但不认识的键一律不认。
+      try {
+        this.store.updateConfig({
+          strm_delete_poll_seconds: 10,
+          strm_intent_retention_days: 90,
+          strm_retransfer_journal: true,
+        });
+      } catch (err) { /* 落库失败就如实报下面的错误 */ }
+      return error(
+        "没有可保存的配置项：这些键不认识（拼写错误或版本过旧）→ " + ignoredKeys.join("、") +
+        "；本次没有写入任何值"
+      );
+    }
+    const ignoredNote = ignoredKeys.length
+      ? "（已忽略不认识的键：" + ignoredKeys.join("、") + "）"
+      : "";
     // feishu_webhook 为 password 类型，fnOS 表单不回显当前值；空值表示“保持当前”，
     // 避免用户在运行设置修改其他项后误清空已有 Webhook（2026-09-18）。
     if (Object.prototype.hasOwnProperty.call(updates, "feishu_webhook") && !String(updates.feishu_webhook).trim()) {
@@ -3552,7 +3572,7 @@ class Server {
           return ok(undefined, `配置已保存；播放代理端口 ${after.relay_port} 绑定失败（可能被占用），将在应用重启后生效`);
         }
       }
-      return ok(undefined, "配置已保存");
+      return ok(undefined, "配置已保存" + ignoredNote);
     } catch (err) {
       console.error(`保存配置失败：${err.message}`);
       return error("保存配置失败");
@@ -5313,6 +5333,8 @@ class Server {
             });
             if (!begun || begun.ok === false) {
               failed += 1;
+              // C6：失败清单要能看见这一类，否则界面显示"失败 0"但实际没传
+              this._recordUploadFailure(mapping, filePath, "重传事务落盘失败：" + ((begun && begun.error) || "unknown"));
               this.recordLog(
                 "重传事务落盘失败，已放弃本次重传：" + localName + "（" + ((begun && begun.error) || "unknown") + "）",
                 "ERROR", "STRM"
@@ -5327,7 +5349,11 @@ class Server {
           let slot = { ok: true, parked: null, skipped: true };
           try {
             slot = await this._parkCloudDuplicate(client, dirId, localName, {
-              onSameName: (remote, remotePickcode) => {
+              onSameName: (remote, remotePickcode, sameCount) => {
+                // C7：同名文件多于一个 → 不猜、不删、不上传，交给用户处理
+                if (Number(sameCount) > 1) {
+                  return { proceed: false, reason: "identity_conflict_multiple", policy: "multiple" };
+                }
                 // 记录里没有身份或远端没有身份 → 无从判定，按原路径上传
                 if (!recordedPickcode || !remotePickcode) return { proceed: true };
                 if (remotePickcode === recordedPickcode) return { proceed: true };
@@ -5367,6 +5393,16 @@ class Server {
                   localName,
                 "INFO", "UPLOAD"
               );
+            } else if (slot.policy === "multiple") {
+              this.recordLog(
+                "上传前发现云端同一目录有多个同名文件，无法安全让位：本次不上传、不删除任何文件，请先在网盘里清理重复项（" +
+                  localName + "）",
+                "WARN", "UPLOAD"
+              );
+              await this._handleIdentityConflict(
+                new Error("云端同一目录有多个同名文件，无法确定要替换哪一个"),
+                filePath, fileTargetPath, currentRecord, { pickcode: "" }
+              );
             } else {
               await this._handleIdentityConflict(
                 new Error("文件已变化，且云端同名文件的身份与记录对不上"),
@@ -5378,6 +5414,7 @@ class Server {
           if (slot.ok !== true) {
             this._failRetransfer(txId, "park_failed: " + String(slot.reason || ""));
             failed += 1;
+            this._recordUploadFailure(mapping, filePath, "上传前检查失败：" + String(slot.reason || ""));
             this.recordLog(
               "上传前检查失败：" + localName + "（" + slot.reason + "），本轮不上传、不删除任何文件",
               "WARN", "UPLOAD"
@@ -5457,6 +5494,7 @@ class Server {
             this._failRetransfer(txId, "upload_failed: " + String(result.message || ""));
             await this._restoreParkedDuplicate(client, dirId, slot.parked, localName);
             failed += 1;
+            this._recordUploadFailure(mapping, filePath, "上传失败：" + String(result.message || "云端未给出原因"));
             this._riskState.consecutiveFailures += 1;
             try { this._uploadDirty.markAttempt(filePath, result.message || "上传失败"); } catch (e) { /* 忽略 */ }
             this._clearRetransferBusy(filePath);
@@ -5489,6 +5527,7 @@ class Server {
           } else if (err instanceof U115AuthError) {
             // 授权失效也中止
             failed += 1;
+            this._recordUploadFailure(mapping, filePath, "授权失效：" + err.message);
             console.error(`上传授权失效 ${path.basename(filePath)}：${err.message}`);
             this.store.saveUploadRecords(records);
             const summary = `因授权失效中止：新增 ${uploaded}，秒传 ${reused}，失败 ${failed}，冲突 ${conflicts}，未变更 ${unchanged}`;
@@ -5769,6 +5808,15 @@ class Server {
   }
 
   async checkinNow(source = "manual") {
+    if (source === "manual") {
+      const cfg = this.store.getConfig();
+      if (cfg.enabled !== true) {
+        return error("应用未启用：请先在设置 →「运行」里打开总开关，再手动签到");
+      }
+      if (cfg.checkin_enabled === false) {
+        return error("自动签到已关闭：手动签到也要先打开签到开关（设置 → 签到）");
+      }
+    }
     if (this._checkinBusy) return error("签到正在执行中，请稍候");
     this._checkinBusy = true;
     try {
@@ -7897,12 +7945,12 @@ class Server {
     // 复用这次目录列表做身份冲突判定（不再多发一次请求，保证上传不变慢）：
     // 调用方给 onSameName 时，先问一句再决定要不要让位。
     const onSameName = options && typeof options.onSameName === "function" ? options.onSameName : null;
-    if (onSameName && same.length === 1) {
-      const remote = same[0];
-      const remotePickcode = String(itemPickcode(remote) || "");
+    if (onSameName && same.length >= 1) {
+      const remote = same.length === 1 ? same[0] : null;
+      const remotePickcode = remote ? String(itemPickcode(remote) || "") : "";
       let verdict = null;
       try {
-        verdict = await onSameName(remote, remotePickcode);
+        verdict = await onSameName(remote, remotePickcode, same.length);
       } catch (err) {
         verdict = { proceed: true };   // 判定本身出错就走原路径，绝不因此卡住上传
       }
@@ -8442,6 +8490,7 @@ class Server {
   async dupScan() {
     if (this._dupBusy) return error("查重任务正在执行，请稍候");
     const config = this.store.getConfig();
+    if (config.enabled !== true) return error("应用未启用：请先在设置 →「运行」里打开总开关，再扫描查重");
     if (config.dup_enabled === false) return error("查重功能未启用");
     this._dupBusy = true;
     try {
@@ -9593,6 +9642,9 @@ class Server {
   /** 对指定的 115 目录立即生成一批 STRM，不落映射配置（记录照写，mapping_id 用 once:<cid>）。 */
   async strmOnce(payload) {
     const data = payload || {};
+    if (this.store.getConfig().enabled !== true) {
+      return error("应用未启用：请先在设置 →「运行」里打开总开关，再生成播放文件");
+    }
     try {
       const sourceCid = String(data.source_cid || "").trim();
       if (!sourceCid) return error("先选一个 115 目录");
@@ -9648,6 +9700,10 @@ class Server {
    */
   uploadOnce(payload) {
     const data = payload || {};
+    // A2：总开关关闭时手动入口也要拦住（否则界面说"已停用"，点一下却真上传）
+    if (this.store.getConfig().enabled !== true) {
+      return error("应用未启用：请先在设置 →「运行」里打开总开关，再手动上传");
+    }
     try {
       const [source, sourceErr] = this._authorizedLocalPath(data.source);
       if (source === null) return error(`本地目录不可用：${sourceErr}`);

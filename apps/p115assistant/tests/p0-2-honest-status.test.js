@@ -89,7 +89,7 @@ function onceHarness(counts) {
   const dir = tempDir("srv");
   const out = tempDir("out");
   const store = new Store(dir);
-  store.updateConfig({
+  store.updateConfig({ enabled: true,
     upload_media_extensions: ".mkv,.mp4",
     strm_base_url: "http://127.0.0.1:3667",
   });

@@ -36,6 +36,7 @@ function makeEnv() {
   fs.mkdirSync(outDir, { recursive: true });
   const store = new Store(dir);
   store.updateConfig({
+    enabled: true,
     strm_reverse_delete: true,
     strm_mappings: [{ id: "m1", name: "m1", enabled: true, source_cid: "1", source_name: "/Media", target_dir: outDir }],
     strm_copy_sidecar: false,

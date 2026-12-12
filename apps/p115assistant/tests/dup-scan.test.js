@@ -65,13 +65,14 @@ function tempDir(tag) {
 
 function makeServer(dir) {
   const store = new Store(dir);
+  store.updateConfig({ enabled: true });   // A2：手动查重入口现在受总开关约束
   const config = store.getConfig();
   if (!(config.strm_mappings || []).length) {
     const roots = new Set(Object.values(store.getStrmRecords()).filter(r=>r?.path).map(r=>{
       const rel=path.relative(dir,r.path).split(path.sep);
       return rel.length>1 && rel[0]!==".." ? path.join(dir,rel[0]) : dir;
     }));
-    store.saveConfig({strm_reverse_delete:false,strm_mappings:[...roots].map((target_dir,i)=>({id:"qa"+i,target_dir,enabled:true}))});
+    store.saveConfig({enabled:true,strm_reverse_delete:false,strm_mappings:[...roots].map((target_dir,i)=>({id:"qa"+i,target_dir,enabled:true}))});
   }
   const server = new Server(store);
   LIVE.push(server);

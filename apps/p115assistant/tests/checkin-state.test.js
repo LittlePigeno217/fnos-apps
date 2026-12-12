@@ -47,7 +47,10 @@ function dayKey(offset = 0) {
 }
 
 function makeServer(dir) {
-  const server = new Server(new Store(dir));
+  const store = new Store(dir);
+  // H1：手动签到现在受总开关与签到开关约束
+  store.updateConfig({ enabled: true, checkin_enabled: true });
+  const server = new Server(store);
   LIVE.push(server);
   return server;
 }

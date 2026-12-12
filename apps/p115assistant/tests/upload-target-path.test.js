@@ -18,7 +18,7 @@ function setup(t, { exists = true, failCreate = false } = {}) {
   fs.mkdirSync(source);
   for (const name of ["a.mkv", "b.mkv"]) fs.writeFileSync(path.join(source, name), "fixture");
   const store = new Store(tmp);
-  store.updateConfig({ upload_media_extensions: ".mkv", upload_delete_source: false });
+  store.updateConfig({ enabled: true, upload_media_extensions: ".mkv", upload_delete_source: false });
   const server = new Server(store);
   t.after(() => {
     server._strmDeleteWatcher.stop();

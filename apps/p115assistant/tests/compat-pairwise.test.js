@@ -164,7 +164,11 @@ for (const group of GROUPS) {
       // ── D 核心操作：查重扫描 ──
       const scan = await server.dupScan();
       assert.equal(typeof scan.success, "boolean", "D: dupScan 返回结构非法");
-      if (v[7] === 1) {
+      if (v[0] !== 1) {
+        // A2：总开关关闭时手动入口一律拦下（优先于查重开关）
+        assert.equal(scan.success, false, "D: 总开关关闭时扫描必须被拒");
+        assert.match(scan.message, /应用未启用/, "D: 总开关关闭时要说清原因");
+      } else if (v[7] === 1) {
         assert.equal(scan.success, true, "D: 开启查重时扫描应成功：" + scan.message);
       } else {
         assert.equal(scan.success, false, "D: 关闭查重时扫描必须被拒");

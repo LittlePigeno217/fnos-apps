@@ -64,7 +64,7 @@ function makeFixture(count, tag) {
     files.push(p);
   }
   new Store(dir).saveStrmRecords(records);
-  new Store(dir).saveConfig({strm_reverse_delete:false,strm_mappings:[{id:"m1",target_dir:media,source_cid:"42",source_path:"/cloud",enabled:true}]});
+  new Store(dir).saveConfig({enabled:true,strm_reverse_delete:false,strm_mappings:[{id:"m1",target_dir:media,source_cid:"42",source_path:"/cloud",enabled:true}]});
   const server = new Server(new Store(dir));
   LIVE.push(server);
   return { dir, media, files, server };
