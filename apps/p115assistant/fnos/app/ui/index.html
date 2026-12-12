@@ -395,8 +395,9 @@
     border-bottom: 1px solid var(--border); background: var(--surface);
   }
   .setting-row {
-    display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-3) var(--pad-x);
-    border-bottom: 1px solid var(--border);
+    display: flex; align-items: flex-start; gap: var(--sp-4);
+    padding: var(--sp-3) var(--pad-x); min-height: 44px;
+    border-bottom: 1px solid var(--line);
   }
   .setting-row:last-child { border-bottom: 0; }
   .setting-label { font-size: 13px; font-weight: 500; }
@@ -725,6 +726,13 @@
 
   /* ---------- 日志筛选 ---------- */
   /* 日志页：主操作一行、筛选一行，清空与筛选分开 */
+  .setting-desc.desc-clamp {
+    display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .desc-toggle {
+    margin-left: var(--sp-1); padding: 0; border: 0; background: none; color: var(--accent-text);
+    font-size: var(--fs-12); cursor: pointer;
+  }
   .page-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2); }
   .page-desc { margin: 0; color: var(--muted); font-size: var(--fs-12); line-height: 1.55; }
   .log-head { display: flex; flex-direction: column; gap: var(--sp-1); }
@@ -813,6 +821,18 @@
     .log-list-head { margin: 0; }
     .log-list-wrap { height: calc(100dvh - 325px); min-height: 300px; }
     .records-timeline { margin-top: 4px; padding-left: var(--sp-2); --fs-log: 13px; --fs-log-meta: 10.5px; --pad-row: 6px 8px; }
+    /* 手机端：行距收紧（控件行=标签一行+控件一行，约 84px；纯开关/文字行 44px） */
+    #tab-settings .setting-row { padding-top: var(--sp-2); padding-bottom: var(--sp-2); row-gap: var(--sp-1); }
+    /* 手机端：设置页说明统一收一行（长的给「展开」） */
+    .setting-desc {
+      display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden;
+    }
+    /* 手机端：日志说明收起，工具行 44 + 筛选 40 + 间距 4 ≈ 88px */
+    .log-head .page-desc { display: none; }
+    .log-head { gap: 2px; }
+    .log-toolbar-main { padding: 2px 0; }
+    .log-filter-chips { padding-bottom: 0; gap: var(--sp-2); }
+    .log-chip { padding-top: 0; padding-bottom: 0; }
     .ls-line {
       grid-template-columns: auto auto minmax(0, 1fr);
       grid-template-areas: "time level src" "msg msg msg";
@@ -5335,6 +5355,7 @@ async function boot(){
   setInterval(updateStatusCapsule, 8000);
   initLogFollow();
   pollLog();
+  try { enhanceSettingDesc(document); } catch (e) {}
   // 宽度变化后重新判定自适应行（手机横竖屏切换 / 窗口缩放）
   let logCompactTimer = null;
   window.addEventListener("resize", function(){
@@ -5972,6 +5993,25 @@ const SAVE_FN = {
   strm:()=>saveStrmCfg({ silent:true }),
   signin:()=>saveSigninCfg({ silent:true }),
 };
+function enhanceSettingDesc(root){
+  const scope = root || document;
+  for (const el2 of scope.querySelectorAll(".setting-desc")){
+    if (el2.dataset.descEnhanced === "1") continue;
+    const text = (el2.textContent || "").trim();
+    if (text.length < 20) continue;
+    el2.dataset.descEnhanced = "1";
+    el2.classList.add("desc-clamp");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "desc-toggle";
+    btn.textContent = "展开";
+    btn.addEventListener("click", function(){
+      const folded = el2.classList.toggle("desc-clamp");
+      btn.textContent = folded ? "展开" : "收起";
+    });
+    el2.insertAdjacentElement("afterend", btn);
+  }
+}
 function updateDirtySummary(){
   const n = DIRTY.size, btn = el("saveAllBtn"), hint = el("settingsDirtyHint");
   const bar = el("settingsSaveBar");
