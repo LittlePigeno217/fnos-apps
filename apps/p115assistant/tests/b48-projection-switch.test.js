@@ -34,13 +34,16 @@ test("对比会自动跑：启动挂 60s + 12 小时定时，并记录 last_comp
   assert.match(src, /12 \* 3600 \* 1000/, "每 12 小时一次");
   assert.match(src, /noteCompared\(Date\.now\(\)\)/, "每次对比要记录时间");
   assert.match(src, /compared_recently/, "判据要用最近 24 小时是否比对过");
+  assert.match(src, /7 \* 24 \* 3600 \* 1000/, "零差异门槛是 7 天");
+  assert.match(src, /paths\.size >= 100/, "样本至少 100 条");
+  assert.match(HTML, /连续 7 天零差异/, "界面提示写 7 天");
 });
 
 test("切换需要判据；不满足时拒绝并说明原因", () => {
   const { server, store } = build({ strm_projection_authoritative: false });
   const r = server.strmStateSwitch();
   assert.equal(r.success, false, "没有对比记录时不能切换");
-  assert.match(r.message, /最近 24 小时没有比对|14 天/);
+  assert.match(r.message, /最近 24 小时没有比对|7 天|样本/);
   assert.equal(store.getConfig().strm_projection_authoritative, false);
 });
 

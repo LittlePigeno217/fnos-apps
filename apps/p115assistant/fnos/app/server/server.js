@@ -4515,7 +4515,10 @@ class Server {
         zero_diff_days: since ? Math.floor((Date.now() - since) / (24 * 3600 * 1000)) : 0,
         last_compared_at: lastAt,
         compared_recently: comparedRecently,
-        ready_to_switch: comparedRecently && Boolean(since) && Date.now() - since >= 14 * 24 * 3600 * 1000,
+        // 门槛：最近 24 小时比对过 + 连续 7 天零差异 + 样本 ≥100 条
+        ready_to_switch: comparedRecently && Boolean(since)
+          && paths.size >= 100
+          && Date.now() - since >= 7 * 24 * 3600 * 1000,
         table: stats,
         switched: this.store.getConfig().strm_projection_authoritative === true,
       };
@@ -5199,8 +5202,12 @@ class Server {
     let data = null;
     try { data = this._projectionCompareRun(); } catch (err) { return error("切换前对比失败：" + err.message); }
     if (!data.ready_to_switch) {
-      return error("还不能切换：需要最近 24 小时比对过，且连续 14 天零差异（当前 "
-        + (data.compared_recently ? data.zero_diff_days + " 天零差异" : "最近 24 小时没有比对") + "）");
+      const why = !data.compared_recently
+        ? "最近 24 小时没有比对"
+        : (Number(data.checked || 0) < 100
+          ? "样本只有 " + Number(data.checked || 0) + " 条（至少要 100 条）"
+          : data.zero_diff_days + " 天零差异（要满 7 天）");
+      return error("还不能切换：" + why);
     }
     this.store.updateConfig({ strm_projection_authoritative: true });
     this.recordLog("已切换到新状态表（可随时回退）", "WARN", "STRM");

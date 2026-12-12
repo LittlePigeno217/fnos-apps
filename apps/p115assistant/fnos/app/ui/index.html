@@ -8169,9 +8169,9 @@ async function loadProjectionCompare(){
     hint.textContent = d.switched
       ? "当前以新状态表判定；出现异常可点「回退到老状态表」。"
       : (d.ready_to_switch
-        ? "满足判据：最近 24 小时比对过，且连续 14 天零差异。"
+        ? "满足判据：最近 24 小时比对过、样本 ≥100 条，且连续 7 天零差异。"
         : (d.compared_recently
-          ? "连续零差异 " + (d.zero_diff_days || 0) + " 天，满 14 天可切换。"
+          ? "连续零差异 " + (d.zero_diff_days || 0) + " 天，满 7 天且样本 ≥100 条可切换。"
           : "最近 24 小时还没比对过；系统每 12 小时会自动比对一次。"));
   }
 }
