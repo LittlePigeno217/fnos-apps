@@ -764,7 +764,7 @@
   /* ---------- 日志页：纯运行日志流（小时分隔 + 底部跟随） ---------- */
   .subpane { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
   .records-stack { min-height: 0; height: 100%; display: flex; flex-direction: column; gap: var(--sp-3); }
-  .log-list-wrap { position: relative; flex: 1 1 auto; min-height: 0; display: flex; }
+  .log-list-wrap { position: relative; flex: 1 1 auto; min-height: 320px; display: flex; }
   .log-earlier-inline {
     position: sticky; top: 0; z-index: 3; align-self: center; margin: 0 auto var(--sp-2);
     min-height: 36px; background: var(--card); box-shadow: var(--shadow-pop);
@@ -1137,6 +1137,38 @@
     flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column;
   }
   .app:has(.content > #tab-drive:not([hidden])) #tab-drive .table-wrap { flex: 1 1 auto; min-height: 0; }
+  /* 日志页：列表占满剩余高度（空态时也保留），空态提示排在列表下方 */
+  .app:has(.content > #tab-records:not([hidden])) .content { display: flex; flex-direction: column; }
+  .app:has(.content > #tab-records:not([hidden])) #tab-records { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .app:has(.content > #tab-records:not([hidden])) #tab-records > .records-stack { flex: 1 1 auto; min-height: 0; }
+  .app:has(.content > #tab-records:not([hidden])) #tab-records .log-list-wrap { flex: 1 1 auto; min-height: 320px; }
+
+  /* 上传 / STRM / 签到：视口固定，主卡片占满剩余高度 */
+  .app:has(.content > #tab-upload:not([hidden])),
+  .app:has(.content > #tab-link:not([hidden])),
+  .app:has(.content > #tab-signin:not([hidden])) { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
+  .app:has(.content > #tab-upload:not([hidden])) .content,
+  .app:has(.content > #tab-link:not([hidden])) .content,
+  .app:has(.content > #tab-signin:not([hidden])) .content {
+    flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow-y: auto;
+  }
+  .app:has(.content > #tab-upload:not([hidden])) #tab-upload,
+  .app:has(.content > #tab-link:not([hidden])) #tab-link,
+  .app:has(.content > #tab-signin:not([hidden])) #tab-signin { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .app:has(.content > #tab-upload:not([hidden])) #tab-upload > .tab-stack,
+  .app:has(.content > #tab-link:not([hidden])) #tab-link > .tab-stack,
+  .app:has(.content > #tab-signin:not([hidden])) #tab-signin > .tab-stack { flex: 1 1 auto; min-height: 0; }
+  .app:has(.content > #tab-upload:not([hidden])) #tab-upload .seg.upload-tasks,
+  .app:has(.content > #tab-link:not([hidden])) #tab-link .seg.strm-pairs,
+  .app:has(.content > #tab-signin:not([hidden])) #tab-signin .signin-hist {
+    flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column;
+  }
+  .app:has(.content > #tab-upload:not([hidden])) #tab-upload .upload-tasks .table-wrap,
+  .app:has(.content > #tab-signin:not([hidden])) #tab-signin .signin-hist .table-wrap {
+    flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  }
+  .app:has(.content > #tab-link:not([hidden])) #tab-link .seg.strm-pairs { overflow-y: auto; }
+
   /* 查重页：同样的弹性链，让结果区占满剩余高度、内部滚动 */
   .app:has(.content > #tab-dup:not([hidden])) { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
   .app:has(.content > #tab-dup:not([hidden])) .main { min-height: 0; }
@@ -7875,7 +7907,10 @@ function updateLogChrome(all, items, atBottom){
       block.hidden = true;
       if (tl) tl.hidden = false;
     } else {
-      if (tl) tl.hidden = true;
+      // 手机端空态用整块提示；桌面端保留列表高度，避免整页塌成一条
+      const mobile = typeof window !== "undefined" && window.matchMedia
+        && window.matchMedia("(max-width: 767.98px)").matches;
+      if (tl) tl.hidden = !!mobile;
       // 三种情况分开：加载失败 / 有筛选没匹配 / 本来就没有
       if (logLoadFailed){
         empty.textContent = "日志加载失败，原因见上方提示，可点「重试」";
