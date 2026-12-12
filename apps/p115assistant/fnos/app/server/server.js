@@ -4997,11 +4997,17 @@ class Server {
     try { state = JSON.parse(require("fs").readFileSync(statePath, "utf8")); } catch (e) { state = null; }
     const maps = (cfg.strm_mappings || []).filter((m) => m && m.enabled !== false);
     const rootKey = maps.map((m) => String(m.source_cid || "")).join(",");
-    if (force || !state || state.root_key !== rootKey) {
+    // 旧的「扫了 1 个目录就 complete」状态不可信：没有文件且目录数过少时重扫
+    const bogus = state && state.complete === true && (Number(state.dirs) <= 1 || !Array.isArray(state.files) || state.files.length === 0);
+    if (force || !state || state.root_key !== rootKey || bogus) {
       state = {
         root_key: rootKey,
         started_at: now,
-        queue: maps.map((m) => ({ cid: String(m.source_cid || ""), path: String(m.source_name || m.source_path || "").replace(/\/+$/, "") })),
+        queue: maps.map((m) => ({
+          cid: String(m.source_cid || ""),
+          path: String(m.source_name || m.source_path || "").replace(/\/+$/, ""),
+          tries: 0,
+        })),
         seen_cids: [],
         picks: [],
         paths: [],
@@ -5013,6 +5019,22 @@ class Server {
     }
 
     const client = this._getClient();
+    // 配置里的 source_cid 可能是旧 id（父目录已不存在）：按路径名从根解析一次
+    const resolveByPath = async (p) => {
+      const segs = String(p || "").split("/").filter(Boolean);
+      let cid = "0";
+      for (const name of segs) {
+        let list = [];
+        try { list = await client.getDirList(cid); } catch (e) { return ""; }
+        const hit = (list || []).find((it) => String(it.fc || "") === "0" && String(it.fn || "") === name);
+        if (!hit) return "";
+        cid = String(hit.fid || "");
+      }
+      return cid;
+    };
+    for (const job of state.queue.slice()) {
+      if (!job.cid && job.path) job.cid = await resolveByPath(job.path);
+    }
     const seen = new Set(state.seen_cids);
     const picks = new Set(state.picks);
     const paths = new Set(state.paths);
@@ -5026,7 +5048,16 @@ class Server {
       state.dirs += 1;
       processed += 1;
       let items = [];
-      try { items = await client.getDirList(cid); } catch (e) { state.errors += 1; continue; }
+      try {
+        items = await client.getDirList(cid);
+      } catch (e) {
+        state.errors += 1;
+        // 失败不能当扫完：重排队（最多 3 次），下次接着试
+        if (Number(job.tries || 0) < 3) {
+          state.queue.push({ cid, path: job.path, tries: Number(job.tries || 0) + 1 });
+        }
+        continue;
+      }
       for (const it of items || []) {
         const nm = String(it.fn || "");
         const isDir = String(it.fc || "") === "0";
