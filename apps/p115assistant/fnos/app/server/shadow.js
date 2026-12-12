@@ -238,6 +238,18 @@ function deriveShadowItems(input) {
   const maxItems = Math.max(1, parseInt(src.maxItems, 10) || SHADOW_MAX_ITEMS_DEFAULT);
   // 2026-12-12 口径：只统计媒体；媒体按「同名 .strm 是否存在」判定
   const mediaExts = mediaExtSet(src.mediaExtensions);
+  // 2026-12-12：云端侧以实况为准（调用方扫好并带缓存）
+  const cloud = src.cloudIndex && src.cloudIndex.ready === true ? src.cloudIndex : null;
+  const cloudPicks = cloud && cloud.picks instanceof Set ? cloud.picks : new Set();
+  const cloudPaths = cloud && cloud.paths instanceof Set ? cloud.paths : new Set();
+  const cloudExists = (item) => {
+    if (!cloud) return true;                       // 没有索引就退回旧口径
+    const pc = String(item.pickcode || "").toLowerCase();
+    if (pc && cloudPicks.has(pc)) return true;
+    const cp = String(item.cloud_path || "").toLowerCase();
+    if (cp && cloudPaths.has(cp)) return true;
+    return false;
+  };
   const strmRoots = Array.isArray(src.strmRoots) ? src.strmRoots.filter(Boolean) : [];
   const strmIndex = src.strmIndex instanceof Set
     ? src.strmIndex
@@ -259,6 +271,9 @@ function deriveShadowItems(input) {
     projection_without_upload: 0,
     skipped_by_limit: 0,
     sidecars_skipped: 0,
+    stale_excluded: 0,
+    cloud_scanned_files: 0,
+    cloud_only_from_scan: 0,
   };
 
   const upsert = (anchor, patch) => {
@@ -504,11 +519,68 @@ function deriveShadowItems(input) {
     }
   }
 
-  const out = Array.from(items.values()).map((item) => {
-    const clean = Object.assign({}, item);
-    delete clean._verdict_set;
-    return clean;
-  });
+  // 7) 云端实况口径（2026-12-12）：台账里有、云端却查不到 → 陈旧记录，直接排除。
+  if (cloud) {
+    let stale = 0;
+    for (const item of items.values()) {
+      if (item.local_present === true) continue;   // 本地还在，不算陈旧
+      if (cloudExists(item)) continue;
+      item.stale = true;
+      stale += 1;
+    }
+    stats.stale_excluded = stale;
+
+    // 8) 云端有、台账完全没有的媒体 → 补成 CLOUD_ONLY（这才是真正的「云端有本地缺」）
+    const covered = new Set();
+    for (const item of items.values()) {
+      const pc = String(item.pickcode || "").toLowerCase();
+      if (pc) covered.add(pc);
+      const cp = String(item.cloud_path || "").toLowerCase();
+      if (cp) covered.add("path:" + cp);
+    }
+    const seenPc = new Set();
+    for (const f of (cloud.files || [])) {
+      const pc = String(f.pickcode || "").toLowerCase();
+      const cp = String(f.path || "").toLowerCase();
+      if (pc && covered.has(pc)) continue;
+      if (!pc && cp && covered.has("path:" + cp)) continue;
+      if (pc && seenPc.has(pc)) continue;
+      if (pc) seenPc.add(pc);
+      const ext = (String(f.name || "").match(/\.[^.]+$/) || [""])[0].toLowerCase();
+      if (!mediaExts.has(ext)) continue;
+      const item = {
+        item_id: "cloud:" + (pc || cp),
+        anchor_kind: "pickcode",
+        anchor_value: pc || cp,
+        mapping_id: "",
+        name: String(f.name || ""),
+        pickcode: String(f.pickcode || ""),
+        cloud_path: String(f.path || ""),
+        cloud_dir: path.dirname(String(f.path || "")),
+        source_cid: "",
+        state: STATES.CLOUD_ONLY,
+        reason: "",
+        degraded: !pc,
+        projections: 0,
+        local_present: false,
+        tombstone_state: "",
+        sources: ["cloud_scan"],
+        first_seen: src.now || Date.now(),
+        last_seen: src.now || Date.now(),
+      };
+      items.set(item.item_id, item);
+      stats.cloud_only_from_scan += 1;
+    }
+    stats.cloud_scanned_files = (cloud.files || []).length;
+  }
+
+  const out = Array.from(items.values())
+    .filter((item) => item.stale !== true)
+    .map((item) => {
+      const clean = Object.assign({}, item);
+      delete clean._verdict_set;
+      return clean;
+    });
   return { items: out, stats };
 }
 
@@ -561,6 +633,9 @@ function aggregate(items, stats, meta) {
       skipped_by_limit: stats.skipped_by_limit,
       // 2026-12-12 口径：sidecar 不参与「云端有本地缺」统计，这里报出排除了多少
       sidecars_skipped: stats.sidecars_skipped || 0,
+      stale_excluded: stats.stale_excluded || 0,
+      cloud_scanned_files: stats.cloud_scanned_files || 0,
+      cloud_only_from_scan: stats.cloud_only_from_scan || 0,
     },
     items_total: total,
     by_state: byState,

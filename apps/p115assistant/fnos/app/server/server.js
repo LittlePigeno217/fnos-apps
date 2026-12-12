@@ -4973,12 +4973,63 @@ class Server {
     return Math.max(60, seconds) * 1000;   // 下限 60s，避免频繁读账本
   }
 
-  _runShadowOnce() {
+  /** 云端实况索引：全树扫一遍媒体文件，缓存 TTL（默认 30 分钟），过期重扫。
+   *  只读、只用于影子检查口径；不触发任何删除/上传。 */
+  async _cloudMediaIndex(force) {
+    const ttlMs = (() => {
+      const v = parseInt(this.store.getConfig().strm_cloud_index_ttl_seconds, 10);
+      return Number.isFinite(v) && v > 0 ? Math.max(60, v) * 1000 : 30 * 60 * 1000;
+    })();
+    const now = Date.now();
+    if (!force && this._cloudIndex && now - this._cloudIndex.at < ttlMs) return this._cloudIndex;
+    const client = this._getClient();
+    const map = (this.store.getConfig().strm_mappings || []).filter((m) => m && m.enabled !== false);
+    const picks = new Set();
+    const paths = new Set();
+    const files = [];
+    const MAX_DIRS = 5000;
+    let dirs = 0, errors = 0, complete = true;
+    const seen = new Set();
+    const walk = async (cid, dirPath, depth) => {
+      if (depth > 12 || dirs >= MAX_DIRS) { complete = false; return; }
+      if (seen.has(cid)) return;
+      seen.add(cid);
+      dirs += 1;
+      let items = [];
+      try { items = await client.getDirList(cid); } catch (e) { errors += 1; complete = false; return; }
+      for (const it of items || []) {
+        const nm = String(it.fn || "");
+        const isDir = String(it.fc || "") === "0";
+        if (isDir) { await walk(String(it.fid || ""), dirPath + "/" + nm, depth + 1); continue; }
+        const ext = (nm.match(/\.[^.]+$/) || [""])[0].toLowerCase();
+        if (!/\.(mp4|mkv|ts|iso|rmvb|avi|mov|mpeg|mpg|wmv|3gp|asf|m4v|flv|m2ts|tp|f4v)$/i.test(ext)) continue;
+        const p = dirPath + "/" + nm;
+        const pc = String(it.pc || "").toLowerCase();
+        if (pc) picks.add(pc);
+        paths.add(p.toLowerCase());
+        files.push({ name: nm, path: p, size: Number(it.fs || 0), mtime: Number(it.upt || 0), pickcode: pc });
+      }
+    };
+    for (const m of map) {
+      const cid = String(m.source_cid || "");
+      if (!cid) continue;
+      await walk(cid, String(m.source_name || m.source_path || "").replace(/\/+$/, ""), 0);
+    }
+    this._cloudIndex = { at: now, picks, paths, files, dirs, errors, complete };
+    this.recordLog(
+      `云端媒体索引已刷新：${files.length} 个媒体、${dirs} 个目录${complete ? "" : "（未扫完，结果不完整）"}，缓存 ${Math.round(ttlMs / 60000)} 分钟`,
+      complete ? "INFO" : "WARN", "SYSTEM"
+    );
+    return this._cloudIndex;
+  }
+
+  async _runShadowOnce(forceIndex) {
     if (this._shadowBusy) return this._shadowLastReport;
     this._shadowBusy = true;
     try {
       const config = this.store.getConfig();
       if (!this._shadowEnabled(config)) return null;
+      const cloudIndex = await this._cloudMediaIndex(forceIndex === true);
       const report = runShadow({
         store: this.store,
         config,
@@ -4989,6 +5040,15 @@ class Server {
           .filter((m) => m && m.enabled !== false)
           .map((m) => String(m.target_dir || ""))
           .filter(Boolean),
+        // 2026-12-12：云端侧以实况为准（带缓存），陈旧记录自动排除
+        cloudIndex: {
+          picks: cloudIndex.picks,
+          paths: cloudIndex.paths,
+          ready: true,
+          complete: cloudIndex.complete,
+          at: cloudIndex.at,
+          files: cloudIndex.files,
+        },
       });
       this._shadowLastReport = report;
       this._shadowLastAt = Date.now();
@@ -5026,7 +5086,7 @@ class Server {
       const firstDelay = this._shadowFirstRunDone ? 0 : 8000;
       const tick = () => {
         if (!this._shadowEnabled()) return;  // 运行中被关闭：不再继续
-        this._runShadowOnce();
+        void this._runShadowOnce();
         if (intervalMs > 0) {
           this._shadowTimer = setTimeout(tick, intervalMs);
           if (this._shadowTimer.unref) this._shadowTimer.unref();
@@ -5049,8 +5109,12 @@ class Server {
       if (!this._shadowEnabled(config)) {
         return ok({ enabled: false, mode: "shadow_readonly", note: "影子账本已关闭（strm_shadow_ledger=false）" });
       }
-      const report = this._shadowLastReport || this._runShadowOnce();
-      if (!report) return error("影子账本尚无报告，请稍后重试");
+      const report = this._shadowLastReport;
+      if (!report) {
+        // 首次请求：后台现算（要扫云端实况），本次先返回 pending，不阻塞接口
+        void this._runShadowOnce();
+        return ok({ enabled: true, pending: true, mode: "shadow_readonly", note: "首次检查需要扫一遍云端，稍后刷新查看" });
+      }
       return ok(Object.assign({ enabled: true }, report));
     } catch (err) {
       return error(`读取影子账本失败：${err.message}`);
@@ -5058,10 +5122,10 @@ class Server {
   }
 
   /** 手动刷新一次观测（只读派生 + 写自有报告文件，无云端调用）。 */
-  shadowRebuild() {
+  async shadowRebuild() {
     try {
       if (!this._shadowEnabled()) return error("影子比对功能已关闭，请先在设置里打开");
-      const report = this._runShadowOnce();
+      const report = await this._runShadowOnce(true);
       if (!report) return error("影子账本观测失败，详见运行日志");
       return ok(Object.assign({ enabled: true }, report), "影子账本已刷新（只读，不影响任何行为）");
     } catch (err) {

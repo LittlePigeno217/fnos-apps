@@ -216,7 +216,7 @@ test("关闭态：_syncShadowLedger 不启动定时器、不写任何 shadow 文
   assert.equal(fs.existsSync(path.join(dataDir, "shadow_items.json")), false);
 });
 
-test("开启态：_runShadowOnce 生成报告并缓存（只记一行日志）", () => {
+test("开启态：_runShadowOnce 生成报告并缓存（只记一行日志）", async () => {
   const { dataDir, tree } = makeEnv();
   const store = new Store(dataDir);
   seedLedgers(store, tree);
@@ -232,8 +232,14 @@ test("开启态：_runShadowOnce 生成报告并缓存（只记一行日志）",
     _shadowEnabled: Server.prototype._shadowEnabled,
     _shadowIntervalMs: Server.prototype._shadowIntervalMs,
     _runShadowOnce: Server.prototype._runShadowOnce,
+    // 2026-12-12：口径改为云端实况。这里用种子台账的 pickcode 构造一个「云端都在」的索引
+    _cloudMediaIndex: async () => {
+      const picks = new Set();
+      for (const r of Object.values(store.getStrmRecords())) if (r && r.pickcode) picks.add(String(r.pickcode).toLowerCase());
+      return { picks, paths: new Set(), files: [], complete: true, at: Date.now() };
+    },
   };
-  const report = Server.prototype._runShadowOnce.call(fake);
+  const report = await Server.prototype._runShadowOnce.call(fake);
   assert.ok(report && report.items_total === 8);
   assert.equal(fake._shadowLastReport, report, "报告应被缓存");
   assert.equal(logs.length, 1, "每次观测只记一行日志");

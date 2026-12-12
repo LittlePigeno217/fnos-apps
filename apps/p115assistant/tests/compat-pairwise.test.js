@@ -195,7 +195,7 @@ for (const group of GROUPS) {
       }
 
       // ── E-2 影子账本（F10）──
-      const shadow = server.shadowRebuild();
+      const shadow = await server.shadowRebuild();
       if (v[9] === 1) {
         assert.equal(shadow.success, true, "E: 开启影子账本时手动刷新应成功：" + shadow.message);
       } else {

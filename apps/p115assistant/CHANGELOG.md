@@ -4,6 +4,16 @@
 
 ### Changed
 
+- **影子检查「云端有」改为云端实况**：每次检查先扫一遍云端媒体树（带缓存，默认 30 分钟，
+  `strm_cloud_index_ttl_seconds` 可调），台账里云端查不到的记录标为陈旧并自动排除；
+  云端有、台账没有的媒体补成 CLOUD_ONLY（这才是真正的「云端有本地缺」）。
+  报告新增 `stale_excluded / cloud_scanned_files / cloud_only_from_scan`。
+
+
+## 未发布（2.0.7 内）
+
+### Changed
+
 - **同步检查口径重做**：只统计媒体文件（nfo/jpg/png/srt/ass 等 sidecar 不再计入「云端有本地缺」）；
   媒体是否落地按「目标目录树里有没有同名 .strm」判定，不再按当前配对路径拼出来判——
   这样云端目录结构变过、旧记录还在时不会误报。报告里新增 `sidecars_skipped` 计数。
