@@ -4973,54 +4973,110 @@ class Server {
     return Math.max(60, seconds) * 1000;   // 下限 60s，避免频繁读账本
   }
 
-  /** 云端实况索引：全树扫一遍媒体文件，缓存 TTL（默认 30 分钟），过期重扫。
-   *  只读、只用于影子检查口径；不触发任何删除/上传。 */
+  /** 云端实况索引（2026-12-12）：全树扫描 + 断点续扫 + 缓存。
+   *  115 Open API 有访问上限（一次扫几百个目录会被限流），所以按「每轮少量目录」推进，
+   *  进度落盘，下一轮接着扫；扫完一轮后结果缓存 TTL（默认 30 分钟）。
+   *  只有完整扫过一轮的索引才用于「陈旧记录排除」，避免半截结果误判。 */
   async _cloudMediaIndex(force) {
+    const cfg = this.store.getConfig();
     const ttlMs = (() => {
-      const v = parseInt(this.store.getConfig().strm_cloud_index_ttl_seconds, 10);
+      const v = parseInt(cfg.strm_cloud_index_ttl_seconds, 10);
       return Number.isFinite(v) && v > 0 ? Math.max(60, v) * 1000 : 30 * 60 * 1000;
     })();
+    const budget = (() => {
+      const v = parseInt(cfg.strm_cloud_index_dirs_per_run, 10);
+      return Number.isFinite(v) && v > 0 ? Math.min(200, Math.max(5, v)) : 120;
+    })();
     const now = Date.now();
-    if (!force && this._cloudIndex && now - this._cloudIndex.at < ttlMs) return this._cloudIndex;
+    if (!force && this._cloudIndex && this._cloudIndex.complete && now - this._cloudIndex.at < ttlMs) {
+      return this._cloudIndex;
+    }
+
+    const statePath = require("path").join(this.store._dir || "", "cloud_index_state.json");
+    let state = null;
+    try { state = JSON.parse(require("fs").readFileSync(statePath, "utf8")); } catch (e) { state = null; }
+    const maps = (cfg.strm_mappings || []).filter((m) => m && m.enabled !== false);
+    const rootKey = maps.map((m) => String(m.source_cid || "")).join(",");
+    if (force || !state || state.root_key !== rootKey) {
+      state = {
+        root_key: rootKey,
+        started_at: now,
+        queue: maps.map((m) => ({ cid: String(m.source_cid || ""), path: String(m.source_name || m.source_path || "").replace(/\/+$/, "") })),
+        seen_cids: [],
+        picks: [],
+        paths: [],
+        files: [],
+        dirs: 0,
+        errors: 0,
+        complete: false,
+      };
+    }
+
     const client = this._getClient();
-    const map = (this.store.getConfig().strm_mappings || []).filter((m) => m && m.enabled !== false);
-    const picks = new Set();
-    const paths = new Set();
-    const files = [];
-    const MAX_DIRS = 5000;
-    let dirs = 0, errors = 0, complete = true;
-    const seen = new Set();
-    const walk = async (cid, dirPath, depth) => {
-      if (depth > 12 || dirs >= MAX_DIRS) { complete = false; return; }
-      if (seen.has(cid)) return;
+    const seen = new Set(state.seen_cids);
+    const picks = new Set(state.picks);
+    const paths = new Set(state.paths);
+    const files = state.files || [];
+    let processed = 0;
+    while (state.queue.length && processed < budget) {
+      const job = state.queue.shift();
+      const cid = String(job.cid || "");
+      if (!cid || seen.has(cid)) continue;
       seen.add(cid);
-      dirs += 1;
+      state.dirs += 1;
+      processed += 1;
       let items = [];
-      try { items = await client.getDirList(cid); } catch (e) { errors += 1; complete = false; return; }
+      try { items = await client.getDirList(cid); } catch (e) { state.errors += 1; continue; }
       for (const it of items || []) {
         const nm = String(it.fn || "");
         const isDir = String(it.fc || "") === "0";
-        if (isDir) { await walk(String(it.fid || ""), dirPath + "/" + nm, depth + 1); continue; }
+        const fid = String(it.fid || "");
+        if (isDir) {
+          if (!seen.has(fid)) state.queue.push({ cid: fid, path: String(job.path || "") + "/" + nm });
+          continue;
+        }
         const ext = (nm.match(/\.[^.]+$/) || [""])[0].toLowerCase();
         if (!/\.(mp4|mkv|ts|iso|rmvb|avi|mov|mpeg|mpg|wmv|3gp|asf|m4v|flv|m2ts|tp|f4v)$/i.test(ext)) continue;
-        const p = dirPath + "/" + nm;
+        const p = String(job.path || "") + "/" + nm;
         const pc = String(it.pc || "").toLowerCase();
         if (pc) picks.add(pc);
         paths.add(p.toLowerCase());
         files.push({ name: nm, path: p, size: Number(it.fs || 0), mtime: Number(it.upt || 0), pickcode: pc });
       }
-    };
-    for (const m of map) {
-      const cid = String(m.source_cid || "");
-      if (!cid) continue;
-      await walk(cid, String(m.source_name || m.source_path || "").replace(/\/+$/, ""), 0);
+      if (processed < budget) await new Promise((r) => setTimeout(r, 250)); // 轻微限速，避开访问上限
     }
-    this._cloudIndex = { at: now, picks, paths, files, dirs, errors, complete };
-    this.recordLog(
-      `云端媒体索引已刷新：${files.length} 个媒体、${dirs} 个目录${complete ? "" : "（未扫完，结果不完整）"}，缓存 ${Math.round(ttlMs / 60000)} 分钟`,
-      complete ? "INFO" : "WARN", "SYSTEM"
-    );
-    return this._cloudIndex;
+
+    const complete = state.queue.length === 0;
+    state.seen_cids = Array.from(seen);
+    state.picks = Array.from(picks);
+    state.paths = Array.from(paths);
+    state.files = files;
+    state.complete = complete;
+    try {
+      require("fs").mkdirSync(require("path").dirname(statePath), { recursive: true });
+      require("fs").writeFileSync(statePath + ".tmp", JSON.stringify(state));
+      require("fs").renameSync(statePath + ".tmp", statePath);
+    } catch (e) { /* 进度落盘失败：下一轮从头来，不影响结果正确性 */ }
+
+    const index = {
+      at: now,
+      picks,
+      paths,
+      files,
+      dirs: state.dirs,
+      errors: state.errors,
+      complete,
+      remaining: state.queue.length,
+    };
+    // 只有完整索引才替换缓存用于判定；半截索引只用于进度展示
+    if (complete) this._cloudIndex = index;
+    if (complete) {
+      this.recordLog(
+        `云端媒体索引已扫完：${files.length} 个媒体、${state.dirs} 个目录，缓存 ${Math.round(ttlMs / 60000)} 分钟`,
+        "INFO", "SYSTEM"
+      );
+    }
+    return complete ? index : (this._cloudIndex && this._cloudIndex.complete ? this._cloudIndex : Object.assign({}, index, { ready: false }));
   }
 
   async _runShadowOnce(forceIndex) {
