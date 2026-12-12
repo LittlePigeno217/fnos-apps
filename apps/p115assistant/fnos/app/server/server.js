@@ -3678,7 +3678,14 @@ class Server {
     try {
       const target = String(cid === undefined || cid === null ? "0" : (typeof cid === "object" ? cid.cid || "0" : cid));
       const hit = this._browseCache.get(target);   // 1.6.6：90s TTL
-      if (hit && Date.now() - hit.at < BROWSE_CACHE_TTL_MS) return ok({ cid: target, items: JSON.parse(JSON.stringify(hit.items)) });
+      if (hit && Date.now() - hit.at < BROWSE_CACHE_TTL_MS) this._browseTraceHit = (this._browseTraceHit || 0) + 1;
+      else this._browseTraceMiss = (this._browseTraceMiss || 0) + 1;
+      const tr = this._strmJob && this._strmJob._trace;
+      if (hit && Date.now() - hit.at < BROWSE_CACHE_TTL_MS) {
+        if (tr) tr.cacheHits += 1;
+        return ok({ cid: target, items: JSON.parse(JSON.stringify(hit.items)) });
+      }
+      if (tr) tr.cacheMiss += 1;
       const items = [];
       for (const raw of await this._getClient().getDirList(target)) {
         if (!raw || typeof raw !== "object") continue;
@@ -6640,6 +6647,8 @@ class Server {
   // 前端通过 strm_job 轮询进度、strm_cancel 协作式取消；一次性的 strmOnce 仍同步执行。
   async strmSync(payload) {
     payload = payload || {};
+    this._strmTraceT0 = Date.now();
+    try { this.recordLog(`[SYNC-TRACE] 本轮开始（${payload.force ? "全量" : "增量"}）`, "INFO", "STRM"); } catch (e) {}
     const config = this.store.getConfig();
     const baseUrl = this._resolveStrmBaseUrl();
     if (!baseUrl) return error("无法确定 STRM 基础地址（请通过应用页面访问后再生成）");
@@ -6733,6 +6742,9 @@ class Server {
         this._strmJob = job;
         job.state = "running";
         job.startedAt = Date.now();
+        // SYNC-TRACE：只观测，不影响任何判定
+        job._trace = { t0: job.startedAt, lastFiles: 0, lastChangeAt: job.startedAt, cacheHits: 0, cacheMiss: 0 };
+        this.recordLog(`[SYNC-TRACE] 本轮开始 job=${job.id} 配对=${job.mappingTotal} 个`, "INFO", "STRM");
         this._lastCleanupBlockedMessage = "";   // 1.7.8：每个任务开始清一次，避免串消息
         job.finishedAt = null;
         this._strmCancelFlag = false;   // 每个任务独立取消语义
@@ -6849,6 +6861,13 @@ class Server {
     const okFlag = !cancelled && totals.errors === 0;
     this._appendHistory({ ts: Date.now(), type: "strm", title: "STRM 生成", detail, ok: okFlag });
     const stateWord = cancelled ? "已取消" : (riskMessage ? "中止（未完成）" : "完成");
+    if (job._trace) {
+      const tr = job._trace;
+      const totalMs = Date.now() - tr.t0;
+      this.recordLog(`[SYNC-TRACE] 本轮结束 用时 ${Math.round(totalMs / 1000)}s 目录 ${job.dirsScanned} 文件 ${job.filesFound}` +
+        ` filesFound 最后变化 ${Math.round((tr.lastChangeAt - tr.t0) / 1000)}s` +
+        ` 90s缓存 命中 ${tr.cacheHits} / 未命中 ${tr.cacheMiss}`, "INFO", "STRM");
+    }
     this.recordLog(`STRM 同步${stateWord}：${detail}`, okFlag ? "INFO" : "WARN", "STRM");
     this._currentTaskId = null;
     return totals;
@@ -6877,7 +6896,15 @@ class Server {
     const dirs = Number(delta.dirsScanned);
     if (Number.isFinite(dirs) && dirs !== 0) job.dirsScanned = (Number(job.dirsScanned) || 0) + dirs;
     const files = Number(delta.filesFound);
-    if (Number.isFinite(files) && files !== 0) job.filesFound = (Number(job.filesFound) || 0) + files;
+    if (Number.isFinite(files) && files !== 0) {
+      job.filesFound = (Number(job.filesFound) || 0) + files;
+      const tr = job._trace;
+      if (tr && job.filesFound !== tr.lastFiles) {
+        tr.lastFiles = job.filesFound;
+        tr.lastChangeAt = Date.now();
+        this.recordLog(`[SYNC-TRACE] filesFound=${job.filesFound}（+${files}） 用时 ${Date.now() - tr.t0}ms`, "INFO", "STRM");
+      }
+    }
   }
 
   // 协作式取消：仅响应 strm_cancel 的后台任务取消标记
@@ -7178,6 +7205,13 @@ class Server {
         });
       } catch (err) { /* 状态记录失败不影响同步 */ }
       if (report) report({ phase: "scan", dirsScanned: 1, filesFound: items.length });
+      if (this._strmTraceT0 && cloudFiles.length !== this._strmTraceFiles) {
+        this._strmTraceFiles = cloudFiles.length;
+        try {
+          this.recordLog(`[SYNC-TRACE] filesFound=${cloudFiles.length} 用时 ${Date.now() - this._strmTraceT0}ms 目录=${current.prefix || "/"}`,
+            "INFO", "STRM");
+        } catch (e) {}
+      }
       for (const raw of items) {
         if (!raw || typeof raw !== "object") continue;
         const name = String(U115Client._itemName(raw) || "").trim();
@@ -7873,6 +7907,15 @@ class Server {
       `[STRM][sync] mode=${mode} 目录 扫 ${scannedPrefixes.size}/跳 ${skippedCloudDirs}` +
         ` 文件 ${expectedByRel.size}`
     );
+    if (this._strmTraceT0) {
+      const ms = Date.now() - this._strmTraceT0;
+      try {
+        this.recordLog(`[SYNC-TRACE] 本轮结束 用时 ${Math.round(ms / 1000)}s 目录 ${scannedPrefixes.size} 文件 ${expectedByRel.size}` +
+          ` filesFound 最后变化 ${this._strmTraceFiles || 0} 90s缓存 命中 ${this._browseTraceHit || 0} / 未命中 ${this._browseTraceMiss || 0}`,
+          "INFO", "STRM");
+      } catch (e) {}
+      this._strmTraceT0 = 0;
+    }
     return this._strmTimingDone(mapping, timing, counts);
   }
 
