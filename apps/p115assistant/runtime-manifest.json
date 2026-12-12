@@ -1,6 +1,6 @@
 {
   "version": "2.0.7",
-  "commit": "2c19210",
+  "commit": "2adaf5a",
   "generated_at": "2026-12-12T15:01:22Z",
   "files": {
     "server/auto-delete-runs.js": {
