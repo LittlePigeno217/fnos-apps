@@ -93,7 +93,9 @@ test("扫描集成：目录未变时第二轮不再逐文件 stat", async () => 
 
   const second = new Map();
   await watcher._scanDirAsync(src, src, (rel, st) => second.set(rel, st.size), { mappingId: "m1" });
-  assert.equal(second.size, 0, "目录未变，第二轮整段跳过");
+  // 只有叶子目录能整段跳过：根目录有子目录必须继续下钻（否则深层新文件永远发现不了）
+  assert.equal(second.has("sub/b.mkv"), false, "叶子目录未变，第二轮跳过它的逐文件 stat");
+  assert.equal(second.has("a.mkv"), true, "有子目录的目录不整段跳过");
 
   // 目录里新增一个文件 → mtime 变 → 必须重新扫到
   fs.writeFileSync(path.join(src, "c.mkv"), Buffer.alloc(30));
@@ -102,3 +104,25 @@ test("扫描集成：目录未变时第二轮不再逐文件 stat", async () => 
   assert.ok(third.size >= 1, "目录变了必须重新扫");
 });
 
+
+test("深层目录新增文件（父目录 mtime 不变）也必须被发现", async () => {
+  const root = tmp();
+  const src = path.join(root, "src");
+  fs.mkdirSync(path.join(src, "show", "Season 1"), { recursive: true });
+  fs.writeFileSync(path.join(src, "show", "Season 1", "e01.mkv"), Buffer.alloc(10));
+
+  const store = new Store(root);
+  const server = new Server(store);
+  const watcher = server._fileWatcher;
+
+  const first = new Map();
+  await watcher._scanDirAsync(src, src, (rel, st) => first.set(rel, st.size), { mappingId: "m1" });
+  assert.equal(first.size, 1, "第一轮扫到 1 个文件");
+  server._uploadDirState.flush();
+
+  // 父目录 mtime 不变，只在最深层新增
+  fs.writeFileSync(path.join(src, "show", "Season 1", "e08.mkv"), Buffer.alloc(20));
+  const second = new Map();
+  await watcher._scanDirAsync(src, src, (rel, st) => second.set(rel, st.size), { mappingId: "m1" });
+  assert.equal(second.has("show/Season 1/e08.mkv"), true, "深层新文件不能被父目录跳过吃掉");
+});

@@ -690,7 +690,10 @@ class FileWatcher {
         let dirStat = null;
         try { dirStat = await fs.promises.stat(dir); } catch { dirStat = null; }
         const dirInfo = { mtimeMs: dirStat ? dirStat.mtimeMs : 0, childCount: names.length };
-        if (this._server._uploadDirState.canSkip(mappingId, dir, dirInfo)) {
+        // 只有「叶子目录」才能整段跳过：父目录的 mtime 不会因为深层新增文件而变化，
+        // 跳过父目录会把整棵子树一起跳过（新文件永远发现不了、也不留日志）。
+        const hasSubdir = names.some((d) => d.isDirectory());
+        if (!hasSubdir && this._server._uploadDirState.canSkip(mappingId, dir, dirInfo)) {
           this._skippedDirs = (this._skippedDirs || 0) + 1;
           return;
         }
