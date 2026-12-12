@@ -822,6 +822,17 @@
       display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
     }
     .ls-line .ls-time, .ls-line .ls-area-level, .ls-line .ls-src { font-size: 10.5px; line-height: 14px; }
+    /* 短消息：时间 · 级别 · 消息 压成一行（约 30px） */
+    .ls-line.ls-compact {
+      grid-template-columns: auto auto minmax(0, 1fr);
+      grid-template-areas: "time level msg";
+      align-items: baseline; gap: 2px 8px;
+    }
+    .ls-line.ls-compact .ls-src { display: none; }
+    .ls-line.ls-compact .ls-area-msg {
+      display: block; -webkit-line-clamp: unset; overflow: hidden;
+      white-space: nowrap; text-overflow: ellipsis;
+    }
     .records-timeline { padding-left: var(--sp-2); background-image: none; }
     .ls-hour { margin-left: 0; padding-left: 0; }
     .ls-hour::before { display: none; }
@@ -5269,6 +5280,13 @@ async function boot(){
   setInterval(updateStatusCapsule, 8000);
   initLogFollow();
   pollLog();
+  // 宽度变化后重新判定自适应行（手机横竖屏切换 / 窗口缩放）
+  let logCompactTimer = null;
+  window.addEventListener("resize", function(){
+    clearTimeout(logCompactTimer);
+    logCompactTimer = setTimeout(function(){ try { applyLogCompact(el("recordsTimeline")); } catch (e) {} }, 150);
+  });
+
   setInterval(pollLog, 4000);
   // 页面隐藏时停止处理队列轮询；回到前台且仍在查重页时立即拉一次再恢复。
   document.addEventListener("visibilitychange", () => {
@@ -5291,7 +5309,12 @@ document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{
   document.querySelectorAll("section").forEach(s=>s.hidden=true);
   el("tab-"+b.dataset.tab).hidden=false;
   // 日志页：进入时只拉当前子页签需要的数据（日志=多拉一次；历史=2 个请求），另一子页切过去时再拉
-  if (b.dataset.tab === "records"){ enterRecords(); }
+  if (b.dataset.tab === "records"){
+    enterRecords();
+    // 页签刚显示时容器才有宽度，这时再判一次自适应行
+    setTimeout(function(){ try { applyLogCompact(el("recordsTimeline")); } catch (e) {} }, 60);
+    setTimeout(function(){ try { applyLogCompact(el("recordsTimeline")); } catch (e) {} }, 400);
+  }
   if (b.dataset.tab === "dup"){ loadDupPage(); loadDupQueue(); }
   else { stopDupQueuePoll(); stopDupCloudPolls(); closeDupGroupDialog(false); }
   if (b.dataset.tab === "upload"){ loadMappings(); loadExtensions(); startWatchPolling(); uploadStatus(); }
@@ -7815,10 +7838,51 @@ function renderLogStream(){
     if (u.type === "line") prevLine = { lv: String(u.rec.l || "INFO").toUpperCase(), src: String(u.rec.y || "SYSTEM") };
   }
   box.innerHTML = html;
+  if (typeof applyLogCompact === "function"){
+    applyLogCompact(box);
+    // 首屏可能还在隐藏容器里（字体/宽度没算出来），多补几次
+    [0, 120, 500].forEach(function(ms){
+      setTimeout(function(){ try { applyLogCompact(box); } catch (e) {} }, ms);
+    });
+  }
   lastRenderedUnits = copyLogUnits(visible);
   logScrollGuardUntil = logNow() + 200;
   box.scrollTop = logScrollAfterAppend(box, atBottom, prevT);
   updateLogChrome(all, items, atBottom);
+}
+/* 自适应行：短消息压成单行（时间 · 级别 · 消息），放不下才用两行式。
+ * 判定用 canvas 量文本宽度，比按字数猜准；每行一次测量，2000 行也在毫秒级。 */
+function applyLogCompact(box){
+  if (!box || typeof box.querySelectorAll !== "function") return;
+  // 容器还没布局（隐藏页签/宽度为 0）时不要下判断，等下一帧重试
+  if (!box.clientWidth || box.clientWidth < 40) return;
+  const rows = box.querySelectorAll(".ls-line");
+  if (!rows.length) return;
+  const first = rows[0];
+  const msg0 = first.querySelector(".ls-area-msg");
+  if (!msg0) return;
+  let ctx = null;
+  let cs = null;
+  try {
+    cs = getComputedStyle(msg0);
+    const canvas = applyLogCompact._c || (applyLogCompact._c = document.createElement("canvas"));
+    ctx = canvas.getContext ? canvas.getContext("2d") : null;
+  } catch (e) { ctx = null; }
+  if (!ctx || !cs || !cs.fontFamily) return;
+  ctx.font = cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+  const pad = 16;
+  const timeW = first.querySelector(".ls-time") ? first.querySelector(".ls-time").getBoundingClientRect().width : 0;
+  const levelW = first.querySelector(".ls-area-level") ? first.querySelector(".ls-area-level").getBoundingClientRect().width : 0;
+  const avail = Math.max(120, box.clientWidth - pad - timeW - levelW - 24);
+  for (const row of rows){
+    const msg = row.querySelector(".ls-area-msg");
+    if (!msg) continue;
+    const text = msg.textContent || "";
+    const w = ctx.measureText(text).width;
+    if (!(w > 0)) continue;
+    const fits = w <= avail;
+    row.classList.toggle("ls-compact", fits);
+  }
 }
 function reloadLogStream(){
   logLoaded = [];
