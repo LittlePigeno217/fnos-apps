@@ -1,6 +1,7 @@
 {
   "version": "2.1.7",
-  "generated_at": "2026-12-08T17:14:45Z",
+  "commit": "b40aed4",
+  "generated_at": "2026-12-12T12:27:44Z",
   "files": {
     "server/argv.js": {
       "sha256": "ac8ce881b15290d0d334643167783a18b4074ca4f495bc6cfaff546a8b522869",
@@ -55,8 +56,8 @@
       "size": 19825
     },
     "www/index.html": {
-      "sha256": "7f55902c2e7081deb5d4beb2a5d58b93462a4b7b0827864bcce8899c37b99f22",
-      "size": 134833
+      "sha256": "bba0755fb516a9cbfda75c6074dd8d9bd8204c123c96d98adf6d00be30915d88",
+      "size": 134850
     }
   }
 }
