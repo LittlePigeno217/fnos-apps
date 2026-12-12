@@ -793,6 +793,15 @@
     .records-timeline { max-height: 56dvh; min-height: 220px; }
   }
   @media (max-width: 768px) {
+    /* 手机端：标题让位，三个操作压成一行；按钮/chip 提到可点尺寸 */
+    .log-title, .log-title-sub { display: none; }
+    .log-toolbar-main { padding: 6px 0; gap: 6px; flex-wrap: nowrap; }
+    .log-toolbar-main .btn { min-height: 40px; padding: 6px var(--sp-3); font-size: 12px; white-space: nowrap; }
+    .log-filter-chips { gap: 8px; padding-bottom: 4px; }
+    .log-chip { min-height: 40px; padding: 6px var(--sp-3); }
+    .log-chip .input { height: 30px; font-size: 12px; }
+    .log-list-head { margin: 0; }
+    .records-timeline { margin-top: 4px; --fs-log: 12.5px; --fs-log-meta: 11px; --pad-row: 6px 8px; }
     .ls-line { grid-template-columns: 62px 46px minmax(0, 1fr); gap: 6px; }
     .ls-src { display: none; }
     .records-timeline { padding-left: var(--sp-2); background-image: none; }
