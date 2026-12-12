@@ -2684,6 +2684,7 @@
             <span class="grow"></span>
             <button class="btn primary" id="dupScanBtn" onclick="withBusy(this,()=>runDupScan())">开始扫描</button>
             <button class="btn" id="dupGlobalBtn" disabled onclick="openDupGlobalDialog()">批量处理</button>
+            <button class="btn" id="dupClearHistoryBtn" onclick="clearDupHistory()">清理查重历史</button>
             <div class="ui-errorbar" id="dupErrorBar" role="alert" hidden>
               <span class="ui-errorbar-msg"></span>
               <button class="btn btn-sm" onclick="retryErrorBar(this.dataset.retry)">重试</button>
@@ -5303,6 +5304,27 @@ function showNotice(msg, title, okText){
   });
 }
 /* 一次确认、不要求打字；用于「可恢复或影响面小」的动作。 */
+/* 清理查重历史：只清扫描结果与审计，不动抑制清单与上传台账 */
+async function clearDupHistory(){
+  const btn = el("dupClearHistoryBtn");
+  if (btn) btn.disabled = true;
+  let p = null;
+  try { p = await call("dup_clear_preview"); } catch (e) { p = null; }
+  if (btn) btn.disabled = false;
+  const d = (p && p.success && p.data) ? p.data : null;
+  if (!d){ showToast((p && p.message) || "读取查重历史失败", false); return; }
+  const ok = await confirmAction({
+    title: "清理查重历史",
+    desc: "将清空：查重结果 " + (d.groups || 0) + " 组、" + (d.files || 0) + " 个文件；审计 " + (d.audit || 0) + " 条。\n" +
+      "不会动抑制清单（" + (d.suppress || 0) + " 条）和上传台账；删除记录也不会被清。\n" +
+      "审计记录清空后不可恢复。",
+    okText: "清理",
+  });
+  if (!ok) return;
+  const r = await call("dup_clear_history", "POST", {});
+  showToast(r && r.message ? r.message : "已清理", !!(r && r.success));
+  if (r && r.success) { try { await loadDupPage(); } catch (e) {} }
+}
 function confirmAction(opts){
   const o = opts && typeof opts === "object" ? opts : { desc: String(opts || "") };
   return openPhraseDialog({

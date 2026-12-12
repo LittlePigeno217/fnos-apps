@@ -9345,6 +9345,97 @@ class Server {
     }
     return pairs;
   }
+  /** 清理查重历史前的预览：要清多少、关键文件各多少条。 */
+  dupClearPreview() {
+    try {
+      const report = this._dupReadReport();
+      const groups = report && Array.isArray(report.groups) ? report.groups : [];
+      const files = groups.reduce((a, g) => a + (Array.isArray(g && g.files) ? g.files.length : 0), 0);
+      const audit = this._dupAuditCount();
+      const guard = this._dupClearGuardStats();
+      return ok({ groups: groups.length, files, audit, suppress: guard["抑制清单"].entries, guard });
+    } catch (err) {
+      return error("读取查重历史失败：" + err.message);
+    }
+  }
+
+  _dupClearGuardFiles() {
+    const dir = this.store.dir || this.store._dir || "";
+    const p = (n) => path.join(dir, n);
+    return [
+      ["抑制清单", this._dupSuppressFile()],
+      ["上传台账", p("p115assistant_upload_records.json")],
+      ["意图台账", p("strm_delete_intents.json")],
+      ["墓碑", p("strm_delete_tombstones.json")],
+      ["重传记录", p("retransfer_journal.json")],
+    ];
+  }
+
+  _dupClearGuardStats() {
+    const out = {};
+    for (const [name, file] of this._dupClearGuardFiles()) {
+      let hash = "";
+      let entries = 0;
+      try {
+        const buf = fs.readFileSync(file);
+        hash = crypto.createHash("sha256").update(buf).digest("hex");
+        try {
+          const parsed = JSON.parse(buf.toString("utf8"));
+          if (parsed && typeof parsed === "object") {
+            if (Array.isArray(parsed)) entries = parsed.length;
+            else if (parsed.entries && typeof parsed.entries === "object") entries = Object.keys(parsed.entries).length;
+            else entries = Object.keys(parsed).length;
+          }
+        } catch { entries = buf.toString("utf8").split("\n").filter(Boolean).length; }
+      } catch { hash = ""; }
+      out[name] = { file, hash, entries };
+    }
+    return out;
+  }
+
+  /** 清理查重历史：清 dup_report.json + dup_audit.ndjson；5 类关键文件有任何变化就回滚报错。 */
+  dupClearHistory() {
+    const reportFile = this._dupReportPath();
+    const auditFile = this._dupAuditFile();
+    if (!reportFile || !auditFile) return error("数据目录不可用，无法清理");
+    const before = this._dupClearGuardStats();
+    const groups = (() => { try { const r = this._dupReadReport(); return r && Array.isArray(r.groups) ? r.groups.length : 0; } catch { return 0; } })();
+    const auditN = this._dupAuditCount();
+    const backup = {};
+    for (const f of [reportFile, auditFile]) {
+      try { backup[f] = fs.readFileSync(f); } catch { backup[f] = null; }
+    }
+    const writeAtomic = (file, text) => {
+      const tmp = file + "." + process.pid + ".tmp";
+      fs.writeFileSync(tmp, text);
+      fs.renameSync(tmp, file);
+    };
+    try {
+      writeAtomic(reportFile, JSON.stringify({
+        schemaVersion: DUP_SCHEMA_VERSION, scannedAt: null, ledgerMtime: 0,
+        scannedFiles: 0, orphanLedger: 0, orphanOther: 0, groups: [],
+      }, null, 2));
+      writeAtomic(auditFile, "");
+    } catch (err) {
+      for (const [f, buf] of Object.entries(backup)) { try { if (buf) fs.writeFileSync(f, buf); } catch { /* 尽力恢复 */ } }
+      return error("清理失败（已尝试恢复）：" + err.message);
+    }
+    const after = this._dupClearGuardStats();
+    const changed = Object.keys(before).filter((k) => before[k].hash !== after[k].hash);
+    if (changed.length) {
+      for (const [f, buf] of Object.entries(backup)) { try { if (buf) fs.writeFileSync(f, buf); } catch { /* 尽力恢复 */ } }
+      return error("清理被回滚：关键文件发生变化（" + changed.join("、") + "），已恢复查重历史");
+    }
+    this.recordLog(`清理查重历史：清空 ${groups} 组结果、${auditN} 条审计；抑制清单与台账未变`, "WARN", "DUP");
+    return ok({ groups, files: 0, audit: auditN }, `已清空查重历史（${groups} 组、${auditN} 条审计）`);
+  }
+
+  _dupAuditCount() {
+    const file = this._dupAuditFile();
+    if (!file) return 0;
+    try { return fs.readFileSync(file, "utf8").split("\n").filter((l) => l.trim()).length; } catch { return 0; }
+  }
+
   _dupAuditFile() {
     const dir = this.store.dir || this.store._dir || "";
     return dir ? path.join(dir, "dup_audit.ndjson") : "";

@@ -108,6 +108,8 @@ const ACTIONS = new Map([
   ["dup_scan", ["POST", "dupScan"]],
   ["dup_orphan_prune", ["POST", "dupPruneOrphans"]],
   ["dup_report", ["GET", "dupReport"]],
+  ["dup_clear_preview", ["GET", "dupClearPreview"]],
+  ["dup_clear_history", ["POST", "dupClearHistory"]],
   ["dup_execute", ["POST", "dupExecute"]],
   ["dup_restore", ["POST", "dupRestore"]],
   ["dup_queue", ["GET", "dupQueue"]],
