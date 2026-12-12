@@ -6648,6 +6648,7 @@ class Server {
   async strmSync(payload) {
     payload = payload || {};
     this._strmTraceT0 = Date.now();
+    this._strmTraceFiles = 0;
     try { this.recordLog(`[SYNC-TRACE] 本轮开始（${payload.force ? "全量" : "增量"}）`, "INFO", "STRM"); } catch (e) {}
     const config = this.store.getConfig();
     const baseUrl = this._resolveStrmBaseUrl();
@@ -7205,7 +7206,7 @@ class Server {
         });
       } catch (err) { /* 状态记录失败不影响同步 */ }
       if (report) report({ phase: "scan", dirsScanned: 1, filesFound: items.length });
-      if (this._strmTraceT0 && cloudFiles.length !== this._strmTraceFiles) {
+      if (this._strmTraceT0 && cloudFiles.length > (this._strmTraceFiles || 0)) {
         this._strmTraceFiles = cloudFiles.length;
         try {
           this.recordLog(`[SYNC-TRACE] filesFound=${cloudFiles.length} 用时 ${Date.now() - this._strmTraceT0}ms 目录=${current.prefix || "/"}`,
