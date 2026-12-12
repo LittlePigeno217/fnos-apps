@@ -4999,7 +4999,8 @@ class Server {
     const rootKey = maps.map((m) => String(m.source_cid || "")).join(",");
     // 旧的「扫了 1 个目录就 complete」状态不可信：没有文件且目录数过少时重扫
     const bogus = state && state.complete === true && (Number(state.dirs) <= 1 || !Array.isArray(state.files) || state.files.length === 0);
-    if (force || !state || state.root_key !== rootKey || bogus) {
+    // force 只跳过 TTL，不重头扫；只有状态缺失/根变化/伪造完成才重来
+    if (!state || state.root_key !== rootKey || bogus) {
       state = {
         root_key: rootKey,
         started_at: now,
@@ -5212,7 +5213,7 @@ class Server {
   async shadowRebuild() {
     try {
       if (!this._shadowEnabled()) return error("影子比对功能已关闭，请先在设置里打开");
-      const report = await this._runShadowOnce(true);
+      const report = await this._runShadowOnce(false);
       if (!report) return error("影子账本观测失败，详见运行日志");
       return ok(Object.assign({ enabled: true }, report), "影子账本已刷新（只读，不影响任何行为）");
     } catch (err) {
