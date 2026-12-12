@@ -68,7 +68,7 @@ test('PL7 日志操作和全部筛选控件共用一个工具栏', () => {
   const bar = h.slice(h.indexOf('id="recordsToolbar"'),h.indexOf('id="recordsTimeline"'));
   for (const id of ['warnPlusBtn','logLevelSel','logSourceSel','logRangeSel','clearLogsBtn']) assert.ok(bar.includes(`id="${id}"`),id);
   assert.ok(h.includes('class="log-filter-chips"'), "筛选单独一行");
-  assert.ok(h.indexOf('id="logEarlierBtn"') > h.indexOf('id="logFilter"') || h.indexOf('id="logEarlierBtn"') > h.indexOf('log-filter-chips'), "加载更早挪到列表上方");
+  assert.match(html, /log-earlier-inline/, "加载更早在滚动区顶部");
   assert.doesNotMatch(h, /class="seg seg-tight"/);
 });
 test('LN1 页标题只有外壳一处，签到没有重复页标题', () => {

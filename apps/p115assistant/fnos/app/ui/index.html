@@ -732,7 +732,7 @@
   .log-chip .input { border: 0; background: transparent; padding: 2px 4px; height: 24px; font-size: var(--fs-12); width: auto; }
   .log-list-head { display: flex; justify-content: center; min-height: 0; }
   .log-list-head:empty { display: none; }
-  .log-follow-bar { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: center; gap: var(--sp-2);
+  .log-follow-bar { display: flex; align-items: center; justify-content: center; gap: var(--sp-2);
     padding: var(--sp-2); background: color-mix(in srgb, var(--card) 92%, transparent);
     border-top: 1px solid var(--border); backdrop-filter: blur(4px); }
   .log-empty-block { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); padding: var(--sp-5) var(--sp-3); text-align: center; }
@@ -743,9 +743,14 @@
 
   /* ---------- 日志页：纯运行日志流（小时分隔 + 底部跟随） ---------- */
   .subpane { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
-  .records-stack { min-height: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
+  .records-stack { min-height: 0; height: 100%; display: flex; flex-direction: column; gap: var(--sp-3); }
+  .log-list-wrap { position: relative; flex: 1 1 auto; min-height: 0; display: flex; }
+  .log-earlier-inline {
+    position: sticky; top: 0; z-index: 3; align-self: center; margin: 0 auto var(--sp-2);
+    min-height: 36px; background: var(--card); box-shadow: var(--shadow-pop);
+  }
   .records-timeline {
-    flex: 1 1 auto; min-height: 120px; max-height: 70dvh; overflow-y: auto;
+    flex: 1 1 auto; min-height: 0; max-height: 70dvh; overflow-y: auto;
     overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-3);
     border: 1px solid var(--border); border-radius: var(--radius); background: var(--card);
     position: relative;
@@ -801,9 +806,22 @@
     .log-chip { min-height: 40px; padding: 6px var(--sp-3); }
     .log-chip .input { height: 30px; font-size: 12px; }
     .log-list-head { margin: 0; }
-    .records-timeline { margin-top: 4px; --fs-log: 12.5px; --fs-log-meta: 11px; --pad-row: 6px 8px; }
-    .ls-line { grid-template-columns: 62px 46px minmax(0, 1fr); gap: 6px; }
-    .ls-src { display: none; }
+    .log-list-wrap { height: calc(100dvh - 325px); min-height: 300px; }
+    .records-timeline { margin-top: 4px; padding-left: var(--sp-2); --fs-log: 13px; --fs-log-meta: 10.5px; --pad-row: 6px 8px; }
+    .ls-line {
+      grid-template-columns: auto auto minmax(0, 1fr);
+      grid-template-areas: "time level src" "msg msg msg";
+      gap: 2px 8px; align-items: baseline;
+    }
+    .ls-time { grid-area: time; }
+    .ls-area-level { grid-area: level; }
+    .ls-src { grid-area: src; display: block; justify-self: end; }
+    .ls-line .ls-area-msg {
+      grid-area: msg;
+      /* 手机端最多 2 行：长路径不再把一行撑到 5 行，保证一屏能扫到更多条 */
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    }
+    .ls-line .ls-time, .ls-line .ls-area-level, .ls-line .ls-src { font-size: 10.5px; line-height: 14px; }
     .records-timeline { padding-left: var(--sp-2); background-image: none; }
     .ls-hour { margin-left: 0; padding-left: 0; }
     .ls-hour::before { display: none; }
@@ -2443,10 +2461,9 @@
               <button class="btn btn-sm" id="logRetryBtn" hidden onclick="pollLog()">重试</button>
             </div>
           </div>
-          <div class="log-list-head">
-            <button class="btn btn-sm" id="logEarlierBtn" onclick="loadEarlierLogs()" hidden>加载更早</button>
+          <div class="log-list-wrap">
+            <div class="records-timeline" id="recordsTimeline"></div>
           </div>
-          <div class="records-timeline" id="recordsTimeline"></div>
           <div id="logSkeleton" aria-hidden="true">
             <div class="skeleton skeleton-line"></div>
             <div class="skeleton skeleton-line"></div>
@@ -7559,10 +7576,10 @@ function recordLineHtml(rec, variant, opts){
     const time = String(rec.t || "");
     // level/type 也来自后端日志数据，统一转义，避免构造的日志行注入 HTML。
     // 固定输出四个单元格：隐藏列用空 span 占位，保持四列网格对齐。
-    return `<span class="ls-time">[${escapeHtml(time)}]</span>` +
-      `<span class="ls-level${o.showLevel === false ? " ls-cell-empty" : ""}">${escapeHtml({INFO:"信息",WARN:"警告",ERROR:"错误",DEBUG:"调试"}[lv.toUpperCase()] || lv.toUpperCase())}</span>` +
-      `<span class="ls-src${o.showSource === false ? " ls-cell-empty" : ""}">${escapeHtml(typ)}</span>` +
-      `<span class="ls-msg">${escapeHtml(rec.x || "")}</span>`;
+    return `<span class="ls-time">${escapeHtml(time)}</span>` +
+      `<span class="ls-level ls-area-level${o.showLevel === false ? " ls-cell-empty" : ""}">${escapeHtml({INFO:"信息",WARN:"警告",ERROR:"错误",DEBUG:"调试"}[lv.toUpperCase()] || lv.toUpperCase())}</span>` +
+      `<span class="ls-src ls-area-src${o.showSource === false ? " ls-cell-empty" : ""}">${escapeHtml(typ)}</span>` +
+      `<span class="ls-msg ls-area-msg">${escapeHtml(rec.x || "")}</span>`;
   }
   return "";
 }
@@ -7787,6 +7804,11 @@ function renderLogStream(){
   if (logFollowPaused) atBottom = false;
   const prevT = box.scrollTop;
   let html = "";
+  if (logHasEarlier || logEarlierLegacyOnly){
+    html += '<button class="btn btn-sm log-earlier-inline" id="logEarlierBtn" onclick="loadEarlierLogs()"' +
+      (logEarlierLegacyOnly ? ' disabled' : '') + '>' +
+      (logEarlierLegacyOnly ? '更早记录已归档，无法继续加载' : '加载更早') + '</button>';
+  }
   let prevLine = null;
   for (const u of visible){
     html += logUnitHtml(u, prevLine);

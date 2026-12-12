@@ -21,14 +21,14 @@ test("工具栏分两层：主操作一行、筛选 chips 一行", () => {
   assert.match(section, /id="recordsToolbar"[\s\S]*仅警告及以上[\s\S]*刷新[\s\S]*清空日志/, "主操作一行");
   assert.ok(section.includes('class="log-filter-chips"'), "筛选独立一行");
   assert.ok(section.indexOf('id="logLevelSel"') > section.indexOf("log-filter-chips"));
-  assert.ok(section.indexOf('id="logEarlierBtn"') > section.indexOf("log-filter-chips"), "加载更早移到列表上方");
+  assert.match(HTML, /log-earlier-inline/, "加载更早在滚动区顶部（sticky）");
 });
 
 test("列表有卡片边界，高度用 dvh", () => {
   const css = HTML.slice(0, HTML.indexOf("</style>"));
   assert.match(css, /\.records-timeline\s*\{[^}]*border:\s*1px solid var\(--border\)/);
   assert.match(css, /\.records-timeline\s*\{[^}]*max-height:\s*70dvh/);
-  assert.equal(/\.records-timeline\s*\{[^}]*max-height:\s*70vh/.test(css), false);
+  assert.match(css, /\.log-list-wrap\s*\{[^}]*flex:\s*1 1 auto/, "列表外壳撑满");
 });
 
 test("空态三态分开：无日志 / 无匹配 / 加载失败", () => {

@@ -194,5 +194,5 @@ test("R9 左侧导轨与三档：≥768 完整、<768 收起、不遮挡不横�
   assert.match(mobile, /\.records-timeline\s*\{[^}]*padding-left:\s*var\(--sp-2\)/, "<768 收窄内边距");
   assert.match(mobile, /\.ls-hour::before\s*\{[^}]*display:\s*none/, "<768 隐藏节点");
   assert.match(mobile, /\.ls-hour\s*\{[^}]*margin-left:\s*0/, "<768 刻度行边距复位");
-  assert.match(mobile, /grid-template-columns:\s*62px 46px minmax\(0,\s*1fr\)/, "<768 三列不变");
+  assert.match(mobile, /grid-template-areas:\s*"time level src" "msg msg msg"/, "<768 两行式：消息独占一行");
 });
