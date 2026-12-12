@@ -408,10 +408,12 @@
   .settings-row { display: flex; align-items: center; gap: 8px; }
   /* 设置页最疏密度：组间 24px 明显大于组内 12px 行距 */
   /* 设置页保存条：吸顶，随时可见；无改动时按钮禁用 */
-  .settings-savebar { position: sticky; top: 0; z-index: 8; display: flex; align-items: center; gap: var(--sp-2);
+  .settings-savebar { position: fixed; left: 50%; transform: translateX(-50%); bottom: var(--sp-4); z-index: 40;
+    width: min(760px, calc(100% - var(--sp-6))); display: flex; align-items: center; gap: var(--sp-2);
     flex-wrap: wrap; padding: 8px var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius);
     background: color-mix(in srgb, var(--card) 92%, transparent); box-shadow: var(--shadow); }
   .settings-savebar .grow { flex: 1 1 auto; }
+  body.has-savebar #tab-settings { padding-bottom: 88px; }
   .settings-stack { display: flex; flex-direction: column; gap: var(--sp-5); }
   /* 文字列封顶：超出的空间不再全变空白，控件会跟着文字靠左 */
   /* 文字列封顶：超出的空间不再全变空白，控件会跟着文字靠左 */
@@ -723,7 +725,10 @@
 
   /* ---------- 日志筛选 ---------- */
   /* 日志页：主操作一行、筛选一行，清空与筛选分开 */
-  .log-toolbar-main { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: var(--sp-2) 0; }
+  .page-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2); }
+  .page-desc { margin: 0; color: var(--muted); font-size: var(--fs-12); line-height: 1.55; }
+  .log-head { display: flex; flex-direction: column; gap: var(--sp-1); }
+  .log-toolbar-main { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: var(--sp-1) 0; }
   .log-title { font-size: var(--fs-14); font-weight: 650; }
   .log-title-sub { font-size: var(--fs-12); }
   .log-filter-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding-bottom: var(--sp-2); }
@@ -839,7 +844,7 @@
   }
 
   .dup-actions{ display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .dup-list-stack { gap: var(--sp-1); }
+  .dup-list-stack { gap: var(--sp-3); }
   .dup-list-stack > .seg-actions { padding-block: var(--sp-2); }
   .dup-body { min-width: 0; display: grid; grid-template-columns: minmax(0,1fr); gap: var(--sp-2); align-items: stretch; }
   @media (min-width: 420px) { .dup-body { grid-template-columns: repeat(2,minmax(0,1fr)); } }
@@ -1829,6 +1834,7 @@
       <!-- 网盘：位置 → 操作 → 列表 -->
       <section id="tab-drive" class="pane">
         <div class="tab-stack">
+            <div class="page-head"><p class="page-desc">浏览网盘里的文件与目录；删除会进 115 回收站，可找回。</p></div>
           <div class="seg seg-nav">
             <button class="btn" onclick="goUp()" id="upBtn" disabled>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9 12 4l8 5"/><path d="M6 8v9a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8"/></svg>
@@ -1885,6 +1891,7 @@
       <!-- 上传：仪表带 + 唯一主操作 → 失败摘要 → 任务表 → 配对管理（低频折叠） -->
       <section id="tab-upload" class="pane" hidden>
         <div class="tab-stack">
+            <div class="page-head"><p class="page-desc">把本地文件按配对上传到网盘，并生成 STRM。</p></div>
           <div class="seg upload-head">
             <div class="upload-top">
               <div class="stat-grid upload-statbar" id="uploadStats" role="status" aria-live="polite">
@@ -1961,6 +1968,7 @@
       <!-- 签到：状态 → 主操作 → 高级设置 -->
       <section id="tab-signin" class="pane" hidden>
         <div class="tab-stack">
+            <div class="page-head"><p class="page-desc">每天自动签到，也可以手动补一次。</p></div>
           <div class="seg signin-card">
             <div class="signin-head">
               <button class="btn signin-cfg-toggle" id="signinCfgToggle" type="button" aria-expanded="false" onclick="toggleSigninCfg()"><span class="signin-cfg-label-full">自动签到设置</span><span class="signin-cfg-label-short">设置</span></button>
@@ -2015,6 +2023,7 @@
       <!-- STRM：状态与主操作 → 任务/配对列表 → 高级设置与危险区（保存行、「等你决定」常驻，不进折叠） -->
       <section id="tab-link" class="pane" hidden>
         <div class="tab-stack">
+            <div class="page-head"><p class="page-desc">管理配对与 STRM 生成；删本地 STRM 可连带清理网盘。</p></div>
           <div class="seg seg-flat strm-pairs">
             <div id="strmList"></div>
             <div class="empty-state empty-no-data" id="strmEmpty" hidden>
@@ -2099,11 +2108,7 @@
       <!-- 设置：开关 → 连接配置 → 保存操作 -->
       <section id="tab-settings" class="pane" hidden>
         <div class="tab-stack settings-stack">
-            <div class="settings-savebar" id="settingsSaveBar">
-              <span class="muted" id="settingsDirtyHint">全部更改已保存</span>
-              <span class="grow"></span>
-              <button class="btn primary" id="saveAllBtn" type="button" onclick="withBusy(this,()=>saveAllCfg())" disabled>保存全部更改</button>
-            </div>
+            <div class="page-head"><p class="page-desc">运行、连接、上传与清理规则都集中在这里。</p></div>
           <div class="settings-group">
             <header>运行</header>
             <div class="setting-row">
@@ -2424,12 +2429,19 @@
             </div>
             </div>
           </div>
+                  <div class="settings-savebar" id="settingsSaveBar" hidden>
+            <span class="muted" id="settingsDirtyHint">全部更改已保存</span>
+            <span class="grow"></span>
+            <button class="btn primary" id="saveAllBtn" type="button" onclick="withBusy(this,()=>saveAllCfg())" disabled>保存全部更改</button>
+          </div>
         </div>
       </section>
 
       <!-- 日志页：纯运行日志流。逐条展示（小时分隔条），四列网格，底部吸附最新、上滚暂停跟随。 -->
       <section id="tab-records" class="pane" hidden>
         <div class="tab-stack records-stack">
+          <div class="log-head page-head">
+          <p class="page-desc">最近运行记录；按级别、来源、时间筛选。</p>
           <div class="log-toolbar-main" id="recordsToolbar">
             <span class="log-title">运行日志</span>
             <span class="muted log-title-sub">· 本地时间</span>
@@ -2472,6 +2484,7 @@
               <button class="btn btn-sm" id="logRetryBtn" hidden onclick="pollLog()">重试</button>
             </div>
           </div>
+          </div>
           <div class="log-list-wrap">
             <div class="records-timeline" id="recordsTimeline"></div>
           </div>
@@ -2495,6 +2508,7 @@
 
       <section id="tab-dup" class="pane" hidden>
         <div class="tab-stack dup-list-stack">
+            <div class="page-head"><p class="page-desc">找出重复的 STRM，按组处理。</p></div>
           <div class="seg seg-actions">
             <button class="btn primary" id="dupScanBtn" onclick="withBusy(this,()=>runDupScan())">开始扫描</button>
             <button class="btn" id="dupGlobalBtn" disabled onclick="openDupGlobalDialog()">批量处理</button>
@@ -5919,6 +5933,9 @@ const SAVE_FN = {
 };
 function updateDirtySummary(){
   const n = DIRTY.size, btn = el("saveAllBtn"), hint = el("settingsDirtyHint");
+  const bar = el("settingsSaveBar");
+  if (bar) bar.hidden = n === 0;   // 有改动才出现，避免常驻占位
+  if (typeof document !== "undefined" && document.body) document.body.classList.toggle("has-savebar", n > 0);
   if (btn){
     btn.disabled = n === 0;
     btn.textContent = n === 0 ? "保存全部更改" : "保存全部更改（" + n + " 处）";

@@ -57,7 +57,8 @@ test("S1 结构：设置页有吸顶保存条，按钮默认禁用", () => {
   const settings = html.slice(html.indexOf('id="tab-settings"'), html.indexOf("</section>", html.indexOf('id="tab-settings"')));
   assert.match(settings, /id="settingsSaveBar"/, "应有吸顶保存条");
   assert.match(settings, /id="saveAllBtn"[\s\S]*?disabled>保存全部更改</, "按钮默认禁用且文案正确");
-  assert.match(html, /\.settings-savebar {\s*position:\s*sticky;/, "保存条应吸顶");
+  assert.match(html, /\.settings-savebar {\s*position:\s*fixed;/, "保存条固定在底部");
+  assert.match(html, /id="settingsSaveBar" hidden/, "没有改动时不显示");
 });
 
 test("S2 脏计数：按区块数显示，清脏后递减", () => {
