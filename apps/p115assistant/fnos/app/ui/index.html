@@ -2331,7 +2331,7 @@
                 </div>
                 <div class="dialog-body" id="strmPendingBody"></div>
                 <div class="dialog-foot">
-                  <button class="btn btn-sm" onclick="strmPendingRetryQueued(this)">处理排队的</button>
+                  <button class="btn btn-sm" onclick="strmPendingRetryQueued(this)">重试没删成的</button>
                   <span class="grow" style="flex:1"></span>
                   <button class="btn btn-sm" onclick="strmPendingForceCleanup(this)">清理多余播放文件</button>
                 </div>
@@ -5933,9 +5933,9 @@ async function saveUploadCfg(opts){
     upload_media_extensions: el("mediaExtensions").value.trim(),
     upload_sidecar_extensions: el("sidecarExtensions").value.trim(),
   };
-  // B4：重传覆盖 × 反向删除不再互斥；自动删除由「五条证据」把门，这里只提示一句
+  // 重传覆盖 × 反向删除可同开；这里只提示一句现状
   if (updates.upload_conflict_policy === "reupload" && cfgSnapshot.strm_reverse_delete === true){
-    console.warn("[STRM] 重传覆盖与反向删除同时开启：自动删除仍受五条证据约束");
+    console.warn("[STRM] 重传覆盖与反向删除同时开启：两者可同开；反向删除会直接删云端，程序自己删的会跳过");
   }
   const r = await call("save_config", "POST", updates);
   if (r.success){ cfgSnapshot.upload_conflict_policy = updates.upload_conflict_policy; clearDirty("upload", opts && opts.silent); hideErrorBar("upload"); return { ok:true }; }
@@ -6012,24 +6012,6 @@ function renderStrmReverseBadge(on){
     : "反向删除已关闭：删本地播放文件不动云端";
 }
 /* B4：自动删除开关的状态与触发条件说明（让人知道什么情况下它自己动手）。 */
-const AUTO_DELETE_RULES = "删掉本地播放文件后，云端对应的媒体文件会一起删，它的同名词幕（srt/ass 等）、同名海报和 nfo 也会删；这些都会进 115 回收站，能从回收站找回。同目录的剧集共用的封面和 nfo（tvshow.nfo / poster / fanart / backdrop / season*.nfo）不会因为删一集就没，只有这个目录里一集都不剩时才会一起清掉。程序自己删的（上传后删源、查重、同步清理、重传换身份）一律跳过，不会自己删自己。";
-/* 三档：关闭 / 只提醒 / 自动删除。UI 只这一个控件，轮询 10 秒、记录留 90 天、重传记录恒开不再暴露。 */
-function strmModeOf(cfg) {
-  if (!cfg || cfg.strm_reverse_delete !== true) return "off";
-  return cfg.strm_auto_delete === true ? "auto" : "notify";
-}
-function renderStrmMode(cfg) {
-  const sel = el("strmModeSelect");
-  const hint = el("strmModeHint");
-  if (!sel || !hint) return;
-  const mode = strmModeOf(cfg);
-  if (document.activeElement !== sel) sel.value = mode;
-  hint.textContent = mode === "auto"
-    ? "删了本地就删云端：" + AUTO_DELETE_RULES
-    : (mode === "notify"
-      ? "只记一条日志，云端一点不动；要真删得切到「自动删除」。"
-      : "关着：本地删了也不动云端。");
-}
 /* 删除记录保存是否出问题，必须能在这里看到（失败次数 + 最近错误）。 */
 function renderLedgerWriteState(d){
   const line = el("ledgerWriteLine");
@@ -6057,44 +6039,6 @@ function renderLedgerWriteState(d){
 }
 
 /* v1.8.8：自动删除轮次记录（数据来自 strm_delete_status.auto_delete_runs；只读） */
-function renderAutoDeleteRuns(d){
-  const box = el("autoRunLog"), list = el("autoRunList"), sum = el("autoRunSummary");
-  if (!box || !list) return;
-  const rep = d && d.auto_delete_runs;
-  const runs = rep && Array.isArray(rep.runs) ? rep.runs : [];
-  if (!runs.length){
-    box.hidden = true; list.innerHTML = "";
-    if (sum) sum.textContent = "";
-    return;
-  }
-  const s = rep.summary || {};
-  if (sum) sum.textContent = `最近 ${Number(s.runs) || runs.length} 轮：删了 ${Number(s.deleted) || 0}，等你决定 ${Number(s.pending) || 0}`;
-  const pad = (n) => String(n).padStart(2, "0");
-  const fmt = (ms) => { const t = new Date(ms); return `${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${pad(t.getHours())}:${pad(t.getMinutes())}`; };
-  const LABELS = {
-    retransfer_busy: "重传中", identity_stale: "身份已过期", once_task: "一次性任务",
-    rebuild_guard: "待重建保护期", deferred: "重传/保护期", "exec-guard": "输出根校验",
-    "exec-breaker": "批量冷却", "identity-mismatch": "身份对不上", evidence: "证据不足", defer: "兜底守卫",
-  };
-  const why = (reasons) => Object.entries(reasons || {})
-    .map(([k, v]) => {
-      const body = k.replace(/^(evidence|guard):/, "");
-      return `${LABELS[body] || body}×${v}`;
-    }).join("，");
-  list.innerHTML = runs.slice(0, 5).map((r) => {
-    const bits = [];
-    if (Number(r.deleted)) bits.push(`<span class="pill ok">删 ${Number(r.deleted)}</span>`);
-    if (Number(r.pending)) bits.push(`<span class="pill warn">等你决定 ${Number(r.pending)}</span>`);
-    if (Number(r.absent)) bits.push(`<span class="pill neutral">云端已无 ${Number(r.absent)}</span>`);
-    if (Number(r.unresolved)) bits.push(`<span class="pill neutral">坐标解析不出 ${Number(r.unresolved)}</span>`);
-    if (Number(r.failed)) bits.push(`<span class="pill danger">失败 ${Number(r.failed)}</span>`);
-    const text = why(r.reasons);
-    return `<li><span class="auto-run-when">${esc(fmt(Number(r.tsMs) || Date.parse(r.ts) || 0))}</span>` +
-      `<span class="auto-run-bits">${bits.join(" ")}</span>` +
-      (text ? `<span class="auto-run-why" title="${escAttr(text)}">${esc(text)}</span>` : "") + `</li>`;
-  }).join("");
-  box.hidden = false;
-}
 function renderStrmDeleteStatus(d){
   strmPendingData = d || null;
   const enabled = !!(d && d.enabled === true);
@@ -6105,7 +6049,6 @@ function renderStrmDeleteStatus(d){
   renderStrmPendingBadge(d);
   renderStrmLastRun(d);
   renderStrmPendingList(d);
-  renderStrmMode({ strm_reverse_delete: enabled, strm_auto_delete: autoOn });
 }
 
 /* ---- 反向删除：三样东西（开关 / 待处理入口 / 一句记录） ---- */
@@ -6305,7 +6248,7 @@ async function strmPendingRetryQueued(btn){
     const r = await call("strm_reverse_retry", "POST");
     if (!r || !r.success){
       await showNotice("原因：" + ((r && r.message) || "服务器没有返回具体原因") +
-        "\n排队中的条目没有被删除。", "处理排队的失败");
+        "\n没删成的条目仍然保留，可以稍后再试。", "重试没删成的失败");
     }
     await refreshStrmDeleteStatus();
   } finally { if (btn) btn.disabled = false; }

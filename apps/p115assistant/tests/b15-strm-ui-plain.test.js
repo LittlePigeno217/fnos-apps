@@ -26,14 +26,15 @@ test("卡片里不再出现内部术语", () => {
   }
 });
 
-test("自动档文案改成直删（不再提五个条件）", () => {
-  const rules = renderRegion.slice(renderRegion.indexOf("AUTO_DELETE_RULES"), renderRegion.indexOf("AUTO_DELETE_RULES") + 600);
-  assert.equal(/五个条件|条件全对/.test(rules), false, "不再走证据判定，文案不能还写五个条件");
-  assert.ok(rules.includes("删掉本地播放文件后，云端对应的媒体文件会一起删"), "要写清删什么");
-  assert.ok(rules.includes("同名词幕"), "要写清连带字幕");
-  assert.ok(rules.includes("115 回收站"), "要写清能不能恢复");
-  assert.ok(rules.includes("只有这个目录里一集都不剩时才会一起清掉"), "目录级共用文件的规则要写清");
-  assert.ok(rules.includes("程序自己删的"), "自删跳过要写清");
+test("说明文案改成直删（不再提五个条件）", () => {
+  const title = (card.match(/title="([^"]*删掉本地播放文件[^"]*)"/) || [])[1] || "";
+  assert.ok(title.length > 20, "悬停提示要承载完整说明");
+  assert.equal(/五个条件|条件全对/.test(title), false, "不再走证据判定，文案不能还写五个条件");
+  assert.ok(title.includes("删掉本地播放文件，云端对应的媒体文件和它的字幕、海报会一起删"), "要写清删什么");
+  assert.ok(title.includes("同名词幕") || title.includes("字幕"), "要写清连带字幕");
+  assert.ok(title.includes("115 回收站"), "要写清能不能恢复");
+  assert.ok(title.includes("一集不剩"), "目录级共用文件的规则要写清");
+  assert.ok(title.includes("程序自己删的"), "自删跳过要写清");
 });
 
 test("反向删除只剩三样：开关 / 待处理入口 / 一句记录", () => {

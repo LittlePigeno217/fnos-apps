@@ -36,7 +36,7 @@ test("失败提示都写清原因，不只四个字", () => {
     assert.match(HTML, re, name + " 缺原因说明");
   }
   assert.ok(HTML.includes("这条还没被处理，可以稍后重试"), "处理失败要说明条目状态");
-  assert.ok(HTML.includes("排队中的条目没有被删除"), "排队失败要说明结果");
+  assert.ok(HTML.includes("没删成的条目仍然保留"), "重试失败要说明结果");
   assert.ok(HTML.includes("本地文件没有被删除"), "清理失败要说明结果");
 });
 
