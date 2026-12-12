@@ -2999,6 +2999,7 @@ class Server {
       try {
         const rec = this._reconcileRetransfers();
         if (rec && rec.checked > 0) console.warn("[STRM] 启动对账：发现 " + rec.checked + " 条未完成重传");
+        this._scheduleSuppressReconcileOnce();
       } catch (err) {
         /* 对账失败不影响启动 */
       }
@@ -6143,6 +6144,11 @@ class Server {
       // 1.7.6：台账类待确认条目补云端实况（只读列目录 + 60s 缓存），
       // 让界面能直接显示「云端还在/已不在 + 大小」。
       status.intent_ledger = this._intentLedgerSummary();
+      // E6：熔断阈值不再只写死在代码里——状态接口报出来，排查时知道为什么停
+      status.breaker = {
+        window_ms: STRM_BREAKER_WINDOW_MS,
+        max_events: STRM_BREAKER_MAX_EVENTS,
+      };
       await this._enrichConfirmCloud(status.confirm_queue);
       const result = ok(status);
       this._strmDeleteStatusCache = { at: Date.now(), data: result };
@@ -6656,12 +6662,33 @@ class Server {
   }
 
   strmCancel() {
-    if (this._strmJob && this._strmJob.state === "running") {
-      this._strmCancelFlag = true;
-      this.recordLog("收到 STRM 同步取消请求，正在停止…", "WARN", "STRM");
-      return ok({ cancelling: true }, "正在取消 STRM 生成…");
+    const running = this._strmJob && this._strmJob.state === "running";
+    // C8：排在后面还没开始的任务也没必要再跑——一起取消，别让用户以为点了取消还会继续
+    let dropped = 0;
+    if (Array.isArray(this._strmQueue) && this._strmQueue.length) {
+      for (const job of this._strmQueue) {
+        try {
+          job.state = "cancelled";
+          job.message = "已取消（排队时未开始执行）";
+          job.finishedAt = Date.now();
+        } catch (err) { /* 单个失败不影响整体 */ }
+      }
+      dropped = this._strmQueue.length;
+      this._strmQueue.length = 0;
     }
-    return ok({ cancelling: false }, "当前没有正在执行的 STRM 任务");
+    if (running) {
+      this._strmCancelFlag = true;
+      this.recordLog(
+        "收到 STRM 同步取消请求，正在停止…" + (dropped ? `（同时取消排队中的 ${dropped} 个任务）` : ""),
+        "WARN", "STRM"
+      );
+      return ok({ cancelling: true, dropped }, "正在取消 STRM 生成…" + (dropped ? `（另有 ${dropped} 个排队任务已取消）` : ""));
+    }
+    if (dropped) {
+      this.recordLog(`已取消排队中的 ${dropped} 个 STRM 任务（没有正在执行的任务）`, "INFO", "STRM");
+      return ok({ cancelling: false, dropped }, `已取消排队中的 ${dropped} 个任务`);
+    }
+    return ok({ cancelling: false, dropped: 0 }, "当前没有正在执行的 STRM 任务");
   }
 
   /** 1.6.13：分段计时的容器。关闭时返回 null，所有记账点都被 `if (timing)` 跳过（零行为变化）。
@@ -8780,6 +8807,7 @@ class Server {
   _reconcileRetransfers() {
     if (!this._journalEnabled()) return { checked: 0, disabled: true };
     let open = [];
+    // K3：对账不只逐条标 interrupted，最后给一条汇总，让人知道要不要人工看一眼
     try {
       open = this._retransferJournal.list({ open: true });
     } catch (err) {
@@ -8804,6 +8832,12 @@ class Server {
       } catch (logErr) {
         console.warn("[STRM] 重启发现未完成重传：" + String(entry.id) + " @ " + String(entry.state || ""));
       }
+    }
+    if (open.length) {
+      this.recordLog(
+        `启动对账：发现 ${open.length} 条未完成的重传，已标为中断（不会自动重传，需要时请手动重跑）`,
+        "WARN", "STRM"
+      );
     }
     return { checked: open.length };
   }
@@ -9368,6 +9402,34 @@ class Server {
     } catch (err) {
       return error("读取抑制清单失败：" + err.message);
     }
+  }
+
+  /** G5：抑制清单里的 pending 长期不收敛（以前只有手工接口、没有调度）。
+   *  启动后延迟跑一次有界对账（最多 100 条），之后靠用户手动；失败只记日志不重试。 */
+  _scheduleSuppressReconcileOnce() {
+    if (this._suppressReconcileTimer) return;
+    this._suppressReconcileTimer = setTimeout(async () => {
+      this._suppressReconcileTimer = null;
+      try {
+        const cfg = this.store.getConfig();
+        if (cfg.enabled !== true || cfg.dup_enabled === false) return;
+        const data = this._dupSuppressRead();
+        const pending = data.entries.filter((e) => String((e && e.cloudDelete) || "") === "pending"
+          && e.coords && e.coords.pickcode && e.coords.source_cid).length;
+        if (!pending) return;
+        const r = await this.dupSuppressReconcile({ limit: 100 });
+        if (r && r.success) {
+          const d = r.data || {};
+          if (Number(d.checked) > 0) {
+            this.recordLog(
+              `启动后自动核对抑制清单 ${d.checked} 条：云端已无 ${Number(d.absent) || 0}、仍在 ${Number(d.present) || 0}、失败 ${Number(d.failed) || 0}`,
+              "INFO", "SYSTEM"
+            );
+          }
+        }
+      } catch (err) { /* 对账失败不重试、不影响启动 */ }
+    }, 60 * 1000);
+    if (typeof this._suppressReconcileTimer.unref === "function") this._suppressReconcileTimer.unref();
   }
 
   /** 清理抑制清单里的测试残留（只匹配明确测试路径；真实记录不动）。 */
