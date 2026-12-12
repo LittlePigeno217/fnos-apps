@@ -18,9 +18,9 @@ test('PL1 链接配对先于概览和操作，一次生成在操作行可见', (
 test('PL2 签到状态和按钮同区，结果走 toast，设置折叠', () => {
   const h = page('signin');
   assert.doesNotMatch(html, /signinSource|signinResult/);
-  assert.match(h, /class="signin-head"[\s\S]*id="signinTodayState"[\s\S]*checkinNow\(\)/);
+  assert.match(h, /class="signin-status-head"[\s\S]*id="signinTodayState"[\s\S]*checkinNow\(\)/);
   // 设置与「立即签到」同一行：展开的控件也在这行里，不再用 details 上下铺开
-  assert.match(h, /class="signin-head"[\s\S]*id="signinCfgToggle"[\s\S]*id="signinCfg"[\s\S]*id="checkinEnabled"[\s\S]*id="checkinTimeRange"[\s\S]*saveSigninCfg\(\)[\s\S]*checkinNow\(\)/);
+  assert.match(h, /class="signin-status-head"[\s\S]*id="signinCfgToggle"[\s\S]*checkinNow\(\)[\s\S]*id="signinCfg"[\s\S]*id="checkinEnabled"[\s\S]*id="checkinTimeRange"[\s\S]*saveSigninCfg\(\)/);
   assert.doesNotMatch(h, /<details id="signinSettings"/, "设置不再占用独立的折叠行");
   assert.match(html, /function toggleSigninCfg\(\)/);
   assert.match(html, /call\("checkin_now",[^\n]+showToast\(/);

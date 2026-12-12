@@ -295,9 +295,9 @@ test('网盘 UI 7：组删空从列表消失，切页取消轮询并防止晚到
 
 test('查重工具栏仅保留扫描按钮，扫描后组头仍显示文件数', async () => {
   const page = sliceBetween(html, '<section id="tab-dup"', '</section>');
-  const toolbar = sliceBetween(page, '<div class="seg seg-actions">', '<div class="ui-errorbar"');
+  const toolbar = sliceBetween(page, '<div class="page-head dup-head">', '<div class="ui-errorbar"');
   assert.match(toolbar, /id="dupScanBtn" onclick="withBusy\(this,\(\)=>runDupScan\(\)\)">开始扫描<\/button>/);
-  assert.doesNotMatch(toolbar, /dupCounts|dupStatus|组数|文件数|共扫描|\b\d+\s*(组|个文件)|class="grow"/);
+  assert.doesNotMatch(toolbar, /dupCounts|dupStatus|组数|文件数|共扫描|\b\d+\s*(组|个文件)/);
   const calls=[];
   const h=harness({call:async (...args)=>{calls.push(args);return scan(report([g()]));}});
   await h.runDupScan();

@@ -681,9 +681,11 @@
     color: var(--ink); background: var(--surface); border: 1px solid var(--border);
     border-radius: 999px; padding: 4px var(--sp-3); font-variant-numeric: tabular-nums;
   }
-  /* 签到卡：状态、结果与主操作同卡同行，窄屏允许折行而不是互相挤压 */
-  .signin-card .summary { flex-wrap: wrap; }
-  .signin-card .summary .btn { flex: none; }
+  /* 签到：左对齐状态块（与其它页一致），状态/动作同一行，元信息在下一行 */
+  .signin-status-head { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+  .signin-status-title { font-weight: 650; font-size: var(--fs-14); }
+  .signin-status .signin-meta { margin-top: var(--sp-2); }
+  .signin-hist { padding-bottom: 0; }
 
   /* ---------- 高级设置折叠块 ---------- */
   .adv-block { border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow); }
@@ -732,6 +734,11 @@
   .desc-toggle {
     margin-left: var(--sp-1); padding: 0; border: 0; background: none; color: var(--accent-text);
     font-size: var(--fs-12); cursor: pointer;
+  }
+  /* 统一卡片组件：边界、圆角、底色、阴影只在这里定义一次 */
+  .ui-card {
+    border: 1px solid var(--border); border-radius: var(--radius);
+    background: var(--card); box-shadow: var(--shadow);
   }
   .page-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2); }
   .page-desc { margin: 0; color: var(--muted); font-size: var(--fs-12); line-height: 1.55; }
@@ -1900,7 +1907,7 @@
               </button>
             </div>
           </div>
-          <div class="seg drive-list">
+          <div class="seg ui-card drive-list">
             <div class="skeleton skeleton-block" id="driveSkeleton" hidden></div>
             <div class="table-wrap">
               <table id="driveTable" class="table" hidden>
@@ -2013,10 +2020,24 @@
       <section id="tab-signin" class="pane" hidden>
         <div class="tab-stack">
             <div class="page-head"><p class="page-desc">每天自动签到，也可以手动补一次。</p></div>
-          <div class="seg signin-card">
-            <div class="signin-head">
+          <div class="seg ui-card signin-status">
+            <div class="signin-status-head">
+              <div class="signin-status-title">今日签到</div>
+              <span class="pill neutral" id="signinTodayState">—</span>
+              <span class="pill info" id="signinRange">06:00-09:00</span>
+              <span class="grow"></span>
               <button class="btn signin-cfg-toggle" id="signinCfgToggle" type="button" aria-expanded="false" onclick="toggleSigninCfg()"><span class="signin-cfg-label-full">自动签到设置</span><span class="signin-cfg-label-short">设置</span></button>
-              <div class="signin-cfg" id="signinCfg" hidden>
+              <button class="btn primary" id="signinNowBtn" onclick="checkinNow()">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></svg>
+                立即签到
+              </button>
+            </div>
+            <div class="toolbar signin-meta" id="signinStats">
+              <span>最近签到 <b id="signinLastAt">—</b></span>
+              <span>最近结果 <span class="pill neutral" id="signinLastResult">—</span></span>
+              <span class="signin-hint" id="signinAutoHint"></span>
+            </div>
+<div class="signin-cfg" id="signinCfg" hidden>
                 <label class="signin-enable">
                   <input type="checkbox" id="checkinEnabled" onchange="markDirty('signin')">
                   <span class="muted">每日自动签到</span>
@@ -2027,38 +2048,26 @@
                 <button class="btn primary" id="signinSaveBtn" onclick="withBusy(this,()=>saveSigninCfg())">保存</button>
                 <span class="muted signin-cfg-status" id="signinCfgStatus"></span>
               </div>
-              <div class="signin-hint" id="signinAutoHint"></div>
-              <span class="pill info" id="signinRange">06:00-09:00</span>
-              <span class="pill neutral" id="signinTodayState">—</span>
-              <button class="btn primary" id="signinNowBtn" onclick="checkinNow()">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></svg>
-                立即签到
-              </button>
-            </div>
             <div class="ui-errorbar" id="signinErrorBar" role="alert" hidden>
               <span class="ui-errorbar-msg"></span>
               <button class="btn btn-sm" onclick="retryErrorBar(this.dataset.retry)">重试</button>
             </div>
-            <div class="toolbar signin-meta" id="signinStats">
-              <span>最近签到 <b id="signinLastAt">—</b></span>
-              <span>最近结果 <span class="pill neutral" id="signinLastResult">—</span></span>
+          </div>
+          <div class="seg ui-card card-flush signin-hist" id="signinHistCard">
+            <div class="card-header">
+              <span>最近签到记录</span>
+              <span class="grow"></span>
+              <span class="muted">最近 5 条</span>
             </div>
-            <div class="card card-flush" id="signinHistCard">
-              <div class="card-header">
-                <span>最近签到记录</span>
-                <span class="grow"></span>
-                <span class="muted">最近 5 条</span>
-              </div>
-              <div class="table-wrap">
-                <table class="table" id="signinHistTable">
-                  <thead><tr><th class="col-when">时间</th><th>详情</th><th class="col-result">结果</th></tr></thead>
-                  <tbody id="signinHistBody"></tbody>
-                </table>
-              </div>
-              <div class="empty-state empty-no-data" id="signinHistEmpty" hidden>
-                <div class="empty-title">还没有签到记录</div>
-                <div class="empty-desc">完成一次签到后，这里会显示最近记录。</div>
-              </div>
+            <div class="table-wrap">
+              <table class="table" id="signinHistTable">
+                <thead><tr><th class="col-when">时间</th><th>详情</th><th class="col-result">结果</th></tr></thead>
+                <tbody id="signinHistBody"></tbody>
+              </table>
+            </div>
+            <div class="empty-state empty-no-data" id="signinHistEmpty" hidden>
+              <div class="empty-title">还没有签到记录</div>
+              <div class="empty-desc">完成一次签到后，这里会显示最近记录。</div>
             </div>
           </div>
         </div>
@@ -2153,7 +2162,7 @@
       <section id="tab-settings" class="pane" hidden>
         <div class="tab-stack settings-stack">
             <div class="page-head"><p class="page-desc">运行、连接、上传与清理规则都集中在这里。</p></div>
-          <div class="settings-group">
+          <div class="settings-group ui-card">
             <header>运行</header>
             <div class="setting-row">
             <div class="setting-main">
@@ -2195,7 +2204,7 @@
               <span class="muted" id="runCfgStatus"></span>
               <button class="btn primary" id="runSaveBtn" onclick="withBusy(this,()=>saveRunCfg())">保存设置</button>
             </div>
-          <div class="settings-group">
+          <div class="settings-group ui-card">
             <header>通知</header>
             <div class="setting-row">
               <div class="setting-main">
@@ -2473,7 +2482,7 @@
             </div>
             </div>
           </div>
-                  <div class="settings-group">
+                  <div class="settings-group ui-card">
             <header>关于</header>
             <div class="setting-row">
               <div class="setting-main">
@@ -2569,8 +2578,9 @@
 
       <section id="tab-dup" class="pane" hidden>
         <div class="tab-stack dup-list-stack">
-            <div class="page-head"><p class="page-desc">找出重复的 STRM，按组处理。</p></div>
-          <div class="seg seg-actions">
+            <div class="page-head dup-head">
+            <p class="page-desc">找出重复的 STRM，按组处理。</p>
+            <span class="grow"></span>
             <button class="btn primary" id="dupScanBtn" onclick="withBusy(this,()=>runDupScan())">开始扫描</button>
             <button class="btn" id="dupGlobalBtn" disabled onclick="openDupGlobalDialog()">批量处理</button>
             <div class="ui-errorbar" id="dupErrorBar" role="alert" hidden>
@@ -2597,7 +2607,7 @@
             </div>
             <ul id="dupSuppressList" style="margin:6px 0 0 0;padding:0;list-style:none"></ul>
           </details>
-          <div class="seg seg-flat dup-list">
+          <div class="seg ui-card seg-flat dup-list">
             <div class="dup-body" id="dupGroups">
               <p class="empty-state">还没有查重结果。点「开始扫描」查找重复的 STRM。</p>
             </div>

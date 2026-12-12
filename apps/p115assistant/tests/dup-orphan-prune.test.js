@@ -145,7 +145,7 @@ test("O4 路由与前端入口已接上", () => {
 test("S1 签到页：设置与「立即签到」同行，记录紧随其后", () => {
   const start = html.indexOf('id="tab-signin"');
   const sec = html.slice(start, html.indexOf("</section>", start));
-  const head = sec.indexOf('class="signin-head"');
+  const head = sec.indexOf('class="signin-status-head"');
   const toggle = sec.indexOf('id="signinCfgToggle"');
   const checkin = sec.indexOf("checkinNow()");
   const hist = sec.indexOf('id="signinHistCard"');
