@@ -9120,7 +9120,7 @@ class Server {
     if (enabled) {
       try {
         stats = this._retransferJournal.stats();
-        entries = this._retransferJournal.list({ open: data.open === true, limit: 50 });
+        entries = this._retransferJournal.list({ open: data.open === true, limit: 500 });
       } catch (err) {
         stats.load_error = String((err && err.message) || err);
       }

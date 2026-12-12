@@ -56,7 +56,7 @@ class RetransferJournal {
     for (const key of Object.keys(this._entries)) {
       const e = this._entries[key];
       const state = String((e && e.state) || "");
-      if (!TERMINAL_STATES.has(state)) continue;
+      if (OPEN_STATES.has(state)) continue;   // 进行中永不按时间淘汰（含历史遗留的非终态）
       const at = Number((e && (e.finished_at || e.updated_at || e.created_at)) || 0);
       if (!at || now - at > this._retentionMs) {
         delete this._entries[key];
@@ -67,7 +67,7 @@ class RetransferJournal {
     if (keys.length > MAX_ENTRIES) {
       // 只淘汰终态；进行中的事务永不淘汰（上限可以短暂被突破，安全优先）
       const removable = keys
-        .filter((k) => TERMINAL_STATES.has(String(this._entries[k] && this._entries[k].state)))
+        .filter((k) => !OPEN_STATES.has(String(this._entries[k] && this._entries[k].state)))
         .sort((a, b) => Number(this._entries[a].finished_at || this._entries[a].updated_at || this._entries[a].created_at || 0)
           - Number(this._entries[b].finished_at || this._entries[b].updated_at || this._entries[b].created_at || 0));
       const overflow = keys.length - MAX_ENTRIES;

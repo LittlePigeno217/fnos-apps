@@ -8108,8 +8108,9 @@ async function loadRetransfer(){
   let r = null;
   try { r = await call("retransfer_journal"); } catch (e) { r = null; }
   const entries = (r && r.success && r.data && Array.isArray(r.data.entries)) ? r.data.entries : [];
-  const active = entries.filter((e) => String(e.state || "") !== "done");
-  const done = entries.filter((e) => String(e.state || "") === "done");
+  const ACTIVE_STATES = new Set(["begin","deleting","uploading","uploaded","committed","committed_pending","failed","aborted"]);
+  const active = entries.filter((e) => ACTIVE_STATES.has(String(e.state || "")));
+  const done = entries.filter((e) => !ACTIVE_STATES.has(String(e.state || "")));
   list.innerHTML = active.map(retransferRowHtml).join("");
   if (doneList) doneList.innerHTML = done.map(retransferRowHtml).join("");
   if (empty) empty.hidden = entries.length > 0;
