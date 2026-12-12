@@ -1,7 +1,7 @@
 {
   "version": "2.1.7",
-  "commit": "b40aed4",
-  "generated_at": "2026-12-12T12:27:44Z",
+  "commit": "b371346",
+  "generated_at": "2026-12-12T12:27:50Z",
   "files": {
     "server/argv.js": {
       "sha256": "ac8ce881b15290d0d334643167783a18b4074ca4f495bc6cfaff546a8b522869",
