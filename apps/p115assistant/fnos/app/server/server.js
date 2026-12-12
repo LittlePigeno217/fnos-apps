@@ -4983,6 +4983,12 @@ class Server {
         store: this.store,
         config,
         parseCoords: parseStrmCoordinates,
+        // 2026-12-12 口径：只统计媒体（排除 sidecar），媒体按「同名 .strm 是否存在」判
+        mediaExtensions: config.upload_media_extensions,
+        strmRoots: (Array.isArray(config.strm_mappings) ? config.strm_mappings : [])
+          .filter((m) => m && m.enabled !== false)
+          .map((m) => String(m.target_dir || ""))
+          .filter(Boolean),
       });
       this._shadowLastReport = report;
       this._shadowLastAt = Date.now();

@@ -160,6 +160,41 @@ function classifyUploadRecord(input) {
   return { state: STATES.CLOUD_ONLY, reason: "" };
 }
 
+/** 同步检查口径（2026-12-12）：
+ *  只统计媒体文件（sidecar 如 nfo/jpg/srt/ass 一律不计）；
+ *  媒体是否落地按「目标目录树里有没有同名 .strm」判定，而不是按当前配对路径拼出来判。 */
+const DEFAULT_MEDIA_EXTS = [
+  ".mp4", ".mkv", ".ts", ".iso", ".rmvb", ".avi", ".mov", ".mpeg", ".mpg", ".wmv",
+  ".3gp", ".asf", ".m4v", ".m4a", ".flv", ".m2ts", ".tp", ".f4v",
+];
+
+function mediaExtSet(list) {
+  const arr = Array.isArray(list) ? list : String(list || "").split(",");
+  const set = new Set();
+  for (const e of arr) {
+    const v = String(e || "").trim().toLowerCase();
+    if (!v) continue;
+    set.add(v.startsWith(".") ? v : "." + v);
+  }
+  return set.size ? set : new Set(DEFAULT_MEDIA_EXTS);
+}
+
+function indexStrmBasenames(roots) {
+  const index = new Set();
+  const walk = (dir, depth) => {
+    if (depth > 8) return;
+    let list = [];
+    try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const ent of list) {
+      const p = path.join(dir, ent.name);
+      if (ent.isDirectory()) walk(p, depth + 1);
+      else if (/\.strm$/i.test(ent.name)) index.add(ent.name.toLowerCase());
+    }
+  };
+  for (const r of roots) if (r) walk(String(r), 0);
+  return index;
+}
+
 function safeReadJson(filePath) {
   try {
     const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
@@ -201,6 +236,16 @@ function deriveShadowItems(input) {
   const snapshot = src.snapshot && typeof src.snapshot === "object" ? src.snapshot : {};
   const exists = typeof src.exists === "function" ? src.exists : fs.existsSync;
   const maxItems = Math.max(1, parseInt(src.maxItems, 10) || SHADOW_MAX_ITEMS_DEFAULT);
+  // 2026-12-12 口径：只统计媒体；媒体按「同名 .strm 是否存在」判定
+  const mediaExts = mediaExtSet(src.mediaExtensions);
+  const strmRoots = Array.isArray(src.strmRoots) ? src.strmRoots.filter(Boolean) : [];
+  const strmIndex = src.strmIndex instanceof Set
+    ? src.strmIndex
+    : (strmRoots.length ? indexStrmBasenames(strmRoots) : new Set());
+  const sameNameStrm = (name) => {
+    const base = path.basename(String(name || "")).replace(/\.[^.]+$/, ".strm").toLowerCase();
+    return strmIndex.has(base);
+  };
 
   const items = new Map();
   const stats = {
@@ -213,6 +258,7 @@ function deriveShadowItems(input) {
     tombstone_without_projection: 0,
     projection_without_upload: 0,
     skipped_by_limit: 0,
+    sidecars_skipped: 0,
   };
 
   const upsert = (anchor, patch) => {
@@ -290,6 +336,8 @@ function deriveShadowItems(input) {
     if (localPath) {
       try { localPresent = exists(localPath) === true; } catch { localPresent = false; }
     }
+    // 路径漂移（云端目录结构变过、旧记录还留在账本）也算已落地：看有没有同名 .strm
+    if (!localPresent && sameNameStrm(record.name || localPath)) localPresent = true;
     const tombstone = localPath ? tombstones[path.resolve(localPath)] || null : null;
     const verdict = classifyProjection({
       pickcode: record.pickcode,
@@ -333,6 +381,10 @@ function deriveShadowItems(input) {
   // 2) 上传账本 → 无投影的云端媒体
   for (const [filePath, record] of Object.entries(uploadRecords)) {
     if (!record || typeof record !== "object") continue;
+    const upName = String(record.name || path.basename(filePath || ""));
+    const upExt = path.extname(upName).toLowerCase();
+    // 口径：只统计媒体。sidecar（nfo/jpg/srt/ass 等）根本不是播放文件，不该进「云端有本地缺」。
+    if (!mediaExts.has(upExt)) { stats.sidecars_skipped += 1; continue; }
     stats.upload_records += 1;
     // 同一云端对象可能同时出现在 strm 账本与上传账本：按 pickcode 归并到已有条目，
     // 只补「这条媒体是哪个本地源文件上传的」，绝不新建第二条（否则重复计数、误报 SHARED）。
@@ -350,7 +402,9 @@ function deriveShadowItems(input) {
       pickcode: record.pickcode,
       local_path: filePath,
     });
-    const verdict = classifyUploadRecord({ pickcode: record.pickcode });
+    const verdict = sameNameStrm(upName)
+      ? { state: STATES.SYNCED, reason: "", degraded: !record.pickcode }
+      : classifyUploadRecord({ pickcode: record.pickcode });
     const item = upsert(anchor, {
       mapping_id: record.mapping_id || "",
       name: record.name || path.basename(filePath),
