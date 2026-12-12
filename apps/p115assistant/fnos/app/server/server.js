@@ -6865,7 +6865,7 @@ class Server {
     if (job._trace) {
       const tr = job._trace;
       const totalMs = Date.now() - tr.t0;
-      this.recordLog(`[SYNC-TRACE] 本轮结束 用时 ${Math.round(totalMs / 1000)}s 目录 ${job.dirsScanned} 文件 ${job.filesFound}` +
+      this.recordLog(`[SYNC-TRACE] 队列任务结束 用时 ${Math.round(totalMs / 1000)}s 目录 ${job.dirsScanned} 文件 ${job.filesFound}` +
         ` filesFound 最后变化 ${Math.round((tr.lastChangeAt - tr.t0) / 1000)}s` +
         ` 90s缓存 命中 ${tr.cacheHits} / 未命中 ${tr.cacheMiss}`, "INFO", "STRM");
     }
