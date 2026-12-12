@@ -559,6 +559,8 @@ function aggregate(items, stats, meta) {
       tombstones: stats.tombstones,
       snapshot_entries: stats.snapshot_entries,
       skipped_by_limit: stats.skipped_by_limit,
+      // 2026-12-12 口径：sidecar 不参与「云端有本地缺」统计，这里报出排除了多少
+      sidecars_skipped: stats.sidecars_skipped || 0,
     },
     items_total: total,
     by_state: byState,
