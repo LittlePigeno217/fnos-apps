@@ -57,7 +57,7 @@ test("Q1 上传组用标准 settings-group 容器，与其它组同类", () => {
   assert.doesNotMatch(uploadGroup, /class="[^"]*\badv-(flat|frow|fctl|flabel|check|note|factions)\b/,
     "卡内不得再有上传专用包裹层");
   const opens = settingsSection.match(/<div class="settings-group[^"]*"[^>]*>/g) || [];
-  assert.equal(opens.length, 5, "设置页共 5 张分组卡（主题并入「运行」组，不再单独成卡）");
+  assert.equal(opens.length, 6, "设置页共 6 张分组卡（新增「关于」组：版本与更新入口）");
   assert.ok(opens.includes(GROUP_START), "上传卡 class 与普通组一致，只有 settings-group");
 });
 

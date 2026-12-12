@@ -1616,11 +1616,6 @@
         设置
       </button>
     </nav>
-    <div class="sidebar-foot">
-      <span class="ver" id="appVersion">v2.0.7</span>
-      <button class="btn btn-sm" id="hotfixMiniBtn" onclick="hotfixMiniClick()" title="检查并应用功能更新（免 fpk）">检查功能更新</button>
-    </div>
-    <div class="sidebar-foot-status" id="hotfixMiniStatus" hidden></div>
   </aside>
 
   <div class="main">
@@ -2429,7 +2424,24 @@
             </div>
             </div>
           </div>
-                  <div class="settings-savebar" id="settingsSaveBar" hidden>
+                  <div class="settings-group">
+            <header>关于</header>
+            <div class="setting-row">
+              <div class="setting-main">
+                <div class="setting-label">版本</div>
+                <div class="setting-desc"><span id="appVersion">v2.0.7</span></div>
+              </div>
+              <div class="setting-control">
+                <button class="btn btn-sm" id="hotfixMiniBtn" onclick="hotfixMiniClick()" title="检查并应用功能更新（免 fpk）">检查功能更新</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-main">
+                <div class="setting-desc muted" id="hotfixMiniStatus" hidden></div>
+              </div>
+            </div>
+          </div>
+          <div class="settings-savebar" id="settingsSaveBar" hidden>
             <span class="muted" id="settingsDirtyHint">全部更改已保存</span>
             <span class="grow"></span>
             <button class="btn primary" id="saveAllBtn" type="button" onclick="withBusy(this,()=>saveAllCfg())" disabled>保存全部更改</button>
