@@ -39,7 +39,7 @@ test("A2 只有单一时间线容器", () => {
 
 test("A3 时间线独立滚动 + 矮屏断点", () => {
   assert.match(html, /\.records-timeline\s*\{[^}]*overflow-y:\s*auto/);
-  assert.match(html, /\.records-timeline\s*\{[^}]*max-height:\s*70vh/);
+  assert.match(html, /\.records-timeline\s*\{[^}]*max-height:\s*70dvh/);
   const mediaAt = html.indexOf("@media (max-height: 820px)");
   assert.ok(mediaAt >= 0);
   assert.ok(html.slice(mediaAt, mediaAt + 400).includes(".records-timeline"));

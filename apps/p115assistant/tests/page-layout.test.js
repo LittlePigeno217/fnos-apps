@@ -66,8 +66,9 @@ test('PL6 查重预览和结果空时没有布局盒', () => {
 test('PL7 日志操作和全部筛选控件共用一个工具栏', () => {
   const h = page('records');
   const bar = h.slice(h.indexOf('id="recordsToolbar"'),h.indexOf('id="recordsTimeline"'));
-  for (const id of ['warnPlusBtn','logEarlierBtn','logLevelSel','logSourceSel','logRangeSel']) assert.ok(bar.includes(`id="${id}"`),id);
-  assert.equal((h.match(/class="toolbar\b/g) || []).length,1);
+  for (const id of ['warnPlusBtn','logLevelSel','logSourceSel','logRangeSel','clearLogsBtn']) assert.ok(bar.includes(`id="${id}"`),id);
+  assert.ok(h.includes('class="log-filter-chips"'), "筛选单独一行");
+  assert.ok(h.indexOf('id="logEarlierBtn"') > h.indexOf('id="logFilter"') || h.indexOf('id="logEarlierBtn"') > h.indexOf('log-filter-chips'), "加载更早挪到列表上方");
   assert.doesNotMatch(h, /class="seg seg-tight"/);
 });
 test('LN1 页标题只有外壳一处，签到没有重复页标题', () => {

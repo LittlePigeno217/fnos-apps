@@ -64,7 +64,7 @@ test("X4 矮屏断点只改高度", () => {
     }
   }
   const block = html.slice(start, end);
-  assert.match(block, /\.records-timeline\s*\{[^}]*max-height:\s*56vh/);
+  assert.match(block, /\.records-timeline\s*\{[^}]*max-height:\s*56dvh/);
   assert.match(block, /\.records-timeline\s*\{[^}]*min-height:\s*220px/);
   assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(block), false, "断点内不得出现 hex 色值");
   assert.equal(/\b(color|background|font-size|border-color)\s*:/.test(block), false, "断点内只允许高度类属性");

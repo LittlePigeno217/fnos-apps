@@ -107,12 +107,13 @@ test("空状态：过滤后为 0 但原始不为 0 时说明是历史导入记�
   assert.match(empty.textContent, /都是升级时导入的历史记录/, "不能再说「还没有日志」：" + empty.textContent);
 });
 
-test("自检行给出三段统计，能看出被谁吃掉", async () => {
+test("历史记录仍被识别并过滤（自检行已删除）", async () => {
   const items = baseItems();
   items[0].originId = "history:1";
   const { api, el } = makeEnv(items);
   await api.pollLog();
-  const text = el("logSelfCheck").textContent;
-  assert.match(text, /原始 3 条 \/ 被历史过滤 1 条 \/ 实际显示 2 条/, "自检行口径要写清原始/被过滤/实际显示：" + text);
+  assert.equal(HTML.includes('id="logSelfCheck"'), false, "自检行已删除");
+  const rows = el("recordsTimeline").innerHTML || "";
+  assert.equal(/history:1/.test(rows), false, "历史导入记录不显示在运行日志里");
 });
 

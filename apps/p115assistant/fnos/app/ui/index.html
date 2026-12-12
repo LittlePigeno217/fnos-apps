@@ -722,8 +722,22 @@
   .term-body .log-line:hover { background: var(--hover-faint); }
 
   /* ---------- 日志筛选 ---------- */
-  .log-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-  .log-filter { display: inline-flex; align-items: center; gap: var(--sp-1); white-space: nowrap; font-size: var(--fs-12); }
+  /* 日志页：主操作一行、筛选一行，清空与筛选分开 */
+  .log-toolbar-main { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: var(--sp-2) 0; }
+  .log-title { font-size: var(--fs-14); font-weight: 650; }
+  .log-title-sub { font-size: var(--fs-12); }
+  .log-filter-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding-bottom: var(--sp-2); }
+  .log-chip { display: inline-flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-12);
+    background: var(--surface); border: 1px solid var(--border); border-radius: 999px; padding: 2px 8px 2px 10px; }
+  .log-chip .input { border: 0; background: transparent; padding: 2px 4px; height: 24px; font-size: var(--fs-12); width: auto; }
+  .log-list-head { display: flex; justify-content: center; min-height: 0; }
+  .log-list-head:empty { display: none; }
+  .log-follow-bar { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: center; gap: var(--sp-2);
+    padding: var(--sp-2); background: color-mix(in srgb, var(--card) 92%, transparent);
+    border-top: 1px solid var(--border); backdrop-filter: blur(4px); }
+  .log-empty-block { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); padding: var(--sp-5) var(--sp-3); text-align: center; }
+  .log-empty-icon { font-size: 22px; opacity: .45; }
+  .log-empty-block .empty-state { margin: 0; }
   .logf { color: var(--muted); }
   .logf:hover { color: var(--ink); }
 
@@ -731,9 +745,10 @@
   .subpane { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
   .records-stack { min-height: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
   .records-timeline {
-    flex: 1 1 auto; min-height: 0; max-height: 70vh; overflow-y: auto;
-    overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; padding-right: 2px;
-    position: relative; padding-left: var(--sp-3);
+    flex: 1 1 auto; min-height: 120px; max-height: 70dvh; overflow-y: auto;
+    overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-3);
+    border: 1px solid var(--border); border-radius: var(--radius); background: var(--card);
+    position: relative;
     background-image: linear-gradient(var(--line), var(--line));
     background-size: 1px 100%; background-position: 3px 0; background-repeat: no-repeat;
   }
@@ -775,12 +790,12 @@
   .ls-line .ls-msg { min-width: 0; overflow-wrap: anywhere; }
   .ls-cell-empty { visibility: hidden; }
   @media (max-height: 820px) {
-    .records-timeline { max-height: 56vh; min-height: 220px; }
+    .records-timeline { max-height: 56dvh; min-height: 220px; }
   }
   @media (max-width: 768px) {
     .ls-line { grid-template-columns: 62px 46px minmax(0, 1fr); gap: 6px; }
     .ls-src { display: none; }
-    .records-timeline { padding-left: 0; background-image: none; }
+    .records-timeline { padding-left: var(--sp-2); background-image: none; }
     .ls-hour { margin-left: 0; padding-left: 0; }
     .ls-hour::before { display: none; }
   }
@@ -2377,48 +2392,51 @@
       <!-- 日志页：纯运行日志流。逐条展示（小时分隔条），四列网格，底部吸附最新、上滚暂停跟随。 -->
       <section id="tab-records" class="pane" hidden>
         <div class="tab-stack records-stack">
-          <div class="seg seg-actions">
-            <div class="toolbar log-filters" id="recordsToolbar">
-              <span class="muted">运行日志 · 本地时间</span>
-              <span class="muted" id="logLoadedNote"></span>
-              <button class="btn btn-sm" id="warnPlusBtn" aria-pressed="false" onclick="toggleWarnPlus()">仅警告及以上</button>
-              <button class="btn btn-sm" id="logEarlierBtn" onclick="loadEarlierLogs()" hidden>加载更早</button>
-              <button class="btn btn-sm btn-danger" id="clearLogsBtn" onclick="withBusy(this,()=>clearLogs())">清空日志</button>
-              <button class="btn" onclick="pollLog()">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 3v6h-6"/></svg>
-                刷新
-              </button>
-              <label class="log-filter">
-                <span class="muted">级别</span>
-                <select id="logLevelSel" class="input" style="width:110px" onchange="renderLogStream()">
-                  <option value="ALL">全部</option>
-                  <option value="WARN+">警告及以上</option>
-                  <option value="ERROR">仅错误</option>
-                </select>
-              </label>
-              <label class="log-filter">
-                <span class="muted">来源</span>
-                <select id="logSourceSel" class="input" style="width:120px" onchange="reloadLogStream()">
-                  <option value="">全部</option>
-                  <option value="UPLOAD">上传</option><option value="STRM">STRM</option><option value="WATCH">监听</option><option value="RISK">风控</option>
-                  <option value="CONFIG">配置</option><option value="LINK">取链</option><option value="CHECKIN">签到</option><option value="SYSTEM">系统</option>
-                </select>
-              </label>
-              <label class="log-filter">
-                <span class="muted">时间</span>
-                <select id="logRangeSel" class="input" style="width:100px" onchange="reloadLogStream()">
-                  <option value="all">全部</option>
-                  <option value="today">今天</option>
-                  <option value="3d">近 3 天</option>
-                </select>
-              </label>
-              <div class="ui-errorbar log-error-layer" role="alert">
-                <span class="err ui-errorbar-msg" id="logError" hidden></span>
-                <button class="btn btn-sm" id="logRetryBtn" hidden onclick="pollLog()">重试</button>
-              </div>
+          <div class="log-toolbar-main" id="recordsToolbar">
+            <span class="log-title">运行日志</span>
+            <span class="muted log-title-sub">· 本地时间</span>
+            <span class="muted" id="logLoadedNote"></span>
+            <span class="grow"></span>
+            <button class="btn btn-sm" id="warnPlusBtn" aria-pressed="false" onclick="toggleWarnPlus()">仅警告及以上</button>
+            <button class="btn btn-sm" onclick="pollLog()">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 3v6h-6"/></svg>
+              刷新
+            </button>
+            <button class="btn btn-sm btn-danger" id="clearLogsBtn" onclick="withBusy(this,()=>clearLogs())">清空日志</button>
+          </div>
+          <div class="log-filter-chips">
+            <label class="log-chip">
+              <span class="muted">级别</span>
+              <select id="logLevelSel" class="input" onchange="renderLogStream()">
+                <option value="ALL">全部</option>
+                <option value="WARN+">警告及以上</option>
+                <option value="ERROR">仅错误</option>
+              </select>
+            </label>
+            <label class="log-chip">
+              <span class="muted">来源</span>
+              <select id="logSourceSel" class="input" onchange="reloadLogStream()">
+                <option value="">全部</option>
+                <option value="UPLOAD">上传</option><option value="STRM">STRM</option><option value="WATCH">监听</option><option value="RISK">风控</option>
+                <option value="CONFIG">配置</option><option value="LINK">取链</option><option value="CHECKIN">签到</option><option value="SYSTEM">系统</option>
+              </select>
+            </label>
+            <label class="log-chip">
+              <span class="muted">时间</span>
+              <select id="logRangeSel" class="input" onchange="reloadLogStream()">
+                <option value="all">全部</option>
+                <option value="today">今天</option>
+                <option value="3d">近 3 天</option>
+              </select>
+            </label>
+            <div class="ui-errorbar log-error-layer" role="alert">
+              <span class="err ui-errorbar-msg" id="logError" hidden></span>
+              <button class="btn btn-sm" id="logRetryBtn" hidden onclick="pollLog()">重试</button>
             </div>
           </div>
-          <div class="log-selfcheck muted" id="logSelfCheck" style="font-size:12px;padding:2px 4px;word-break:break-all"></div>
+          <div class="log-list-head">
+            <button class="btn btn-sm" id="logEarlierBtn" onclick="loadEarlierLogs()" hidden>加载更早</button>
+          </div>
           <div class="records-timeline" id="recordsTimeline"></div>
           <div id="logSkeleton" aria-hidden="true">
             <div class="skeleton skeleton-line"></div>
@@ -2427,10 +2445,15 @@
             <div class="skeleton skeleton-line"></div>
             <div class="skeleton skeleton-line"></div>
           </div>
-          <p class="empty-state" id="timelineEmpty" hidden>还没有日志</p>
-          <button class="btn btn-sm" id="clearLogFilterBtn" style="align-self:center" hidden onclick="clearLogFilters()">清除筛选</button>
-          <button class="btn btn-sm" id="logNewBtn" style="position:sticky;bottom:8px;align-self:flex-end" hidden onclick="scrollLogToBottom()">回到最新 ↓</button>
-        </div>
+          <div class="log-empty-block" id="logEmptyBlock" hidden>
+            <div class="log-empty-icon" aria-hidden="true">☰</div>
+            <p class="empty-state" id="timelineEmpty">还没有日志</p>
+            <button class="btn btn-sm" id="clearLogFilterBtn" hidden onclick="clearLogFilters()">清除筛选</button>
+          </div>
+          <div class="log-follow-bar" id="logFollowBar" hidden>
+            <span class="muted">已暂停跟随 · 有新日志</span>
+            <button class="btn btn-sm" id="logNewBtn" onclick="scrollLogToBottom()">回到最新 ↓</button>
+          </div>        </div>
       </section>
 
       <section id="tab-dup" class="pane" hidden>
@@ -7633,10 +7656,11 @@ function logFollowNext(paused, gap){
   return paused;
 }
 function logFollowBtn(){
+  const bar = el("logFollowBar");
   const btn = el("logNewBtn");
+  if (bar) bar.hidden = !logFollowPaused;
   if (!btn) return;
-  btn.hidden = !logFollowPaused;
-  btn.textContent = pendingNewCount > 0 ? "回到最新 ↓" + pendingNewCount : "回到最新 ↓";
+  btn.textContent = pendingNewCount > 0 ? "回到最新 ↓（" + pendingNewCount + " 条新日志）" : "回到最新 ↓";
 }
 /* 用户滚动监听：程序化吸附后的 200ms 内忽略，避免被自身滚动误判为用户上滚。 */
 function initLogFollow(){
@@ -7685,23 +7709,32 @@ function logFilterActive(){
 function updateLogChrome(all, items, atBottom){
   const sk = el("logSkeleton");
   if (sk) sk.hidden = true;
+  const block = el("logEmptyBlock");
   const empty = el("timelineEmpty");
   const active = logFilterActive();
-  if (empty){
+  if (block && empty){
+    const tl = el("recordsTimeline");
     if (items.length){
-      empty.hidden = true;
+      block.hidden = true;
+      if (tl) tl.hidden = false;
     } else {
-      empty.textContent = logLoadFailed
-        ? "日志加载失败，详见上方提示（可点重试）"
-        : (logLastStats.raw > 0
-          ? "这 " + logLastStats.raw + " 条都是升级时导入的历史记录，运行日志里不单独显示" +
-            (active ? "（当前筛选条件下也没有匹配项）" : "")
-          : (active ? "筛选后无匹配" : "还没有日志"));
-      empty.hidden = false;
+      if (tl) tl.hidden = true;
+      // 三种情况分开：加载失败 / 有筛选没匹配 / 本来就没有
+      if (logLoadFailed){
+        empty.textContent = "日志加载失败，原因见上方提示，可点「重试」";
+      } else if (logLastStats.raw > 0 && logLastStats.legacy === logLastStats.raw){
+        empty.textContent = "这 " + logLastStats.raw + " 条都是升级时导入的历史记录，运行日志里不单独显示" +
+          (active ? "（当前筛选条件下也没有匹配项）" : "");
+      } else if (active){
+        empty.textContent = "没有匹配的日志（当前筛选条件）";
+      } else {
+        empty.textContent = "还没有日志";
+      }
+      block.hidden = false;
     }
   }
   const clearBtn = el("clearLogFilterBtn");
-  if (clearBtn) clearBtn.hidden = !(items.length === 0 && active);
+  if (clearBtn) clearBtn.hidden = !(items.length === 0 && active && !logLoadFailed);
   const note = el("logLoadedNote");
   if (note) {
     const suffix = logIncludeLegacy && logLastStats.legacy > 0
@@ -7815,7 +7848,6 @@ async function pollLog(){
   const prevT = box ? box.scrollTop : 0;
   const oldMaxTs = lastSeenLogTs;
   const oldMaxId = lastSeenLogId;
-  const selfCheck = el("logSelfCheck");
   const startedAt = Date.now();
   let q = "records?scope=log&limit=2000";
   const src = el("logSourceSel") ? el("logSourceSel").value : "";
@@ -7829,11 +7861,6 @@ async function pollLog(){
   const retry = el("logRetryBtn");
   const sk0 = el("logSkeleton");
   const gotItems = (r && r.success && r.data && Array.isArray(r.data.items)) ? r.data.items.length : 0;
-  if (selfCheck){
-    selfCheck.textContent = "自检：最近一次请求 " + (net.url || q) +
-      " · 状态 " + (net.status || "无响应") +
-      " · 返回 " + gotItems + " 条 · 耗时 " + elapsedMs + "ms";
-  }
   if (!(r && r.success)){
     // 明确区分：请求失败 ≠ 真没日志
     logLoadFailed = true;
@@ -7841,16 +7868,17 @@ async function pollLog(){
     const reason = (r && r.message) || (net.status ? ("HTTP " + net.status) : "未知错误");
     if (err){ err.hidden = false; err.textContent = "日志加载失败：" + reason + "（" + (net.url || q) + "）"; }
     if (retry) retry.hidden = false;
+    const block = el("logEmptyBlock");
     const emptyBox = el("timelineEmpty");
-    if (emptyBox){ emptyBox.textContent = "日志加载失败，详见上方提示（可点重试）"; emptyBox.hidden = false; }
+    if (emptyBox) emptyBox.textContent = "日志加载失败，原因见上方提示，可点「重试」";
+    if (block) block.hidden = false;
+    const clearBtn = el("clearLogFilterBtn");
+    if (clearBtn) clearBtn.hidden = true;
     return;
   }
   logLoadFailed = false;
   if (err) err.hidden = true;
   if (retry) retry.hidden = true;
-  if (selfCheck && r.data && r.data.task_id_fallback){
-    selfCheck.textContent += " · 已忽略过期任务过滤";
-  }
   const rawAll = logItemsFromResponse(r);
   const legacyCount = rawAll.filter(x => isLegacyRecord(x)).length;
   // 正常情况只用运行日志；如果这一批「全是升级导入的历史记录」，不再显示成 0 条，而是兜底显示并标注。
@@ -7859,9 +7887,6 @@ async function pollLog(){
   }
   const all = logIncludeLegacy ? rawAll : rawAll.filter(x => !isLegacyRecord(x));
   logLastStats = { raw: rawAll.length, shown: all.length, legacy: legacyCount };
-  if (selfCheck && rawAll.length) {
-    selfCheck.textContent += " · 原始 " + rawAll.length + " 条 / 被历史过滤 " + legacyCount + " 条 / 实际显示 " + all.length + " 条";
-  }
   const freshCount = countFreshLogs(
     all.filter(logLevelPass),
     oldMaxTs, oldMaxId

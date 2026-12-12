@@ -185,15 +185,13 @@ test("R8 时间列等宽对齐：系统等宽栈 + tabular-nums + 零字距", ()
 
 test("R9 左侧导轨与三档：≥768 完整、<768 收起、不遮挡不横滚", () => {
   const tl = ruleIn(html, ".records-timeline {");
-  assert.match(tl, /padding-left:\s*var\(--sp-3\)/, "容器需给导轨留通道");
-  assert.match(tl, /background-image:\s*linear-gradient\(var\(--line\)/, "导轨需用 --line 令牌");
-  assert.match(tl, /background-size:\s*1px 100%/, "导轨宽 1px");
+  assert.match(tl, /padding:\s*var\(--sp-2\) var\(--sp-3\)/, "容器留出内边距（卡片化后不再画导轨）");
+  assert.match(tl, /border:\s*1px solid var\(--border\)/, "列表要有卡片边界");
   assert.ok(!/(?:^|;)\s*min-width:\s*\d+px/.test(tl), "容器不得写死最小宽度引发横滚");
   assert.ok(!/overflow-x:\s*(?:auto|scroll)/.test(tl), "不得引入横向滚动");
 
   const mobile = cssBlock(html, "@media (max-width: 768px)");
-  assert.match(mobile, /\.records-timeline\s*\{[^}]*padding-left:\s*0/, "<768 收起导轨通道");
-  assert.match(mobile, /\.records-timeline\s*\{[^}]*background-image:\s*none/, "<768 隐藏导轨");
+  assert.match(mobile, /\.records-timeline\s*\{[^}]*padding-left:\s*var\(--sp-2\)/, "<768 收窄内边距");
   assert.match(mobile, /\.ls-hour::before\s*\{[^}]*display:\s*none/, "<768 隐藏节点");
   assert.match(mobile, /\.ls-hour\s*\{[^}]*margin-left:\s*0/, "<768 刻度行边距复位");
   assert.match(mobile, /grid-template-columns:\s*62px 46px minmax\(0,\s*1fr\)/, "<768 三列不变");

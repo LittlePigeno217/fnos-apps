@@ -325,7 +325,7 @@ test("U5 日志页 momo 版式 + 三档外壳骨架", function () {
     "  --pad-row: 4px 8px;",
     "grid-template-columns: var(--log-grid); gap: 10px; align-items: start;",
     "border-left: 3px solid transparent; padding: var(--pad-row);",
-    "flex: 1 1 auto; min-height: 0; max-height: 70vh;",
+    "flex: 1 1 auto; min-height: 120px; max-height: 70dvh;",
     "text-transform: uppercase; color: var(--log-info);",
     "border: 1px solid color-mix(in srgb, currentColor 15%, transparent);",
     "background: color-mix(in srgb, currentColor 6%, transparent);",
@@ -333,10 +333,10 @@ test("U5 日志页 momo 版式 + 三档外壳骨架", function () {
     "@media (max-width: 768px)",
     ".ls-line { grid-template-columns: 62px 46px minmax(0, 1fr); gap: 6px; }",
     ".ls-src { display: none; }",
-    ".log-filters { display: flex; flex-wrap: wrap;",
-    '<label class="log-filter">',
+    ".log-toolbar-main { display: flex; flex-wrap: wrap;",
+    'class="log-chip"',
     'id="clearLogFilterBtn"',
-    '"筛选后无匹配"',
+    '"没有匹配的日志（当前筛选条件）"',
     '"还没有日志"',
   ];
   for (const snippet of momo) {
