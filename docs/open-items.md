@@ -84,3 +84,26 @@
 | `docs/audit-open-items.md` | 已归档为 `docs/archive/audit-open-items-20261208.md`，只作历史证据 |
 | `generated/115pan-open-defects.md` | 保留原文（编号 #1–#18 的来源），顶部已标注"已合并至 `docs/open-items.md`" |
 | `generated/115pan-config-recrypto.md`、`orphan-records-defect.md` | 已修项的方案出处，保留 |
+
+---
+
+## 6. 2026-12-12 复核结果（13 项逐条对照代码）
+
+| 项 | 状态 | 依据 |
+| --- | --- | --- |
+| P115-1 目录删除同步延迟 | **仍开放** | 需受控实验，未做；不对外承诺「目录级立刻可见」 |
+| P115-2 pending 有界化 | **已修（本次）** | `_pruneInMemory` 增加：未 armed、试过、超保留期的 pending 软过期删除；新增测试 |
+| P115-3 同步递归遍历 | **部分修** | 上传监听已改异步（1.9.4）；STRM 全量同步仍 `readdirSync/statSync`，需单独立项 |
+| FC-12 凭据明文 | 已修 | `storeCrypto.encryptForDisk/decryptInPlace` |
+| FC-11 自杀兜底 | 已修 | 注释明确删除无条件 `process.exit(0)`；余下仅信号处理 |
+| FC-9 argv | 已修 | `resolvePaths(process.argv,…)` |
+| FC-3 retry_count | 已修 | 退避重试，限流/认证类不重试 |
+| FC-10 全量锁 | 已修 | `_acquireRunLock` 排队移交，不再直接拒绝单账号 |
+| FC-15 手动也通知 | 已修 | `_shouldNotify` 仅 `trigger === "auto"` |
+| UI-7 Esc/aria | 已修 | Esc 监听 + `toastBox` 有 `role="status" aria-live="assertive"` + 图标按钮 aria-label |
+| UI-5 顶栏溢出 | **已修（本次）** | `.topbar` 增加 `flex-wrap: wrap` |
+| UI-2 `--danger` | 已修 | `--danger/--danger-soft` 已定义（亮/暗两套） |
+| FC-14/16②/FC-5 | 已修 | 空账号校验在 UI；`_lastResults` 无残留；`setVersion` 已删 |
+| FC-16① 纯 Cookie 多账号同名 | **已知不修** | 仅显示歧义，不影响执行；按产品决策保留 |
+
+**结论**：13 项中 10 项已修/不适用，2 项本次修完（P115-2、UI-5），剩 P115-1（需实验）与 P115-3（需立项）。

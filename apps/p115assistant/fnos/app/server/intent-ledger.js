@@ -340,6 +340,14 @@ class DeleteIntentLedger {
       if (TERMINAL_STATES.has(entry.state) && intOr(entry.outcome_at, 0) > 0 && intOr(entry.outcome_at, 0) < cutoff) {
         delete data.entries[key];
         removed += 1;
+        continue;
+      }
+      // P115-2：试过但一直没结果的 pending 也不该无界增长——超过保留期、没 armed 的软过期删掉
+      if (entry.state === STATE_PENDING && entry.armed !== true
+        && intOr(entry.attempts, 0) > 0
+        && intOr(entry.recorded_at, 0) > 0 && intOr(entry.recorded_at, 0) < cutoff) {
+        delete data.entries[key];
+        removed += 1;
       }
     }
     const keys = Object.keys(data.entries);

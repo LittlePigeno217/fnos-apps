@@ -629,3 +629,24 @@ test("OC3 正常映射仍优先走映射（记录里的坐标即使错也不影�
   assert.equal(result, "deleted");
   assert.deepEqual((fakeClient.batches || [])[0], ["9"], "映射解析出的媒体 ID");
 });
+
+test("P115-2 陈旧 pending（试过、未 armed）超保留期会被清掉，armed 的保留", () => {
+  const { DeleteIntentLedger } = require("../fnos/app/server/intent-ledger");
+  const fs2 = require("node:fs");
+  const os2 = require("node:os");
+  const path2 = require("node:path");
+  const dir = fs2.mkdtempSync(path2.join(os2.tmpdir(), "p115-p1152-"));
+  const old = Date.now() - 3 * 24 * 3600 * 1000;
+  const file = path2.join(dir, "strm_delete_intents.json");
+  fs2.writeFileSync(file, JSON.stringify({ entries: {
+    "k:stale": { path: "/tmp/stale.mkv", state: "pending", attempts: 2, armed: false, recorded_at: old, updated_at: old },
+    "k:armed": { path: "/tmp/armed.mkv", state: "pending", attempts: 2, armed: true, recorded_at: old, updated_at: old },
+  } }));
+  const ledger = new DeleteIntentLedger({ dataDir: dir, retentionDays: 1, maxEntries: 100 });
+  ledger.prune();
+  const after = JSON.parse(fs2.readFileSync(file, "utf8"));
+  const keys = Object.keys(after.entries || {});
+  assert.equal(keys.some((k) => k.includes("stale")), false, "陈旧 pending 应被清掉");
+  assert.equal(keys.some((k) => k.includes("armed")), true, "armed 的不能被清");
+  fs2.rmSync(dir, { recursive: true, force: true });
+});
