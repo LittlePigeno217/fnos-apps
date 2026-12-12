@@ -95,7 +95,7 @@ test("W3 台账写失败可见：false + ERROR 日志 + 状态可查", () => {
   assert.match(status.last_error, /磁盘满了/);
   assert.ok(status.last_at, "要带时间");
   assert.ok(
-    t.logs.some((e) => e[0] === "ERROR" && e[1].includes("台账写入失败")),
+    t.logs.some((e) => e[0] === "ERROR" && e[1].includes("记录写入失败")),
     "必须有 ERROR 日志"
   );
 

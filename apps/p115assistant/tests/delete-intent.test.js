@@ -387,7 +387,7 @@ test("T6 _processTombstone：先写台账再清墓碑/账本；台账写失败�
   const tombstone2 = watcher._addTombstone(file2, { ...entry, pickcode: "pc9" }, { origin: "watch", armed: true });
   const realMark = server._markDeleteIntent.bind(server);
   server._markDeleteIntent = () => false;   // 模拟台账写盘失败
-  await assert.rejects(() => watcher._processTombstone(file2, tombstone2), /保留墓碑待重试/);
+  await assert.rejects(() => watcher._processTombstone(file2, tombstone2), /保留待删除项等下次重试/);
   server._markDeleteIntent = realMark;
   assert.ok(watcher._ensureTombstones()[file2], "台账失败时墓碑必须保留");
   assert.ok(server._getStrmRecords()["m1:b.strm"], "台账失败时账本必须保留");

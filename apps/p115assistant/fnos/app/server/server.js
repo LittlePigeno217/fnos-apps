@@ -272,7 +272,7 @@ const CONFIG_LABELS = {
 const DELETE_SOURCE_LABELS = {
   sync: "同步清理", scan: "扫描清理", "scan-unresolved": "扫描清理（无法确认）",
   watch: "文件监听", "watch-unresolved": "文件监听（无法确认）",
-  tombstone: "墓碑记录", sweep: "例行巡检",
+  tombstone: "待删除记录", sweep: "例行巡检",
 };
 const deleteSourceLabel = (s) => DELETE_SOURCE_LABELS[String(s || "sync")] || "同步清理";
 
@@ -407,7 +407,7 @@ const BROWSE_CACHE_TTL_MS = 90 * 1000;   // 1.6.6：浏览缓存 TTL（原来无
 // 1.7.6：确认队列里「台账类」条目的云端实况缓存（只读列目录，避免每次轮询都打 115）。
 const CONFIRM_CLOUD_TTL_MS = 60 * 1000;
 // ── 1.6.8 清理安全阀（对齐 MoviePilot p115strmhelper 的三道闸）────────────────
-// 目的：把"删除的安全性"从"靠意图台账记账"换成"靠统计学保护"。
+// 目的：把"删除的安全性"从"靠逐条记录"换成"靠统计学保护"。
 // 阈值做成模块常量、不新增配置键（配置项已经够多，且这几个值需要"不可随手调大"）。
 const STRM_CLEANUP_ABS_FLOOR = 10;        // 候选 ≤10 个时永不因比例触发（小映射/日常小改动不该被打断）
 const STRM_CLEANUP_RATIO_MAX = 0.02;      // 候选 /(expected+候选) > 2% 视为异常（3013 库 ≈ 60 个）
@@ -993,7 +993,7 @@ class StrmDeleteWatcher {
       tmpPath = "";
     } catch (err) {
       if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { /* 清理失败忽略 */ } }
-      console.warn(`[STRM] 反向删除墓碑保存失败：${err.message}`);
+      console.warn(`[STRM] 反向删除的待删除记录保存失败：${err.message}`);
     }
   }
 
@@ -1063,7 +1063,7 @@ class StrmDeleteWatcher {
     tombstones[key] = tombstone;
     this._saveTombstones();
     this._server._dualWriteProjection(filePath, "missing", {
-      reason: origin === "snapshot" ? "轮询推断本地文件消失（待确认）" : "本地文件消失，待处理",
+      reason: origin === "snapshot" ? "扫描发现本地文件消失，等你处理" : "本地文件消失，等你处理",
       identity: entry || {},
     });
     return tombstone;
@@ -1320,7 +1320,7 @@ class StrmDeleteWatcher {
       console.warn(
         `[STRM] 反向删除熔断：${key} 在 ${STRM_BREAKER_WINDOW_MS / 1000}s 内出现 ` +
         `${state.hits.length} 次疑似失效（阈值 ${STRM_BREAKER_MAX_EVENTS}），` +
-        `已停止自动删除并冻结 ${frozen} 条待确认`
+        `已停止自动删除并冻结 ${frozen} 条等你决定`
       );
       this._server.recordLog(
         `反向删除熔断：${path.basename(key)} 短时间内 ${state.hits.length} 个 .strm 失效，` +
@@ -1353,7 +1353,7 @@ class StrmDeleteWatcher {
       this._rootGuardWarnAt.set(warnKey, now);
       console.warn(`[STRM] 反向删除已拦截（${source}）：${reason} → 不删云端，转人工确认`);
       this._server.recordLog(
-        `反向删除已拦截：${path.basename(filePath)}（${reason}）；云端未改动，已转待确认`,
+        `反向删除已拦截：${path.basename(filePath)}（${reason}）；云端未改动，已放进「等你决定」列表`,
         "WARN", "STRM"
       );
     }
@@ -1390,7 +1390,7 @@ class StrmDeleteWatcher {
       this._rootGuardWarnAt.set(warnKey, now);
       console.warn(`[STRM] 反向删除已拦截（${source || "watch-guard"}）：${reason} → 不删云端，转人工确认`);
       this._server.recordLog(
-        `反向删除已拦截：${path.basename(filePath)}（${reason}）；云端未改动，已转待确认`,
+        `反向删除已拦截：${path.basename(filePath)}（${reason}）；云端未改动，已放进「等你决定」列表`,
         "WARN", "STRM"
       );
     }
@@ -1751,7 +1751,7 @@ class StrmDeleteWatcher {
     try {
       if (!this._server._autoDeleteEffective().enabled) {
         this._server.recordLog(
-          "只提醒模式：本地播放文件已删，云端未改动（" + path.basename(key) + "）", "INFO", "STRM"
+          "自动删除未启用（旧配置）：本地播放文件已删，云端未改动（" + path.basename(key) + "）", "INFO", "STRM"
         );
         return true;
       }
@@ -2008,7 +2008,7 @@ class StrmDeleteWatcher {
     try { effective = this._server._autoDeleteEffective().enabled === true; } catch { /* 读不到按关闭记 */ }
     const run = autoDeleteRuns.makeRun(Object.assign({}, acc, { tsMs: Date.now(), auto_delete: effective }));
     const res = autoDeleteRuns.append(this._server.store.dir, run);
-    if (!res.written) console.warn("[STRM] 自动删除轮次台账写入失败：" + (res.reason || ""));
+    if (!res.written) console.warn("[STRM] 自动处理记录写入失败：" + (res.reason || ""));
   }
 
   /** 状态接口用：最近若干轮 + 汇总（读盘失败只回空，不让状态接口整体报错）。 */
@@ -2176,7 +2176,7 @@ class StrmDeleteWatcher {
         try {
           if (!this._server._autoDeleteEffective().enabled) {
             this._server.recordLog(
-              "只提醒模式：本地播放文件不见了，云端未改动（" + path.basename(filePath) + "）", "INFO", "STRM"
+              "自动删除未启用（旧配置）：本地播放文件不见了，云端未改动（" + path.basename(filePath) + "）", "INFO", "STRM"
             );
             continue;
           }
@@ -2317,7 +2317,7 @@ class StrmDeleteWatcher {
           this._server._setRebuildGuard(Array.from(dismissedPaths), 24);
         } catch (err) { /* 保护打不上不影响放弃 */ }
       }
-      this._server.recordLog(`已放弃 ${dismissed} 条待确认删除，下次同步会重建投影`, "INFO", "STRM");
+      this._server.recordLog(`已放弃 ${dismissed} 条待处理删除，下次同步会重建播放文件`, "INFO", "STRM");
     }
     return { dismissed };
   }
@@ -2371,11 +2371,11 @@ class StrmDeleteWatcher {
           attempts: parseInt(entry.attempts, 10) || 0,
           last_error: String(entry.last_error || ""),
           cloud: cached ? cached.value : null,
-          reason: "台账里的删除意图（从未进过墓碑队列）",
+          reason: "记录里的删除意图（从未执行过）",
         });
       }
     } catch (err) {
-      console.warn(`[STRM] 待确认队列读取台账失败：${err.message}`);
+      console.warn(`[STRM] 读取待处理列表失败：${err.message}`);
     }
     items.sort((a, b) => b.detected_at - a.detected_at);
     return { total: items.length, items: items.slice(0, max) };
@@ -2454,7 +2454,7 @@ class StrmDeleteWatcher {
     if (!tombstone.confirmed_at && this._server._isRebuildPending(filePath)) {
       this._deleteTombstone(key);
       this._removeEntry(filePath);
-      console.log(`[STRM] 待重建中，撤销历史墓碑并跳过云端删除：${path.basename(filePath)}`);
+      console.log(`[STRM] 正在等重建：撤销旧的删除记录并跳过云端删除：${path.basename(filePath)}`);
       return "rebuild_pending";
     }
     // 恢复竞态：真正处理前再确认 .strm 仍不存在；已恢复则撤销墓碑与删除意图。
@@ -2489,7 +2489,7 @@ class StrmDeleteWatcher {
     // P0-1：删除动作之前，意图必须已经落盘。事件/快照路径通常已写过，
     // 这里再确认一次（写失败 → 抛错走 failure 分支，绝不清任何本地记录）。
     if (!this._server._recordDeleteIntent(filePath, tombstone, "tombstone")) {
-      throw new Error("删除意图台账写入失败，已中止本次删除");
+      throw new Error("删除记录写入失败，已中止本次删除");
     }
     const result = await this._deleteTrackedEntry(filePath, tombstone, config, {
       // 用户在待确认队列里点过「删除云端」才会带 confirmed_at
@@ -2526,7 +2526,7 @@ class StrmDeleteWatcher {
       last_error: result === "unresolved" ? "云端坐标无法解析，未执行删除" : "",
     });
     if (!persisted) {
-      throw new Error("删除结果未能写入意图台账，保留墓碑待重试");
+      throw new Error("删除结果没能写入记录，保留待删除项等下次重试");
     }
     // 云端删除拿到确定结果 → 把抑制清单的 pending 改成明确状态（只补记录，不改删除行为）
     try { this._server._dupSuppressMarkCloud(filePath, outcomeState); } catch { /* 回写失败不影响删除结果 */ }
@@ -2984,7 +2984,7 @@ class Server {
           store.updateConfig({ strm_auto_delete: false, strm_auto_delete_migrated: true });
           if (wasOn) {
             this.recordLog(
-              "旧配置已升级：自动删除改为「只提醒」，需要自动删请重新打开开关",
+              "旧配置已升级：自动删除改按新规则直接执行；不想让它删云端，请把反向删除开关关掉",
               "WARN", "STRM"
             );
           }
@@ -3399,8 +3399,8 @@ class Server {
     const policy = String(config.upload_conflict_policy || "ask");
     if (policy === "reupload" && config.strm_reverse_delete === true) {
       console.warn(
-        "[STRM] 「重传覆盖」与「反向删除」同时开启：自动删除仍受五条证据约束，" +
-          "差一条都会转待确认"
+        "[STRM] 「重传覆盖」与「反向删除」同时开启：两者可同开；反向删除会直接删云端，" +
+          "程序自己删的文件（上传删源、查重、同步清理、重传换身份）会跳过"
       );
     }
     return "";
@@ -3760,7 +3760,7 @@ class Server {
     try {
       sync = await this._syncCloudRename(fileId, name);
     } catch (err) {
-      this.recordLog("改名后同步台账失败：" + ((err && err.message) || err), "WARN", "STRM");
+      this.recordLog("改名后同步记录失败：" + ((err && err.message) || err), "WARN", "STRM");
     }
     const extra = sync && sync.updated
       ? `（已同步 ${sync.updated} 条记录，播放文件 ${sync.renamed} 个已改名）`
@@ -3868,7 +3868,7 @@ class Server {
 
     if (updated) {
       this.recordLog(
-        "改名已同步台账：" + nextName + "（记录 " + updated + " 条，本地播放文件改名 " + renamed + " 个）",
+        "改名已同步到记录：" + nextName + "（更新 " + updated + " 条，本地播放文件改名 " + renamed + " 个）",
         "INFO", "STRM"
       );
     }
@@ -3940,7 +3940,7 @@ class Server {
     // 标记之后，这个 .strm 将来消失时不会再被当成「用户删本地」去排队删云端。
     const stale = this._markRecordsCloudDeleted(pickcodes);
     if (stale > 0) {
-      this.recordLog(`网盘页删除 ${ids.length} 项，已把 ${stale} 条台账记录标为「云端已由你删除」`, "INFO", "STRM");
+      this.recordLog(`网盘页删除 ${ids.length} 项，已把 ${stale} 条记录标为「云端已由你删除」`, "INFO", "STRM");
     }
     return ok(undefined, `已删除 ${ids.length} 项`);
   }
@@ -4351,7 +4351,7 @@ class Server {
           this._intents().resetBaseline(reason);
         } catch (err) {
           console.warn(`[STRM] 删除意图基准重置失败，本次不开启反向删除：${err.message}`);
-          this.recordLog("删除意图台账写入失败，反向删除未开启（保护云端）", "ERROR", "STRM");
+          this.recordLog("删除记录写入失败，反向删除未开启（保护云端）", "ERROR", "STRM");
           return;
         }
         this._strmDeleteWatcher.resetBaseline(reason);
@@ -4568,7 +4568,7 @@ class Server {
         this._autoDeleteWarned = true;
         this.recordLog(
           "自动删除开关已打开，但条件不满足（" + problems.join("、") +
-            "），本次运行按关闭处理：一律转待确认",
+            "），本次运行按关闭处理：这些条目会进「等你决定」列表",
           "WARN", "STRM"
         );
       }
@@ -5913,7 +5913,7 @@ class Server {
         .join("；");
       this.recordLog(
         `检测到 ${overlaps.length} 组配对指向同一输出目录（存量配置，继续可用）：${sample}。` +
-          "这些路径上若同一 .strm 被多条记录引用，反向删除不会自动执行，会转待确认。",
+          "这些路径上若同一 .strm 被多条记录引用，反向删除不会自动执行，会进「等你决定」列表。",
         "WARN", "STRM"
       );
       return overlaps.length;
@@ -6326,7 +6326,7 @@ class Server {
       summary.promoted = promoted;
       return ok(summary, `处理完成：删除 ${summary.deleted}，跳过 ${summary.skipped}，失败 ${summary.failed}`);
     } catch (err) {
-      return error(`处理待确认删除失败：${err.message}`);
+      return error(`处理待处理删除失败：${err.message}`);
     }
   }
 
@@ -6345,7 +6345,7 @@ class Server {
         watcher._addTombstone(p, entry, { origin: "snapshot", state: "pending_confirm", explicit: true });
         promoted += 1;
       } catch (err) {
-        console.warn(`[STRM] 裸意图转墓碑失败 ${p}：${err.message}`);
+        console.warn(`[STRM] 删除记录转待删除项失败 ${p}：${err.message}`);
       }
     }
     return promoted;
@@ -8686,7 +8686,7 @@ class Server {
     console.warn("[STRM] 保存记录失败（第 " + this._ledgerWriteFailures + " 次）：" + message);
     try {
       this.recordLog(
-        "台账写入失败（第 " + this._ledgerWriteFailures + " 次）：" + message + "；本次改动没落盘，下次同步会重试",
+        "记录写入失败（第 " + this._ledgerWriteFailures + " 次）：" + message + "；本次改动没落盘，下次同步会重试",
         "ERROR", "STRM"
       );
     } catch (logErr) {
@@ -9896,7 +9896,7 @@ class Server {
         // R2-1：先写台账。台账写失败就停在「已提交待确认」，绝不再改写播放文件。
         if (!accountStrm()) {
           this._stageRetransfer(txId, "committed_pending", { reason: "ledger_write_failed" });
-          this.recordLog("重传：台账写入失败，事务停在 committed_pending，未改写播放文件", "ERROR", "STRM");
+          this.recordLog("重传：记录写入失败，事务停在提交未完成（committed_pending），未改写播放文件", "ERROR", "STRM");
           return;
         }
         this._stageRetransfer(txId, "committed", {});

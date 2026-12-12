@@ -110,7 +110,7 @@ class DeleteIntentLedger {
     } catch (err) {
       this._writeError = str(err.message);
       try { fs.unlinkSync(tmp); } catch { /* 忽略 */ }
-      throw new Error(`删除意图台账写入失败：${this._writeError}`);
+      throw new Error(`删除记录写入失败：${this._writeError}`);
     }
   }
 

@@ -1,11 +1,11 @@
 {
   "version": "2.0.7",
-  "commit": "137f3ea",
-  "generated_at": "2026-12-12T00:18:28Z",
+  "commit": "f434278",
+  "generated_at": "2026-12-12T00:28:04Z",
   "files": {
     "server/auto-delete-runs.js": {
-      "sha256": "f304fb989caa92672781a2b2faeddf6925570ce52fb65abfb6d5c2b95c764310",
-      "size": 5502
+      "sha256": "a28f823e79a19e7793ce21db3b7274518db46e86129cbcb9f6d02d90d73cadbf",
+      "size": 5505
     },
     "server/checkin-ledger.js": {
       "sha256": "8e376182dc07daacef1030f29931ba442c2897de37e2a2d344d5ad358038b007",
@@ -28,8 +28,8 @@
       "size": 14939
     },
     "server/intent-ledger.js": {
-      "sha256": "01c5cc2c73ce47587b9d40c07b1df5563b96598e7f66a732220882f41f02fc84",
-      "size": 13113
+      "sha256": "cf0c840e224ecb649a0971b601e056410559aaf3b4f289dbee15f59c483187f2",
+      "size": 13107
     },
     "server/limiter.js": {
       "sha256": "baeeeae545b3756ea592e43089d30a1d1815b9e5d23ba6f9ff66aa01650597e8",
@@ -68,8 +68,8 @@
       "size": 7405
     },
     "server/server.js": {
-      "sha256": "187969d8e03d847298f66e8dc20c66cdf9e259f3a4b714f735c33f4fe5352eb2",
-      "size": 541218
+      "sha256": "a7d2e6537d33a68bcec0933880b0ce1ea9b31cb29ab352bae7bb9053f612d95f",
+      "size": 541466
     },
     "server/shadow.js": {
       "sha256": "e4e3ed37e07d7bad5617e41dbb1b69ba36e398288855963823071eec192b7d28",
@@ -92,7 +92,7 @@
       "size": 7923
     },
     "www/index.html": {
-      "sha256": "74a0207bdca3866621861351d985de03bbe9ad364e7802bdad1606326eab5639",
+      "sha256": "4c678f631f58a9b825e9fa145372a4e657e58f5139950f61dd9378f4a646d824",
       "size": 415100
     },
     "www/qrcode.js": {

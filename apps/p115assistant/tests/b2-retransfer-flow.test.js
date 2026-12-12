@@ -5,7 +5,7 @@
  *
  *   T1 关闭态：事务调用不落盘，台账与播放文件仍按原顺序生成
  *   T2 打开态正常路径：committed → done，台账与播放文件都在
- *   T3 台账写失败：停在 committed_pending，播放文件不被改写
+ *   T3 记录写失败：停在提交未完成，播放文件不被改写
  *   T4 上传失败：事务停在 failed，不标完成
  *   T5 重启对账：未完成事务被标记 interrupted/recovered_at，状态不动
  *   T6 事务落盘失败：_beginRetransfer 返回失败，调用方可以放弃重传
@@ -100,7 +100,7 @@ test("T2 打开态正常路径：committed → done，台账与播放文件都�
   assert.equal(Object.keys(t.store.getStrmRecords()).length, 1);
 });
 
-test("T3 台账写失败：停在 committed_pending，播放文件不写", () => {
+test("T3 记录写失败：提交未完成，播放文件不写", () => {
   const t = build(true);
   const begun = t.server._beginRetransfer("/src/b.mkv", { mapping_id: "m1" });
   t.store.saveStrmRecords = () => {
