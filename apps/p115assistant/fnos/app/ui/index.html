@@ -414,6 +414,19 @@
     flex-wrap: wrap; padding: 8px var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius);
     background: color-mix(in srgb, var(--card) 92%, transparent); box-shadow: var(--shadow); }
   .settings-savebar .grow { flex: 1 1 auto; }
+  /* ≥1440：设置页两栏，行宽从 1430 收到 ~660，页面高度约减半 */
+  @media (min-width: 1440px) and (max-width: 1679.98px) {
+    /* 1440–1679：单列但限宽，避免 1430px 长行；到 1680 再分两栏，控件不至于被挤扁 */
+    #tab-settings .tab-stack { max-width: 1120px; }
+  }
+  @media (min-width: 1680px) {
+    #tab-settings .tab-stack {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--sp-5); align-items: start;
+    }
+    #tab-settings .tab-stack > .page-head,
+    #tab-settings .tab-stack > .settings-savebar { grid-column: 1 / -1; }
+  }
   body.has-savebar #tab-settings { padding-bottom: 88px; }
   .settings-stack { display: flex; flex-direction: column; gap: var(--sp-5); }
   /* 文字列封顶：超出的空间不再全变空白，控件会跟着文字靠左 */
@@ -558,6 +571,12 @@
   /* 名称列：可收缩（占满剩余宽度但绝不撑破表格），长文件名在列内省略 */
   #driveTable .name-col { width: auto; min-width: 0; }
   #driveTable .col-size { width: 88px; }
+  @media (min-width: 1440px) {
+    #driveTable thead th.col-size { width: 140px; }
+    #driveTable thead th.col-mtime { width: 220px; }
+    #driveTable thead th.ops { width: 220px; }
+    #driveTable td.name span.name { max-width: 720px; }
+  }
   #driveTable .col-mtime { width: 150px; }
   /* 操作列：固定宽度且优先完整可见（取链 + 重命名 + 删除 三按钮不换行/不溢出） */
   #driveTable .ops { width: 196px; }
