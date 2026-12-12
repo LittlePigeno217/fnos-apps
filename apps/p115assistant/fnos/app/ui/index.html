@@ -1106,10 +1106,24 @@
     flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column;
   }
   .app:has(.content > #tab-drive:not([hidden])) #tab-drive > .tab-stack { flex: 1 1 auto; min-height: 0; }
-  .app:has(.content > #tab-drive:not([hidden])) #tab-drive .tab-stack > .seg:nth-of-type(2) {
+  .app:has(.content > #tab-drive:not([hidden])) #tab-drive .tab-stack > .seg.drive-list {
     flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column;
   }
   .app:has(.content > #tab-drive:not([hidden])) #tab-drive .table-wrap { flex: 1 1 auto; min-height: 0; }
+  /* 查重页：同样的弹性链，让结果区占满剩余高度、内部滚动 */
+  .app:has(.content > #tab-dup:not([hidden])) { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
+  .app:has(.content > #tab-dup:not([hidden])) .main { min-height: 0; }
+  .app:has(.content > #tab-dup:not([hidden])) .content {
+    flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow-y: auto;
+  }
+  .app:has(.content > #tab-dup:not([hidden])) #tab-dup { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .app:has(.content > #tab-dup:not([hidden])) #tab-dup > .tab-stack { flex: 1 1 auto; min-height: 0; }
+  .app:has(.content > #tab-dup:not([hidden])) #tab-dup .seg.dup-list {
+    flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column;
+  }
+  .app:has(.content > #tab-dup:not([hidden])) #tab-dup .dup-list .dup-body {
+    flex: 1 1 auto; min-height: 0; overflow-y: auto; align-content: start;
+  }
 
   /* 上传：仪表带 + 唯一主操作同一视线；主按钮定宽，状态切换不跳位 */
   .upload-top { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; margin-bottom: var(--sp-3); }
@@ -1405,6 +1419,20 @@
     .app { grid-template-columns: minmax(0, 1fr); }
     /* 内容撑不满时不要把剩余高度摊到顶部条上（会留一大片空白） */
     .app { align-content: start; }
+    /* 网盘/查重：撑满视口、列表占剩余高度；顶部条按内容高度收缩 */
+    .app:has(.content > #tab-drive:not([hidden])),
+    .app:has(.content > #tab-dup:not([hidden])) { grid-template-rows: auto minmax(0, 1fr); align-content: stretch; }
+    .app:has(.content > #tab-drive:not([hidden])) .content,
+    .app:has(.content > #tab-dup:not([hidden])) .content { padding-bottom: var(--sp-4); }
+    /* 触控统一：按钮 / 下拉 / 输入 / 分段控件最小 40px */
+    .btn, .btn-sm, .seg .btn, .toolbar .btn { min-height: 40px; padding: 8px var(--sp-3); }
+    .input, select, input[type="text"], input[type="password"], input[type="number"] { min-height: 40px; }
+    input[type="checkbox"] { width: 22px; height: 22px; transform: scale(1.25); margin: -3px; }
+    /* 原生复选框的点按热区靠外层 label 撑到 40px（input 本身放不大） */
+    label:has(> input[type="checkbox"]) { min-height: 40px; display: inline-flex; align-items: center; gap: var(--sp-2); }
+    .switch { min-height: 40px; }   /* 开关热区随标签撑到 40px（滑块视觉不变） */
+    .theme-pick button { min-height: 40px; }
+    .setting-control { min-height: 40px; display: flex; align-items: center; }
     .sidebar {
       position: static; height: auto; flex-direction: row; align-items: center; gap: 8px;
       padding: 8px var(--sp-3); padding-top: max(8px, env(safe-area-inset-top));
@@ -1852,7 +1880,7 @@
               </button>
             </div>
           </div>
-          <div class="seg">
+          <div class="seg drive-list">
             <div class="skeleton skeleton-block" id="driveSkeleton" hidden></div>
             <div class="table-wrap">
               <table id="driveTable" class="table" hidden>
@@ -2549,7 +2577,7 @@
             </div>
             <ul id="dupSuppressList" style="margin:6px 0 0 0;padding:0;list-style:none"></ul>
           </details>
-          <div class="seg seg-flat">
+          <div class="seg seg-flat dup-list">
             <div class="dup-body" id="dupGroups">
               <p class="empty-state">还没有查重结果。点「开始扫描」查找重复的 STRM。</p>
             </div>
