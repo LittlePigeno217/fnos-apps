@@ -43,8 +43,8 @@ test("日志文案：中文大白话，不出现内部术语", () => {
     weak_anchor: { count: 2, ratio: 0.2 },
   });
   assert.match(text, /共 10 个文件/);
-  assert.match(text, /云端和本地都有 6 个/);
-  assert.match(text, /云端有但本地缺 3 个/);
+  assert.match(text, /网盘和本地都有 6 个/);
+  assert.match(text, /网盘有但本地缺 3 个/);
   assert.match(text, /其中 2 个文件没能准确对上/);
   assert.match(text, /删除待处理 1 个/);
   for (const word of ["SYNCED", "CLOUD_ONLY", "弱锚", "shadow", "pickcode", "anchor"]) {

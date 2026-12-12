@@ -9,7 +9,7 @@
  *   D. _browseCache：TTL 内命中不重复请求；过期后必须重查
  *
  * 运行：node --test tests/p0-cid-cache.test.js
- * 约束：不连 115、不读凭据、不启动服务；云端交互全部由 fake client 顶替。
+ * 约束：不连 115、不读凭据、不启动服务；网盘交互全部由 fake client 顶替。
  */
 
 const test = require("node:test");

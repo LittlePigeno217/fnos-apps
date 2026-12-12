@@ -77,7 +77,7 @@ test("D5 单击恢复原行为；行内重命名按钮不触发行动作", () =>
   assert.equal(html.indexOf('addEventListener("dblclick"'), -1, "不再依赖双击进入");
   assert.match(html, /if \(it\.is_dir\) enterDir\(it\.id, it\.name\);/, "点目录行直接进入");
   assert.match(html, /const rnm=ev\.target\.closest\("button\[data-rename\]"\),?/, "行内重命名命中");
-  assert.match(html, /if \(rnm\) \{ ev\.stopPropagation\(\); renameRow\(rnm\.dataset\.rename, it\.name\); return; \}/, "按钮点击不触发行动作");
+  assert.match(html, /if \(rnm\) \{ ev\.stopPropagation\(\); renameRow\(rnm\.dataset\.rename, it\.name\); return; \}/, "按钮点不触发行动作");
 });
 
 test("D6 fnos_login / fnos_forget 已从路由与 handler 移除，无悬空引用", () => {
@@ -111,14 +111,14 @@ test("D8 行内删除：目录/文件都有，一次确认弹窗写清后果（�
   assert.match(html, /function syncPhraseDialogState\(\)/);
   assert.match(html, /okBtn\.disabled = !matched \|\| previewBlocked;/);
   assert.match(html, /el\("uiDialogOk"\)\.disabled = needPhrase;/);
-  assert.match(html, /删除云端文件夹/);
+  assert.match(html, /删除网盘文件夹/);
   assert.match(html, /都会进 115 回收站/);
   assert.match(html, /const dlg = openPhraseDialog\(/);
   assert.match(html, /if \(!confirmed\) return;/);
   assert.match(html, /call\("disk_delete","POST",\{file_ids:\[id\]\}\)/);
   // 目录专用文案：连带删除其下所有文件
   assert.match(html, /它下面的所有子文件夹和所有文件都会被删除/);
-  assert.match(html, /删除云端文件夹「" \+ shown \+ "」/);
+  assert.match(html, /删除网盘文件夹「" \+ shown \+ "」/);
   assert.match(html, /const desc = isDir/);
 });
 
@@ -158,7 +158,7 @@ test("D10 面包屑：分段可点、当前级不可点、层级过深中间省�
   // 层级过深时省略 + 可展开
   assert.match(html, /segs\.length > 4 && !crumbExpanded/);
   assert.match(html, /data-crumb-expand="1"/);
-  // 点击跳转：裁掉后续层级，id 直接取记录值
+  // 点跳转：裁掉后续层级，id 直接取记录值
   assert.match(html, /function gotoCrumb\(idx\)/);
   assert.match(html, /nameStack = nameStack\.slice\(0, k \+ 1\);/);
   assert.match(html, /stack = stack\.slice\(0, k\);/);

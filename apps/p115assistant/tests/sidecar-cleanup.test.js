@@ -8,7 +8,7 @@
  *       T8 侧车不进阈值口径 / T9 base 推不出来不删 / T10 开关关闭时与 1.6.8 行为一致。
  *
  * 运行：node --test tests/sidecar-cleanup.test.js
- * 约束：不连 115、不读凭据、不启服务；云端交互由 fake client 顶替。
+ * 约束：不连 115、不读凭据、不启服务；网盘交互由 fake client 顶替。
  */
 
 const test = require("node:test");
@@ -39,7 +39,7 @@ function tempDir(tag) {
 }
 
 /**
- * 造一个 Server：target_dir 在临时目录；云端为空（除非 opts.media 指定），
+ * 造一个 Server：target_dir 在临时目录；网盘为空（除非 opts.media 指定），
  * 于是"目录里的 .strm 全是候选"——正好用来测清理链路。
  */
 function makeServer(opts) {

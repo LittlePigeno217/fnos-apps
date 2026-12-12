@@ -96,7 +96,7 @@ test("A5 台账 pending 但无墓碑 -> unknown（说明原因）", () => {
   seedIntent(server, file, "pending");
   const row = mapWith(server, file, "pending");
   assert.equal(row.cloud, "unknown");
-  assert.match(row.reason, /未建立云端任务|没有云端删除任务|反向删除已关闭/);
+  assert.match(row.reason, /未建立网盘任务|没有网盘删除任务|反向删除已关闭/);
 });
 
 test("A6 dup_cloud_status 原有映射不变，坏台账只读不改名", () => {

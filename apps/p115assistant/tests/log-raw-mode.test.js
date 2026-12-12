@@ -2,7 +2,7 @@
 
 /**
  * 日志页回归「原始日志」：
- * D1 日志行无点击展开详情入口；D2 日志页内无查重入口；D3 既有日志能力保持。
+ * D1 日志行无点展开详情入口；D2 日志页内无查重入口；D3 既有日志能力保持。
  */
 
 const test = require("node:test");
@@ -20,19 +20,19 @@ function sliceBetween(startToken, endToken){
   return html.slice(start, end);
 }
 
-test("D1 日志行无可点击的详情入口", () => {
+test("D1 日志行无可点的详情入口", () => {
   assert.equal(html.includes("data-detail"), false, "不得存在 data-detail 详情入口");
   assert.equal(html.includes("toggleLogJson"), false, "不得存在详情切换函数");
   assert.equal(html.includes("expandedRows"), false, "不得保留展开状态");
   assert.equal(html.includes("ls-json"), false, "不得保留 JSON 详情面板样式");
 
   const fn = sliceBetween("function logLineHtml(rec, prev){", "function logScrollAfterAppend");
-  assert.equal(fn.includes("onclick"), false, "日志行不得绑定点击处理");
+  assert.equal(fn.includes("onclick"), false, "日志行不得绑定点处理");
   assert.equal(fn.includes("data-id"), false, "日志行不得暴露详情定位属性");
   assert.equal(fn.includes("JSON.stringify"), false, "日志行不得渲染 JSON 详情");
 
   const css = sliceBetween(".ls-line {\n", "\n  }\n");
-  assert.equal(css.includes("cursor: pointer"), false, "日志行不应呈现可点击光标");
+  assert.equal(css.includes("cursor: pointer"), false, "日志行不应呈现可点光标");
   assert.equal(html.includes(".ls-line:hover"), false, "日志行不应保留 hover 交互反馈");
 });
 

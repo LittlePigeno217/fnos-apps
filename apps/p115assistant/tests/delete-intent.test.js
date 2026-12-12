@@ -4,7 +4,7 @@
  * P0-0（追溯删除修复）/ P0-1（先记后清）/ P0-4（关闭态记录删除意图）回归测试。
  *
  * 运行：node --test tests/delete-intent.test.js
- * 约束：不连 115、不读凭据、不启动服务；所有云端交互由 fake client 顶替。
+ * 约束：不连 115、不读凭据、不启动服务；所有网盘交互由 fake client 顶替。
  */
 
 const test = require("node:test");
@@ -120,7 +120,7 @@ test("T1 意图台账：deleted 不再否决重建（1.7.6），absent 仍否决
   const ledger = new DeleteIntentLedger({ dataDir: dir });
   ledger.record("/x/a.strm", {}, {});
   assert.equal(ledger.mark("/x/a.strm", STATE_DELETED), true);
-  assert.equal(ledger.blocking("/x/a.strm"), false, "云端已确认删除 → 不再拦重建");
+  assert.equal(ledger.blocking("/x/a.strm"), false, "网盘已确认删除 → 不再拦重建");
   ledger.record("/x/b.strm", {}, {});
   assert.equal(ledger.mark("/x/b.strm", STATE_ABSENT), true);
   assert.equal(ledger.blocking("/x/b.strm"), true, "absent 仍一票否决");
@@ -157,7 +157,7 @@ test("T1 意图台账：resetBaseline 冻结此前意图并推进基线", () => 
   assert.equal(ledger.get("/x/a.strm").reset_epoch, now);
 });
 
-// ───────────────────── T2 关闭态：记录意图，零云端调用 ─────────────────────
+// ───────────────────── T2 关闭态：记录意图，零网盘调用 ─────────────────────
 
 test("T2 关闭态删 .strm：写意图、不建墓碑、不调 115", () => {
   const { outDir, server, watcher, calls } = makeServer();
@@ -175,7 +175,7 @@ test("T2 关闭态删 .strm：写意图、不建墓碑、不调 115", () => {
   assert.equal(intent.state, "pending");
   assert.equal(intent.armed, false);
   assert.deepEqual(Object.keys(watcher._ensureTombstones()), [], "关闭态不得建墓碑");
-  assert.equal(calls.list + calls.del, 0, "关闭态绝不允许任何云端调用");
+  assert.equal(calls.list + calls.del, 0, "关闭态绝不允许任何网盘调用");
 });
 
 // ───────────────────── T3 重建判定：意图一票否决 ─────────────────────
@@ -197,7 +197,7 @@ test("T3 _projectionBlocked：墓碑/意图任一命中即拦，干净路径放�
 
 // ───────────────────── T4 P0-0 追溯删除修复 ─────────────────────
 
-test("T4 开→关→删→再开：历史删除不被追认，零云端调用", async () => {
+test("T4 开→关→删→再开：历史删除不被追认，零网盘调用", async () => {
   const { outDir, server, watcher, calls } = makeServer();
   const file = path.join(outDir, "legacy.strm");
   fs.writeFileSync(file, "https://x/redirect?pickcode=pc1&file_name=a.mkv");
@@ -228,7 +228,7 @@ test("T4 开→关→删→再开：历史删除不被追认，零云端调用",
 
   await watcher._tick();
   assert.deepEqual(Object.keys(watcher._ensureTombstones()), [], "轮询也不得追认");
-  assert.equal(calls.list + calls.del, 0, "追溯修复必须零云端调用：关闭期间的删除不执行");
+  assert.equal(calls.list + calls.del, 0, "追溯修复必须零网盘调用：关闭期间的删除不执行");
 });
 
 test("T4 对照组：开启之后删的 .strm 仍会正常执行删除（修复没有误伤功能）", async () => {
@@ -285,7 +285,7 @@ test("T5 _deleteTrackedEntry：unresolved 与 absent 语义分开，且不再内
   assert.equal(
     await watcher._deleteTrackedEntry(fail, { mapping_id: "gone" }, config),
     "unresolved",
-    "映射不存在属于「不知道删哪个」，不是「云端没有」"
+    "映射不存在属于「不知道删哪个」，不是「网盘没有」"
   );
   assert.ok(server._intents().blocking(fail) === false, "内部不得再自行清账本（由调用方先记后清）");
   assert.equal(Object.keys(server._getStrmRecords()).length, 1, "unresolved 必须保留账本记录");
@@ -302,7 +302,7 @@ test("T5 _deleteTrackedEntry：unresolved 与 absent 语义分开，且不再内
     "unresolved"
   );
 
-  // ④ 云端目录链整条不存在 → absent（能确定云端没有）
+  // ④ 网盘目录链整条不存在 → absent（能确定网盘没有）
   assert.equal(
     await watcher._deleteTrackedEntry(fail, { mapping_id: "m1", cloud_dir: "/Media/nope" }, config),
     "absent"
@@ -419,7 +419,7 @@ test("T7 通道①手动同步：账本有记录但文件已删 → 同步不写
   assert.equal(fs.existsSync(file), false, "同步不得把用户删掉的 .strm 写回来");
   assert.ok(counts.skipped >= 1, "被拦的写入必须计入 skipped");
   assert.equal(server._intents().get(file).state, "pending", "同步路径也要补记删除意图");
-  assert.equal(calls.del, 0, "写回阶段绝不调用云端删除");
+  assert.equal(calls.del, 0, "写回阶段绝不调用网盘删除");
 });
 
 test("T7 通道③单文件即时生成：有删除意图 → 不生成、不记账", () => {
@@ -478,7 +478,7 @@ test("T8 白名单：可编辑项保留，已固定的保留天数移出白名�
 
 // ───────────── T9 关闭态扫描：记录意图 / 用户恢复后撤销 ─────────────
 
-test("T9 关闭态扫描：账本有、磁盘无 → 记意图且零云端调用；恢复文件 → 撤销意图", async () => {
+test("T9 关闭态扫描：账本有、磁盘无 → 记意图且零网盘调用；恢复文件 → 撤销意图", async () => {
   const { outDir, server, calls } = makeServer();
   const file = path.join(outDir, "a.strm");
   seedRecord(server, file, { cloud_dir: "/Media", cloud_path: "/Media/a.mkv" });
@@ -509,9 +509,9 @@ test("T9 记录开关已下线：配置里写什么都照常记录（恒开）",
   assert.equal(server._intents().blocking(file), true);
 });
 
-// ───── T10 端到端：开 → 关 → 删 → 再开 → 全量同步，.strm 不回来、云端不动 ─────
+// ───── T10 端到端：开 → 关 → 删 → 再开 → 全量同步，.strm 不回来、网盘不动 ─────
 
-test("T10 开→关→删→再开→同步：投影不复活，云端零删除", async () => {
+test("T10 开→关→删→再开→同步：投影不复活，网盘零删除", async () => {
   const { outDir, server, watcher, store, calls } = makeServer({
     fakeClient: {
       async getDirList(cid) {
@@ -553,14 +553,14 @@ test("T10 开→关→删→再开→同步：投影不复活，云端零删除"
     "http://127.0.0.1:3667", false, new Set([".mkv", ".mp4"]), null
   );
   assert.equal(fs.existsSync(file), false, "同步不得把删掉的 .strm 写回来");
-  assert.equal(calls.del, 0, "全程不得发生任何云端删除调用");
+  assert.equal(calls.del, 0, "全程不得发生任何网盘删除调用");
   assert.equal(server._intents().get(file).state, "pending", "删除意图应被记下");
   assert.equal(server._intents().get(file).armed, false, "P0 阶段意图只记录不执行");
 });
 
-// ── 1.7.10：一次性生成（once:<cid>）的记录也能解析云端坐标 ─────────
+// ── 1.7.10：一次性生成（once:<cid>）的记录也能解析网盘坐标 ─────────
 
-test("OC1 一次性记录（带 source_path）删除时改用记录坐标，成功删云端", async () => {
+test("OC1 一次性记录（带 source_path）删除时改用记录坐标，成功删网盘", async () => {
   const fakeClient = {
     async getDirList(cid) {
       return String(cid) === "900"

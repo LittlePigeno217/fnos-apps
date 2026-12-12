@@ -1,21 +1,21 @@
 "use strict";
 
 /**
- * P0-5：云端坐标解析失败必须「可见」且「能拦住重建」。
+ * P0-5：网盘坐标解析失败必须「可见」且「能拦住重建」。
  *
- * 1.5.0 的现场故障：用户删了 .strm → 反向删除 watcher 解析不出云端坐标 →
+ * 1.5.0 的现场故障：用户删了 .strm → 反向删除 watcher 解析不出网盘坐标 →
  * 只打一条 WARN 就 return → 于是同时出现三个现象：
- *   a) 云端文件没删（根本没走到删除）；
+ *   a) 网盘文件没删（根本没走到删除）；
  *   b) strm_delete_tombstones.json 是空对象（跳过时不写墓碑）；
  *   c) 过了一会儿同步把 .strm 又建回来（重建判定不知道用户删过）。
  *
  * 本文件守住修复后的三条契约：
- *   ① 不产生云端删除调用（解析不出就绝不猜）；
+ *   ① 不产生网盘删除调用（解析不出就绝不猜）；
  *   ② 不重建 .strm（解析失败也落一条 unresolved 意图，重建判定一票否决）；
  *   ③ 状态可查可见（resolve_failures 计数 + by_reason + recents + 日志）。
  *
  * 运行：node --test tests/resolve-failure-visibility.test.js
- * 约束：不连 115、不读凭据、不启动服务；云端交互全部由 fake client 顶替。
+ * 约束：不连 115、不读凭据、不启动服务；网盘交互全部由 fake client 顶替。
  */
 
 const test = require("node:test");
@@ -44,7 +44,7 @@ function tempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "p115-p05-"));
 }
 
-/** 云端 /Media 下有 a.mkv(pc1)；输出目录 outDir。 */
+/** 网盘 /Media 下有 a.mkv(pc1)；输出目录 outDir。 */
 function makeServer() {
   const dir = tempDir();
   const outDir = path.join(dir, "out");
@@ -133,7 +133,7 @@ function seedSnapshot(watcher, filePath, extra) {
 
 // ───────────────────── ① 事件级：本地无任何记录 ─────────────────────
 
-test("P0-5-E1：无本地记录（no_local_record）→ 不调云端、落 unresolved 意图、阻止重建", async () => {
+test("P0-5-E1：无本地记录（no_local_record）→ 不调网盘、落 unresolved 意图、阻止重建", async () => {
   const { outDir, server, watcher, calls } = makeServer();
   const file = path.join(outDir, "orphan.strm");
   // 内容缺 pickcode/file_name：连内容解析也失败，等价于 1.5.0 现场里的「无账本老文件」
@@ -143,7 +143,7 @@ test("P0-5-E1：无本地记录（no_local_record）→ 不调云端、落 unres
   fs.unlinkSync(file);
   watcher._handleSettledPath(file);
 
-  // ① 不产生云端删除调用（连列表都不查）
+  // ① 不产生网盘删除调用（连列表都不查）
   assert.equal(calls.del, 0, "解析失败绝不能调用 deleteFile");
   assert.equal(calls.list, 0, "解析失败不应去云上猜目录");
 
@@ -179,7 +179,7 @@ test("P0-5-E2：扫描级 unresolved → 不自动删、落 unresolved 意图、
   await watcher._tick();
   await watcher._tick();
 
-  assert.equal(calls.del, 0, "扫描级解析失败不得删除云端");
+  assert.equal(calls.del, 0, "扫描级解析失败不得删除网盘");
 
   const entry = server._intents().get(file);
   assert.ok(entry, "扫描级解析失败也要落意图");
@@ -232,7 +232,7 @@ test("P0-5-delete：缺 cloud_dir 的坐标 → deleteFile 0 次、状态 unreso
   // 失败不静默：日志页签能看到（recordLog 进内存环，scope=STRM）
   const logs = server.getLogs ? server.getLogs() : null;
   if (Array.isArray(logs)) {
-    const hit = logs.some((item) => String((item && item.message) || "").includes("云端坐标解析失败"));
+    const hit = logs.some((item) => String((item && item.message) || "").includes("网盘坐标解析失败"));
     assert.ok(hit, "解析失败必须写进日志页签");
   }
 });
@@ -246,7 +246,7 @@ test("P0-5-rebuild：有 unresolved 意图 → 同步不重建；撤销意图后
 
   // 先制造一条解析失败意图（等价于用户删过、但坐标没解析出来）
   server._recordDeleteIntent(file, { path: file }, "watch-unresolved");
-  server._markDeleteIntent(file, "unresolved", { last_error: "云端坐标解析失败：no_local_record" });
+  server._markDeleteIntent(file, "unresolved", { last_error: "网盘坐标解析失败：no_local_record" });
   assert.equal(server._projectionBlocked(file), true);
 
   await server._runStrmMapping(fake, mapping, "1", outDir, "http://127.0.0.1:3667", false, new Set([".mkv"]), null);

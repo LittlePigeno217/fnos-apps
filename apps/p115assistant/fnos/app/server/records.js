@@ -5,7 +5,7 @@
  *
  * 与 MoviePilot-Plugins p115liteassistant/records.py 的
  * IncrementalRecordStore 一致：基于本地文件大小与修改时间判断是否已上传，
- * 额外校验 target（云端目录）与 metadata 是否变化。
+ * 额外校验 target（网盘目录）与 metadata 是否变化。
  */
 
 const os = require("node:os");
@@ -65,7 +65,7 @@ class IncrementalRecordStore {
     return false;
   }
 
-  /** 是否存在指向 target 的上传记录（用于判断该映射是否已有上传历史，重启恢复时用） */
+  /** 是否存在指向 target 的上传记录（用于判断该配对是否已有上传历史，重启恢复时用） */
   someFor(target) {
     for (const key of Object.keys(this._records)) {
       const r = this._records[key];

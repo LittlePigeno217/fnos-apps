@@ -1,9 +1,9 @@
 "use strict";
 
 /**
- * 1.7.7：待重建标记（修「放弃并重建后仍会删云端」的数据丢失风险）。
+ * 1.7.7：待重建标记（修「放弃并重建后仍会删网盘」的数据丢失风险）。
  * 覆盖：dismiss 打标记并持久化、标记期间自动删除被拦且重建不被拦、
- *       重建成功后标记消失、过期后行为恢复、显式确认仍可删云端。
+ *       重建成功后标记消失、过期后行为恢复、显式确认仍可删网盘。
  * 约束：不连 115（fake client）、不启动监听。
  */
 
@@ -109,7 +109,7 @@ test("T3 待重建中允许重建：写回成功即清标记", async () => {
   assert.equal(env.server._isRebuildPending(p), false, "重建成功后标记消失");
 });
 
-test("T4 执行闸：标记存在时已有墓碑也不许删云端", async () => {
+test("T4 执行闸：标记存在时已有墓碑也不许删网盘", async () => {
   const env = makeEnv();
   const p = path.join(env.outDir, "D1/y.mkv.strm");
   env.server._strmDeleteWatcher._addTombstone(p, ENTRY, { origin: "watch", explicit: true });
@@ -121,7 +121,7 @@ test("T4 执行闸：标记存在时已有墓碑也不许删云端", async () =>
   assert.equal(env.server._isRebuildPending(p), true, "跳过执行不等于清标记");
 });
 
-test("T5 显式确认删除云端：清标记后照常执行", async () => {
+test("T5 显式确认删除网盘：清标记后照常执行", async () => {
   const env = makeEnv();
   const p = seedIntent(env.server, env.outDir, "D1/x.mkv.strm");
   env.server._markRebuildPending([p], "dismiss");

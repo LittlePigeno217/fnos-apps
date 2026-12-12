@@ -8,7 +8,7 @@
  *
  *   V1 状态条不再包含「当前」占位，写入逻辑一并删除
  *   V2 配对表删除恒为 — 的大小/时间/进度三列
- *   V3 名称默认只读文本，点击就地编辑（失焦/回车保存，Esc 取消）
+ *   V3 名称默认只读文本，点就地编辑（失焦/回车保存，Esc 取消）
  *   V4 失败区在状态条正下方、非折叠，0 项整块消失
  *   V5 动效（呼吸点/数字脉冲/顶边闪烁）受 prefers-reduced-motion 约束
  *   V6 上传扩展名配置只在设置页出现，上传页彻底移除
@@ -95,11 +95,11 @@ test("V2 大小/时间/进度三个空列已删除", () => {
   assert.match(uploadSection, /<th class="col-time">时间<\/th>/);
 });
 
-test("V3 名称默认只读文本，点击就地编辑", () => {
+test("V3 名称默认只读文本，点就地编辑", () => {
   const rowFn = fnSourceFor(html, "mappingRowEl");
   assert.match(rowFn, /data-role="name-view"[^>]*role="button"/, "默认是只读文本");
   assert.match(rowFn, /class="input mono"[^>]*data-field="name"[^>]*hidden/, "编辑框默认隐藏");
-  assert.match(rowFn, /nameView\.addEventListener\("click", beginNameEdit\)/, "点击进入编辑");
+  assert.match(rowFn, /nameView\.addEventListener\("click", beginNameEdit\)/, "点进入编辑");
   assert.match(rowFn, /nameInput\.addEventListener\("blur"/, "失焦提交");
   assert.match(rowFn, /e\.key==="Enter"/, "回车提交");
   assert.match(rowFn, /e\.key==="Escape"/, "Esc 取消");
@@ -180,7 +180,7 @@ test("V8 回归：主操作按钮常驻唯一、上传区无拖拽", () => {
   assert.ok(line, "主操作按钮必须常驻");
   assert.doesNotMatch(line, /\shidden(\s|>)/, "不允许用 hidden 移除按钮");
   assert.match(line, /data-state="idle"/, "初始为可启动态");
-  assert.match(line, /onclick="onUploadMainAction\(this\)"/, "点击走唯一入口");
+  assert.match(line, /onclick="onUploadMainAction\(this\)"/, "点走唯一入口");
   const btnFn = fnSourceFor(html, "onUploadMainAction");
   assert.match(btnFn, /cancelTask\(\)/, "进行中时切换为取消");
   assert.match(btnFn, /sweep\(\)/, "空闲时启动上传");

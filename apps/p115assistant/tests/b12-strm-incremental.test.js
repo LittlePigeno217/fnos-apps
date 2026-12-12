@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * P2 STRM 云端增量：uet 收敛 + 指纹交叉校验；全量只能手动触发；
+ * P2 STRM 网盘增量：uet 收敛 + 指纹交叉校验；全量只能手动触发；
  * 硬验收：同一起点分别跑增量与全量，生成的 .strm 集合必须完全相同。
  */
 
@@ -28,7 +28,7 @@ test.after(() => {
   }
 });
 
-// 假云端：tree = { cid: [items] }，item 用 115 字段名（n/fid/pc/s/uet + is_dir 标记）
+// 假网盘：tree = { cid: [items] }，item 用 115 字段名（n/fid/pc/s/uet + is_dir 标记）
 function makeClient(tree) {
   return {
     async getDirList(cid) { return JSON.parse(JSON.stringify(tree[cid] || [])); },

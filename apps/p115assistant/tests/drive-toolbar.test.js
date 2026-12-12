@@ -5,7 +5,7 @@
  *
  *   Z1 「上级」是 .seg-nav 第一个子元素，位于路径框之前；间距用 gap 令牌
  *   Z2 正常登录态 / 状态缺失时扫码登录隐藏（hidden 属性，不可聚焦）
- *   Z3 未登录 / auth_mode:none / 接口报登录过期时扫码登录显示且可点击
+ *   Z3 未登录 / auth_mode:none / 接口报登录过期时扫码登录显示且可点
  *   Z4 显隐不改变工具栏行数/行高：桌面单行 nowrap + 路径可压缩；
  *      窄屏路径独占一行、按钮固定第二行（order 布局）
  *
@@ -99,7 +99,7 @@ test("Z2 正常登录态下扫码登录隐藏且不可达", () => {
   assert.doesNotMatch(applySrc, /display\s*[:=]/, "不得用 CSS display 隐藏");
 });
 
-test("Z3 异常登录态下扫码登录显示且可点击", () => {
+test("Z3 异常登录态下扫码登录显示且可点", () => {
   const qrTag = html.match(/<button[^>]*id="qrBtn"[^>]*>/);
   assert.ok(qrTag, "找不到扫码登录按钮");
   assert.match(qrTag[0], /onclick="openQr\(\)"/, "扫码登录入口必须保留");

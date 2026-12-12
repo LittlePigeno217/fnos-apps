@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * B4：网盘页删了云端文件 → 台账按 pickcode 标记；之后 .strm 消失不再被当成「删本地」。
+ * B4：网盘页删了网盘文件 → 台账按 pickcode 标记；之后 .strm 消失不再被当成「删本地」。
  * 背景：台账从来只存 pickcode，没有 cloud_fileid，旧实现按 file_id 匹配，永远命中 0 条。
  */
 
@@ -57,7 +57,7 @@ function seed(server, store, file, pickcode) {
   server._saveStrmRecords(records);
 }
 
-test("删云端前先解析 pickcode，按 pickcode 标记（台账里没有 file_id）", async () => {
+test("删网盘前先解析 pickcode，按 pickcode 标记（台账里没有 file_id）", async () => {
   const { server, store, out } = build();
   const file = path.join(out, "剧", "a.strm");
   seed(server, store, file, "PC-1");
@@ -70,7 +70,7 @@ test("删云端前先解析 pickcode，按 pickcode 标记（台账里没有 fil
   assert.equal(r.success, true);
   assert.deepEqual(seen, ["9001"], "删除前要问一次 pickcode");
   const rec = server._getStrmRecords()["k:" + file];
-  assert.equal(rec.cloud_deleted_by_user, true, "要标成「云端是用户删的」");
+  assert.equal(rec.cloud_deleted_by_user, true, "要标成「网盘是用户删的」");
   assert.equal(rec.identity_stale, true, "兼容字段也要标");
   assert.ok(Number(rec.cloud_deleted_at) > 0);
 });
@@ -111,9 +111,9 @@ test("标记后 .strm 消失：不建墓碑、不排队，只清账本", async (
   watcher._rememberRootIdentities([out]);
   const handled = watcher._handleSettledPath(file);
   assert.equal(watcher.tombstoneFor(file), null, "不该建墓碑");
-  assert.equal(deletedCloud, 0, "不该再调云端删除");
+  assert.equal(deletedCloud, 0, "不该再调网盘删除");
   assert.equal(server._getStrmRecords()["k:" + file], undefined, "账本条目要清掉");
-  assert.ok(logs.some((x) => x.includes("云端文件是你在网盘页删的")), "要记一条说明");
+  assert.ok(logs.some((x) => x.includes("网盘文件是你在网盘页删的")), "要记一条说明");
   assert.ok(handled === false || handled === undefined);
 });
 

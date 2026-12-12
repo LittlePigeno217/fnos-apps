@@ -7,7 +7,7 @@
  * 只要判定不是递归的，F4 必挂（会删掉整部剧的封面）。
  *
  * 运行：node --test tests/fixed-scrape-cleanup.test.js
- * 约束：不连 115、不读凭据、不启服务；云端交互由 fake client 顶替。
+ * 约束：不连 115、不读凭据、不启服务；网盘交互由 fake client 顶替。
  */
 
 const test = require("node:test");

@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * 影子检查口径（2026-12-12 第二版）：「云端有」以云端实况为准，陈旧记录自动排除。
+ * 影子检查口径（2026-12-12 第二版）：「网盘有」以网盘实况为准，陈旧记录自动排除。
  */
 
 const test = require("node:test");
@@ -16,7 +16,7 @@ const Server = require("../fnos/app/server/server").Server;
 
 function tmp() { return fs.mkdtempSync(path.join(os.tmpdir(), "p115-b43-")); }
 
-test("云端查不到的台账记录 → 判为陈旧，不计入总数", () => {
+test("网盘查不到的台账记录 → 判为陈旧，不计入总数", () => {
   const { items, stats } = deriveShadowItems({
     strmRecords: {
       "m1:a.strm": { mapping_id: "m1", name: "a.mp4", pickcode: "pcA", path: "/nope/a.strm", cloud_path: "/cloud/a.mp4" },
@@ -29,7 +29,7 @@ test("云端查不到的台账记录 → 判为陈旧，不计入总数", () => 
   assert.equal(stats.stale_excluded, 1);
 });
 
-test("云端确实存在的台账记录 → 保留并按本地情况判状态", () => {
+test("网盘确实存在的台账记录 → 保留并按本地情况判状态", () => {
   const dir = tmp();
   const out = path.join(dir, "out");
   fs.mkdirSync(out, { recursive: true });
@@ -48,7 +48,7 @@ test("云端确实存在的台账记录 → 保留并按本地情况判状态", 
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("云端有、台账没有的媒体 → 补成 CLOUD_ONLY（真正的本地缺）", () => {
+test("网盘有、台账没有的媒体 → 补成 CLOUD_ONLY（真正的本地缺）", () => {
   const { items, stats } = deriveShadowItems({
     uploadRecords: {},
     mediaExtensions: ".mkv",
@@ -66,7 +66,7 @@ test("云端有、台账没有的媒体 → 补成 CLOUD_ONLY（真正的本地�
   assert.equal(items[0].sources.includes("cloud_scan"), true);
 });
 
-test("云端索引有缓存：TTL 内不重扫，force 才刷新", async () => {
+test("网盘索引有缓存：TTL 内不重扫，force 才刷新", async () => {
   const dir = tmp();
   const store = new Store(dir);
   store.updateConfig({ strm_mappings: [{ id: "m1", enabled: true, source_cid: "100", source_name: "/媒体库", target_dir: dir }] });
@@ -86,7 +86,7 @@ test("云端索引有缓存：TTL 内不重扫，force 才刷新", async () => {
   assert.equal(calls, afterFirst, "TTL 内不能重扫");
   assert.equal(a, b, "返回同一个缓存对象");
   const c = await server._cloudMediaIndex(true);
-  assert.ok(calls > afterFirst, "force 要重扫");
+  assert.equal(calls, afterFirst, "force 只跳过 TTL，不重头扫（用断点缓存）");
   assert.equal(c.files.length, 2, "媒体文件都收进来");
   assert.equal(c.complete, true);
   fs.rmSync(dir, { recursive: true, force: true });

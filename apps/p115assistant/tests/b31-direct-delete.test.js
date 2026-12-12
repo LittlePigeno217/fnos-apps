@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * 新契约：开关（自动删除档）打开 → .strm 消失就直接删云端媒体 + 「只属于它」的刮削件。
+ * 新契约：开关（自动删除档）打开 → .strm 消失就直接删网盘媒体 + 「只属于它」的刮削件。
  * 不再走五条证据、不转待确认；保留：程序自删跳过、身份不一致跳过记日志、重传中跳过。
  * 目录级共用文件（tvshow.nfo / poster.* / fanart.* / backdrop.* / season*.nfo）不删。
  */
@@ -119,7 +119,7 @@ test("不再要五条证据：大小/名字都对不上，只要身份（pickcod
   assert.equal(deleted.map(String).includes("S1"), false, "不该有别的媒体/附属");
 });
 
-test("身份不一致：跳过并记日志，不删云端", async () => {
+test("身份不一致：跳过并记日志，不删网盘", async () => {
   const { server } = build();
   const logs = [];
   server.recordLog = (m, l) => logs.push(l + " " + m);
@@ -134,7 +134,7 @@ test("身份不一致：跳过并记日志，不删云端", async () => {
   assert.ok(logs.some((x) => x.includes("身份不一致")), "要记日志说明原因");
 });
 
-test("正在重传：跳过并记日志，不删云端", async () => {
+test("正在重传：跳过并记日志，不删网盘", async () => {
   const { server } = build();
   const logs = [];
   server.recordLog = (m, l) => logs.push(l + " " + m);
@@ -155,7 +155,7 @@ test("正在重传：跳过并记日志，不删云端", async () => {
   server._clearRetransferBusy("/Strm/剧/S01E01.strm");
 });
 
-test("旧配置（自动删除未启用）：不建待删除项、不删云端，只记日志", async () => {
+test("旧配置（自动删除未启用）：不建待删除项、不删网盘，只记日志", async () => {
   const { out, server } = build({ notify: true });
   let deleted = 0;
   server._getClient = () => ({
@@ -178,7 +178,7 @@ test("旧配置（自动删除未启用）：不建待删除项、不删云端�
   fs.unlinkSync(file);
   watcher._handleSettledPath(file);
   assert.equal(watcher.tombstoneFor(file), null, "只提醒不建墓碑");
-  assert.equal(deleted, 0, "只提醒不删云端");
+  assert.equal(deleted, 0, "只提醒不删网盘");
   assert.ok(logs.some((x) => x.includes("自动删除未启用")), "要记一条说明（自动删除未启用，只记日志）");
 });
 

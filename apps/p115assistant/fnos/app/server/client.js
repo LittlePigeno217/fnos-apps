@@ -28,10 +28,10 @@ class U115ApiError extends Error {}
  *
  * 场景：115 的 /open/ufile/files 在 offset 越界、风控截断、或中途返回空 batch 时，
  * 会用一页短数据结束循环。原实现直接返回已收集的部分列表，调用方（STRM 清理、
- * 反向删除）会把「没扫到」当成「云端已不存在」，删掉仍然有效的 .strm / 媒体。
+ * 反向删除）会把「没扫到」当成「网盘已不存在」，删掉仍然有效的 .strm / 媒体。
  *
  * 这里改为**显式抛错**，让调用方整体放弃本轮判定；不用「返回 incomplete 标记」，
- * 是因为列表散落在 5 处调用点（浏览、STRM 扫描、反向删除、目录清理、云端校验），
+ * 是因为列表散落在 5 处调用点（浏览、STRM 扫描、反向删除、目录清理、网盘校验），
  * 标记只要漏判一处就退化成本次要修的缺陷；抛错则是「默认安全」，漏写 catch
  * 只会让这一轮失败，不会产生删除动作。
  */
@@ -1757,7 +1757,7 @@ class U115Client {
       }
     }
     if (lastError) throw lastError;
-    throw new U115ApiError("复制多端播放文件后未发现新副本");
+    throw new U115ApiError("复制多端 STRM 后未发现新副本");
   }
 
   async _latestPlaybackCopyItem(targetCid) {

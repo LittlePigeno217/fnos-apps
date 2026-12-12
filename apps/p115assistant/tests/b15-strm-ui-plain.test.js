@@ -27,10 +27,10 @@ test("卡片里不再出现内部术语", () => {
 });
 
 test("说明文案改成直删（不再提五个条件）", () => {
-  const title = (card.match(/title="([^"]*删掉本地播放文件[^"]*)"/) || [])[1] || "";
+  const title = (card.match(/title="([^"]*删掉本地 STRM[^"]*)"/) || [])[1] || "";
   assert.ok(title.length > 20, "悬停提示要承载完整说明");
   assert.equal(/五个条件|条件全对/.test(title), false, "不再走证据判定，文案不能还写五个条件");
-  assert.ok(title.includes("删掉本地播放文件，云端对应的媒体文件和它的字幕、海报会一起删"), "要写清删什么");
+  assert.ok(title.includes("删掉本地 STRM，网盘对应的媒体文件和它的字幕、海报会一起删"), "要写清删什么");
   assert.ok(title.includes("同名词幕") || title.includes("字幕"), "要写清连带字幕");
   assert.ok(title.includes("115 回收站"), "要写清能不能恢复");
   assert.ok(title.includes("一集不剩"), "目录级共用文件的规则要写清");
@@ -48,7 +48,7 @@ test("反向删除只剩三样：开关 / 待处理入口 / 一句记录", () =>
 });
 
 test("开关 / 入口 / 记录都写清了做什么", () => {
-  assert.ok(card.includes("删掉本地播放文件，云端对应的媒体文件和它的字幕、海报会一起删"), "开关缺一句说明");
+  assert.ok(card.includes("删掉本地 STRM，网盘对应的媒体文件和它的字幕、海报会一起删"), "开关缺一句说明");
   assert.ok(card.includes("进 115 回收站，能找回"), "要写清能不能恢复");
   assert.ok(card.includes("同目录的剧集封面只在这个目录一集不剩时才清"), "目录级共用文件规则要写清");
   assert.ok(card.includes("程序自己删的一律跳过"), "自删跳过要写清");
@@ -57,7 +57,7 @@ test("开关 / 入口 / 记录都写清了做什么", () => {
 
 test("按钮文案：入口与弹窗内动作都是动词", () => {
   assert.ok(card.includes('openStrmPending()'), "待处理入口要能开弹窗");
-  assert.ok(renderRegion.includes("删掉云端"), "弹窗里要有「删掉云端」");
+  assert.ok(renderRegion.includes("删掉网盘"), "弹窗里要有「删掉网盘」");
   assert.ok(renderRegion.includes("保留并重新生成"), "弹窗里要有「保留并重新生成」");
   assert.ok(renderRegion.includes("立即重新生成"), "弹窗里要有「立即重新生成」");
 });

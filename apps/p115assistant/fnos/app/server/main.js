@@ -789,7 +789,7 @@ async function main(argv) {
   } catch (err) { /* 汇总日志失败不影响启动 */ }
   try { if (server && typeof server.resetLoopStats === "function") server.resetLoopStats(); } catch (err) {}
 
-  // 启动时按映射驱动恢复文件监听：有可用映射即常开，否则空闲不轮询（1.2.9 常驻化）。
+  // 启动时按配对驱动恢复文件监听：有可用配对即常开，否则空闲不轮询（1.2.9 常驻化）。
   try {
     api._syncWatcher();
   } catch (err) {

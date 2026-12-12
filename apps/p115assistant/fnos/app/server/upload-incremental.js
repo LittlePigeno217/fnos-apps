@@ -3,7 +3,7 @@
 /**
  * 上传侧增量状态（P1，按 generated/incremental-sync-design.md）。
  *
- * 两个职责，都只碰自有 JSON，不碰云端、不删任何文件：
+ * 两个职责，都只碰自有 JSON，不碰网盘、不删任何文件：
  *
  *  1) 脏集合（upload_dirty.json）——「哪些文件还没传成功」。
  *     进程重启后仍能读到，实现断点续跑；上传成功逐条移除，失败累加 attempts。

@@ -87,7 +87,7 @@ test("R1 追加/读回/汇总/环形保留", () => {
   assert.equal(rep.runs[0].tsMs, 1796800002000, "最新在前");
   assert.equal(rep.summary.deleted, 2, "汇总删除数");
   assert.equal(rep.summary.pending, 3, "汇总待确认数");
-  assert.equal(rep.summary.absent, 3, "汇总云端已无");
+  assert.equal(rep.summary.absent, 3, "汇总网盘已无");
   assert.equal(rep.summary.reasons["evidence:大小不一致"], 2, "原因聚合");
 
   // 环形保留：600 轮 → 只留最新 500

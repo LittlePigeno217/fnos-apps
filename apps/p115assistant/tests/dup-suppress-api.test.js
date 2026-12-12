@@ -119,7 +119,7 @@ test("S3 删除存在的条目：只删这一条，原子写回，返回被删�
   assert.equal(r.data.removed, 1);
   assert.equal(r.data.remaining, 1);
   assert.equal(r.data.entry.path, target);
-  assert.match(r.data.hint, /不删除云端文件/);
+  assert.match(r.data.hint, /不删除网盘文件/);
   assert.match(r.data.hint, /重新生成/);
 
   const after = readSuppress(dir);
@@ -285,13 +285,13 @@ test("S13 非法入参（任何客户端参数）被拒，且不改文件", () =
   assert.equal(fs.readFileSync(suppressPath(setup.dir), "utf8"), before);
 });
 
-test("S14 前端结构：折叠区有搜索框与「全部清空」按钮，且清空需输入口令", () => {
+test("S14 前端结构：折叠区有搜索框与「清空」按钮，且清空需输入口令", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "fnos", "app", "ui", "index.html"), "utf8");
   assert.match(html, /id="dupSuppressSearch"[^>]*oninput="renderDupSuppressList\(\)"/, "搜索框存在且实时过滤");
-  assert.match(html, /id="dupSuppressClearBtn"[^>]*disabled[^>]*>全部清空</, "清空按钮存在且默认禁用（空清单不可点）");
+  assert.match(html, /id="dupSuppressClearBtn"[^>]*disabled[^>]*>清空</, "清空按钮存在且默认禁用（空清单不可点）");
   assert.match(html, /async function clearDupSuppress\(\)/, "清空处理函数存在");
   assert.match(html, /phrase:\s*"清空"/, "必须输入「清空」才能提交");
-  assert.match(html, /不会删除云端文件/, "确认文案要说明不删云端");
+  assert.match(html, /不会删除网盘文件/, "确认文案要说明不删网盘");
   assert.match(html, /重新出现并被提示删除/, "确认文案要说明可能重新出现");
   assert.match(html, /不可撤销/, "确认文案要说明不可撤销");
   assert.match(html, /没有符合条件的记录/, "无匹配时给人话提示");

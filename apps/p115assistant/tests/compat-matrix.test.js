@@ -4,11 +4,11 @@
  * 兼容性矩阵高风险用例 R1–R3（只新增测试，未改任何源码）。
  * 对应报告 generated/compat-matrix-2026-12-07.md §5 R1/R2/R3。
  *
- *  R1 上传删源 × 反向删除：删源不得让 watcher 误删云端
- *  R2 移除 pending 抑制项 × 反向删除：不得触发云端删除，且意图状态可查
+ *  R1 上传删源 × 反向删除：删源不得让 watcher 误删网盘
+ *  R2 移除 pending 抑制项 × 反向删除：不得触发网盘删除，且意图状态可查
  *  R3 上传后生成 STRM × 查重删除：抑制生效期间不重建；移除抑制后才放行
  *
- * 断言一律落到可观察后果：云端是否被调用（fake client 计数）、磁盘文件是否存在、
+ * 断言一律落到可观察后果：网盘是否被调用（fake client 计数）、磁盘文件是否存在、
  * 意图/抑制/墓碑的实际条目。
  */
 
@@ -61,7 +61,7 @@ function tempDir(tag) {
   return dir;
 }
 
-/** 建实例：fake client 记录 deleteFile 调用次数（云端副作用唯一可信证据）。 */
+/** 建实例：fake client 记录 deleteFile 调用次数（网盘副作用唯一可信证据）。 */
 function makeServer(dir, configPatch, clientPatch) {
   const store = new Store(dir);
   store.saveConfig(configPatch || {});
@@ -99,7 +99,7 @@ function writeSuppress(dir, entries) {
 }
 
 // ───────────────────────── R1 ─────────────────────────
-test("R1 上传删源 × 反向删除：源目录不在输出根内、删源不触发云端删除", async () => {
+test("R1 上传删源 × 反向删除：源目录不在输出根内、删源不触发网盘删除", async () => {
   const dir = tempDir("r1");
   const outDir = path.join(dir, "out");
   const uploadSrc = path.join(dir, "incoming");
@@ -136,9 +136,9 @@ test("R1 上传删源 × 反向删除：源目录不在输出根内、删源不�
     // ④ 隔离性：该路径不属于任何启用的 STRM 输出根 → 守卫拿不到 ownerRoot
     assert.equal(watcher._ownerRootFor(srcFile), "", "上传源目录不得落在 STRM 输出根内");
 
-    // ⑤ 即使事件被投递到这里，也绝不产生云端删除
+    // ⑤ 即使事件被投递到这里，也绝不产生网盘删除
     watcher._handleSettledPath(srcFile);
-    assert.equal(calls.del, 0, "云端删除调用次数必须为 0");
+    assert.equal(calls.del, 0, "网盘删除调用次数必须为 0");
     assert.equal(watcher._ensureTombstones()[srcFile], undefined, "不得为上传源建墓碑");
   } finally {
     restore();
@@ -147,7 +147,7 @@ test("R1 上传删源 × 反向删除：源目录不在输出根内、删源不�
 });
 
 // ───────────────────────── R2 ─────────────────────────
-test("R2 移除 pending 抑制项 × 反向删除：不触发云端删除，且落可查的未解析意图", async () => {
+test("R2 移除 pending 抑制项 × 反向删除：不触发网盘删除，且落可查的未解析意图", async () => {
   const dir = tempDir("r2");
   const outDir = path.join(dir, "out");
   fs.mkdirSync(outDir, { recursive: true });
@@ -160,7 +160,7 @@ test("R2 移除 pending 抑制项 × 反向删除：不触发云端删除，且�
       dup_enabled: true,
     });
     const watcher = server._strmDeleteWatcher;
-    // 前置：云端已排队删的抑制项存在，账本已清（查重删除成功后的真实状态）
+    // 前置：网盘已排队删的抑制项存在，账本已清（查重删除成功后的真实状态）
     writeSuppress(dir, [{
       path: target, reason: "dup_execute_trash", at: "2026-12-07T04:00:00.000Z", groupKey: "g1",
       cloudDelete: "pending", coords: { pickcode: "pcA", source_cid: "42", cloud_dir: "/cloud", mapping_id: "m1" },
@@ -175,15 +175,15 @@ test("R2 移除 pending 抑制项 × 反向删除：不触发云端删除，且�
     assert.equal(removed.data.remaining, 0);
     assert.equal(server._dupSuppressedEntry(target), null, "抑制项已被移除");
 
-    // 移除后即使收到"本地已消失"事件：必须云端零删除
+    // 移除后即使收到"本地已消失"事件：必须网盘零删除
     watcher._handleSettledPath(target);
-    assert.equal(calls.del, 0, "云端删除调用次数必须为 0（移除抑制不等于放行删云端）");
+    assert.equal(calls.del, 0, "网盘删除调用次数必须为 0（移除抑制不等于放行删网盘）");
     assert.equal(watcher._ensureTombstones()[target], undefined, "不得补建墓碑");
 
     // 且状态可查：意图台账里应留下 unresolved（而不是静默什么都不记）
     const intent = server._intents().get(target);
-    assert.ok(intent, "应留下删除意图，便于事后判断云端到底删没删");
-    assert.equal(intent.state, "unresolved", "意图状态应为 unresolved（云端未改动）");
+    assert.ok(intent, "应留下删除意图，便于事后判断网盘到底删没删");
+    assert.equal(intent.state, "unresolved", "意图状态应为 unresolved（网盘未改动）");
 
     // 审计可追溯
     const audit = auditItems(dir);
@@ -253,7 +253,7 @@ test("R3 上传后生成 STRM × 查重删除：抑制期间不重建，移除�
 
 // ═════════════════ 第二批：⚠️ 格子的显式化用例 W1–W9 ═════════════════
 
-test("W3 F2×F8 上传进行中：查重删除被拒绝，文件与云端都不动", async () => {
+test("W3 F2×F8 上传进行中：查重删除被拒绝，文件与网盘都不动", async () => {
   const dir = tempDir("w3");
   const outDir = path.join(dir, "out");
   fs.mkdirSync(outDir, { recursive: true });
@@ -276,7 +276,7 @@ test("W3 F2×F8 上传进行中：查重删除被拒绝，文件与云端都不�
     assert.match(r.data.results[0].reason, /当前有上传任务在运行/);   // 文案已拆分：该用例 stub 的是 uploadWorker.active()
     assert.equal(fs.existsSync(p), true, "文件必须原样保留");
     assert.equal(fs.readFileSync(p, "utf8"), original, "文件内容不得变化");
-    assert.equal(calls.del, 0, "云端删除调用次数必须为 0");
+    assert.equal(calls.del, 0, "网盘删除调用次数必须为 0");
     assert.equal(server._dupSuppressedEntry(p), null, "被拒时不得留下抑制项");
   } finally {
     restore();
@@ -354,9 +354,9 @@ test("W1 F1×F2 总开关关闭：上传扫描与监听启动都被拒绝，且�
     assert.equal(start.success, false, "总开关关闭时监听启动必须被拒绝");
     assert.match(start.message, /应用未启用/);
 
-    // 可观察后果：队列未启动、云端零调用
+    // 可观察后果：队列未启动、网盘零调用
     assert.equal(server._uploadWorker.active(), false, "上传队列不得启动");
-    assert.equal(calls.del, 0, "云端删除调用次数必须为 0");
+    assert.equal(calls.del, 0, "网盘删除调用次数必须为 0");
   } finally {
     restore();
     restore2();
@@ -386,11 +386,11 @@ test("W2 F2×F3 上传完成 → 生成 .strm 并记账（正向链路）", asyn
 
     assert.equal(fs.existsSync(outPath), true, "上传完成后必须真的生成 .strm");
     const content = fs.readFileSync(outPath, "utf8");
-    assert.match(content, /pickcode=pcA/, "内容应带上云端 pickcode");
+    assert.match(content, /pickcode=pcA/, "内容应带上网盘 pickcode");
     assert.match(content, /127\.0\.0\.1:3667/, "内容应使用配置的播放地址");
     const records = server._getStrmRecords();
     const rec = Object.values(records).find((r) => r && r.path === outPath);
-    assert.ok(rec, "生成后必须记账，否则反向删除拿不到云端坐标");
+    assert.ok(rec, "生成后必须记账，否则反向删除拿不到网盘坐标");
     assert.equal(rec.pickcode, "pcA");
     assert.equal(rec.cloud_path, "/cloud/movie.mkv");
   } finally {
@@ -416,7 +416,7 @@ test("W4 F3×F9 抑制项存在时，上传即时生成被拦住且不记账", a
       strm_mappings: [{ id: "m1", name: "m1", enabled: true, source_cid: "42", source_path: "/cloud", target_dir: outDir }],
     });
     const outPath = path.join(outDir, strmOutName("movie.mkv", false));
-    // 前置：该路径有"被查重删过"的抑制记录（staged = 云端未处理）
+    // 前置：该路径有"被查重删过"的抑制记录（staged = 网盘未处理）
     server._dupSuppressAdd(outPath, "g1", { cloudDelete: "staged", coords: null });
     assert.equal(server._projectionBlocked(outPath), true, "前置：抑制项否决重建");
     const before = Object.keys(server._getStrmRecords()).length;
@@ -477,13 +477,13 @@ test("W5 F5×F9 同步链路 × 抑制清单：抑制期间不写回，移除抑
       server._getClient(), mapping, "1", outDir, "http://127.0.0.1:3667", false, exts, null
     );
     assert.equal(fs.existsSync(target), true, "解除意图后同步应把 .strm 写回来");
-    assert.match(fs.readFileSync(target, "utf8"), /pickcode=pc1/, "写回内容应带云端坐标");
+    assert.match(fs.readFileSync(target, "utf8"), /pickcode=pc1/, "写回内容应带网盘坐标");
   } finally {
     restore();
   }
 });
 
-test("W7 F6×F12 反向删除 × 侧车清理：删云端媒体时连带同名字幕，不误删无关文件", async () => {
+test("W7 F6×F12 反向删除 × 侧车清理：删网盘媒体时连带同名字幕，不误删无关文件", async () => {
   const dir = tempDir("w7");
   const outDir = path.join(dir, "out");
   fs.mkdirSync(outDir, { recursive: true });
@@ -505,7 +505,7 @@ test("W7 F6×F12 反向删除 × 侧车清理：删云端媒体时连带同名�
         return [];
       },
     });
-    const target = path.join(outDir, "a.strm"); // 本地已删，仅剩云端
+    const target = path.join(outDir, "a.strm"); // 本地已删，仅剩网盘
     seedRecord(store, target, { pickcode: "pc1", cloud_dir: "/Media", cloud_path: "/Media/a.mkv", name: "a.mkv", source_cid: "1" });
     const watcher = server._strmDeleteWatcher;
     watcher._rememberRootIdentities([outDir]);   // 1.6.3 守卫需要身份基线
@@ -514,10 +514,10 @@ test("W7 F6×F12 反向删除 × 侧车清理：删云端媒体时连带同名�
     assert.equal(fs.existsSync(target), false, "前置：本地文件不存在");
 
     const result = await watcher._processTombstone(target, tombstone);
-    assert.equal(result, "deleted", "云端删除应成功");
-    assert.ok(calls.del >= 1, "必须真的调用云端删除");
+    assert.equal(result, "deleted", "网盘删除应成功");
+    assert.ok(calls.del >= 1, "必须真的调用网盘删除");
     const ids = calls.deleted[0] || [];
-    assert.ok(ids.includes("9"), "必须删掉云端媒体本身");
+    assert.ok(ids.includes("9"), "必须删掉网盘媒体本身");
     assert.ok(ids.includes("10"), "必须连带删掉同名字幕（侧车）");
     assert.equal(ids.includes("11"), false, "不得误删无关文件");
   } finally {

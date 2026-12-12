@@ -18,7 +18,7 @@ function tmp() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "p115-b42-"));
 }
 
-test("sidecar 不进统计：nfo/jpg/srt 都不算「云端有本地缺」", () => {
+test("sidecar 不进统计：nfo/jpg/srt 都不算「网盘有本地缺」", () => {
   const { items, stats } = deriveShadowItems({
     uploadRecords: {
       "/in/a.mkv": { name: "a.mkv", pickcode: "pcA" },

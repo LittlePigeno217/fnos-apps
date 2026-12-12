@@ -54,7 +54,7 @@ const REASONS = Object.freeze({
   EMPTY_IDENTITY: "empty_identity",
 });
 
-/** 云端路径规范化：反斜杠转正斜杠、折叠重复斜杠、去尾斜杠（根保持 "/"）。 */
+/** 网盘路径规范化：反斜杠转正斜杠、折叠重复斜杠、去尾斜杠（根保持 "/"）。 */
 function normalizeCloudPath(value) {
   let text = String(value == null ? "" : value).replace(/\\/g, "/").trim();
   if (!text) return "";
@@ -81,7 +81,7 @@ function deriveItemId(input) {
     return { item_id: `${mappingId}:source:${cloudPath}`, anchor_kind: "source", anchor_value: cloudPath };
   }
 
-  // 兜底：映射内相对路径 → 绝对路径（后者仅用于墓碑/快照这类只有路径的来源）
+  // 兜底：配对内相对路径 → 绝对路径（后者仅用于墓碑/快照这类只有路径的来源）
   const rel = String(src.rel || "").replace(/\\/g, "/").replace(/^\/+/, "");
   if (rel) {
     return { item_id: `${mappingId}:local_rel:${rel}`, anchor_kind: "local_rel", anchor_value: rel };
@@ -149,14 +149,14 @@ function probeRecoverable(filePath, parseCoords) {
   }
 }
 
-/** 上传账本条目：它不是投影，只说明「云端有这个媒体」。 */
+/** 上传账本条目：它不是投影，只说明「网盘有这个媒体」。 */
 function classifyUploadRecord(input) {
   const src = input && typeof input === "object" ? input : {};
   const pickcode = String(src.pickcode || "").trim();
   if (!pickcode) {
     return { state: STATES.UNRESOLVED, reason: REASONS.UPLOAD_NO_PICKCODE };
   }
-  // 上传记录存在且本地源文件是否还在，都不影响「云端有、本地无投影」这一判断。
+  // 上传记录存在且本地源文件是否还在，都不影响「网盘有、本地无投影」这一判断。
   return { state: STATES.CLOUD_ONLY, reason: "" };
 }
 
@@ -238,7 +238,7 @@ function deriveShadowItems(input) {
   const maxItems = Math.max(1, parseInt(src.maxItems, 10) || SHADOW_MAX_ITEMS_DEFAULT);
   // 2026-12-12 口径：只统计媒体；媒体按「同名 .strm 是否存在」判定
   const mediaExts = mediaExtSet(src.mediaExtensions);
-  // 2026-12-12：云端侧以实况为准（调用方扫好并带缓存）
+  // 2026-12-12：网盘侧以实况为准（调用方扫好并带缓存）
   const cloud = src.cloudIndex && src.cloudIndex.ready === true ? src.cloudIndex : null;
   const cloudPicks = cloud && cloud.picks instanceof Set ? cloud.picks : new Set();
   const cloudPaths = cloud && cloud.paths instanceof Set ? cloud.paths : new Set();
@@ -351,7 +351,7 @@ function deriveShadowItems(input) {
     if (localPath) {
       try { localPresent = exists(localPath) === true; } catch { localPresent = false; }
     }
-    // 路径漂移（云端目录结构变过、旧记录还留在账本）也算已落地：看有没有同名 .strm
+    // 路径漂移（网盘目录结构变过、旧记录还留在账本）也算已落地：看有没有同名 .strm
     if (!localPresent && sameNameStrm(record.name || localPath)) localPresent = true;
     const tombstone = localPath ? tombstones[path.resolve(localPath)] || null : null;
     const verdict = classifyProjection({
@@ -393,15 +393,15 @@ function deriveShadowItems(input) {
     }
   }
 
-  // 2) 上传账本 → 无投影的云端媒体
+  // 2) 上传账本 → 无投影的网盘媒体
   for (const [filePath, record] of Object.entries(uploadRecords)) {
     if (!record || typeof record !== "object") continue;
     const upName = String(record.name || path.basename(filePath || ""));
     const upExt = path.extname(upName).toLowerCase();
-    // 口径：只统计媒体。sidecar（nfo/jpg/srt/ass 等）根本不是播放文件，不该进「云端有本地缺」。
+    // 口径：只统计媒体。sidecar（nfo/jpg/srt/ass 等）根本不是 STRM，不该进「网盘有本地缺」。
     if (!mediaExts.has(upExt)) { stats.sidecars_skipped += 1; continue; }
     stats.upload_records += 1;
-    // 同一云端对象可能同时出现在 strm 账本与上传账本：按 pickcode 归并到已有条目，
+    // 同一网盘对象可能同时出现在 strm 账本与上传账本：按 pickcode 归并到已有条目，
     // 只补「这条媒体是哪个本地源文件上传的」，绝不新建第二条（否则重复计数、误报 SHARED）。
     const uploadPickcode = String(record.pickcode || "").trim();
     if (uploadPickcode) {
@@ -519,7 +519,7 @@ function deriveShadowItems(input) {
     }
   }
 
-  // 7) 云端实况口径（2026-12-12）：台账里有、云端却查不到 → 陈旧记录，直接排除。
+  // 7) 网盘实况口径（2026-12-12）：台账里有、网盘却查不到 → 陈旧记录，直接排除。
   if (cloud) {
     let stale = 0;
     for (const item of items.values()) {
@@ -530,7 +530,7 @@ function deriveShadowItems(input) {
     }
     stats.stale_excluded = stale;
 
-    // 8) 云端有、台账完全没有的媒体 → 补成 CLOUD_ONLY（这才是真正的「云端有本地缺」）
+    // 8) 网盘有、台账完全没有的媒体 → 补成 CLOUD_ONLY（这才是真正的「网盘有本地缺」）
     const covered = new Set();
     for (const item of items.values()) {
       const pc = String(item.pickcode || "").toLowerCase();
@@ -624,14 +624,14 @@ function aggregate(items, stats, meta) {
     schema: SHADOW_SCHEMA,
     generated_at: new Date(meta && meta.now ? meta.now : Date.now()).toISOString(),
     mode: "shadow_readonly",
-    note: "本报告只读派生，不改变任何行为；状态为观测口径，未执行任何迁移或云端操作。",
+    note: "本报告只读派生，不改变任何行为；状态为观测口径，未执行任何迁移或网盘操作。",
     source_counts: {
       strm_records: stats.strm_records,
       upload_records: stats.upload_records,
       tombstones: stats.tombstones,
       snapshot_entries: stats.snapshot_entries,
       skipped_by_limit: stats.skipped_by_limit,
-      // 2026-12-12 口径：sidecar 不参与「云端有本地缺」统计，这里报出排除了多少
+      // 2026-12-12 口径：sidecar 不参与「网盘有本地缺」统计，这里报出排除了多少
       sidecars_skipped: stats.sidecars_skipped || 0,
       stale_excluded: stats.stale_excluded || 0,
       cloud_scanned_files: stats.cloud_scanned_files || 0,
@@ -679,7 +679,7 @@ function formatReportLine(report) {
   if (Number(s.UNRESOLVED) > 0) extra.push(`未能判断 ${s.UNRESOLVED} 个`);
   return (
     `文件同步情况检查完成：共 ${report.items_total} 个文件，` +
-    `云端和本地都有 ${s.SYNCED || 0} 个，云端有但本地缺 ${s.CLOUD_ONLY || 0} 个` +
+    `网盘和本地都有 ${s.SYNCED || 0} 个，网盘有但本地缺 ${s.CLOUD_ONLY || 0} 个` +
     (extra.length ? "；" + extra.join("，") : "") +
     (weak > 0 ? `；其中 ${weak} 个文件没能准确对上，建议留意` : "")
   );

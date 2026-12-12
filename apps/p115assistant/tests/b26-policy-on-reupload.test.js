@@ -23,7 +23,7 @@ test.after(() => {
   }
 });
 
-/** 造一个「文件已变化」的上传环境：记录里的指纹与磁盘不一致，云端同名文件身份也不同。 */
+/** 造一个「文件已变化」的上传环境：记录里的指纹与磁盘不一致，网盘同名文件身份也不同。 */
 function build(policy, opts) {
   opts = opts || {};
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "p115-policy-" + policy + "-"));
@@ -63,16 +63,16 @@ function build(policy, opts) {
   return { dir, store, server, file, mapping, calls };
 }
 
-test("文件已变化 + 询问：不上传、不动云端，只挂冲突清单", async () => {
+test("文件已变化 + 询问：不上传、不动网盘，只挂冲突清单", async () => {
   const c = build("ask");
   await c.server._runUploadMapping(c.mapping, c.store.getConfig());
   assert.equal(c.calls.upload, 0, "「询问」不许上传");
-  assert.equal(c.calls.rename, 0, "「询问」不许给云端文件让位改名");
+  assert.equal(c.calls.rename, 0, "「询问」不许给网盘文件让位改名");
   const conflicts = c.store.getUploadConflicts();
   assert.ok(Object.keys(conflicts).length >= 1, "要挂一条冲突清单");
 });
 
-test("文件已变化 + 采用远端：不上传，记录身份改成云端现状", async () => {
+test("文件已变化 + 采用远端：不上传，记录身份改成网盘现状", async () => {
   const c = build("adopt");
   await c.server._runUploadMapping(c.mapping, c.store.getConfig());
   assert.equal(c.calls.upload, 0, "采用远端不许上传");
@@ -89,7 +89,7 @@ test("文件已变化 + 重传覆盖：照旧让位 + 上传（行为不变）",
   assert.equal(c.calls.rename, 1, "重传覆盖先给同名旧文件让位");
 });
 
-test("身份一致（云端 pickcode 与记录相同）：不该被拦，照常上传", async () => {
+test("身份一致（网盘 pickcode 与记录相同）：不该被拦，照常上传", async () => {
   const c = build("ask", { recordPickcode: "same_pc", remotePickcode: "same_pc" });
   await c.server._runUploadMapping(c.mapping, c.store.getConfig());
   assert.equal(c.calls.upload, 1, "没有冲突就该照常上传");

@@ -48,12 +48,12 @@ const DEFAULT_CONFIG = {
   // 迁移期临时开关：旧 .strm 的 v1 播放签名没有 TTL（永久有效），默认拒绝；
   // 打开后会放行 v1，仅用于旧文件还没来得及被同步重写时救急。
   redirect_allow_v1: false,
-  // STRM 反向删除（高风险，默认关闭）：本地 .strm 被删 → 云端对应媒体/字幕/刮削进 115 回收站。
+  // STRM 反向删除（高风险，默认关闭）：本地 .strm 被删 → 网盘对应媒体/字幕/刮削进 115 回收站。
   // 仅认 strm_records 账本，与上传源目录无关；删除全部走 115 回收站可恢复。
   strm_reverse_delete: false,
   // 反向删除轮询间隔（秒，5-300）：默认 10 秒，不在前端设置中暴露。
   strm_delete_poll_seconds: 10,
-  // P0-4 删除意图台账（1.6.1，默认开启，零云端副作用）：
+  // P0-4 删除意图台账（1.6.1，默认开启，零网盘副作用）：
   // 不管 strm_reverse_delete 是开是关，用户删 .strm 都记一条意图，用于
   //   ① 一票否决「删了又被同步重建」；② 后续阶段接执行器时的删除依据。
   // 关闭本键只影响「是否记录」，不会让已记录的意图消失。
@@ -72,9 +72,9 @@ const DEFAULT_CONFIG = {
   strm_retransfer_journal: true,   // 恒开：重传期状态要留痕，不再提供开关
   // B4：自动删除（五条证据全中才动手）。默认关闭；关闭时一律转待确认。
   strm_auto_delete: false,
-  // 一次性迁移标记：老配置里的「自动删除」升级后统一映射成「只提醒」
+  // 一次性迁移标记：老配置里的「自动删除」升级后统一配对成「只提醒」
   strm_auto_delete_migrated: false,
-  // 云端深扫兜底周期（分钟）：目录 uet 未变也会在这个周期后强制下钻一次。默认 24 小时。
+  // 网盘深扫兜底周期（分钟）：目录 uet 未变也会在这个周期后强制下钻一次。默认 24 小时。
   strm_deep_scan_minutes: 1440,
   strm_base_url: "",
   // STRM 播放模式（1.4.2）：redirect=302 直链（115 CDN，默认，等价 1.4.0）；
@@ -445,8 +445,8 @@ class Store {
   }
 
   // ---- STRM 记录 ----
-  // 每生成一个 .strm 就记一条：云端媒体大小/pickcode/云目录/本地输出路径，外加一次
-  // 云端核对的结果（verify_state）。媒体账本与失效清理都以它为准，两者都不打 115 请求。
+  // 每生成一个 .strm 就记一条：网盘媒体大小/pickcode/云目录/本地输出路径，外加一次
+  // 网盘核对的结果（verify_state）。媒体账本与失效清理都以它为准，两者都不打 115 请求。
   getStrmRecords() {
     const records = this._readJson(STRM_RECORDS_KEY);
     return records && typeof records === "object" && !Array.isArray(records) ? records : {};

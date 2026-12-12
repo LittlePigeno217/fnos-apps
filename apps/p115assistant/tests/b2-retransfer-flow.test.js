@@ -3,9 +3,9 @@
 /**
  * B2 重传事务编排：阶段推进、失败停在对应阶段、重启对账
  *
- *   T1 关闭态：事务调用不落盘，台账与播放文件仍按原顺序生成
- *   T2 打开态正常路径：committed → done，台账与播放文件都在
- *   T3 记录写失败：停在提交未完成，播放文件不被改写
+ *   T1 关闭态：事务调用不落盘，台账与 STRM 仍按原顺序生成
+ *   T2 打开态正常路径：committed → done，台账与 STRM 都在
+ *   T3 记录写失败：停在提交未完成，STRM 不被改写
  *   T4 上传失败：事务停在 failed，不标完成
  *   T5 重启对账：未完成事务被标记 interrupted/recovered_at，状态不动
  *   T6 事务落盘失败：_beginRetransfer 返回失败，调用方可以放弃重传
@@ -62,7 +62,7 @@ test.after(() => {
   }
 });
 
-test("T1 关闭态：事务不落盘，台账与播放文件照旧生成", () => {
+test("T1 关闭态：事务不落盘，台账与 STRM 照旧生成", () => {
   const t = build(false);
   const begun = t.server._beginRetransfer("/src/a.mkv", { mapping_id: "m1" });
   assert.equal(begun.disabled, true);
@@ -75,13 +75,13 @@ test("T1 关闭态：事务不落盘，台账与播放文件照旧生成", () =>
     "fake-tx"
   );
   const strmFile = path.join(t.out, "a.strm");
-  assert.equal(fs.existsSync(strmFile), true, "关闭态必须照旧写出播放文件；日志=" + JSON.stringify(t.logs));
+  assert.equal(fs.existsSync(strmFile), true, "关闭态必须照旧写出 STRM；日志=" + JSON.stringify(t.logs));
   const records = t.store.getStrmRecords();
   assert.equal(Object.keys(records).length, 1, "关闭态必须照旧记账");
   assert.equal(fs.existsSync(path.join(t.root, "retransfer_journal.json")), false);
 });
 
-test("T2 打开态正常路径：committed → done，台账与播放文件都在", () => {
+test("T2 打开态正常路径：committed → done，台账与 STRM 都在", () => {
   const t = build(true);
   const begun = t.server._beginRetransfer("/src/a.mkv", { mapping_id: "m1" });
   assert.equal(begun.ok, true);
@@ -100,7 +100,7 @@ test("T2 打开态正常路径：committed → done，台账与播放文件都�
   assert.equal(Object.keys(t.store.getStrmRecords()).length, 1);
 });
 
-test("T3 记录写失败：提交未完成，播放文件不写", () => {
+test("T3 记录写失败：提交未完成，STRM 不写", () => {
   const t = build(true);
   const begun = t.server._beginRetransfer("/src/b.mkv", { mapping_id: "m1" });
   t.store.saveStrmRecords = () => {
@@ -117,7 +117,7 @@ test("T3 记录写失败：提交未完成，播放文件不写", () => {
   const entry = t.server._retransferJournal.get(begun.id);
   assert.equal(entry.state, "committed_pending");
   assert.equal(entry.reason, "ledger_write_failed");
-  assert.equal(fs.existsSync(path.join(t.out, "b.strm")), false, "台账没落盘就不能写播放文件");
+  assert.equal(fs.existsSync(path.join(t.out, "b.strm")), false, "台账没落盘就不能写 STRM");
   assert.ok(t.logs.some((e) => e[0] === "ERROR" && e[1].includes("committed_pending")));
 });
 

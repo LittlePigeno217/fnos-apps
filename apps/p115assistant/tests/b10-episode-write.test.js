@@ -63,7 +63,7 @@ test("剧集目录（第 N 集 + 字幕 + 刮削）能写出 .strm 且零错误"
   const file = path.join(t.out, ep + ".strm");
   assert.equal(fs.existsSync(file), true, "剧集 .strm 必须真的写出来");
   const text = fs.readFileSync(file, "utf8");
-  assert.ok(text.includes("PC-MEDIA"), "内容要指向这集的云端身份");
+  assert.ok(text.includes("PC-MEDIA"), "内容要指向这集的网盘身份");
   assert.ok(fs.existsSync(path.join(t.out, ep + ".srt")), "字幕要一并落盘");
   assert.ok(fs.existsSync(path.join(t.out, "poster.jpg")), "刮削图要一并落盘");
 });

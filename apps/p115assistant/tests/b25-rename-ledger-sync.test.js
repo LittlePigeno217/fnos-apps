@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * 网盘页改名必须同步台账：否则下次同步会把改名后的文件当新文件，旧播放文件成孤儿。
+ * 网盘页改名必须同步台账：否则下次同步会把改名后的文件当新文件，旧 STRM 成孤儿。
  */
 
 const test = require("node:test");
@@ -73,25 +73,25 @@ test("改名后台账记录整体改名：name / rel / cloud_path / path 都跟�
   assert.equal(rec.name, newName);
   assert.equal(rec.rel, "剧/" + newName);
   assert.equal(rec.cloud_path, "/媒体库/剧/" + newName);
-  assert.equal(path.basename(rec.path), "S01E01 - 新名.strm", "本地播放文件也改名");
+  assert.equal(path.basename(rec.path), "S01E01 - 新名.strm", "本地 STRM 也改名");
 });
 
-test("本地播放文件跟着改名，内容里的 file_name 也重写", async () => {
+test("本地 STRM 跟着改名，内容里的 file_name 也重写", async () => {
   const { out, store, server } = setup();
   const oldName = "S01E01 - 旧名.mkv";
   const newName = "S01E01 - 新名.mkv";
   const localOld = seed({ out, store }, oldName);
   const r = await server._syncCloudRename("9001", newName);
   assert.equal(r.renamed, 1, "要实际改名 1 个文件");
-  assert.equal(fs.existsSync(localOld), false, "旧播放文件不应残留");
+  assert.equal(fs.existsSync(localOld), false, "旧 STRM 不应残留");
   const localNew = path.join(out, "剧", "S01E01 - 新名.strm");
-  assert.equal(fs.existsSync(localNew), true, "新播放文件要在");
+  assert.equal(fs.existsSync(localNew), true, "新 STRM 要在");
   const text = fs.readFileSync(localNew, "utf8");
   assert.ok(text.includes("file_name=" + encodeURIComponent(newName)), "内容里的文件名要换成新的");
   assert.match(text, /pickcode=pc1/, "pickcode 不能变");
 });
 
-test("改名到已存在的同名播放文件：不覆盖、不丢记录", async () => {
+test("改名到已存在的同名 STRM：不覆盖、不丢记录", async () => {
   const { out, store, server } = setup();
   const oldName = "旧名.mkv";
   const newName = "新名.mkv";
@@ -121,7 +121,7 @@ test("改名后下一轮同步不会把它当新文件（记录 key 已经对上
   await server._syncCloudRename("9001", newName);
   const records = store.getStrmRecords();
   const rec = Object.values(records)[0];
-  assert.equal(rec.path, path.join(out, "剧", "新名.strm"), "台账路径要指向改名后的播放文件");
+  assert.equal(rec.path, path.join(out, "剧", "新名.strm"), "台账路径要指向改名后的 STRM");
   assert.equal(fs.existsSync(rec.path), true, "台账指向的文件必须真实存在，否则会被当孤儿");
 });
 

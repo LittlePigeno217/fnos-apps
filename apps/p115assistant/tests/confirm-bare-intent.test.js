@@ -2,7 +2,7 @@
 
 /**
  * 1.7.6：确认队列断层修复 —— 裸意图（台账 pending、无墓碑）也能列出并处理。
- * 覆盖：队列合并与字段、云端实况、两个动作生效后不再 blocking、墓碑类行为不变。
+ * 覆盖：队列合并与字段、网盘实况、两个动作生效后不再 blocking、墓碑类行为不变。
  * 约束：不连 115（fake client）、不启动监听、不改真实数据。
  */
 
@@ -75,7 +75,7 @@ function seedIntent(server, outDir, rel) {
   return p;
 }
 
-test("T1 裸意图进确认队列：kind=ledger，带云端路径/记录时间/来源/云端实况", async () => {
+test("T1 裸意图进确认队列：kind=ledger，带网盘路径/记录时间/来源/网盘实况", async () => {
   const env = makeEnv();
   const p = seedIntent(env.server, env.outDir, "D1/x.mkv.strm");
   const list = env.server._strmDeleteWatcher.pendingConfirmList(50);
@@ -87,7 +87,7 @@ test("T1 裸意图进确认队列：kind=ledger，带云端路径/记录时间/�
   assert.ok(Number(hit.detected_at) > 0, "必须带记录时间");
   const res = await env.server.strmDeleteStatus();
   const item = res.data.confirm_queue.items.find((it) => it.path === p);
-  assert.ok(item && item.cloud, "台账类条目必须补上云端实况");
+  assert.ok(item && item.cloud, "台账类条目必须补上网盘实况");
   assert.equal(item.cloud.exists, true);
   assert.equal(item.cloud.size, 2048);
 });
@@ -105,13 +105,13 @@ test("T2 放弃并重建：撤销台账意图，队列消失且不再拦重建",
   assert.equal(after.items.some((it) => it.path === p), false, "放弃后应离开队列");
 });
 
-test("T3 删除云端：裸意图先补墓碑再走既有执行器，成功后不再拦重建", async () => {
+test("T3 删除网盘：裸意图先补墓碑再走既有执行器，成功后不再拦重建", async () => {
   const env = makeEnv({ reverseDelete: true });
   const p = seedIntent(env.server, env.outDir, "D1/x.mkv.strm");
   const r = await env.server.strmDeleteResolve({ action: "confirm", paths: [p] });
   assert.equal(r.success, true);
   assert.equal(r.data.promoted, 1, "应把裸意图补成待确认墓碑");
-  assert.equal(r.data.deleted, 1, "云端删除应成功");
+  assert.equal(r.data.deleted, 1, "网盘删除应成功");
   const flat = env.calls.deleteFile.flat().map(String);
   assert.equal(flat.filter((id) => id === "9").length, 1, "媒体文件只删一次");
   assert.equal(env.server._intents().get(p).state, "deleted");

@@ -11,7 +11,7 @@
  *   L6 级别/来源/时间筛选路径
  *   L7 legacy 记录不渲染，整页旧记录提示
  *   L8 ui-tokens 6/6（样式只用既有令牌）
- *   F1–F4 跟随状态机 / 暂停 / 点击恢复
+ *   F1–F4 跟随状态机 / 暂停 / 点恢复
  *   H5 数据层只保留最近 1500 条
  */
 
@@ -459,7 +459,7 @@ test("F2 暂停后轮询不吸附，按钮提示回到最新", () => {
   assert.ok(html.includes("回到最新 ↓"));
 });
 
-test("F3 点击回到最新：解除暂停、清零计数、滚底", () => {
+test("F3 点回到最新：解除暂停、清零计数、滚底", () => {
   const box = { scrollTop: 0, scrollHeight: 900, clientHeight: 300 };
   const btn = { hidden: false };
   const el = (id) => (id === "recordsTimeline" ? box : (id === "logNewBtn" ? btn : null));

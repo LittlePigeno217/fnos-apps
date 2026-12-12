@@ -80,7 +80,7 @@ test("G5 逻辑：组内文件完全等价（无清晰度/体积/后缀差异）
   assert.equal(plan.manual, true, "无差异应标记需人工判断");
 });
 
-test("G6 逻辑：汇总随勾选变化；scope=local 时云端归零", () => {
+test("G6 逻辑：汇总随勾选变化；scope=local 时网盘归零", () => {
   const api = fnFactory("resolution");
   const p1 = api.dupGlobalPlanFor(makeGroup([
     { path: "/s/1/a.mkv.strm", size: 100, mtime: 1, variant: "1080p/mkv" },
@@ -94,9 +94,9 @@ test("G6 逻辑：汇总随勾选变化；scope=local 时云端归零", () => {
   const one = api.dupGlobalSummaryCalc(plans, new Map([["g1", true]]), "cloud");
   assert.equal(one.groups, 1);
   assert.equal(one.del, 1);
-  assert.equal(one.cloud, 1, "cloud 范围下云端计数 = 1");
+  assert.equal(one.cloud, 1, "cloud 范围下网盘计数 = 1");
   const zero = api.dupGlobalSummaryCalc(plans, new Map([["g1", true]]), "local");
-  assert.equal(zero.cloud, 0, "仅本地时云端计数必须归零");
+  assert.equal(zero.cloud, 0, "仅本地时网盘计数必须归零");
   const both = api.dupGlobalSummaryCalc(plans, new Map([["g1", true], ["g2", true]]), "local");
   assert.equal(both.groups, 2);
   assert.equal(both.del, 2);
@@ -106,7 +106,7 @@ test("G7 面板有筛选（全部/只看需人工判断/只看建议明确）", 
   assert.match(markup, /onclick="dupGlobalSetFilter\('all'\)"/);
   assert.match(markup, /onclick="dupGlobalSetFilter\('manual'\)"/);
   assert.match(markup, /onclick="dupGlobalSetFilter\('clear'\)"/);
-  assert.match(html, /当前筛选下没有需要处理的组/);
+  assert.match(html, /没有匹配的组（当前筛选条件）/);
 });
 
 test("G8 明细行有改选入口「设为保留」，且标注保留/删除与版本标签", () => {
@@ -116,9 +116,9 @@ test("G8 明细行有改选入口「设为保留」，且标注保留/删除与�
   assert.match(script, /esc\(tag\)/);
 });
 
-test("G9 云端危险提示单独一行，且只在 scope=cloud 且有云端删除时出现", () => {
+test("G9 网盘危险提示单独一行，且只在 scope=cloud 且有网盘删除时出现", () => {
   assert.match(markup, /id="dupGlobalDanger"[^>]*hidden/);
-  assert.match(script, /本次还会删除 " \+ t.cloud \+ " 个云端文件/);
+  assert.match(script, /本次还会删除 " \+ t.cloud \+ " 个网盘文件/);
   assert.match(script, /dupGlobalUpdateDanger/);
 });
 
@@ -153,7 +153,7 @@ test("G12 预览容器是卡片墙（复用 .dup-body 网格），有 0 组空�
   assert.ok(html.includes(".dup-body") && html.includes("display: grid"), "复用既有 .dup-body 网格");
   assert.ok(html.includes("min-width: 420px") && html.includes("repeat(2,minmax(0,1fr))"), "中屏两列");
   assert.ok(html.includes("min-width: 768px") && html.includes("repeat(3,minmax(0,1fr))"), "宽屏三列");
-  assert.match(script, /当前筛选下没有需要处理的组/);
+  assert.match(script, /没有匹配的组（当前筛选条件）/);
 });
 
 test("G13 每张卡是 .dup-card，含勾选框（stopPropagation）、指标行、保留行、徽章", () => {

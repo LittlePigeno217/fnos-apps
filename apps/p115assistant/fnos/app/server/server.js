@@ -34,7 +34,7 @@ const {
 } = require("./intent-ledger");
 // 1.7.7：待重建标记（放弃并重建后，自动删除必须停手，直到 .strm 真的回来）
 const { RebuildPending } = require("./rebuild-pending");
-// 统一记录模型（批 1，灰度）：schema/校验/文案/旧字段映射 + records.ndjson 旁路 sink。
+// 统一记录模型（批 1，灰度）：schema/校验/文案/旧字段配对 + records.ndjson 旁路 sink。
 // 默认关闭（P115_RECORDS_SINK），关闭时本模块不产生任何 IO、不建任何文件。
 const recordModel = require("./record-model");
 const { CheckinLedger } = require("./checkin-ledger");
@@ -54,7 +54,7 @@ function posixDirname(value) {
   return text.slice(0, index);
 }
 
-/** 从 .strm 内容解析云端坐标（反向删除兜底）：115 302 地址里的 pickcode/file_name。
+/** 从 .strm 内容解析网盘坐标（反向删除兜底）：115 302 地址里的 pickcode/file_name。
  * 兼容 pc/name 别名；解析不出任何坐标返回 null（调用方标记 unresolved，绝不猜着删）。 */
 function parseStrmCoordinates(text) {
   const raw = String(text || "").trim();
@@ -79,7 +79,7 @@ function parseStrmCoordinates(text) {
   return { pickcode, name };
 }
 
-/** STRM 路径 sanitize（TOP4）：云端文件/目录名不可信，可能含 ../、分隔符、控制字符 →
+/** STRM 路径 sanitize（TOP4）：网盘文件/目录名不可信，可能含 ../、分隔符、控制字符 →
  * 逐段清洗，剔除路径穿越与非法字符，保证输出只落在目标目录内。 */
 function sanitizeStrmSegment(seg) {
   let s = String(seg == null ? "" : seg).replace(/\u0000/g, "");
@@ -107,7 +107,7 @@ function strmOutName(sanRel, keepExt) {
   return sanRel.replace(/\.[^.]+$/, "") + ".strm";
 }
 
-/** STRM 附带云端字幕（播放器自动加载）的扩展名白名单。 */
+/** STRM 附带网盘字幕（播放器自动加载）的扩展名白名单。 */
 const SUBTITLE_EXT = new Set([".srt", ".ass", ".ssa", ".sup", ".vtt"]);
 
 /** 是否为 Kodi/Emby/Jellyfin 风格固定刮削名（有界白名单，避免误复制截图等无关图片）。
@@ -150,11 +150,11 @@ const DEFAULT_MEDIA_EXT_SUPERSET = new Set([
 /** 子树判定的边界：超深度/超条目一律当作"还有媒体"（fail-closed，不猜）。 */
 const FIXED_SCRAPE_SCAN_MAX_DEPTH = 6;
 const FIXED_SCRAPE_SCAN_MAX_ENTRIES = 20000;
-/** 固定名清理的告警阈值：正常一轮极少有目录真的空了，几十个目录同时空更像映射/挂载异常。 */
+/** 固定名清理的告警阈值：正常一轮极少有目录真的空了，几十个目录同时空更像配对/挂载异常。 */
 const FIXED_SCRAPE_MAX_DIRS = 20;
 const FIXED_SCRAPE_MAX_FILES = 50;
 
-/** 判断云端同目录下的附件是否属于「刮削元数据」：满足任一条件即可——
+/** 判断网盘同目录下的附件是否属于「刮削元数据」：满足任一条件即可——
  *  1) 固定刮削名（movie.nfo / poster.jpg 等）；
  *  2) 与媒体文件去扩展同名（大小写不敏感）的 .nfo/.jpg/.png/.webp；
  *  3) 媒体名去扩展 + 成人库刮削后缀（-poster/-fanart/-thumb 等，大小写不敏感，
@@ -174,8 +174,8 @@ function isScrapeSidecar(cloudName, mediaBaseLower) {
   return SCRAPE_SUFFIXES.includes(base.slice(prefix.length));
 }
 
-/** 1.6.11（#17）：配置里**存在**的映射 id 集合（含已禁用的）。
- *  用途：识别"映射已被删除、账本里还留着"的孤儿记录 —— 这些记录不该再产生意图、
+/** 1.6.11（#17）：配置里**存在**的配对 id 集合（含已禁用的）。
+ *  用途：识别"配对已被删除、账本里还留着"的孤儿记录 —— 这些记录不该再产生意图、
  *  也不该把它们的 target_dir 当成扫描根。注意：**不动 records 本身**（那是产品决策）。 */
 function mappingIdsInConfig(config) {
   const ids = new Set();
@@ -255,7 +255,7 @@ const PUBLIC_CONFIG_FIELDS = new Set([
 const CONFIG_LABELS = {
   enabled: "总开关", records_sink_enabled: "事务记录", dup_enabled: "查重功能",
   rate_limit_profile: "限流策略", upload_mappings: "上传配对",
-  upload_include_sidecars: "附属文件", upload_generate_strm: "上传后生成播放文件",
+  upload_include_sidecars: "附属文件", upload_generate_strm: "上传后生成 STRM",
   upload_delete_source: "上传后删除源文件", strm_reverse_delete: "反向删除",
   strm_delete_poll_seconds: "反向删除检查间隔", strm_intent_retention_days: "事务记录保留天数",
   strm_shadow_ledger: "同步情况检查",
@@ -263,7 +263,7 @@ const CONFIG_LABELS = {
   strm_shadow_interval_seconds: "同步检查间隔", strm_shadow_max_items: "同步检查条目上限",
   upload_conflict_policy: "身份冲突处理方式", upload_media_extensions: "媒体扩展名",
   upload_sidecar_extensions: "附属文件扩展名", upload_risk_profile: "上传风控",
-  watch_enabled: "文件监听", strm_mappings: "播放文件配对", strm_incremental: "增量生成",
+  watch_enabled: "文件监听", strm_mappings: "STRM 配对", strm_incremental: "增量生成",
   strm_copy_sidecar: "附带字幕与海报", strm_timing: "性能计时",
   cleanup_after_hotfix: "热更后自动清理备份",   strm_cleanup_sidecars: "清理附属文件", strm_play_mode: "播放方式", strm_base_url: "播放地址",
   relay_port: "中转端口", checkin_enabled: "自动签到", checkin_time_range: "签到时段",
@@ -314,8 +314,8 @@ const EDITABLE_CONFIG_FIELDS = new Set([
   "relay_port",
 ]);
 
-// ── STRM 反向删除（本地 .strm 已删 → 云端媒体进 115 回收站）硬限制 ──
-// 单轮最多处理 200 个候选，避免一次性对云端发起过多删除；轮询间隔 5-300 秒。
+// ── STRM 反向删除（本地 .strm 已删 → 网盘媒体进 115 回收站）硬限制 ──
+// 单轮最多处理 200 个候选，避免一次性对网盘发起过多删除；轮询间隔 5-300 秒。
 const STRM_DELETE_MAX_PER_TICK = 200;
 const STRM_DELETE_DEFAULT_SECONDS = 10;
 const STRM_DELETE_MIN_SECONDS = 5;
@@ -340,8 +340,8 @@ const DUP_ID_STOPWORD_RE = new RegExp("\\b(?:" + DUP_ID_STOPWORDS.join("|") + ")
 /** 1.6.14：把"其他"拆开的全局计数器。只在分段计时开关打开时累加（PERF.on）。
  *  为什么用全局而不是逐个函数传参：像快照读写、日志落盘发生在**别的对象/定时器**里
  *  （_strmDeleteWatcher 的 tick），它们同步阻塞事件循环、直接抬高整轮同步的墙钟时间，
- *  但并不在任何一段的调用栈里 —— 只能在发生处计数，再在映射结束时取差值。 */
-/** M0 观测：事件循环延迟直方图 + 云端等待累计（只读，不改变任何行为）。 */
+ *  但并不在任何一段的调用栈里 —— 只能在发生处计数，再在配对结束时取差值。 */
+/** M0 观测：事件循环延迟直方图 + 网盘等待累计（只读，不改变任何行为）。 */
 let __loopHist = null;
 try {
   const { monitorEventLoopDelay } = require("node:perf_hooks");
@@ -386,8 +386,8 @@ const STRM_WATCH_MAX_DIRS = 2000;
 const STRM_SYNC_CLEANUP_GRACE_MS = 5000;
 
 // ── 1.6.3 数据安全守卫（真机校验矩阵 DC/SC 批次的代码侧修复）────────────────
-// 事件级根目录守卫：删除动作前必须证明「映射源输出根」本身可读且身份未变。
-// 拒绝时一律不删、记 WARN、降为 pending_confirm（人工确认才动云端）。
+// 事件级根目录守卫：删除动作前必须证明「配对源输出根」本身可读且身份未变。
+// 拒绝时一律不删、记 WARN、降为 pending_confirm（人工确认才动网盘）。
 // 身份 = (dev, ino) + realpath，基线在启用/进程启动时对根目录做第一次观测时建立；
 // 卸载重挂、软链改指向、上层整目录改名/替换都会让身份对不上 → 不删。
 // 守卫每次都现探（stat + opendir 各一次系统调用，远低于一次 115 请求），
@@ -399,17 +399,17 @@ const STRM_ROOT_GUARD_LOG_MS = 5000;
 const STRM_BREAKER_WINDOW_MS = 30000;
 const STRM_BREAKER_MAX_EVENTS = 50;
 // 事件批次的执行冷却：同一输出根的事件先攒 STRM_WATCH_DRAIN_SETTLE_MS 再执行一次 drain。
-// 目的是让「批量 rm/mv 产生的一串事件」在动云端之前就被熔断整体看见 —— 逐个事件立即执行
+// 目的是让「批量 rm/mv 产生的一串事件」在动网盘之前就被熔断整体看见 —— 逐个事件立即执行
 // 会让先到的几十条在熔断触发前就被删掉。单文件删除仍约 300ms(防抖)+800ms(冷却)≈1.1s 执行，
 // 与既有「1~2 秒内自动删除」的承诺一致；10s 轮询继续作为漏事件的兜底。
 const STRM_WATCH_DRAIN_SETTLE_MS = 800;
 const BROWSE_CACHE_TTL_MS = 90 * 1000;   // 1.6.6：浏览缓存 TTL（原来无 TTL；上传/反向删除后界面长期旧列表）
-// 1.7.6：确认队列里「台账类」条目的云端实况缓存（只读列目录，避免每次轮询都打 115）。
+// 1.7.6：确认队列里「台账类」条目的网盘实况缓存（只读列目录，避免每次轮询都打 115）。
 const CONFIRM_CLOUD_TTL_MS = 60 * 1000;
 // ── 1.6.8 清理安全阀（对齐 MoviePilot p115strmhelper 的三道闸）────────────────
 // 目的：把"删除的安全性"从"靠逐条记录"换成"靠统计学保护"。
 // 阈值做成模块常量、不新增配置键（配置项已经够多，且这几个值需要"不可随手调大"）。
-const STRM_CLEANUP_ABS_FLOOR = 10;        // 候选 ≤10 个时永不因比例触发（小映射/日常小改动不该被打断）
+const STRM_CLEANUP_ABS_FLOOR = 10;        // 候选 ≤10 个时永不因比例触发（小配对/日常小改动不该被打断）
 const STRM_CLEANUP_RATIO_MAX = 0.02;      // 候选 /(expected+候选) > 2% 视为异常（3013 库 ≈ 60 个）
 const STRM_CLEANUP_CV_MAX = 1.0;          // 连续三次删除量的变异系数上限
 const STRM_CLEANUP_CV_MIN_MEAN = 3;       // 均值 <3 时 CV 无意义（0/0/5 这类小打小闹一律放行）
@@ -451,12 +451,12 @@ class FileWatcher {
     this._interval = setInterval(() => this._tick(), this._intervalMs);
     this._started = true;
     setImmediate(() => this._tick());  // 立即跑第一轮
-    // P1 断点续跑：上次没传成功的文件所在映射，启动后立刻补跑一轮
+    // P1 断点续跑：上次没传成功的文件所在配对，启动后立刻补跑一轮
     try {
       const ids = this._server._uploadDirty.mappingIds();
       if (ids.length) {
         for (const id of ids) this._server._uploadWorker.submit(id);
-        console.log(`[FileWatcher] 发现 ${ids.length} 个映射有未完成上传，已续跑`);
+        console.log(`[FileWatcher] 发现 ${ids.length} 个配对有未完成上传，已续跑`);
       }
     } catch (err) { /* 续跑失败由下一轮轮询兜底 */ }
     console.log(`[FileWatcher] 已启动，轮询间隔 ${this._intervalMs / 1000}s`);
@@ -513,7 +513,7 @@ class FileWatcher {
             `记录读取 ${this._server._fmtMs(d("recordsReadMs"))}，清单写入 ${this._server._fmtMs(d("snapWriteMs"))}`);
         }
       } catch (err) {
-        console.warn(`[FileWatcher] 扫描映射 ${mapping.name} 异常：${err.message}`);
+        console.warn(`[FileWatcher] 扫描配对 ${mapping.name} 异常：${err.message}`);
       }
     }
   }
@@ -540,7 +540,7 @@ class FileWatcher {
       currentSnapshot.set(relPath, stat.size);
     }, { mappingId });
 
-    // 获取或初始化该映射的快照状态
+    // 获取或初始化该配对的快照状态
     if (!this._snapshots.has(mappingId)) {
       this._snapshots.set(mappingId, { ts: now, snapshot: new Map(), pending: new Map(), baseline: true });
     }
@@ -552,7 +552,7 @@ class FileWatcher {
 
     if (isBaseline) {
       // 基线：区分首次配置与重启恢复。
-      //  - 首次配置（watcher_state 无该映射）→ 只建快照，避免把目录历史文件突击上传
+      //  - 首次配置（watcher_state 无该配对）→ 只建快照，避免把目录历史文件突击上传
       //  - 重启恢复（watcher_state 已 active）→ 用持久化上传记录核对，把「无记录」文件
       //    视为待上传（补传），防止上传任务执行期间应用重启后剩余文件被基线吞掉
       const stateEntry = this._state[mappingId];
@@ -639,7 +639,7 @@ class FileWatcher {
 
     // 有稳定新文件 → 触发一次扫描
     if (hasNewFiles) {
-      console.log(`[FileWatcher] 映射 ${mapping.name} 检测到新增文件，触发上传扫描`);
+      console.log(`[FileWatcher] 配对 ${mapping.name} 检测到新增文件，触发上传扫描`);
       this._server._uploadWorker.submit(mappingId);
     }
   }
@@ -719,15 +719,15 @@ class FileWatcher {
 /**
  * STRM 反向删除监听（1.4.9：事件驱动 + 墓碑）。
  *
- * 事件：对每个启用映射的 target_dir 建立 fs.watch({recursive:true})；.strm 消失后
+ * 事件：对每个启用配对的 target_dir 建立 fs.watch({recursive:true})；.strm 消失后
  * 300ms 复核仍不存在 → 立即写墓碑并处理。监听建立失败（ENOSPC、平台不支持递归等）
  * 只记 WARN，自动退回 10s 快照轮询，异常绝不冒泡。
  *
  * 墓碑：<data>/strm_delete_tombstones.json，key=绝对 .strm 路径。它是「删除意图」的
- * 持久事实源：删除成功后同步不得把 .strm 写回来；处理成功/云端已不存在时移除，
+ * 持久事实源：删除成功后同步不得把 .strm 写回来；处理成功/网盘已不存在时移除，
  * 失败累加 attempts，满 5 次标记 failed 等手动重试。
  *
- * 快照 <data>/strm_watch_snapshot.json 继续记录磁盘上仍存在的 .strm 云端坐标，
+ * 快照 <data>/strm_watch_snapshot.json 继续记录磁盘上仍存在的 .strm 网盘坐标，
  * 用于发现停机期间被删的 .strm（转墓碑）以及进程重启后的兜底。
  */
 class StrmDeleteWatcher {
@@ -755,7 +755,7 @@ class StrmDeleteWatcher {
     // _tick 是另一个定时器（默认 10s 一轮，可配到 300s），生命周期不同频，所以单列一份带 TTL 的。
     // 绝对路径 -> 过期时间（epoch ms）。命中即消费，过期即失效，绝不跨进程（重启清空）。
     this._selfCleaned = new Map();
-    this._unresolvedLogged = new Set(); // 解析不出云端坐标的路径（每个只告警一次）
+    this._unresolvedLogged = new Set(); // 解析不出网盘坐标的路径（每个只告警一次）
     this._baselineAt = 0;             // P0-0 删除判定基准（epoch ms），0=尚未建立
     this._lastResetReason = "";       // 最近一次基准重置原因（enable / start）
     this._lastBaselineReset = null;   // 最近一次基准重置结果（status 只读展示用）
@@ -866,7 +866,7 @@ class StrmDeleteWatcher {
       } else if (tombstone.armed !== false) {
         kept += 1;
       }
-      // 基准之前产生的墓碑即使继续执行，也必须晚于基准才允许动云端
+      // 基准之前产生的墓碑即使继续执行，也必须晚于基准才允许动网盘
       if (!tombstone.baseline_at) tombstone.baseline_at = now;
       void key;
     }
@@ -919,7 +919,7 @@ class StrmDeleteWatcher {
     return this._snapshot;
   }
 
-  /** 上传成功后同步快照里该路径的云端身份（重传覆盖换 pickcode 后，反向删除才不会当成失配）。 */
+  /** 上传成功后同步快照里该路径的网盘身份（重传覆盖换 pickcode 后，反向删除才不会当成失配）。 */
   updateSnapshotIdentity(filePath, identity) {
     try {
       const snapshot = this._ensureSnapshot();
@@ -1037,7 +1037,7 @@ class StrmDeleteWatcher {
     const tombstones = this._ensureTombstones();
     const existing = tombstones[key];
     if (existing && typeof existing === "object") {
-      // 已存在（失败重试/重复事件）：刷新云端坐标，保留重试状态
+      // 已存在（失败重试/重复事件）：刷新网盘坐标，保留重试状态
       Object.assign(existing, this._pickEntry(entry));
       existing.path = key;
       if (!existing.ts) existing.ts = Date.now();
@@ -1119,8 +1119,8 @@ class StrmDeleteWatcher {
     return dirs;
   }
 
-  /** 本轮需要扫描的根目录：启用映射的 target_dir + 账本记录的 target_dir（兼容旧记录）。
-   * 每条根尽量带上所属映射，供无账本 .strm 反推云端坐标（source_path/source_cid）。 */
+  /** 本轮需要扫描的根目录：启用配对的 target_dir + 账本记录的 target_dir（兼容旧记录）。
+   * 每条根尽量带上所属配对，供无账本 .strm 反推网盘坐标（source_path/source_cid）。 */
   /** 1.6.11（#17）：见模块级 mappingIdsInConfig()。 */
   _mappingIdsInConfig(config) {
     return mappingIdsInConfig(config);
@@ -1158,7 +1158,7 @@ class StrmDeleteWatcher {
     for (const record of Object.values(records || {})) {
       if (!record || typeof record !== "object") continue;
       const mappingId = String(record.mapping_id || "");
-      // 1.6.11（#17）：映射已删除 → 跳过该孤儿记录（否则会把废弃目录当扫描根）
+      // 1.6.11（#17）：配对已删除 → 跳过该孤儿记录（否则会把废弃目录当扫描根）
       if (mappingId && !knownIds.has(mappingId)) continue;
       add(record.target_dir, byId.get(mappingId) || null, mappingId);
     }
@@ -1168,7 +1168,7 @@ class StrmDeleteWatcher {
   // ── 1.6.3 输出根守卫 + 事件级熔断 ──
 
   /** 建立/维护输出根的身份基线。首次观测即基线；已存在的不覆盖（否则被替换的
-   *  目录会静默取得新身份，守卫就失去意义）。映射目录被移除时同步丢弃旧基线。 */
+   *  目录会静默取得新身份，守卫就失去意义）。配对目录被移除时同步丢弃旧基线。 */
   _rememberRootIdentities(roots) {
     const live = new Set();
     for (const raw of roots || []) {
@@ -1197,7 +1197,7 @@ class StrmDeleteWatcher {
     }
   }
 
-  /** .strm 所属输出根：启用映射的 target_dir 中最长前缀匹配。归属不明返回 "". */
+  /** .strm 所属输出根：启用配对的 target_dir 中最长前缀匹配。归属不明返回 "". */
   _ownerRootFor(filePath) {
     let config;
     try { config = this._server.store.getConfig(); } catch { return ""; }
@@ -1263,7 +1263,7 @@ class StrmDeleteWatcher {
    *  这是本批的**主防线**。真实致命场景不是挂载断开（那条走轮询 + pending_confirm，安全），
    *  而是「根目录好端端可读、一批 .strm 被 rm/mv 并产生事件」：先到的几十个事件已经落了
    *  armed 墓碑，靠「只拦后续事件」根本来不及。所以触发时立刻把这批一起冻结，
-   *  代价是多一次人工确认，收益是成批清理不会自动打到云端。
+   *  代价是多一次人工确认，收益是成批清理不会自动打到网盘。
    */
   _freezeBatchForRoot(root, reason, now) {
     const key = String(root || "");
@@ -1324,7 +1324,7 @@ class StrmDeleteWatcher {
       );
       this._server.recordLog(
         `反向删除熔断：${path.basename(key)} 短时间内 ${state.hits.length} 个 .strm 失效，` +
-        `已冻结 ${frozen} 条待人工确认（云端未改动）`,
+        `已冻结 ${frozen} 条待人工确认（网盘未改动）`,
         "WARN", "STRM"
       );
       return true;
@@ -1351,9 +1351,9 @@ class StrmDeleteWatcher {
     const now = Date.now();
     if (now - (this._rootGuardWarnAt.get(warnKey) || 0) >= STRM_ROOT_GUARD_LOG_MS) {
       this._rootGuardWarnAt.set(warnKey, now);
-      console.warn(`[STRM] 反向删除已拦截（${source}）：${reason} → 不删云端，转人工确认`);
+      console.warn(`[STRM] 反向删除已拦截（${source}）：${reason} → 不删网盘，转人工确认`);
       this._server.recordLog(
-        `反向删除已拦截：${path.basename(filePath)}（${reason}）；云端未改动，已放进「等你决定」列表`,
+        `反向删除已拦截：${path.basename(filePath)}（${reason}）；网盘未改动，已放进「等你决定」列表`,
         "WARN", "STRM"
       );
     }
@@ -1365,7 +1365,7 @@ class StrmDeleteWatcher {
     this._guardDegraded += 1;
     const tombstone = this._addTombstone(filePath, entry, {
       origin: "watch",
-      armed: false,                 // 冻结：只有用户显式确认才可能动云端
+      armed: false,                 // 冻结：只有用户显式确认才可能动网盘
       state: "pending_confirm",
     });
     if (!tombstone) return "rebuild_pending";   // 1.7.7：待重建中，不进待确认队列
@@ -1388,9 +1388,9 @@ class StrmDeleteWatcher {
     const last = this._rootGuardWarnAt.get(warnKey) || 0;
     if (now - last >= STRM_ROOT_GUARD_LOG_MS) {
       this._rootGuardWarnAt.set(warnKey, now);
-      console.warn(`[STRM] 反向删除已拦截（${source || "watch-guard"}）：${reason} → 不删云端，转人工确认`);
+      console.warn(`[STRM] 反向删除已拦截（${source || "watch-guard"}）：${reason} → 不删网盘，转人工确认`);
       this._server.recordLog(
-        `反向删除已拦截：${path.basename(filePath)}（${reason}）；云端未改动，已放进「等你决定」列表`,
+        `反向删除已拦截：${path.basename(filePath)}（${reason}）；网盘未改动，已放进「等你决定」列表`,
         "WARN", "STRM"
       );
     }
@@ -1398,7 +1398,7 @@ class StrmDeleteWatcher {
   }
 
   /** 递归扫描一个根目录下的全部 .strm，重建快照。
-   *  坐标优先级：账本同路径记录 → .strm 内容参数（cloud_dir = 映射源路径 + 相对子目录）；
+   *  坐标优先级：账本同路径记录 → .strm 内容参数（cloud_dir = 配对源路径 + 相对子目录）；
    *  两者都没有 → unresolved（只记一次日志，永不参与删除）。 */
   async _scanStrmRoot(rootInfo, recordsByPath, snapshot, diskPaths, scannedDirs) {
     // 每 25ms 让出一次事件循环：全量遍历 882 目录 / 3000+ 文件不再把后端整段堵住
@@ -1545,7 +1545,7 @@ class StrmDeleteWatcher {
     return false;
   }
 
-  /** 枚举需要逐目录监听的目录（映射输出根 + 全部子目录），最多 STRM_WATCH_MAX_DIRS 个。 */
+  /** 枚举需要逐目录监听的目录（配对输出根 + 全部子目录），最多 STRM_WATCH_MAX_DIRS 个。 */
   _listWatchDirs(roots) {
     const dirs = [];
     const seen = new Set();
@@ -1585,7 +1585,7 @@ class StrmDeleteWatcher {
     return dirs.slice(0, STRM_WATCH_MAX_DIRS);
   }
 
-  /** 按当前配置对齐监听目录：多映射同一目录只建一个 watch；新增子目录补监听、消失的关闭。
+  /** 按当前配置对齐监听目录：多配对同一目录只建一个 watch；新增子目录补监听、消失的关闭。
    * 逐目录 non-recursive：Node 的 recursive 监听在部分平台不覆盖监听后新建的子目录。 */
   syncWatchTargets() {
     if (!this._running) return;
@@ -1698,19 +1698,19 @@ class StrmDeleteWatcher {
       // 查重「只清本地」产生的删除：带 selfDeleted 标记，一律当自己人，不进反向删除
       if (dup.selfDeleted === true) {
         this.noteSelfCleaned(key);
-        return false;   // 自己人删的：不排云端、不建墓碑
+        return false;   // 自己人删的：不排网盘、不建墓碑
       }
       if (dup.cloudDelete !== "pending" || config.strm_reverse_delete !== true || !dup.coords?.pickcode || !dup.coords?.source_cid) return false;
       if (this.tombstoneFor(key) || this._server._intents().get(key)) return true;
       entry = this._pickEntry({...dup.coords,name:"",dup_exact:true});
     } else entry = this._lookupTrackedEntry(key);
-    // B4：这条云端文件是用户在网盘页删的 → 不是「本地被删」，直接清账本，不排队、不删云端。
+    // B4：这条网盘文件是用户在网盘页删的 → 不是「本地被删」，直接清账本，不排队、不删网盘。
     if (this._isCloudDeletedByUser(key, entry)) {
       this.noteSelfCleaned(key);
       this._removeEntry(key);
       this._removeRecordByPath(key);
       this._server.recordLog(
-        "跳过反向删除（云端文件是你在网盘页删的）：" + path.basename(key), "INFO", "STRM"
+        "跳过反向删除（网盘文件是你在网盘页删的）：" + path.basename(key), "INFO", "STRM"
       );
       return false;
     }
@@ -1726,7 +1726,7 @@ class StrmDeleteWatcher {
       if (recorded) {
         this._server._markDeleteIntent(key, "unresolved", {
           source: "watch-unresolved",
-          last_error: `云端坐标解析失败：${reason}`,
+          last_error: `网盘坐标解析失败：${reason}`,
         });
       }
       return;
@@ -1738,25 +1738,25 @@ class StrmDeleteWatcher {
     if (config.strm_reverse_delete !== true) {
       if (recorded) {
         this._server.recordLog(
-          `已记录删除意图（反向删除开关关闭，云端未改动）：${path.basename(key)}`, "INFO", "STRM"
+          `已记录删除意图（反向删除开关关闭，网盘未改动）：${path.basename(key)}`, "INFO", "STRM"
         );
       }
       return;
     }
     if (!recorded) {
-      console.warn(`[STRM] 反向删除：删除意图落盘失败，本次不改动云端：${path.basename(key)}`);
+      console.warn(`[STRM] 反向删除：删除意图落盘失败，本次不改动网盘：${path.basename(key)}`);
       return;
     }
-    // 「只提醒」档：只留意图与日志，不建墓碑、不动云端
+    // 「只提醒」档：只留意图与日志，不建墓碑、不动网盘
     try {
       if (!this._server._autoDeleteEffective().enabled) {
         this._server.recordLog(
-          "自动删除未启用（旧配置）：本地播放文件已删，云端未改动（" + path.basename(key) + "）", "INFO", "STRM"
+          "自动删除未启用（旧配置）：本地 STRM 已删，网盘未改动（" + path.basename(key) + "）", "INFO", "STRM"
         );
         return true;
       }
     } catch (err) { /* 状态读不到就按原流程 */ }
-    // 1.6.3：动云端前的两道闸门（此前只有单路径 existsSync，挂载一断就整批误删）。
+    // 1.6.3：动网盘前的两道闸门（此前只有单路径 existsSync，挂载一断就整批误删）。
     // 闸门 1：输出根必须可读且身份未变 —— 根不可读时的「文件不存在」不是删除证据。
     const ownerRoot = this._ownerRootFor(key);
     const guard = this._verifyOutputRoot(ownerRoot);
@@ -1989,7 +1989,7 @@ class StrmDeleteWatcher {
     }
   }
 
-  /** 只计数（云端本来就没有 / 坐标解析不出 / 调用失败）。 */
+  /** 只计数（网盘本来就没有 / 坐标解析不出 / 调用失败）。 */
   _bumpRun(field) {
     if (!this._runAcc) return;
     if (["absent", "unresolved", "failed"].indexOf(field) < 0) return;
@@ -2044,7 +2044,7 @@ class StrmDeleteWatcher {
       // 目录监听随目录树对齐：新增子目录补监听，消失的关闭（逐目录 non-recursive）
       this.syncWatchTargets();
 
-      // 0) 本地 .strm 又出现（用户恢复）→ 撤销删除意图与墓碑，不碰云端
+      // 0) 本地 .strm 又出现（用户恢复）→ 撤销删除意图与墓碑，不碰网盘
       for (const key of Object.keys(tombstones)) {
         let exists = false;
         try { exists = fs.existsSync(key); } catch { exists = false; }
@@ -2057,8 +2057,8 @@ class StrmDeleteWatcher {
       // 0.5) P0-5：解析失败留下的意图，只要文件重新出现在磁盘上就撤销（避免永久否决重建）。
       this._server._reviveResolveFailedIfRestored();
 
-      // 1) 以磁盘为准重建快照：遍历每个启用映射的输出目录，收集全部 .strm。
-      //    坐标优先取账本；无账本则解析 .strm 内容（pickcode/file_name + 映射源路径反推云目录）。
+      // 1) 以磁盘为准重建快照：遍历每个启用配对的输出目录，收集全部 .strm。
+      //    坐标优先取账本；无账本则解析 .strm 内容（pickcode/file_name + 配对源路径反推云目录）。
       //    两者都解析不出 → unresolved，只记录、永不参与删除。
       const recordsByPath = new Map();
       for (const record of Object.values(records)) {
@@ -2070,7 +2070,7 @@ class StrmDeleteWatcher {
       const roots = this._collectScanRoots(config, records);
       const scannedDirs = new Set();
       const diskPaths = new Set();
-      // M0 观测：本轮遍历/账本/云端等待耗时，纯计量
+      // M0 观测：本轮遍历/账本/网盘等待耗时，纯计量
       const __tickT0 = Date.now();
       const __tickPerf0 = perfSnapshot();
       for (const rootInfo of roots) {
@@ -2087,7 +2087,7 @@ class StrmDeleteWatcher {
       let total = await this._drainTombstones(STRM_DELETE_MAX_PER_TICK, false, attempted);
 
       // 3) 快照有、磁盘已无 → 转墓碑。只有「本轮确实扫描过」的目录才允许推断删除，
-      //    目标目录未挂载/不可读时保留快照，绝不误删云端。
+      //    目标目录未挂载/不可读时保留快照，绝不误删网盘。
       for (const filePath of Object.keys(snapshot)) {
         const entry = snapshot[filePath] || {};
         if (yieldTick()) await new Promise((resolve) => setImmediate(resolve));
@@ -2127,11 +2127,11 @@ class StrmDeleteWatcher {
           if (this._server._recordDeleteIntent(filePath, entry, "scan-unresolved")) {
             this._server._markDeleteIntent(filePath, "unresolved", {
               source: "scan-unresolved",
-              last_error: `云端坐标解析失败：${reason}`,
+              last_error: `网盘坐标解析失败：${reason}`,
             });
           }
           delete snapshot[filePath];
-          continue;   // 解析不出云端坐标：只记录、不删除
+          continue;   // 解析不出网盘坐标：只记录、不删除
         }
         // P0-0：只认「基准之后仍在磁盘上出现过」的条目。关闭期间（或进程停机期间）
         // 被删掉的 .strm 其 seen_at 停在关闭前，这里直接不追认。
@@ -2150,12 +2150,12 @@ class StrmDeleteWatcher {
           });
           continue;
         }
-        // B4：云端文件是用户在网盘页删的 → 清掉本地残留与账本，不进待确认、不写意图
+        // B4：网盘文件是用户在网盘页删的 → 清掉本地残留与账本，不进待确认、不写意图
         if (this._isCloudDeletedByUser(filePath, entry)) {
           delete snapshot[filePath];
           this._removeRecordByPath(filePath);
           this._server.recordLog(
-            "跳过反向删除（云端文件是你在网盘页删的）：" + path.basename(filePath), "INFO", "STRM"
+            "跳过反向删除（网盘文件是你在网盘页删的）：" + path.basename(filePath), "INFO", "STRM"
           );
           continue;
         }
@@ -2176,7 +2176,7 @@ class StrmDeleteWatcher {
         try {
           if (!this._server._autoDeleteEffective().enabled) {
             this._server.recordLog(
-              "自动删除未启用（旧配置）：本地播放文件不见了，云端未改动（" + path.basename(filePath) + "）", "INFO", "STRM"
+              "自动删除未启用（旧配置）：本地 STRM 不见了，网盘未改动（" + path.basename(filePath) + "）", "INFO", "STRM"
             );
             continue;
           }
@@ -2211,7 +2211,7 @@ class StrmDeleteWatcher {
           console.log(
             `[自动检查] 本轮偏慢：用时 ${this._server._fmtMs(__tickTotal)}，` +
               `检查 ${scannedDirs.size} 个目录 / ${diskPaths.size} 个文件，` +
-              `云端请求 ${cloudN} 次共 ${this._server._fmtMs(cloudMs)}`
+              `网盘请求 ${cloudN} 次共 ${this._server._fmtMs(cloudMs)}`
           );
         }
       } catch (err) { /* 观测失败不影响轮询 */ }
@@ -2222,7 +2222,7 @@ class StrmDeleteWatcher {
   }
 
   /** 用户显式确认执行。
-   *  onlyPaths 有值 = 用户在待确认列表里指名确认（含 E2 扫描级），这才允许动云端。
+   *  onlyPaths 有值 = 用户在待确认列表里指名确认（含 E2 扫描级），这才允许动网盘。
    *  onlyPaths 为空 = 「立即处理」按钮：只处理待执行/失败条目，**不**顺带把
    *  扫描级待确认一起删掉（D13：E2 必须逐个/显式确认，不能被一个按钮扫走）。 */
   async retryPending(onlyPaths) {
@@ -2281,7 +2281,7 @@ class StrmDeleteWatcher {
     return summary;
   }
 
-  /** D13「放弃并重建」：撤销待确认条目 → 下次同步正常重建 .strm，云端不动。
+  /** D13「放弃并重建」：撤销待确认条目 → 下次同步正常重建 .strm，网盘不动。
    *  只处理待确认（E2）条目；E1 待执行条目要用「立即处理」，不能误放弃。 */
   dismissPending(onlyPaths) {
     const tombstones = this._ensureTombstones();
@@ -2305,19 +2305,19 @@ class StrmDeleteWatcher {
     }
     if (dismissed > 0) {
       this._saveTombstones();
-      // B3/R6-1：放弃的路径给 24 小时「待重建保护」，期间不自动删云端
+      // B3/R6-1：放弃的路径给 24 小时「待重建保护」，期间不自动删网盘
       if (this._server._journalEnabled()) {
         try {
           this._server._setRebuildGuard(dismissedPaths, 24);
         } catch (err) { /* 保护打不上不影响放弃 */ }
       }
-      // B3/R6-1：放弃的路径给 24 小时「待重建保护」，期间不自动删云端
+      // B3/R6-1：放弃的路径给 24 小时「待重建保护」，期间不自动删网盘
       if (this._server._journalEnabled()) {
         try {
           this._server._setRebuildGuard(Array.from(dismissedPaths), 24);
         } catch (err) { /* 保护打不上不影响放弃 */ }
       }
-      this._server.recordLog(`已放弃 ${dismissed} 条待处理删除，下次同步会重建播放文件`, "INFO", "STRM");
+      this._server.recordLog(`已放弃 ${dismissed} 条待处理删除，下次同步会重建 STRM`, "INFO", "STRM");
     }
     return { dismissed };
   }
@@ -2349,7 +2349,7 @@ class StrmDeleteWatcher {
       });
     }
     // 1.7.6：裸意图（台账 state=pending 且没有墓碑）以前既看不见、按钮也命中不了，
-    // 却照样一票否决重建。这里把它们并入同一队列，交给同一组「删除云端 / 放弃并重建」动作。
+    // 却照样一票否决重建。这里把它们并入同一队列，交给同一组「删除网盘 / 放弃并重建」动作。
     try {
       const cache = this._server._confirmCloudCache instanceof Map ? this._server._confirmCloudCache : null;
       for (const entry of this._server._intents().list({ state: "pending" })) {
@@ -2425,12 +2425,12 @@ class StrmDeleteWatcher {
         } else if (result === "restored") {
           summary.restored += 1;
         } else if (result === "guard_blocked") {
-          // 1.6.3：输出根守卫拦下 → 未动云端，已冻结为待确认（不算失败、不重试累加）
+          // 1.6.3：输出根守卫拦下 → 未动网盘，已冻结为待确认（不算失败、不重试累加）
           summary.guard_blocked += 1;
           summary.skipped += 1;
         } else {
           // unresolved：坐标解析不出，未调用 115。单列，便于在界面上区分
-          // 「云端确实没有」（absent）与「我们根本不知道该删哪个」（unresolved）。
+          // 「网盘确实没有」（absent）与「我们根本不知道该删哪个」（unresolved）。
           summary.unresolved += 1;
           summary.skipped += 1;
           this._bumpRun("unresolved");
@@ -2450,11 +2450,11 @@ class StrmDeleteWatcher {
 
   async _processTombstone(key, tombstone) {
     const filePath = String(tombstone.path || key);
-    // 1.7.7：待重建中且用户没有显式确认 → 绝不动云端（连墓碑一起撤掉，避免反复排队）。
+    // 1.7.7：待重建中且用户没有显式确认 → 绝不动网盘（连墓碑一起撤掉，避免反复排队）。
     if (!tombstone.confirmed_at && this._server._isRebuildPending(filePath)) {
       this._deleteTombstone(key);
       this._removeEntry(filePath);
-      console.log(`[STRM] 正在等重建：撤销旧的删除记录并跳过云端删除：${path.basename(filePath)}`);
+      console.log(`[STRM] 正在等重建：撤销旧的删除记录并跳过网盘删除：${path.basename(filePath)}`);
       return "rebuild_pending";
     }
     // 恢复竞态：真正处理前再确认 .strm 仍不存在；已恢复则撤销墓碑与删除意图。
@@ -2492,7 +2492,7 @@ class StrmDeleteWatcher {
       throw new Error("删除记录写入失败，已中止本次删除");
     }
     const result = await this._deleteTrackedEntry(filePath, tombstone, config, {
-      // 用户在待确认队列里点过「删除云端」才会带 confirmed_at
+      // 用户在待确认队列里点过「删除网盘」才会带 confirmed_at
       allowNameFallback: Boolean(tombstone.confirmed_at),
     });
     if (result === "deferred") {
@@ -2505,7 +2505,7 @@ class StrmDeleteWatcher {
     if (result === "identity_mismatch") {
       // 身份不一致（典型是重传覆盖换了文件）：跳过并记日志，不建待确认
       this._server.recordLog(
-        "反向删除跳过（身份不一致，可能被重传覆盖换过）：" + path.basename(filePath) + "，未删除云端",
+        "反向删除跳过（身份不一致，可能被重传覆盖换过）：" + path.basename(filePath) + "，未删除网盘",
         "WARN", "STRM"
       );
       this._deleteTombstone(key);
@@ -2513,7 +2513,7 @@ class StrmDeleteWatcher {
       return "skipped";
     }
     if (result === "notify") {
-      // 只提醒档：不动云端，也不建待确认
+      // 只提醒档：不动网盘，也不建待确认
       this._deleteTombstone(key);
       this._removeEntry(filePath);
       return "skipped";
@@ -2523,17 +2523,17 @@ class StrmDeleteWatcher {
     const outcomeState = stateByResult[result] || "unresolved";
     const persisted = this._server._markDeleteIntent(filePath, outcomeState, {
       source: "tombstone",
-      last_error: result === "unresolved" ? "云端坐标无法解析，未执行删除" : "",
+      last_error: result === "unresolved" ? "网盘坐标无法解析，未执行删除" : "",
     });
     if (!persisted) {
       throw new Error("删除结果没能写入记录，保留待删除项等下次重试");
     }
-    // 云端删除拿到确定结果 → 把抑制清单的 pending 改成明确状态（只补记录，不改删除行为）
+    // 网盘删除拿到确定结果 → 把抑制清单的 pending 改成明确状态（只补记录，不改删除行为）
     try { this._server._dupSuppressMarkCloud(filePath, outcomeState); } catch { /* 回写失败不影响删除结果 */ }
     this._deleteTombstone(key);
     this._removeEntry(filePath);
     // unresolved：保留账本记录（坐标仍不可解析，删记录等于丢证据）。
-    // deleted / absent：云端已无对应媒体，账本记录可以清掉。
+    // deleted / absent：网盘已无对应媒体，账本记录可以清掉。
     if (result === "deleted" || result === "absent") this._removeRecordByPath(filePath);
     return result;
   }
@@ -2549,7 +2549,7 @@ class StrmDeleteWatcher {
       tombstone.state = "failed";
       const detail = `已重试 ${attempts} 次仍未成功：${path.basename(filePath)}（${tombstone.last_error}）`;
       // P0-2：失败必须同时进意图台账，界面（status.intents.by_state.failed）才看得见，
-      // 不允许「本地清干净、云端其实还在」的静默成功。
+      // 不允许「本地清干净、网盘其实还在」的静默成功。
       this._server._markDeleteIntent(filePath, "failed", {
         attempts,
         last_error: tombstone.last_error,
@@ -2566,19 +2566,19 @@ class StrmDeleteWatcher {
     }
   }
 
-  /** 按墓碑/快照坐标删除云端媒体与附属。
+  /** 按墓碑/快照坐标删除网盘媒体与附属。
    *  P0-2 返回四种结果（不再用含糊的 "skipped"）：
    *    "deleted"    删除成功（含字幕/刮削与空目录清理）
-   *    "absent"     能确定云端没有（目录链不存在 / 目录里没有该媒体）—— 可清账本
-   *    "unresolved" 坐标解析不出（映射缺失 / 缺 cloud_dir / 不在映射源内）—— 保留账本
+   *    "absent"     能确定网盘没有（目录链不存在 / 目录里没有该媒体）—— 可清账本
+   *    "unresolved" 坐标解析不出（配对缺失 / 缺 cloud_dir / 不在配对源内）—— 保留账本
    *    抛错          调用失败（网络/接口异常）—— 由 _drainTombstones 记 failed
    *  本方法**不清理任何本地记录**：P0-1 要求调用方先写台账再清理。 */
   /** B4：自动删除前的五条证据。全中才允许自动删，差一条返回原因。 */
   _autoDeleteVerdict(entry, items, ctx) {
     const missing = [];
-    // ① 同一映射
-    if (!ctx.mapping || String(ctx.mapping.id || "") !== String(ctx.mappingId || "")) missing.push("映射不一致");
-    // ② 同一云端目录（记录坐标必须等于这次解析出来的目录）
+    // ① 同一配对
+    if (!ctx.mapping || String(ctx.mapping.id || "") !== String(ctx.mappingId || "")) missing.push("配对不一致");
+    // ② 同一网盘目录（记录坐标必须等于这次解析出来的目录）
     const norm = (v) => String(v || "").replace(/\\/g, "/").replace(/\/+$/, "");
     const recDir = norm(entry.cloud_dir);
     const curDir = norm(ctx.cloudDir);
@@ -2589,7 +2589,7 @@ class StrmDeleteWatcher {
       (raw) => raw && typeof raw === "object" && !U115Client._isDirectory(raw) && U115Client._itemName(raw) === name
     );
     if (!name) missing.push("记录没有文件名");
-    else if (sameName.length !== 1) missing.push(sameName.length === 0 ? "云端没有同名文件" : "同名文件不唯一");
+    else if (sameName.length !== 1) missing.push(sameName.length === 0 ? "网盘没有同名文件" : "同名文件不唯一");
     // ④ 大小完全一致
     const recSize = parseInt(entry.size, 10);
     const cloudSize = sameName.length === 1
@@ -2617,8 +2617,8 @@ class StrmDeleteWatcher {
     const mapping = mappings.find(
       (item) => item && typeof item === "object" && String(item.id || "") === mappingId
     );
-    // 1.7.10：解析优先级 —— ①配置映射（存在即用，行为与以前完全一致）；
-    // ②记录自带的云端坐标（source_cid + source_path，供「对指定目录生成一次」的 once:<cid> 记录）；
+    // 1.7.10：解析优先级 —— ①配置配对（存在即用，行为与以前完全一致）；
+    // ②记录自带的网盘坐标（source_cid + source_path，供「对指定目录生成一次」的 once:<cid> 记录）；
     // ③两者都没有 → unresolved（旧行为：只记录、绝不猜）。
     const recSourcePath = String(entry.source_path || "").trim();
     const recSourceCid = String(entry.source_cid || "").trim();
@@ -2626,16 +2626,16 @@ class StrmDeleteWatcher {
     let sourceCid = "";
     if (mapping){ 
       sourcePath = String(mapping.source_path || mapping.source_name || "/");
-      // 映射存在时以映射的源 cid 为准（记录里的 source_cid 只在映射缺失时使用）。
+      // 配对存在时以配对的源 cid 为准（记录里的 source_cid 只在配对缺失时使用）。
       sourceCid = String(mapping.source_cid || entry.source_cid || "0");
     } else if (recSourcePath && /^[0-9]+$/.test(recSourceCid)) {
       sourcePath = recSourcePath;
       sourceCid = recSourceCid;
-      console.log("[STRM] 反向删除：映射 " + mappingId + " 不存在，改用记录自带云端坐标（" + recSourcePath + "）");
+      console.log("[STRM] 反向删除：配对 " + mappingId + " 不存在，改用记录自带网盘坐标（" + recSourcePath + "）");
     } else {
-      // 旧格式的一次性记录（没有 source_path）或映射已删除：仍按原逻辑放弃处理。
-      // P0-2：这是「不知道删哪个」，不是「云端没有」→ unresolved（保留账本记录）。
-      console.warn("[STRM] 反向删除跳过 " + filePath + "：映射 " + (mappingId || "(空)") + " 不存在");
+      // 旧格式的一次性记录（没有 source_path）或配对已删除：仍按原逻辑放弃处理。
+      // P0-2：这是「不知道删哪个」，不是「网盘没有」→ unresolved（保留账本记录）。
+      console.warn("[STRM] 反向删除跳过 " + filePath + "：配对 " + (mappingId || "(空)") + " 不存在");
       this._server._noteResolveFailure(filePath, "mapping_missing", entry, "delete");
       return "unresolved";
     }
@@ -2647,12 +2647,12 @@ class StrmDeleteWatcher {
     }
     const segments = relativeCloudSegments(sourcePath, entry.cloud_dir);
     if (segments === null) {
-      console.warn(`[STRM] 反向删除跳过 ${filePath}：云目录 ${entry.cloud_dir || "(空)"} 不在映射源内`);
+      console.warn(`[STRM] 反向删除跳过 ${filePath}：云目录 ${entry.cloud_dir || "(空)"} 不在配对源内`);
       this._server._noteResolveFailure(filePath, "outside_mapping_source", entry, "delete");
       return "unresolved";
     }
     const client = this._server._getClient();
-    // chain[0] 是映射源目录根，永不删除；chain 末尾是媒体所在目录。
+    // chain[0] 是配对源目录根，永不删除；chain 末尾是媒体所在目录。
     const chain = [{ cid: sourceCid, name: null }];
     let parentCid = sourceCid;
     for (const name of segments) {
@@ -2662,7 +2662,7 @@ class StrmDeleteWatcher {
       );
       const cid = found ? U115Client._itemId(found) : "";
       if (!cid) {
-        // P0-2：云端目录整条链已不存在 → 媒体必然不在 = absent（可安全清账本）。
+        // P0-2：网盘目录整条链已不存在 → 媒体必然不在 = absent（可安全清账本）。
         return "absent";
       }
       parentCid = String(cid);
@@ -2671,7 +2671,7 @@ class StrmDeleteWatcher {
     const rawItems = await client.getDirList(parentCid);
     const items = Array.isArray(rawItems) ? rawItems : [];
     const pickcode = String(entry.pickcode || "");
-    // 直删：按记录身份（pickcode）在目标目录里找文件；找不到就是云端已无
+    // 直删：按记录身份（pickcode）在目标目录里找文件；找不到就是网盘已无
     let media = null;
     if (pickcode) {
       media = items.find(
@@ -2681,7 +2681,7 @@ class StrmDeleteWatcher {
     }
     if (!media && allowNameFallback === true && entry.dup_exact !== true) {
       // 只有用户显式确认过（tombstone.confirmed_at）才允许按同名兜底：
-      // 重传覆盖会换掉云端身份，自动按名字匹配会把刚传上来的新文件当成旧文件删掉。
+      // 重传覆盖会换掉网盘身份，自动按名字匹配会把刚传上来的新文件当成旧文件删掉。
       const name = String(entry.name || "");
       if (name) {
         media = items.find(
@@ -2692,7 +2692,7 @@ class StrmDeleteWatcher {
     }
     if (!media && pickcode && entry.dup_exact !== true) {
       // 同名但身份不同 = 很可能被「重传覆盖」换过 → 不删，交待确认；
-      // 连同名都没有才是真 absent（云端确实没有这个文件）。
+      // 连同名都没有才是真 absent（网盘确实没有这个文件）。
       const sameName = String(entry.name || "") ? items.find(
         (raw) => raw && typeof raw === "object" && !U115Client._isDirectory(raw) &&
           U115Client._itemName(raw) === String(entry.name || "")
@@ -2700,20 +2700,20 @@ class StrmDeleteWatcher {
       if (sameName) {
         // 身份不一致（典型是「重传覆盖」换了文件）：跳过并记日志，不删、不转待确认
         this._server.recordLog(
-          "反向删除跳过（身份不一致，可能被重传覆盖换过）：" + path.basename(filePath) + "，未删除云端",
+          "反向删除跳过（身份不一致，可能被重传覆盖换过）：" + path.basename(filePath) + "，未删除网盘",
           "WARN", "STRM"
         );
         return "identity_mismatch";
       }
     }
     if (!media) {
-      // P0-2：云端媒体已不存在（或已被替换）= absent，不报错、不重试。
+      // P0-2：网盘媒体已不存在（或已被替换）= absent，不报错、不重试。
       // 与 unresolved 的区别：这里我们能确定目标目录、也确认里面没有这个媒体。
       return "absent";
     }
     const mediaName = U115Client._itemName(media);
     const mediaId = String(U115Client._itemId(media) || "");
-    if (!mediaId) throw new Error("云端媒体缺少文件 ID");
+    if (!mediaId) throw new Error("网盘媒体缺少文件 ID");
     const deleteIds = [mediaId];
     let sidecars = 0;
     for (const raw of items) {
@@ -2733,7 +2733,7 @@ class StrmDeleteWatcher {
       dirs = cleaned && typeof cleaned === "object" ? cleaned.dirs : cleaned;
       sharedScrape = cleaned && typeof cleaned === "object" ? cleaned.shared : 0;
     } catch (err) {
-      console.warn(`[STRM] 反向删除：云端媒体已删，目录清理失败 ${filePath}：${err.message}`);
+      console.warn(`[STRM] 反向删除：网盘媒体已删，目录清理失败 ${filePath}：${err.message}`);
     }
     const detail = `删除 1 个媒体 + ${sidecars} 个附属` +
       (sharedScrape ? ` + ${sharedScrape} 个目录共用刮削件` : "") +
@@ -2761,7 +2761,7 @@ class StrmDeleteWatcher {
       return 0;
     }
     const parentCid = String(chain[chain.length - 1].cid);
-    if (parentCid === sourceCid) return 0;  // 映射源目录根永不删除
+    if (parentCid === sourceCid) return 0;  // 配对源目录根永不删除
     const mediaExts = extensionSet(config.upload_media_extensions);
     const gone = new Set(deletedIds.map(String));
     const listDir = async (cid) => {
@@ -2811,7 +2811,7 @@ class StrmDeleteWatcher {
     }
     await client.deleteFile([parentCid]);
     let dirs = 1;
-    // 逐级向上：父目录已完全为空且不是映射源根 → 删除，继续向上。
+    // 逐级向上：父目录已完全为空且不是配对源根 → 删除，继续向上。
     for (let i = chain.length - 2; i >= 1; i -= 1) {
       const ancestorCid = String(chain[i].cid);
       if (ancestorCid === sourceCid) break;
@@ -2822,7 +2822,7 @@ class StrmDeleteWatcher {
     return { dirs, shared };
   }
 
-  /** B4：这条路径对应的云端文件，是不是用户在网盘页删掉的（台账里带标记）。 */
+  /** B4：这条路径对应的网盘文件，是不是用户在网盘页删掉的（台账里带标记）。 */
   _isCloudDeletedByUser(filePath, entry) {
     const marked = (rec) => !!(rec && (rec.cloud_deleted_by_user === true || rec.identity_stale === true));
     if (marked(entry)) return true;
@@ -2939,12 +2939,12 @@ class Server {
     this._client = null;
     this._clientSignature = null;
     this._browseCache = new Map();
-    this._confirmCloudCache = new Map();   // 1.7.6：确认队列台账条目的云端实况缓存
+    this._confirmCloudCache = new Map();   // 1.7.6：确认队列台账条目的网盘实况缓存
     this._rebuildPendingStore = new RebuildPending({ dataDir: store.dir || store._dir || "" });
     // B1：重传事务记录（默认关闭；关闭时既不读盘也不写盘，任何判断都不看它）
     this._retransferJournal = new RetransferJournal({ dir: store.dir || store._dir || "" });
     this._ledgerWriteFailures = 0;
-    // 旧配置升级：老版本里「自动删除 = 开」在新语义下风险更高，统一映射成「只提醒」，
+    // 旧配置升级：老版本里「自动删除 = 开」在新语义下风险更高，统一配对成「只提醒」，
     // 用户要自动删必须自己再开一次（迁移只做一次，写标记后不再改配置）。
     setImmediate(() => {
       try {
@@ -2984,7 +2984,7 @@ class Server {
           store.updateConfig({ strm_auto_delete: false, strm_auto_delete_migrated: true });
           if (wasOn) {
             this.recordLog(
-              "旧配置已升级：自动删除改按新规则直接执行；不想让它删云端，请把反向删除开关关掉",
+              "旧配置已升级：自动删除改按新规则直接执行；不想让它删网盘，请把反向删除开关关掉",
               "WARN", "STRM"
             );
           }
@@ -2993,7 +2993,7 @@ class Server {
     });
     this._ledgerWriteLastError = "";
     this._ledgerWriteLastAt = 0;
-    // B2：启动对账（只标记未完成事务，不动云端、不动台账）。
+    // B2：启动对账（只标记未完成事务，不动网盘、不动台账）。
     // 放到下一拍执行：构造期日志通道还没就绪，立刻写会丢日志。
     setImmediate(() => {
       try {
@@ -3026,7 +3026,7 @@ class Server {
     this._logMax = 2000;
     this._logFile = path.join(store.dir, "run-log.ndjson");
     // P1 上传增量：脏集合（断点续跑）+ 目录状态（未变目录跳过逐文件 stat）
-    // P2：STRM 云端目录状态（uet 收敛 + 指纹交叉校验 + 深扫兜底）
+    // P2：STRM 网盘目录状态（uet 收敛 + 指纹交叉校验 + 深扫兜底）
     // 反向删除重设计第一期：新投影状态表（只双写 + 对比，不参与任何判定）
     this._projectionState = new ProjectionState({ dataDir: store.dir });
     this._strmDirState = new StrmDirState({
@@ -3077,19 +3077,19 @@ class Server {
     this._strmCancelFlag = false;    // 协作式取消标记（扫描/写入循环逐次检查）
     this._strmJobSeq = 0;            // 任务 id 自增序号
     this._currentTaskId = null;      // 当前执行任务的记录关联 id（历史/日志共用）
-    this._strmJobCtx = new Map();    // jobId -> 任务上下文（映射快照/基础地址等，不进 job 对象）
+    this._strmJobCtx = new Map();    // jobId -> 任务上下文（配对快照/基础地址等，不进 job 对象）
     this._strmJobClearTimers = new Map(); // jobId -> 10 分钟清理定时器（独立存放，避免被 JSON 序列化）
     this._uploadStrmSyncTimer = null; // 「上传后生成 STRM」防抖定时器（上传空闲回调触发）
     this._uploadStrmRiskRetryTimer = null; // 冷却期兜底同步的「延后补跑」定时器（每轮冷却最多 1 次）
     this._strmRiskRetryUsed = false;       // 当前冷却周期是否已用掉那次延后补跑
-    this._strmDeleteWatcher = new StrmDeleteWatcher(this); // STRM 反向删除（本地 .strm 消失 → 云端进回收站）
+    this._strmDeleteWatcher = new StrmDeleteWatcher(this); // STRM 反向删除（本地 .strm 消失 → 网盘进回收站）
     // P0-4：删除意图台账（关闭态也记录）。只读写自有 JSON，绝不调用 115。
     // 懒加载：首次用到才创建，避免纯读配置路径产生 IO。
     this._intentLedger = null;
     this._intentSweepTimer = null;   // 关闭态意图扫描定时器
     this._intentSweepBusy = false;
     this._intentSweepCursor = 0;
-    // P0-5：云端坐标解析失败的可观测台账（内存计数，不落盘；落盘由意图台账承担）。
+    // P0-5：网盘坐标解析失败的可观测台账（内存计数，不落盘；落盘由意图台账承担）。
     // 结构：total=去重后的路径数，by_reason=按原因分组，recent=最近 20 条（含 occurrences）。
     this._resolveFailures = { total: 0, by_reason: {}, recent: [], seen: new Map(), last_at: 0 };
     this._strmReverseDeleteLast = null;  // 上一次已知的开关状态（null=未知，进程刚启动）
@@ -3107,7 +3107,7 @@ class Server {
     this._streamCacheMax = 512;           // stream 缓存上限（超限裁剪最旧）
     // 统一日志管道：console 输出（上传/STRM/监听/风控/签到等执行日志）同步写入
     // 内存日志环（前端「日志」面板读取），2026-09-18。只包装一次。
-    // 级别映射（设计 §4）：debug→DEBUG、log/info→INFO、warn→WARN、error→ERROR。
+    // 级别配对（设计 §4）：debug→DEBUG、log/info→INFO、warn→WARN、error→ERROR。
     // 批 2 起停用 _inferType：无显式 source 的 console 输出一律落 SYSTEM。
     if (!this._consoleHooked) {
       this._consoleHooked = true;
@@ -3218,7 +3218,7 @@ class Server {
     ].join("\n");
   }
 
-  /** M0：给云端调用打点（只累计耗时，不改任何逻辑）。同实例只包一次。 */
+  /** M0：给网盘调用打点（只累计耗时，不改任何逻辑）。同实例只包一次。 */
   _instrumentClient(client) {
     if (!client || client.__perfWrapped) return client;
     const original = client._request;
@@ -3367,7 +3367,7 @@ class Server {
 
   /** upload_delete_source 开启时，上传源与任何启用的 STRM 输出目录不得重叠。
    *  原因：字幕/刮削下载 → 上传 → 删本地源 → 下一轮再下载，形成自激循环，
-   *  反复上传同一批文件、并可能把云端已存在的内容当成新文件。 */
+   *  反复上传同一批文件、并可能把网盘已存在的内容当成新文件。 */
   _uploadDeleteSourceConflict(config) {
     if (!config || config.upload_delete_source !== true) return "";
     const sources = (Array.isArray(config.upload_mappings) ? config.upload_mappings : [])
@@ -3400,7 +3400,7 @@ class Server {
     const policy = String(config.upload_conflict_policy || "ask");
     if (policy === "reupload" && config.strm_reverse_delete === true) {
       console.warn(
-        "[STRM] 「重传覆盖」与「反向删除」同时开启：两者可同开；反向删除会直接删云端，" +
+        "[STRM] 「重传覆盖」与「反向删除」同时开启：两者可同开；反向删除会直接删网盘，" +
           "程序自己删的文件（上传删源、查重、同步清理、重传换身份）会跳过"
       );
     }
@@ -3479,7 +3479,7 @@ class Server {
       }
       updates.strm_delete_poll_seconds = seconds;
     }
-    // P0-4 删除意图台账：只影响「记录」与保留期，不涉及任何云端动作。
+    // P0-4 删除意图台账：只影响「记录」与保留期，不涉及任何网盘动作。
     // 1.6.13：分段计时是纯观测开关，默认开；只有明确 false 才关闭。
     if (Object.prototype.hasOwnProperty.call(updates, "strm_timing")) {
       updates.strm_timing = updates.strm_timing !== false;
@@ -3552,7 +3552,7 @@ class Server {
           this.strmSync({})
             .then((res) => {
               this.recordLog(
-                `STRM 基础连接变更，自动同步：${res && res.success ? res.message : (res && res.message ? res.message : "无启用的映射或无需更新")}`,
+                `STRM 基础连接变更，自动同步：${res && res.success ? res.message : (res && res.message ? res.message : "无启用的配对或无需更新")}`,
                 "INFO",
                 "STRM"
               );
@@ -3728,7 +3728,7 @@ class Server {
     if (name.includes("/") || name === "." || name === "..") {
       return error("目录名里不能带路径分隔符");
     }
-    const parentCid = String(data.cid || "").trim();   // 1.6.6：不再 String(|| "0") 静默落到云端根
+    const parentCid = String(data.cid || "").trim();   // 1.6.6：不再 String(|| "0") 静默落到网盘根
     if (!parentCid) return error("请先选定要新建目录的位置");
     try {
       await this._getClient().createChildDir(parentCid, name);
@@ -3750,13 +3750,13 @@ class Server {
     try {
       await this._getClient().renameItem(fileId, name);
     } catch (err) {
-      this._invalidateBrowseCache();   // 1.6.6：失败也刷（可能与云端实际状态不一致）
+      this._invalidateBrowseCache();   // 1.6.6：失败也刷（可能与网盘实际状态不一致）
       console.error(`改名失败：${err.message}`);
       return error(`改名失败：${err.message}`);
     }
     this._invalidateBrowseCache();
     // 改名必须同步台账：否则下次同步会把改名后的文件当新文件，
-    // 旧的播放文件没人认领 → 变成孤儿。
+    // 旧的 STRM 没人认领 → 变成孤儿。
     let sync = null;
     try {
       sync = await this._syncCloudRename(fileId, name);
@@ -3764,15 +3764,15 @@ class Server {
       this.recordLog("改名后同步记录失败：" + ((err && err.message) || err), "WARN", "STRM");
     }
     const extra = sync && sync.updated
-      ? `（已同步 ${sync.updated} 条记录，播放文件 ${sync.renamed} 个已改名）`
+      ? `（已同步 ${sync.updated} 条记录，STRM ${sync.renamed} 个已改名）`
       : "";
     return ok(sync || undefined, `已改名为 ${name}${extra}`);
   }
 
   /**
-   * 网盘页改名后，把台账里指向这个云端文件的记录一起改名：
-   *  - strm 台账：name / cloud_path / rel / path（本地播放文件同步改名 + 内容里的 file_name 重写）
-   *  - 上传台账：条目里若存了云端文件名，一并更新
+   * 网盘页改名后，把台账里指向这个网盘文件的记录一起改名：
+   *  - strm 台账：name / cloud_path / rel / path（本地 STRM 同步改名 + 内容里的 file_name 重写）
+   *  - 上传台账：条目里若存了网盘文件名，一并更新
    * 返回 { updated, renamed, skipped }：updated=改到的记录数，renamed=实际改名的本地文件数。
    */
   async _syncCloudRename(fileId, newName) {
@@ -3799,11 +3799,11 @@ class Server {
       const cloudDir = String(rec.cloud_dir || "") || (oldCloudPath ? path.posix.dirname(oldCloudPath) : "");
       const newCloudPath = cloudDir ? path.posix.join(cloudDir, nextName) : nextName;
 
-      // rel 是「云端源根下的相对路径」：只换最后一段
+      // rel 是「网盘源根下的相对路径」：只换最后一段
       const oldRel = String(rec.rel || "");
       const newRel = oldRel ? path.posix.join(path.posix.dirname(oldRel), nextName) : nextName;
 
-      // 本地播放文件：同目录 + 按新名字重新算输出名
+      // 本地 STRM：同目录 + 按新名字重新算输出名
       const oldPath = String(rec.path || "");
       let newPath = oldPath;
       if (oldPath) {
@@ -3817,7 +3817,7 @@ class Server {
           if (fs.existsSync(oldPath)) {
             if (fs.existsSync(newPath)) {
               // 目标已存在：不覆盖，交给后续同步去对账
-              localNote = "目标播放文件已存在，未改名";
+              localNote = "目标 STRM 已存在，未改名";
             } else {
               fs.renameSync(oldPath, newPath);
               renamed += 1;
@@ -3833,7 +3833,7 @@ class Server {
         } catch (err) {
           skipped += 1;
           this.recordLog(
-            "改名后更新播放文件失败：" + path.basename(oldPath) + "（" + ((err && err.message) || err) + "）",
+            "改名后更新 STRM 失败：" + path.basename(oldPath) + "（" + ((err && err.message) || err) + "）",
             "WARN", "STRM"
           );
         }
@@ -3869,7 +3869,7 @@ class Server {
 
     if (updated) {
       this.recordLog(
-        "改名已同步到记录：" + nextName + "（更新 " + updated + " 条，本地播放文件改名 " + renamed + " 个）",
+        "改名已同步到记录：" + nextName + "（更新 " + updated + " 条，本地 STRM 改名 " + renamed + " 个）",
         "INFO", "STRM"
       );
     }
@@ -3877,7 +3877,7 @@ class Server {
   }
 
   /**
-   * B4：网盘页人工删了云端文件 → 按 pickcode 命中台账记录并标记。
+   * B4：网盘页人工删了网盘文件 → 按 pickcode 命中台账记录并标记。
    * 台账里只有 pickcode（从来没有 cloud_fileid），所以调用方必须先解析出 pickcode。
    * 标记字段：cloud_deleted_by_user（权威）+ identity_stale/stale_at（兼容旧读法）。
    */
@@ -3937,11 +3937,11 @@ class Server {
       return error(`删除失败：${err.message}`);
     }
     this._invalidateBrowseCache();
-    // B3/R9-1/B4：人工删了云端文件 → 按 pickcode 把台账记录标成「云端已被用户删除」。
-    // 标记之后，这个 .strm 将来消失时不会再被当成「用户删本地」去排队删云端。
+    // B3/R9-1/B4：人工删了网盘文件 → 按 pickcode 把台账记录标成「网盘已被用户删除」。
+    // 标记之后，这个 .strm 将来消失时不会再被当成「用户删本地」去排队删网盘。
     const stale = this._markRecordsCloudDeleted(pickcodes);
     if (stale > 0) {
-      this.recordLog(`网盘页删除 ${ids.length} 项，已把 ${stale} 条记录标为「云端已由你删除」`, "INFO", "STRM");
+      this.recordLog(`网盘页删除 ${ids.length} 项，已把 ${stale} 条记录标为「网盘已由你删除」`, "INFO", "STRM");
     }
     return ok(undefined, `已删除 ${ids.length} 项`);
   }
@@ -4060,7 +4060,7 @@ class Server {
     return [candidate, ""];
   }
 
-  // ── 上传映射管理 ──
+  // ── 上传配对管理 ──
   uploadMappings() {
     const config = this.store.getConfig();
     const mappings = JSON.parse(JSON.stringify(config.upload_mappings || []));
@@ -4095,16 +4095,16 @@ class Server {
         mappings.push(item);
       }
       // 1.6.3：新增/修改上传源同样要过重叠校验 —— 现网 upload_delete_source 可能已开启，
-      // 只守 save_config 会让「改映射」绕过硬拦。
+      // 只守 save_config 会让「改配对」绕过硬拦。
       const overlapError = this._uploadDeleteSourceConflict(
         Object.assign({}, config, { upload_mappings: mappings })
       );
       if (overlapError) return error(overlapError);
       this.store.updateConfig({ upload_mappings: mappings });
-      this._syncWatcher();   // 常驻化：映射变更后立即对齐监听启停
+      this._syncWatcher();   // 常驻化：配对变更后立即对齐监听启停
       return ok({ id: item.id }, "配对已保存");
     } catch (err) {
-      console.error(`保存上传映射失败：${err.message}`);
+      console.error(`保存上传配对失败：${err.message}`);
       return error(`保存配对失败：${err.message}`);
     }
   }
@@ -4118,10 +4118,10 @@ class Server {
         (m) => !(m && typeof m === "object" && String(m.id || "") === mappingId)
       );
       this.store.updateConfig({ upload_mappings: mappings });
-      this._syncWatcher();   // 常驻化：删除后若已无可用映射则自动停监听
+      this._syncWatcher();   // 常驻化：删除后若已无可用配对则自动停监听
       return ok(undefined, "配对已删除");
     } catch (err) {
-      console.error(`删除上传映射失败：${err.message}`);
+      console.error(`删除上传配对失败：${err.message}`);
       return error(`删除配对失败：${err.message}`);
     }
   }
@@ -4206,7 +4206,7 @@ class Server {
     return ok({ count: items.length, items });
   }
 
-  // POST 单文件重试：从失败清单移除 → 重新提交所属映射上传扫描（增量跳过已上传，效果=只重传该文件）
+  // POST 单文件重试：从失败清单移除 → 重新提交所属配对上传扫描（增量跳过已上传，效果=只重传该文件）
   retryUploadFailure(payload) {
     const data = payload || {};
     const filePath = String(data.filePath || data.path || "").trim();
@@ -4240,8 +4240,8 @@ class Server {
   }
 
   // ── 实时文件监听 ──
-  // 监听常驻化（1.2.9）：监听状态由上传映射驱动 —— 只要存在启用且配了源目录的映射，
-  // 监听即常开；没有任何可用映射时自动关闭（空闲不轮询）。前端不再暴露开关，
+  // 监听常驻化（1.2.9）：监听状态由上传配对驱动 —— 只要存在启用且配了源目录的配对，
+  // 监听即常开；没有任何可用配对时自动关闭（空闲不轮询）。前端不再暴露开关，
   // watch_enabled 仅作为兼容字段随实际状态同步（旧配置有值不破坏）。
   _hasWatchableMappings(config) {
     config = config || this.store.getConfig();
@@ -4250,7 +4250,7 @@ class Server {
     );
   }
 
-  // 保存/删除映射、切换总开关、启动恢复后调用：把 watcher 实际启停对齐到「应否监听」。
+  // 保存/删除配对、切换总开关、启动恢复后调用：把 watcher 实际启停对齐到「应否监听」。
   _syncWatcher() {
     try {
       const config = this.store.getConfig();
@@ -4261,7 +4261,7 @@ class Server {
           this._fileWatcher.start();
           running = this._fileWatcher.status().running;
           if (running) {
-            this.recordLog("检测到上传映射，文件监听已自动开启", "DEBUG", "WATCH");
+            this.recordLog("检测到上传配对，文件监听已自动开启", "DEBUG", "WATCH");
             this._watchStartRetries = 0;
           } else {
             this._noteWatchStartFailure("start 返回后仍未运行");
@@ -4272,7 +4272,7 @@ class Server {
       } else if (!shouldWatch && running) {
         this._fileWatcher.stop();
         running = this._fileWatcher.status().running;
-        this.recordLog("无可用上传映射，文件监听已自动关闭（空闲不轮询）", "INFO", "WATCH");
+        this.recordLog("无可用上传配对，文件监听已自动关闭（空闲不轮询）", "INFO", "WATCH");
       }
       // watch_enabled 是兼容字段：写的是「实际运行态」，不是「想不想监听」。
       // 这样界面读到的状态与真实一致，不会出现「显示监听中、其实停着」。
@@ -4352,7 +4352,7 @@ class Server {
           this._intents().resetBaseline(reason);
         } catch (err) {
           console.warn(`[STRM] 删除意图基准重置失败，本次不开启反向删除：${err.message}`);
-          this.recordLog("删除记录写入失败，反向删除未开启（保护云端）", "ERROR", "STRM");
+          this.recordLog("删除记录写入失败，反向删除未开启（保护网盘）", "ERROR", "STRM");
           return;
         }
         this._strmDeleteWatcher.resetBaseline(reason);
@@ -4367,7 +4367,7 @@ class Server {
         this._strmDeleteWatcher.stop();
         this.recordLog("STRM 反向删除监听已关闭", "INFO", "STRM");
       } else if (shouldRun && status.running) {
-        // 间隔未变但映射增删/改目录：对齐 fs.watch 目标（幂等）。
+        // 间隔未变但配对增删/改目录：对齐 fs.watch 目标（幂等）。
         this._strmDeleteWatcher.syncWatchTargets();
       }
     } catch (err) {
@@ -4522,7 +4522,7 @@ class Server {
   _markDeleteIntent(filePath, state, extra) {
     try {
       const ok = this._intents().mark(String(filePath || ""), state, extra || {});
-      // 第一期双写：意图终态映射到新状态表
+      // 第一期双写：意图终态配对到新状态表
       const mapped = state === "deleted" || state === "absent" ? "deleted"
         : state === "failed" ? "failed"
         : "held";
@@ -4605,7 +4605,7 @@ class Server {
     }
     try {
       this.recordLog(
-        "该路径有删除记录（删除意图保护），本次不重建播放文件：" + label +
+        "该路径有删除记录（删除意图保护），本次不重建 STRM：" + label +
           "；如确认要重建，请在「反向删除」卡片下方「待重建」里点「放弃并重建」",
         "WARN", "STRM"
       );
@@ -4614,7 +4614,7 @@ class Server {
     }
   }
 
-  /** 统一入口：应用自己删的播放文件，按来源打标签。
+  /** 统一入口：应用自己删的 STRM，按来源打标签。
    *  source: upload_delete_source（上传后删源）| dup（查重清理）
    *          | sync_cleanup（同步失效清理）| retransfer（重传换身份）
    *  只做登记：让删除检测（事件 / 轮询）知道「这是自己人干的」，不参与任何删除判定。 */
@@ -4712,7 +4712,7 @@ class Server {
       // 记录开关已移除：恒开，不再有「关闭记录」这条分支
       const ledger = this._intents();
       const records = this._getStrmRecords();
-      // 1.6.11（#17）：映射已删除的孤儿记录不再产生删除意图（避免台账被永久污染）
+      // 1.6.11（#17）：配对已删除的孤儿记录不再产生删除意图（避免台账被永久污染）
       const knownIds = mappingIdsInConfig(config);
       const limit = 5000;   // 单轮扫描上限：万级账本也按 5k/轮 轮转，避免长时间占线程
       const list = Object.values(records || {}).filter((r) => r && typeof r === "object" && r.path);
@@ -4739,7 +4739,7 @@ class Server {
       if (summary.missing > 0 && Date.now() - last > 10 * 60 * 1000) {
         this._intentSweepLastLogged = Date.now();
         this.recordLog(
-          `删除意图扫描：新增 ${summary.missing} 条（反向删除关闭，云端未改动）`, "INFO", "STRM"
+          `删除意图扫描：新增 ${summary.missing} 条（反向删除关闭，网盘未改动）`, "INFO", "STRM"
         );
       }
       return summary;
@@ -4764,7 +4764,7 @@ class Server {
    *    · 终态条目可被 strm_intent_max_entries 溢出淘汰（pending 永远不行）→ 台账终于有界；
    *    · mark() 会置 outcome_at=now，还要再过一整个保留期才被删 → 证据实际保留 ≈ 2×retention。
    *
-   *  落盘时把原 state/attempts 记进 expired_from_*，审计能看出"这是降级的，不是云端真的不存在"。
+   *  落盘时把原 state/attempts 记进 expired_from_*，审计能看出"这是降级的，不是网盘真的不存在"。
    *  淘汰时逐条留日志（路径 + 存在天数），不静默。 */
   _expireStalePendingIntents(config, records) {
     const out = { expired: 0, sample: [] };
@@ -4886,9 +4886,9 @@ class Server {
     }
   }
 
-  /** P0-5：记录一次「云端坐标解析失败」。
+  /** P0-5：记录一次「网盘坐标解析失败」。
    *  这是 1.5.0 的静默点：解析不出坐标只打一条 WARN 就跳过，导致
-   *  「墓碑空 + 云端没删 + .strm 又被同步建回来」三现象同时出现且无从查询。
+   *  「墓碑空 + 网盘没删 + .strm 又被同步建回来」三现象同时出现且无从查询。
    *  现在：① 结构化日志（进日志页签，scope=STRM）；② 去重计数（同路径同原因只记一次，
    *  occurrences 累加，避免每 10 秒一轮把日志刷满）；③ 状态可查（strm_delete_status.intents.resolve_failures）。
    *  注意：本方法只观测，不改任何判定；「阻止重建」由调用方同时写删除意图实现。 */
@@ -4922,7 +4922,7 @@ class Server {
       bucket.recent.unshift(item);
       if (bucket.recent.length > 20) bucket.recent.length = 20;
       this.recordLog(
-        `云端坐标解析失败（${byReason}）：${item.name}，已阻止 .strm 重建` +
+        `网盘坐标解析失败（${byReason}）：${item.name}，已阻止 .strm 重建` +
           `${item.detail ? `；${item.detail}` : ""}`,
         "WARN",
         "STRM"
@@ -4973,7 +4973,7 @@ class Server {
     return Math.max(60, seconds) * 1000;   // 下限 60s，避免频繁读账本
   }
 
-  /** 云端实况索引（2026-12-12）：全树扫描 + 断点续扫 + 缓存。
+  /** 网盘实况索引（2026-12-12）：全树扫描 + 断点续扫 + 缓存。
    *  115 Open API 有访问上限（一次扫几百个目录会被限流），所以按「每轮少量目录」推进，
    *  进度落盘，下一轮接着扫；扫完一轮后结果缓存 TTL（默认 30 分钟）。
    *  只有完整扫过一轮的索引才用于「陈旧记录排除」，避免半截结果误判。 */
@@ -5104,7 +5104,7 @@ class Server {
     if (complete) this._cloudIndex = index;
     if (complete) {
       this.recordLog(
-        `云端媒体索引已扫完：${files.length} 个媒体、${state.dirs} 个目录，缓存 ${Math.round(ttlMs / 60000)} 分钟`,
+        `网盘媒体索引已扫完：${files.length} 个媒体、${state.dirs} 个目录，缓存 ${Math.round(ttlMs / 60000)} 分钟`,
         "INFO", "SYSTEM"
       );
     }
@@ -5128,7 +5128,7 @@ class Server {
           .filter((m) => m && m.enabled !== false)
           .map((m) => String(m.target_dir || ""))
           .filter(Boolean),
-        // 2026-12-12：云端侧以实况为准（带缓存），陈旧记录自动排除
+        // 2026-12-12：网盘侧以实况为准（带缓存），陈旧记录自动排除
         cloudIndex: {
           picks: cloudIndex.picks,
           paths: cloudIndex.paths,
@@ -5170,7 +5170,7 @@ class Server {
       }
       this._shadowWasRunning = true;
       const intervalMs = this._shadowIntervalMs(config);
-      // 首次延迟 8s：避开启动高峰（映射恢复 / 监听建立 / 302 绑定）。
+      // 首次延迟 8s：避开启动高峰（配对恢复 / 监听建立 / 302 绑定）。
       const firstDelay = this._shadowFirstRunDone ? 0 : 8000;
       const tick = () => {
         if (!this._shadowEnabled()) return;  // 运行中被关闭：不再继续
@@ -5190,7 +5190,7 @@ class Server {
     }
   }
 
-  /** 只读接口：返回最近一次观测报告（无缓存时现算一次，不触云端）。 */
+  /** 只读接口：返回最近一次观测报告（无缓存时现算一次，不触网盘）。 */
   shadowReport() {
     try {
       const config = this.store.getConfig();
@@ -5199,9 +5199,9 @@ class Server {
       }
       const report = this._shadowLastReport;
       if (!report) {
-        // 首次请求：后台现算（要扫云端实况），本次先返回 pending，不阻塞接口
+        // 首次请求：后台现算（要扫网盘实况），本次先返回 pending，不阻塞接口
         void this._runShadowOnce();
-        return ok({ enabled: true, pending: true, mode: "shadow_readonly", note: "首次检查需要扫一遍云端，稍后刷新查看" });
+        return ok({ enabled: true, pending: true, mode: "shadow_readonly", note: "首次检查需要扫一遍网盘，稍后刷新查看" });
       }
       return ok(Object.assign({ enabled: true }, report));
     } catch (err) {
@@ -5209,7 +5209,7 @@ class Server {
     }
   }
 
-  /** 手动刷新一次观测（只读派生 + 写自有报告文件，无云端调用）。 */
+  /** 手动刷新一次观测（只读派生 + 写自有报告文件，无网盘调用）。 */
   async shadowRebuild() {
     try {
       if (!this._shadowEnabled()) return error("影子比对功能已关闭，请先在设置里打开");
@@ -5237,7 +5237,7 @@ class Server {
       this.store.updateConfig({ watch_enabled: true });
       this._fileWatcher.start();
       const status = this._fileWatcher.status();
-      this.recordLog(`文件监听已启动（${status.mappings.length} 个映射）`, "INFO", "WATCH");
+      this.recordLog(`文件监听已启动（${status.mappings.length} 个配对）`, "INFO", "WATCH");
       return ok({ mappings: status.mappings.length }, "文件监听已启动，新增文件将自动上传");
     } catch (err) {
       console.error(`启动文件监听失败：${err.message}`);
@@ -5313,7 +5313,7 @@ class Server {
         const mappingId = String(mapping.id || "default");
         this._uploadWorker.submit(mappingId);
       }
-      this.recordLog(`上传扫描已开始（${enabled.length} 个映射入队）`, "INFO", "UPLOAD");
+      this.recordLog(`上传扫描已开始（${enabled.length} 个配对入队）`, "INFO", "UPLOAD");
       return ok({ queued: enabled.length }, "上传扫描已开始");
     } catch (err) {
       console.error(`开始上传扫描失败：${err.message}`);
@@ -5331,7 +5331,7 @@ class Server {
   }
 
   /**
-   * 上传一条映射。配置里的映射与「指定目录上传一次」共用这一条路径 —— 单一事实源：
+   * 上传一条配对。配置里的配对与「指定目录上传一次」共用这一条路径 —— 单一事实源：
    * 增量判断、秒传、风控节流、身份冲突处理全在这一个循环里，别处不再复制第二套上传实现。
    */
   async _runUploadMapping(mapping, config, requestedPath = "") {
@@ -5340,7 +5340,7 @@ class Server {
     if (source === null) {
       return `配对「${mapping.name}」的本地目录不可用：${sourceErr}`;
     }
-    let targetCid = String(mapping.target_cid || "").trim();   // 1.6.6：不再兜底到云端根
+    let targetCid = String(mapping.target_cid || "").trim();   // 1.6.6：不再兜底到网盘根
     if (!requestedPath && !targetCid) return `配对「${mapping.name}」缺少 115 目标目录（target_cid），已跳过（不会上传到根目录）`;
     const includeSidecars = config.upload_include_sidecars !== false;
     const mediaExts = extensionSet(config.upload_media_extensions);
@@ -5349,7 +5349,7 @@ class Server {
     console.log(`开始上传扫描：${source} -> ${requestedPath || targetCid}`);
     try {
       const client = this._getClient();
-      // 显式目标路径仅从一次性任务传入，不改变已配置映射跟随 CID 的行为。
+      // 显式目标路径仅从一次性任务传入，不改变已配置配对跟随 CID 的行为。
       const resolveExplicitDir = async (value) => {
         try {
           const cloudPath = normalizeUploadOnceTargetPath(value);
@@ -5431,7 +5431,7 @@ class Server {
           break;
         }
         if (!records.hasChanged(filePath, targetCid)) {
-          // 增量未变化：仍要校验记录与云端身份是否一致（参考插件同款语义）。
+          // 增量未变化：仍要校验记录与网盘身份是否一致（参考插件同款语义）。
           // 记录里没有 pickcode 就无从校验，直接跳过。
           const record = records.get(filePath);
           const recordedPickcode = String(record.pickcode || "").trim();
@@ -5473,7 +5473,7 @@ class Server {
           const dirId = String((parentDir && (parentDir.fileid || parentDir.cid || parentDir.id)) || "");
           const localName = path.basename(filePath);
           // 逐条读取当前记录与冲突策略：文件变化的重传路径也要走三档，
-          // 不能「未变化时才问、变化了就直接覆盖云端」。
+          // 不能「未变化时才问、变化了就直接覆盖网盘」。
           const conflictPolicy = String(config.upload_conflict_policy || "ask").trim();
           const currentRecord = typeof records.get === "function" ? records.get(filePath) : null;
           const recordedPickcode = String((currentRecord && currentRecord.pickcode) || "").trim();
@@ -5534,7 +5534,7 @@ class Server {
             );
             slot = { ok: true, parked: null, skipped: true };
           }
-          // 三档把上传拦在这里：不上传、不删除、不改云端（询问/采用远端两条）
+          // 三档把上传拦在这里：不上传、不删除、不改网盘（询问/采用远端两条）
           if (slot && slot.deferred === true) {
             conflicts += 1;
             if (journalOn) this._failRetransfer(txId, "identity_policy: " + String(slot.policy || "ask"));
@@ -5548,23 +5548,23 @@ class Server {
                 this.store.saveUploadRecords(records);
               } catch (err) { /* 记录改不动就下一轮再对账 */ }
               this.recordLog(
-                "身份冲突（文件已变化）按「采用远端」处理：不上传、不删除，记录里的身份已改成云端现有文件：" +
+                "身份冲突（文件已变化）按「采用远端」处理：不上传、不删除，记录里的身份已改成网盘现有文件：" +
                   localName,
                 "INFO", "UPLOAD"
               );
             } else if (slot.policy === "multiple") {
               this.recordLog(
-                "上传前发现云端同一目录有多个同名文件，无法安全让位：本次不上传、不删除任何文件，请先在网盘里清理重复项（" +
+                "上传前发现网盘同一目录有多个同名文件，无法安全让位：本次不上传、不删除任何文件，请先在网盘里清理重复项（" +
                   localName + "）",
                 "WARN", "UPLOAD"
               );
               await this._handleIdentityConflict(
-                new Error("云端同一目录有多个同名文件，无法确定要替换哪一个"),
+                new Error("网盘同一目录有多个同名文件，无法确定要替换哪一个"),
                 filePath, fileTargetPath, currentRecord, { pickcode: "" }
               );
             } else {
               await this._handleIdentityConflict(
-                new Error("文件已变化，且云端同名文件的身份与记录对不上"),
+                new Error("文件已变化，且网盘同名文件的身份与记录对不上"),
                 filePath, fileTargetPath, currentRecord, { pickcode: remotePc }
               );
             }
@@ -5611,7 +5611,7 @@ class Server {
             try { this._uploadDirty.remove(filePath); } catch (err) { /* 脏集合清理失败不影响上传 */ }
             // TOP5：先把账本落盘、再删源。markUploaded 只改内存，若在整批结束前
             // （大目录 + 风控拖时窗口）崩溃或热升级被杀，会「源已删而账本未落盘」→
-            // 账本与云端脱节。改为每项上传成功即增量落盘，崩溃最多丢最后一项。
+            // 账本与网盘脱节。改为每项上传成功即增量落盘，崩溃最多丢最后一项。
             this.store.saveUploadRecords(records);
             if (journalOn) {
               this._stageRetransfer(txId, "uploaded", {
@@ -5628,7 +5628,7 @@ class Server {
               });
             }
             // 上传后生成 STRM（单文件粒度）：媒体落盘后立即生成对应 .strm
-            // relPath 用本地相对源目录路径（remap 保持相对结构，云端/本地一致）
+            // relPath 用本地相对源目录路径（remap 保持相对结构，网盘/本地一致）
             this._maybeAutoStrmForFile(mapping, path.relative(source, filePath),
               this._uploadedFileFacts(filePath, result), txId);
             // upload_delete_source：上传成功后删除本地源文件（只删成功项）
@@ -5653,7 +5653,7 @@ class Server {
             this._failRetransfer(txId, "upload_failed: " + String(result.message || ""));
             await this._restoreParkedDuplicate(client, dirId, slot.parked, localName);
             failed += 1;
-            this._recordUploadFailure(mapping, filePath, "上传失败：" + String(result.message || "云端未给出原因"));
+            this._recordUploadFailure(mapping, filePath, "上传失败：" + String(result.message || "网盘未给出原因"));
             this._riskState.consecutiveFailures += 1;
             try { this._uploadDirty.markAttempt(filePath, result.message || "上传失败"); } catch (e) { /* 忽略 */ }
             this._clearRetransferBusy(filePath);
@@ -5677,7 +5677,7 @@ class Server {
             this._riskPause(err.message);
             this.store.saveUploadRecords(records);
             const summary = `因风控中止：新增 ${uploaded}，秒传 ${reused}，失败 ${failed + 1}，冲突 ${conflicts}，未变更 ${unchanged}`;
-            console.log(`映射 ${mapping.name} 扫描中止：${err.message}`);
+            console.log(`配对 ${mapping.name} 扫描中止：${err.message}`);
             this._appendHistory({
               ts: Date.now(), type: "upload", title: `上传扫描中止：${mapping.name}`,
               detail: summary, ok: false,
@@ -5709,7 +5709,7 @@ class Server {
       const summary = abortedByRisk
         ? `因风控冷却中止（本轮未完成）：${counts}`
         : (this._uploadWorker.cancelled() ? `已按请求停止：${counts}` : counts);
-      console.log(`映射 ${mapping.name} 扫描${abortedByRisk ? "中止" : "完成"}：${summary}`);
+      console.log(`配对 ${mapping.name} 扫描${abortedByRisk ? "中止" : "完成"}：${summary}`);
       this._appendHistory({
         ts: Date.now(),
         type: "upload",
@@ -5783,7 +5783,7 @@ class Server {
           }
           const remotePickcode = String(conflict.remote_pickcode || "").trim();
           if (!remotePickcode) {
-            throw new Error("这条冲突里没有云端文件标识，请选「重传覆盖」或等下一轮上传");
+            throw new Error("这条冲突里没有网盘文件标识，请选「重传覆盖」或等下一轮上传");
           }
           records.updateMetadata(p, { pickcode: remotePickcode });
         } else if (action === "reupload") {
@@ -5864,7 +5864,7 @@ class Server {
       if (policy === "adopt" && filePath) {
         // 同名文件按「采用远端」处理：不是上传失败，要说清楚，避免用户以为没传上去
         this.recordLog(
-          "已存在相同文件，本次未重新上传，已采用云端现有文件：" + path.basename(filePath),
+          "已存在相同文件，本次未重新上传，已采用网盘现有文件：" + path.basename(filePath),
           "INFO", "UPLOAD"
         );
         // 远端是权威：把记录的 Pickcode 改成远端现状。
@@ -5872,7 +5872,7 @@ class Server {
         adrecords.updateMetadata(filePath, { pickcode: remotePickcode });
         this.store.saveUploadRecords(adrecords);
         console.warn(`【目录上传】身份冲突已按默认策略采用远端：${target}，下一轮增量会自动重新校验`);
-        this.recordLog("已存在相同文件，本次未重新上传，已采用云端现有文件：" + path.basename(String(target || "")), "INFO", "UPLOAD");
+        this.recordLog("已存在相同文件，本次未重新上传，已采用网盘现有文件：" + path.basename(String(target || "")), "INFO", "UPLOAD");
         return;
       }
       if (policy === "reupload" && filePath && target) {
@@ -6023,7 +6023,7 @@ class Server {
     }
   }
 
-  // ── STRM 映射管理 ──
+  // ── STRM 配对管理 ──
   strmMappings() {
     const config = this.store.getConfig();
     const mappings = JSON.parse(JSON.stringify(config.strm_mappings || []));
@@ -6097,10 +6097,10 @@ class Server {
       const [targetResolved, targetErr] = this._authorizedLocalPath(targetDir);
       if (targetResolved === null) return error(targetErr);
       const existingIndex = mappings.findIndex((m) => String(m.id || "") === entryId);
-      // 源路径留空会让反向删除判「云目录不在映射源内」直接跳过：不静默保存，明确要求补全。
+      // 源路径留空会让反向删除判「云目录不在配对源内」直接跳过：不静默保存，明确要求补全。
       const sourceName = String(payload.source_name || "").trim();
       if (!sourceName) {
-        return error("缺少源路径：请在上方「115 目录」里重新选择一次（选完会自动补全源路径）。留空会导致反向删除跳过该配对，删本地 .strm 时不动云端。");
+        return error("缺少源路径：请在上方「115 目录」里重新选择一次（选完会自动补全源路径）。留空会导致反向删除跳过该配对，删本地 .strm 时不动网盘。");
       }
       const entry = {
         id: entryId,
@@ -6123,20 +6123,20 @@ class Server {
         const where = o.same ? o.dirA : o.dirA + " / " + o.dirB;
         return error(
           `输出目录和配对「${other}」${o.same ? "是同一个目录" : "有包含关系"}：${where}。` +
-            "同一目录挂两个配对会让同一个 .strm 被两条记录引用，删除时可能认错云端文件；请换一个输出目录。"
+            "同一目录挂两个配对会让同一个 .strm 被两条记录引用，删除时可能认错网盘文件；请换一个输出目录。"
         );
       }
-      // 1.6.3：新增/修改 STRM 输出目录同样要过重叠校验（同上：改映射不能绕过硬拦）。
+      // 1.6.3：新增/修改 STRM 输出目录同样要过重叠校验（同上：改配对不能绕过硬拦）。
       const overlapError = this._uploadDeleteSourceConflict(
         Object.assign({}, config, { strm_mappings: mappings })
       );
       if (overlapError) return error(overlapError);
       this.store.updateConfig({ strm_mappings: mappings });
-      // 映射目录变化后立即对齐目录事件监听（幂等，失败只退回轮询）。
+      // 配对目录变化后立即对齐目录事件监听（幂等，失败只退回轮询）。
       this._strmDeleteWatcher.syncWatchTargets();
       return ok({ id: entryId }, "配对已保存");
     } catch (err) {
-      console.error(`保存 STRM 映射失败：${err.message}`);
+      console.error(`保存 STRM 配对失败：${err.message}`);
       return error(`保存配对失败：${err.message}`);
     }
   }
@@ -6154,7 +6154,7 @@ class Server {
       this._strmDeleteWatcher.syncWatchTargets();
       return ok(undefined, "配对已删除");
     } catch (err) {
-      console.error(`删除 STRM 映射失败：${err.message}`);
+      console.error(`删除 STRM 配对失败：${err.message}`);
       return error(`删除配对失败：${err.message}`);
     }
   }
@@ -6226,14 +6226,14 @@ class Server {
   }
 
   /** 1.6.8：强制放行本轮清理安全阀（整轮放行，不是逐条确认）。
-   *  语义：我知道这批删除是正常的 → 立即触发一次同步，并对指定映射跳过三道闸。
+   *  语义：我知道这批删除是正常的 → 立即触发一次同步，并对指定配对跳过三道闸。
    *  审计：run-log WARN + history（由 _runStrmMapping 在强制且本应被拦时写入）+ guard 里 forced_*。 */
   async strmCleanupForce(payload) {
     const data = payload || {};
     const mappingId = String(data.mapping_id || "").trim();
     try {
       this.recordLog(
-        `收到强制清理请求（${mappingId || "全部映射"}）：本轮跳过清理安全阀`,
+        `收到强制清理请求（${mappingId || "全部配对"}）：本轮跳过清理安全阀`,
         "WARN", "STRM"
       );
       return await this.strmSync({ mapping_id: mappingId, force_cleanup: true });
@@ -6243,7 +6243,7 @@ class Server {
     }
   }
 
-  /** 1.7.7：待重建标记（只读判定 + 写入/清除）。标记存在期间：允许重建，禁止自动删云端。 */
+  /** 1.7.7：待重建标记（只读判定 + 写入/清除）。标记存在期间：允许重建，禁止自动删网盘。 */
   _rebuildPending() {
     if (!this._rebuildPendingStore) {
       this._rebuildPendingStore = new RebuildPending({ dataDir: this.store.dir || this.store._dir || "" });
@@ -6299,8 +6299,8 @@ class Server {
     try {
       const status = this._strmDeleteWatcher.status();
       // 1.6.11（#18）：台账成分可见 —— pending 里有多少"从未尝试执行（attempts==0）"。
-      // 1.7.6：台账类待确认条目补云端实况（只读列目录 + 60s 缓存），
-      // 让界面能直接显示「云端还在/已不在 + 大小」。
+      // 1.7.6：台账类待确认条目补网盘实况（只读列目录 + 60s 缓存），
+      // 让界面能直接显示「网盘还在/已不在 + 大小」。
       status.intent_ledger = this._intentLedgerSummary();
       // E6：熔断阈值不再只写死在代码里——状态接口报出来，排查时知道为什么停
       status.breaker = {
@@ -6316,7 +6316,7 @@ class Server {
     }
   }
 
-  /** 1.7.6：给确认队列里的「台账类」条目补云端实况（只读，不触发任何删除）。 */
+  /** 1.7.6：给确认队列里的「台账类」条目补网盘实况（只读，不触发任何删除）。 */
   async _enrichConfirmCloud(queue) {
     if (!queue || !Array.isArray(queue.items)) return;
     for (const item of queue.items) {
@@ -6329,7 +6329,7 @@ class Server {
     }
   }
 
-  /** 逐级列云端目录，确认该意图对应的云端文件是否还在、多大。只读。 */
+  /** 逐级列网盘目录，确认该意图对应的网盘文件是否还在、多大。只读。 */
   async _confirmCloudStat(pathKey, entry) {
     const cache = this._confirmCloudCache;
     const hit = cache.get(pathKey);
@@ -6431,8 +6431,8 @@ class Server {
 
   // POST STRM 反向删除「待确认」处理：D13 扫描级（E2）缺失的唯一出口。
   // payload: { action: "confirm" | "dismiss", paths: [...] }
-  //   confirm = 确认删除云端（用户显式授权，才允许 deleteFile）
-  //   dismiss = 放弃删除，撤销意图，下次同步重建 .strm（云端不动）
+  //   confirm = 确认删除网盘（用户显式授权，才允许 deleteFile）
+  //   dismiss = 放弃删除，撤销意图，下次同步重建 .strm（网盘不动）
   async strmDeleteResolve(payload) {
     try {
       const data = payload || {};
@@ -6446,7 +6446,7 @@ class Server {
       if (!paths.length) return error("没有选择要处理的条目");
       // 1.7.6：裸意图（台账 pending、无墓碑）也要能处理。
       //  - 放弃并重建：墓碑队列命中不到这类条目，直接撤销台账意图即可解除重建拦截；
-      //  - 删除云端：先按台账坐标补一条待确认墓碑，再交给既有 retryPending 执行器。
+      //  - 删除网盘：先按台账坐标补一条待确认墓碑，再交给既有 retryPending 执行器。
       if (action === "dismiss") {
         const summary = this._strmDeleteWatcher.dismissPending(paths);
         let revoked = 0;
@@ -6457,7 +6457,7 @@ class Server {
         }
         summary.dismissed = (summary.dismissed || 0) + revoked;
         summary.revoked = revoked;
-        // 1.7.7：放弃并重建 → 打「待重建」标记：允许重建，但自动删云端必须停手，
+        // 1.7.7：放弃并重建 → 打「待重建」标记：允许重建，但自动删网盘必须停手，
         // 直到 .strm 真的写回来（或 24h 兜底过期）。
         summary.rebuild_pending = this._markRebuildPending(paths, "dismiss");
         // 1.7.9：抑制清单是同路径重建的第三道闸：不清掉它，用户点了「放弃并重建」仍然建不出来
@@ -6505,7 +6505,7 @@ class Server {
         const entry = this._intents().get(p);
         if (!entry || entry.state !== "pending") continue;
         if (!String(entry.pickcode || "") && !String(entry.cloud_dir || "")) continue;
-        this._clearRebuildPending(p);   // 用户显式要删云端 → 解除待重建标记
+        this._clearRebuildPending(p);   // 用户显式要删网盘 → 解除待重建标记
         watcher._addTombstone(p, entry, { origin: "snapshot", state: "pending_confirm", explicit: true });
         promoted += 1;
       } catch (err) {
@@ -6603,7 +6603,7 @@ class Server {
     });
     this._strmQueue.push(job);
     const queueLength = this._strmQueue.length;
-    this.recordLog(`[播放文件] 已加入生成队列 → 任务 #${String(job.id).split("-").pop()}（前面 ${Math.max(0, queueLength - 1)} 个）`, "INFO", "STRM");
+    this.recordLog(`[STRM] 已加入生成队列 → 任务 #${String(job.id).split("-").pop()}（前面 ${Math.max(0, queueLength - 1)} 个）`, "INFO", "STRM");
     if (!this._strmWorkerActive) {
       this._strmWorkerActive = true;
       this._strmRunLoop().catch((err) => {
@@ -6704,7 +6704,7 @@ class Server {
   async _strmExecuteJob(job, ctx) {
     this._currentTaskId = job && job.id ? String(job.id) : this._currentTaskId;
     const totals = { added: 0, updated: 0, removed: 0, skipped: 0, errors: 0, subtitles: 0, subtitles_skipped: 0, subtitles_errors: 0, scrapes: 0, scrapes_skipped: 0, scrapes_errors: 0 };
-    // 已完成映射的精确累计：进度回调负责实时展示，映射返回后再按返回值对账
+    // 已完成配对的精确累计：进度回调负责实时展示，配对返回后再按返回值对账
     const settled = { added: 0, updated: 0, removed: 0, skipped: 0, errors: 0, subtitles: 0, subtitles_skipped: 0, subtitles_errors: 0, scrapes: 0, scrapes_skipped: 0, scrapes_errors: 0 };
     let riskMessage = "";
     const client = this._getClient();
@@ -6721,7 +6721,7 @@ class Server {
         totals.errors += 1;
         job.errors += 1;
         settled.errors += 1;
-        console.warn(`[STRM] 映射 ${mapping.name} 无效：${targetErr || "源目录缺失"}`);
+        console.warn(`[STRM] 配对 ${mapping.name} 无效：${targetErr || "源目录缺失"}`);
         continue;
       }
       console.log(`[STRM] 开始同步 ${mapping.name}: ${sourceCid} -> ${targetDir}`);
@@ -6735,12 +6735,12 @@ class Server {
           totals[key] += Number(result[key] || 0);
           settled[key] += Number(result[key] || 0);
         }
-        // 以映射最终计数对账（覆盖进度回调的瞬时偏差：失败写入、sidecar 等）
+        // 以配对最终计数对账（覆盖进度回调的瞬时偏差：失败写入、sidecar 等）
         for (const key of STRM_COUNT_KEYS) job[key] = settled[key];
       } catch (err) {
         if (err instanceof U115AccessLimitError) {
           riskMessage = err.message;
-          // 限流上抛时 _runStrmMapping 已把「本映射已完成部分」附在 err.partialCounts：
+          // 限流上抛时 _runStrmMapping 已把「本配对已完成部分」附在 err.partialCounts：
           // 先并回 totals/settled，再统一计 1 次限流错误，避免 totals 丢掉 added/errors 等部分计数。
           const partial = err.partialCounts && typeof err.partialCounts === "object" ? err.partialCounts : null;
           if (partial) {
@@ -6754,7 +6754,7 @@ class Server {
           job.errors += 1;
           settled.errors += 1;
           if (partial) {
-            // 以本映射权威计数对账 job，保证 job 与 totals/历史口径一致（errors 仍为 N+1）。
+            // 以本配对权威计数对账 job，保证 job 与 totals/历史口径一致（errors 仍为 N+1）。
             for (const key of STRM_COUNT_KEYS) job[key] = settled[key];
           }
           this._riskPause(err.message);
@@ -6762,9 +6762,9 @@ class Server {
         }
         totals.errors += 1;
         job.errors += 1;
-        // 保留该映射已上报的部分进度，作为后续映射的对账基线
+        // 保留该配对已上报的部分进度，作为后续配对的对账基线
         for (const key of STRM_COUNT_KEYS) settled[key] = Number(job[key]) || 0;
-        console.warn(`[STRM] 映射 ${mapping.name} 同步异常：${err.message}`);
+        console.warn(`[STRM] 配对 ${mapping.name} 同步异常：${err.message}`);
       }
     }
     job.phase = "finalize";
@@ -6919,7 +6919,7 @@ class Server {
   /** 只负责把一个媒体条目对应的附件（字幕/刮削）落盘；由写 .strm 之前的预扫调用。
    *  口径与原来逐个文件处理时完全一致：字幕按媒体名匹配、刮削按目录去重。 */
   async _copySidecarsForTarget(client, target, outName, sidecarMap, counts, sidecarFailed, sidecarScrapeDone, timing, report) {
-    // 附带云端 sidecar（字幕 + 刮削）：同目录匹配 → 下载/跳过/计数，播放器自动加载。
+    // 附带网盘 sidecar（字幕 + 刮削）：同目录匹配 → 下载/跳过/计数，播放器自动加载。
     // 无论 .strm 本次是否重写（内容一致跳过）都会检查 sidecar 自身状态：
     // 既有的 size 一致 → 跳过计数；缺失/不同 → 补下载（覆盖上次失败或后添加的附件）。
     const copySidecar =
@@ -6994,11 +6994,11 @@ class Server {
       const p0c = timing.perf0 || {};
       const cloudMs = Math.max(0, (CLOUD.ms || 0) - (p0c.cloudMs || 0));
       const cloudN = Math.max(0, (CLOUD.n || 0) - (p0c.cloudN || 0));
-      parts.push(`云端等待 ${this._fmtMs(cloudMs)}/${cloudN}次(⊂扫描)`);
+      parts.push(`网盘等待 ${this._fmtMs(cloudMs)}/${cloudN}次(⊂扫描)`);
       parts.push(`其他 ${this._fmtMs(total - known)}`);
       const loop = this._loopStats();
       if (loop) parts.push(`事件循环 p99 ${Math.round(loop.p99)}ms/最大 ${Math.round(loop.max)}ms`);
-      const line = `[STRM][timing] 映射 ${String((mapping && mapping.name) || "")} | ${parts.join(" | ")}`;
+      const line = `[STRM][timing] 配对 ${String((mapping && mapping.name) || "")} | ${parts.join(" | ")}`;
       console.log(line);
 
       // 1.6.14：把"其他"拆开。"账本/快照"是同步阻塞工作（可能来自定时器），会直接抬高墙钟时间；
@@ -7021,16 +7021,16 @@ class Server {
       const residual = Math.max(0, (total - known) - (books + snaps + matches));
       detail.push(`JSON合计 ${this._fmtMs(books + snaps)}`);
       const detailLine =
-        `[STRM][timing] 明细 映射 ${String((mapping && mapping.name) || "")} | ` +
+        `[STRM][timing] 明细 配对 ${String((mapping && mapping.name) || "")} | ` +
         detail.join(" | ") + ` | 其他未归类 ${this._fmtMs(residual)}`;
       console.log(detailLine);
       this.recordLog(
         `其他明细：${detail.join("；")}；其他未归类 ${this._fmtMs(residual)}` +
-        `（映射 ${String((mapping && mapping.name) || "")}）`,
+        `（配对 ${String((mapping && mapping.name) || "")}）`,
         "INFO", "STRM"
       );
       this.recordLog(
-        `分段计时：${parts.join("；")}（映射 ${String((mapping && mapping.name) || "")}）`,
+        `分段计时：${parts.join("；")}（配对 ${String((mapping && mapping.name) || "")}）`,
         "INFO", "STRM"
       );
     } catch (err) {
@@ -7063,23 +7063,23 @@ class Server {
     const sourcePath = await this._resolveSourcePath(client, mapping, sourceCid);
     // 1) 递归收集 115 目录树中的媒体文件（不依赖 cache，直接走 getDirList）
     const cloudFiles = [];   // { relPath, pickcode, name, size, mtime, cloudPath, cloudDir }
-    // 云端同目录附件收集（dirPrefix -> [{ name, pickcode, size }]）：字幕 → 播放器自动加载；
+    // 网盘同目录附件收集（dirPrefix -> [{ name, pickcode, size }]）：字幕 → 播放器自动加载；
     // 刮削元数据（nfo/海报/背景等）→ 供播放器建立媒体库封面与简介。写 .strm 后按需下载。
     const sidecarMap = new Map(); // dirPrefix -> [{ name, pickcode, size, kind: "subtitle"|"scrape" }]
     const seenDirs = new Set();
     const stack = [{ cid: sourceCid, prefix: "", uet: 0 }];
     seenDirs.add(String(sourceCid));
-    // P2 增量：本轮真正列过的云端目录前缀（清理只在这些目录里动手）
+    // P2 增量：本轮真正列过的网盘目录前缀（清理只在这些目录里动手）
     const mode = String((options && options.mode) || "incremental");
     const fullMode = mode === "full";
     const scannedPrefixes = new Set([""]);
-    const skippedPrefixes = new Set();   // 因 uet 未变被跳过的云端目录（其下不改判失效）
+    const skippedPrefixes = new Set();   // 因 uet 未变被跳过的网盘目录（其下不改判失效）
     const dirState = this._strmDirState;
     const stateKey = String(mappingId || sourceCid);
     let skippedCloudDirs = 0;
     // 1.6.3 W1：分页可能「静默不完整」（空 batch / 中途短页）。一旦客户端显式抛
     // U115IncompleteListingError，本轮必须整体放弃：不写回、不进清理、不删除任何东西。
-    // 因为清理判定是「云端没扫到 = 已失效」，拿部分列表当全集就是删有效 .strm 的入口。
+    // 因为清理判定是「网盘没扫到 = 已失效」，拿部分列表当全集就是删有效 .strm 的入口。
     try {
     while (stack.length) {
       if (this._strmCancelled()) break;
@@ -7174,16 +7174,16 @@ class Server {
     } catch (err) {
       if (err instanceof U115IncompleteListingError) {
         console.warn(
-          `[STRM] 映射 ${mapping.name} 云端目录分页不完整，本轮整体放弃判定（不写回/不清理/不删除）：${err.message}`
+          `[STRM] 配对 ${mapping.name} 网盘目录分页不完整，本轮整体放弃判定（不写回/不清理/不删除）：${err.message}`
         );
         this.recordLog(
-          `STRM 同步：映射 ${mapping.name} 云端列表不完整，本轮已整体放弃（未删除任何文件）`,
+          `STRM 同步：配对 ${mapping.name} 网盘列表不完整，本轮已整体放弃（未删除任何文件）`,
           "WARN", "STRM"
         );
         counts.errors += 1;
         return this._strmTimingDone(mapping, timing, counts);
       }
-      // 限流上抛时把本阶段已完成的计数带给上层合并，避免 totals 丢掉整个映射的部分成果。
+      // 限流上抛时把本阶段已完成的计数带给上层合并，避免 totals 丢掉整个配对的部分成果。
       if (err instanceof U115AccessLimitError) err.partialCounts = Object.assign({}, counts);
       throw err;
     }
@@ -7213,7 +7213,7 @@ class Server {
     // 2) 生成 STRM 内容并写入目标目录（保持相对路径、.iso 特例对齐插件）
     // TOP4：文件名先 sanitize（防路径穿越）；同名不同扩展（a.mp4 / a.mkv → a.strm）
     // 会互相覆盖并被增量清理误删 → 冲突时保留原扩展（a.mp4.strm / a.mkv.strm），
-    // 仍冲突再追加 -N 序号，保证一云端文件对应唯一 .strm，绝不静默覆盖。
+    // 仍冲突再追加 -N 序号，保证一网盘文件对应唯一 .strm，绝不静默覆盖。
     const expectedByRel = new Map();
     // 预处理：sanitize + 统计基础输出名出现次数（判定是否需要保留扩展去冲突）
     const prepared = cloudFiles.map((file) => {
@@ -7263,7 +7263,7 @@ class Server {
 
     // 2.5) P0-4/P0-1：写回之前先对账。判据必须窄，否则会把「目录临时不可读」
     //      误判成「用户删除」，从而永久阻止重建：
-    //        ① 只认本映射、本轮云端确实扫描到的输出（expectedByRel）；
+    //        ① 只认本配对、本轮网盘确实扫描到的输出（expectedByRel）；
     //        ② 账本里有这条记录（首次生成不算删除）；
     //        ③ 输出根目录本轮可读（不可读=未挂载，整段跳过）；
     //        ④ 磁盘上确实没有这个文件。
@@ -7317,7 +7317,7 @@ class Server {
     // 1.6.4 性能：失败负缓存（作用域＝本次同步，Set 随函数返回即失效，不落盘、不跨会话）。
     const sidecarFailed = new Set();
     // 1.10.x：先把封面/刮削/字幕全部落盘，再写 .strm。
-    // 这样播放器扫到播放文件时，同目录附件已经就位，不会出现「先有壳、后补图」。
+    // 这样播放器扫到 STRM 时，同目录附件已经就位，不会出现「先有壳、后补图」。
     const createdDirs = new Set();
     let sidecarLimitErr = null;
     const copySidecarConfig =
@@ -7435,7 +7435,7 @@ class Server {
         if (err instanceof U115AccessLimitError) {
           counts.errors -= 1;
           if (report) report({ phase: "write", errors: -1 });
-          // 回退后再快照：本映射已完成的计数（含普通写失败）由上层并回 totals。
+          // 回退后再快照：本配对已完成的计数（含普通写失败）由上层并回 totals。
           err.partialCounts = Object.assign({}, counts);
           throw err;
         }
@@ -7454,8 +7454,8 @@ class Server {
     // 写入阶段被取消：跳过失效清理与记账，已写文件由下次同步修正
     if (this._strmCancelled()) return this._strmTimingDone(mapping, timing, counts);
 
-    // 4) 增量清理：删除目标目录中本映射产生的、云端已不存在的 .strm。
-    //    只碰「本映射拥有」的文件（记录里没有，或记录就属于本映射）：多条映射共用一个输出
+    // 4) 增量清理：删除目标目录中本配对产生的、网盘已不存在的 .strm。
+    //    只碰「本配对拥有」的文件（记录里没有，或记录就属于本配对）：多条配对共用一个输出
     //    目录时，不能把别人生成的 STRM 当失效删掉。
     const records = this._getStrmRecords();
     const ownedByOthers = new Set();
@@ -7493,8 +7493,8 @@ class Server {
           if (!name.toLowerCase().endsWith(".strm")) continue;
           const relPart = path.relative(targetDir, fullPath).split(path.sep).join("/");
           if (expectedByRel.has(relPart)) continue;
-          // P2 增量：本轮「因 uet 未变被跳过」的云端目录，其下的文件不改判失效；
-          // 云端已经不存在、或从没出现在列表里的目录不算跳过 → 照旧按失效清理。
+          // P2 增量：本轮「因 uet 未变被跳过」的网盘目录，其下的文件不改判失效；
+          // 网盘已经不存在、或从没出现在列表里的目录不算跳过 → 照旧按失效清理。
           if (!fullMode && skippedPrefixes.size) {
             const relDir = path.posix.dirname(String(relPart).replace(/\\/g, "/"));
             const dirKey = relDir === "." ? "" : relDir;
@@ -7504,7 +7504,7 @@ class Server {
             }
             if (underSkipped) continue;
           }
-          if (ownedByOthers.has(fullPath)) continue;   // 别的映射的地盘，不碰
+          if (ownedByOthers.has(fullPath)) continue;   // 别的配对的地盘，不碰
           // 本轮新增保护：本次同步开始前 5 秒内写入的 .strm，或本轮刚记账的记录，一律跳过。
           const record = recordsByPath.get(path.resolve(fullPath));
           const recordSyncedMs = record ? (parseInt(record.synced_at, 10) || 0) * 1000 : 0;
@@ -7538,8 +7538,8 @@ class Server {
       const touchedDirs = new Set();
       if (guard.trip) {
         // ⚠️ 绝不能把这些条目塞进 pending_confirm / tombstones：
-        //    那个队列的语义是「本地 .strm 已消失 → 人工确认后删【云端】」；
-        //    而清理要删的是【本地】.strm，方向完全相反。复用它 = 用户点"确认"就删云端文件。
+        //    那个队列的语义是「本地 .strm 已消失 → 人工确认后删【网盘】」；
+        //    而清理要删的是【本地】.strm，方向完全相反。复用它 = 用户点"确认"就删网盘文件。
         // 1.7.8：写失败时 force 也放不过 —— 明确告诉用户「先排查再清理」，并带上失败样例。
         const failSample = Array.isArray(guard.failure_sample) ? guard.failure_sample.slice(0, 3) : [];
         const failNote = guard.reason === "fail_writes"
@@ -7550,7 +7550,7 @@ class Server {
           : "";
         const pct = (guard.ratio * 100).toFixed(2);
         console.warn(
-          `[STRM] 清理被安全阀拦下：映射 ${mapping.name}，候选 ${guard.removed} 个（${pct}%），` +
+          `[STRM] 清理被安全阀拦下：配对 ${mapping.name}，候选 ${guard.removed} 个（${pct}%），` +
           `原因 ${guard.reason}；本轮未删除任何文件；${failNote}`
         );
         this.recordLog(
@@ -7561,7 +7561,7 @@ class Server {
         try {
           this._appendHistory({
             ts: Date.now(), type: "strm", title: "清理被安全阀拦下",
-            detail: `映射 ${mapping.name}：候选 ${guard.removed} 个（${pct}%），原因 ${guard.reason}（未删除任何文件；${failNote}）`,
+            detail: `配对 ${mapping.name}：候选 ${guard.removed} 个（${pct}%），原因 ${guard.reason}（未删除任何文件；${failNote}）`,
             ok: false,
           });
         } catch (err) {
@@ -7571,7 +7571,7 @@ class Server {
         if (guard.forced && guard.reason) {
           // 强制放行但仍记录"本应被拦"的理由与量级，供事后判断阀门是否误配
           this.recordLog(
-            `强制放行清理：映射 ${mapping.name}，候选 ${guard.removed} 个（${(guard.ratio * 100).toFixed(2)}%），` +
+            `强制放行清理：配对 ${mapping.name}，候选 ${guard.removed} 个（${(guard.ratio * 100).toFixed(2)}%），` +
             `本应因 ${guard.reason} 被拦；本次已跳过安全阀`,
             "WARN", "STRM"
           );
@@ -7591,7 +7591,7 @@ class Server {
             }
           : null;
         // D6：强制清理跳过安全阀后，删哪些不能只信"本轮扫描没看到它"。
-        // 每个候选都独立回查云端：确认云端确实没有这个媒体才删本地；查不到/查不动一律不删（fail-closed）。
+        // 每个候选都独立回查网盘：确认网盘确实没有这个媒体才删本地；查不到/查不动一律不删（fail-closed）。
         const forceVerify = Boolean(options && options.forceCleanup);
         let verifyBudget = forceVerify ? 200 : 0;
         verifiedGone = 0;
@@ -7606,7 +7606,7 @@ class Server {
               verifySkipped += 1;
               counts.cleanup_skipped += 1;
               if (report) report({ phase: "finalize", cleanup_skipped: 1 });
-              this.recordLog("强制清理跳过（账本里没有云端坐标，无法独立核对）：" + relPart, "WARN", "STRM");
+              this.recordLog("强制清理跳过（账本里没有网盘坐标，无法独立核对）：" + relPart, "WARN", "STRM");
               continue;
             }
             if (verifyBudget <= 0) {
@@ -7627,19 +7627,19 @@ class Server {
               verifySkipped += 1;
               counts.cleanup_skipped += 1;
               if (report) report({ phase: "finalize", cleanup_skipped: 1 });
-              this.recordLog("强制清理跳过（云端文件还在）：" + relPart, "WARN", "STRM");
+              this.recordLog("强制清理跳过（网盘文件还在）：" + relPart, "WARN", "STRM");
               continue;
             }
             if (exists === null) {
               verifySkipped += 1;
               counts.cleanup_skipped += 1;
               if (report) report({ phase: "finalize", cleanup_skipped: 1 });
-              this.recordLog("强制清理跳过（云端核对失败，按不删处理）：" + relPart, "WARN", "STRM");
+              this.recordLog("强制清理跳过（网盘核对失败，按不删处理）：" + relPart, "WARN", "STRM");
               continue;
             }
             verifiedGone += 1;
           }
-          // B3/R3-1：正在重传的路径不算「云端已删」，本轮清理跳过它
+          // B3/R3-1：正在重传的路径不算「网盘已删」，本轮清理跳过它
           if (busyPaths.size > 0 && busyPaths.has(fullPath)) {
             counts.cleanup_skipped += 1;
             if (report) report({ phase: "finalize", cleanup_skipped: 1 });
@@ -7670,7 +7670,7 @@ class Server {
       }
       if (Boolean(options && options.forceCleanup) && (verifiedGone || verifySkipped)) {
         this.recordLog(
-          `强制清理：独立核对通过 ${verifiedGone} 个、跳过 ${verifySkipped} 个（云端还在/核对失败/超出本轮额度）`,
+          `强制清理：独立核对通过 ${verifiedGone} 个、跳过 ${verifySkipped} 个（网盘还在/核对失败/超出本轮额度）`,
           verifiedGone ? "INFO" : "WARN", "STRM"
         );
       }
@@ -7722,7 +7722,7 @@ class Server {
           if (dirsCleared > FIXED_SCRAPE_MAX_DIRS || counts.fixed_scrapes_removed > FIXED_SCRAPE_MAX_FILES) {
             console.warn(
               `[STRM] 本轮在${dirsCleared} 个目录删除了固定名刮削件（共${counts.fixed_scrapes_removed} 个）；` +
-              `若不符合预期，请检查映射路径与挂载状态`
+              `若不符合预期，请检查配对路径与挂载状态`
             );
           }
         }
@@ -7744,7 +7744,7 @@ class Server {
 
     if (timing) { timing.cleanMs += Date.now() - tClean; timing.cleanN += 1; }
 
-    // 5) 记账：每个生成出来的 .strm 一条记录，媒体账本与云端核对都读它。
+    // 5) 记账：每个生成出来的 .strm 一条记录，媒体账本与网盘核对都读它。
     //    文件没换过（同一 pickcode）就保留上一轮的核对结果，不必重问 115。
     const nowSec = Math.floor(Date.now() / 1000);
     for (const [outName, target] of expectedByRel) {
@@ -7773,7 +7773,7 @@ class Server {
       });
     }
     // 磁盘上已经不存在的记录：P0-1 先写删除意图（落盘成功），再清账本。
-    // 反序（先清账本再记）会在中途失败时同时丢掉「文件没了」和「该删云端」的证据。
+    // 反序（先清账本再记）会在中途失败时同时丢掉「文件没了」和「该删网盘」的证据。
     // 输出目录不可读（未挂载/权限变更）时整段跳过：existsSync 为 false 不代表用户删了。
     let outDirReadable = true;
     try { fs.readdirSync(targetDir); } catch { outDirReadable = false; }
@@ -7812,7 +7812,7 @@ class Server {
    * 返回 1 表示「跳过」（计入 skipped 计数），0 表示成功或失败（失败计入 errors）。
    */
   /** 1.6.9：从一条 .strm 反推它对应的媒体 base（小写）。推不出来返回 ""（调用方必须放弃删侧车）。
-   *  优先级：① 账本 record.name（云端真实文件名）→ 去最后一个扩展名；
+   *  优先级：① 账本 record.name（网盘真实文件名）→ 去最后一个扩展名；
    *          ② 磁盘名去 .strm 后，若仍以「已知媒体扩展名」结尾，再剥一层。
    *  ⚠️ 冲突/.iso 形态的 .strm 叫 "影片.mkv.strm"：只去 .strm 会得到 "影片.mkv"，
    *     而真正的同名侧车叫 "影片.nfo" —— 必须再剥一层媒体扩展名才命中。
@@ -8007,7 +8007,7 @@ class Server {
       }
       if (!st.isFile()) continue;
       const lower = name.toLowerCase();
-      if (lower.endsWith(".strm")) return true;                   // 投影 = 云端还有这个媒体
+      if (lower.endsWith(".strm")) return true;                   // 投影 = 网盘还有这个媒体
       if (mediaExt.has(path.extname(lower))) return true;         // 真实媒体文件也算
     }
     return false;
@@ -8058,7 +8058,7 @@ class Server {
 
   async _copySidecarFile(client, sidecar, outDir, counts, label, failed, timing) {
     // 1.6.4：失败负缓存（`failed` 由调用方按「单次同步」持有，同步结束即丢弃，绝不跨会话）。
-    // 键取 pickcode + 期望大小，而不是路径：云端同名文件被替换后（pickcode / size 变）必须重试。
+    // 键取 pickcode + 期望大小，而不是路径：网盘同名文件被替换后（pickcode / size 变）必须重试。
     // 命中说明这次同步里同一个侧车已经失败过，直接放弃，不再占 download_link 的 1 QPS 额度。
     const failKey = `${sidecar.pickcode || ""}\u0000${sidecar.size || 0}`;
     const outPath = path.join(outDir, sidecar.name);
@@ -8093,8 +8093,8 @@ class Server {
   }
 
   /**
-   * 源 115 目录的云路径。映射里存了面包屑就直接用；没存就现场问一次
-   * （每次同步只多一个请求，换来记录里带上云目录 —— 云端核对全靠它）。
+   * 源 115 目录的云路径。配对里存了面包屑就直接用；没存就现场问一次
+   * （每次同步只多一个请求，换来记录里带上云目录 —— 网盘核对全靠它）。
    */
   async _resolveSourcePath(client, mapping, sourceCid) {
     const stored = String((mapping && (mapping.source_path || mapping.source_name)) || "").trim();
@@ -8113,7 +8113,7 @@ class Server {
   // ── STRM 记录读写 ──
   /** 统一写入/更新一条 .strm 账本（key=mappingId:rel）。
    * 同一 pickcode 视为同一文件，保留上一轮核对结果；换文件则清空核对状态。 */
-  /** 上传成功后把「该本地路径」的云端身份刷新成新值（重传覆盖会让 pickcode 变）。
+  /** 上传成功后把「该本地路径」的网盘身份刷新成新值（重传覆盖会让 pickcode 变）。
    *  幂等：值没变就不写盘；失败只记日志、绝不删原记录。 */
   /** 上传成功后要写进台账的身份事实：name / pickcode / size / mtime。
    *  fileItem 里只有 id 和 pickcode，size/mtime 以本地文件为准（上传成功即字节一致）。 */
@@ -8222,7 +8222,7 @@ class Server {
       const newPick = String((result && result.fileItem && result.fileItem.pickcode) || "");
       if (same.length !== 1) {
         this.recordLog(
-          "上传后自校验失败：" + name + " 在云端有 " + same.length +
+          "上传后自校验失败：" + name + " 在网盘有 " + same.length +
             " 个同名文件（应为 1），已保留现场未删除任何文件",
           "ERROR", "UPLOAD"
         );
@@ -8337,8 +8337,8 @@ class Server {
       cloud_path: String(entry.cloud_path || ""),
       cloud_dir: String(entry.cloud_dir || ""),
       source_cid: String(entry.source_cid || ""),
-      // 1.7.10：记录自带「源根路径」，一次性生成（once:<cid>）没有配置映射时可据此解析云端坐标。
-      // 旧记录没有这个字段 → 空串，解析逻辑自动退回映射（向后兼容）。
+      // 1.7.10：记录自带「源根路径」，一次性生成（once:<cid>）没有配置配对时可据此解析网盘坐标。
+      // 旧记录没有这个字段 → 空串，解析逻辑自动退回配对（向后兼容）。
       source_path: String(entry.source_path || (previous && previous.source_path) || ""),
       target_dir: String(entry.target_dir || ""),
       synced_at: parseInt(entry.synced_at, 10) || Math.floor(Date.now() / 1000),
@@ -8658,7 +8658,7 @@ class Server {
       const evidence = new Set(component.flatMap(e => [...flags.get(e.path)]));
       const note = files.length === 1 ? "同一个本地路径重复入库" : evidence.size !== 1 ? `${files.length} 个文件可能重复` :
         evidence.has("number") ? `${files.length} 个文件指向同一部片` :
-        evidence.has("source") ? `${files.length} 个文件指向同一个云端文件` :
+        evidence.has("source") ? `${files.length} 个文件指向同一个网盘文件` :
         evidence.has("content") ? `${files.length} 个文件内容相同` : `${files.length} 个文件的路径相同`;
       groups.push({groupKey:this._dupGroupId(files),note,files,totalBytes:files.reduce((n,f)=>n+f.size,0)});
     }
@@ -8710,11 +8710,11 @@ class Server {
       // 2026-12-08：批量必须由用户当面选择作用范围，缺省/非法一律拒绝（不允许默认继承全局反向删除开关）
       const rawScope = payload && typeof payload === "object" ? payload.scope : undefined;
       if (items.length > 1 && rawScope !== "local" && rawScope !== "cloud")
-        return error("请先选择删除范围：仅本地，或本地+云端");
+        return error("请先选择删除范围：仅本地，或本地+网盘");
       if (rawScope !== undefined && rawScope !== "local" && rawScope !== "cloud")
-        return error("删除范围取值非法，请选择「仅本地」或「本地+云端」");
+        return error("删除范围取值非法，请选择「仅本地」或「本地+网盘」");
       if (rawScope === "cloud" && this.store.getConfig().strm_reverse_delete !== true)
-        return error("当前未开启反向删除，无法连带删除云端；请改为仅删本地");
+        return error("当前未开启反向删除，无法连带删除网盘；请改为仅删本地");
       const scopeLocalOnly = rawScope === "local";
       this._dupQueueBegin(items);
       const groups = new Map(report.groups.map(g=>[g.groupKey,new Set(g.files.map(f=>f.path))]));
@@ -8757,8 +8757,8 @@ class Server {
           const ledger = this._dupLedgerSnapshot(input);
           if (JSON.stringify(ledger.map(([,r])=>r)) !== JSON.stringify(entry.records)) { reject("账本条目变化，请重新扫描"); continue; }
           const coords = this._dupUnambiguousCoords(ledger.map(([,r])=>r),config,input);
-          // 安全默认：只有明确选「本地+云端」才把云端交给反向删除；
-          // 单条提交没带范围时一律按「仅本地」处理（否则会把查重的「只清本地」变成删云端）
+          // 安全默认：只有明确选「本地+网盘」才把网盘交给反向删除；
+          // 单条提交没带范围时一律按「仅本地」处理（否则会把查重的「只清本地」变成删网盘）
           const noCloud = rawScope !== "cloud" || item?.noCloud === true;
           this._dupQueueMark(input, "deleting_local");
           const applied = await this._dupExecuteApply({path:input,groupKey,coords,diskId:entry.diskId,reverse:config.strm_reverse_delete === true,noCloud });
@@ -8923,7 +8923,7 @@ class Server {
     }
   }
 
-  /** B2：开启一条重传事务（落盘成功才允许后续动云端）。 */
+  /** B2：开启一条重传事务（落盘成功才允许后续动网盘）。 */
   _beginRetransfer(filePath, meta) {
     const id = "rt-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
     const payload = Object.assign({
@@ -8961,7 +8961,7 @@ class Server {
     }
   }
 
-  /** 启动对账：把上次没走完的事务标出来（只记录，不动云端、不动台账）。 */
+  /** 启动对账：把上次没走完的事务标出来（只记录，不动网盘、不动台账）。 */
   _reconcileRetransfers() {
     if (!this._journalEnabled()) return { checked: 0, disabled: true };
     let open = [];
@@ -8984,7 +8984,7 @@ class Server {
       try {
         this.recordLog(
           "重启发现未完成的重传：" + String(entry.file || entry.id) + "，停在 " + String(entry.state || "") +
-            " 阶段（未做任何云端操作，请人工确认）",
+            " 阶段（未做任何网盘操作，请人工确认）",
           "WARN", "STRM"
         );
       } catch (logErr) {
@@ -9039,7 +9039,7 @@ class Server {
     this._retransferInFlight.delete(key);
   }
 
-  /** B3/R6：给路径打 24 小时「待重建保护」（期间不自动删云端）。 */
+  /** B3/R6：给路径打 24 小时「待重建保护」（期间不自动删网盘）。 */
   _setRebuildGuard(paths, hours) {
     const list = Array.isArray(paths) ? paths : [paths];
     const span = (Number(hours) > 0 ? Number(hours) : 24) * 60 * 60 * 1000;
@@ -9183,8 +9183,8 @@ class Server {
     this._dualWriteProjection(key, "live", { reason: "抑制解除" });
     return true;
   }
-  /** 云端删除拿到确定结果后回写抑制清单：pending → deleted/absent/unresolved。
-   *  只改记录字段，不触发云端动作，也不移除抑制项。 */
+  /** 网盘删除拿到确定结果后回写抑制清单：pending → deleted/absent/unresolved。
+   *  只改记录字段，不触发网盘动作，也不移除抑制项。 */
   _dupSuppressMarkCloud(filePath, state) {
     const key = path.resolve(String(filePath));
     const data = this._dupSuppressRead();
@@ -9318,8 +9318,8 @@ class Server {
     switch (state) {
       case "queued": return "排队中";
       case "deleting_local": return "正在删除本地";
-      case "waiting_cloud": return "等待云端删除…";
-      case "done_both": return detail ? `完成（本地+云端已删）· ${detail}` : "完成（本地+云端已删）";
+      case "waiting_cloud": return "等待网盘删除…";
+      case "done_both": return detail ? `完成（本地+网盘已删）· ${detail}` : "完成（本地+网盘已删）";
       case "done_local": return detail ? `完成（仅删本地）· ${detail}` : "完成（仅删本地）";
       case "failed": return detail ? `失败：${detail}` : "失败";
       default: return detail ? `状态未知（${detail}）` : "状态未知";
@@ -9334,11 +9334,11 @@ class Server {
     const clean = value => String(value || "")
       .replace(/https?:\/\/\S+/gi, "[链接]").replace(/[\r\n]+/g, " ").slice(0, 240);
     if (state === "deleted") return { state: "done_both", reason: "" };
-    if (state === "absent") return { state: "done_both", reason: "云端文件已不存在" };
+    if (state === "absent") return { state: "done_both", reason: "网盘文件已不存在" };
     if (state === "failed" || state === "unresolved") {
       return {
         state: "failed",
-        reason: clean(intent.last_error) || (state === "unresolved" ? "云端坐标无法解析，未执行删除" : "反向删除未完成"),
+        reason: clean(intent.last_error) || (state === "unresolved" ? "网盘坐标无法解析，未执行删除" : "反向删除未完成"),
       };
     }
     if (state === "pending") {
@@ -9347,11 +9347,11 @@ class Server {
       }
       let reverse = false;
       try { reverse = this.store.getConfig().strm_reverse_delete === true; } catch { reverse = false; }
-      return { state: "unknown", reason: reverse ? "已排队但未建立云端任务" : "反向删除已关闭，云端状态未确认" };
+      return { state: "unknown", reason: reverse ? "已排队但未建立网盘任务" : "反向删除已关闭，网盘状态未确认" };
     }
     // 台账没有该路径：只能退回审计快照（写时状态），并对 pending 降级，避免永久“处理中”。
     const cloud = String(auditEntry?.cloud || "");
-    if (cloud === "pending") return { state: "unknown", reason: "未找到删除意图，云端状态未确认" };
+    if (cloud === "pending") return { state: "unknown", reason: "未找到删除意图，网盘状态未确认" };
     if (auditEntry && auditEntry.ok === false) return { state: "failed", reason: clean(auditEntry.error) || "处理失败" };
     if (auditEntry && auditEntry.deleted === "unlinked") return { state: "done_local", reason: clean(auditEntry.reason) };
     return { state: "unknown", reason: "" };
@@ -9428,7 +9428,7 @@ class Server {
     const reason = String((tombstone && tombstone.last_error) || (intent && intent.last_error) || "")
       .replace(/https?:\/\/\S+/gi, "[链接]").replace(/[\r\n]+/g, " ").slice(0, 240);
     if (state === "deleted") return { path: file, cloud: "done" };
-    if (state === "absent") return { path: file, cloud: "done", reason: "云端文件已不存在" };
+    if (state === "absent") return { path: file, cloud: "done", reason: "网盘文件已不存在" };
     if (["failed", "unresolved"].includes(state) || (tombstone && tombstone.state === "failed")) {
       return { path: file, cloud: "failed", reason: reason || "反向删除未完成" };
     }
@@ -9441,7 +9441,7 @@ class Server {
       return {
         path: file,
         cloud: "unknown",
-        reason: reverse ? "已排队但没有云端删除任务，云端状态未确认" : "反向删除已关闭，云端状态未确认",
+        reason: reverse ? "已排队但没有网盘删除任务，网盘状态未确认" : "反向删除已关闭，网盘状态未确认",
       };
     }
     // 只有墓碑、没有台账：墓碑本身就是队列，仍按 pending 显示。
@@ -9450,7 +9450,7 @@ class Server {
     }
     if (!state && fallbackCloud) {
       if (fallbackCloud === "pending") {
-        return { path: file, cloud: "unknown", reason: "未找到删除意图，云端状态未确认" };
+        return { path: file, cloud: "unknown", reason: "未找到删除意图，网盘状态未确认" };
       }
       return { path: file, cloud: String(fallbackCloud), ...(reason ? { reason } : {}) };
     }
@@ -9461,7 +9461,7 @@ class Server {
     if (!Array.isArray(paths) || paths.length < 1 || paths.length > 50 ||
         paths.some(p => typeof p !== "string" || !path.isAbsolute(p) || path.resolve(p) !== p ||
           p.length > 4096 || p.includes("\0") || !/\.strm$/i.test(p))) {
-      return error("一次最多处理 50 个本地播放文件");
+      return error("一次最多处理 50 个本地 STRM");
     }
     // 只读落盘快照：正常台账加载遇到损坏文件会重命名，这里不能产生该副作用。
     const snapshot = this._dupIntentSnapshot();
@@ -9508,8 +9508,8 @@ class Server {
       ledgerFailure = "文件已删，但未能确认账本已删：" + err.message;
     }
     if (ledgerFailure) {
-      // 保留投影抑制，不重建本地文件；staged/skipped 抑制项不允许 watcher 猜测云端删除。
-      const reason = ledgerFailure + "；已保留投影抑制，未触发云端删除";
+      // 保留投影抑制，不重建本地文件；staged/skipped 抑制项不允许 watcher 猜测网盘删除。
+      const reason = ledgerFailure + "；已保留投影抑制，未触发网盘删除";
       this._dupAuditAppend({at:new Date().toISOString(),action:"execute",path:p,groupKey,ok:false,error:reason,deleted:"unlinked",ledger:"failed",cloud:"skipped",cloudDelete:"skipped"});
       return {path:p,ok:false,local:"deleted",ledger:"failed",cloud:"skipped",reason};
     }
@@ -9520,16 +9520,16 @@ class Server {
       try {
         this._dupSuppressAdd(p,groupKey,{cloudDelete:"pending",coords});
         if (watcher._handleSettledPath(p)) cloud = "pending";
-      } catch { /* 本地已完成，不能误报云端已排队 */ }
+      } catch { /* 本地已完成，不能误报网盘已排队 */ }
       if (cloud !== "pending") {
         try { this._dupSuppressAdd(p,groupKey,{cloudDelete:"skipped",coords:null}); } catch { /* 保持现有抑制 */ }
         reason = "本地已删除，未确认反向删除已排队";
       }
-    } else if (!coords) reason = "缺少唯一的云端坐标，仅移除本地文件";
+    } else if (!coords) reason = "缺少唯一的网盘坐标，仅移除本地文件";
     else if (noCloud === true) {
-      // 用户显式要求"仅删本地"：云端保留，但要留痕（审计 + 运行日志），便于事后解释
-      reason = "按用户要求仅删本地，云端文件保留";
-      try { this.recordLog(`查重删除（仅本地）：${path.basename(p)}，按用户要求未删除云端`, "INFO", "SYSTEM"); } catch { /* 日志失败不影响结果 */ }
+      // 用户显式要求"仅删本地"：网盘保留，但要留痕（审计 + 运行日志），便于事后解释
+      reason = "按用户要求仅删本地，网盘文件保留";
+      try { this.recordLog(`查重删除（仅本地）：${path.basename(p)}，按用户要求未删除网盘`, "INFO", "SYSTEM"); } catch { /* 日志失败不影响结果 */ }
     }
     this._dupAuditAppend({at:new Date().toISOString(),action:"execute",path:p,groupKey,ok:true,error:"",deleted:"unlinked",cloud,cloudDelete:cloud === "pending" ? "pending" : "skipped"});
     return {path:p,ok:true,local:"deleted",cloud,...(reason ? {reason} : {})};
@@ -9580,7 +9580,7 @@ class Server {
           const d = r.data || {};
           if (Number(d.checked) > 0) {
             this.recordLog(
-              `启动后自动核对抑制清单 ${d.checked} 条：云端已无 ${Number(d.absent) || 0}、仍在 ${Number(d.present) || 0}、失败 ${Number(d.failed) || 0}`,
+              `启动后自动核对抑制清单 ${d.checked} 条：网盘已无 ${Number(d.absent) || 0}、仍在 ${Number(d.present) || 0}、失败 ${Number(d.failed) || 0}`,
               "INFO", "SYSTEM"
             );
           }
@@ -9605,7 +9605,7 @@ class Server {
     }
   }
 
-  /** 对账：把 pending 的抑制项按云端实际状态改成 absent/present（只读云端 + 改本地记录）。 */
+  /** 对账：把 pending 的抑制项按网盘实际状态改成 absent/present（只读网盘 + 改本地记录）。 */
   async dupSuppressReconcile(payload) {
     if (this.store.getConfig().dup_enabled === false) return error("查重功能未启用");
     const body = payload && typeof payload === "object" ? payload : {};
@@ -9659,11 +9659,11 @@ class Server {
     }
     try {
       this._dupSuppressWrite({ entries: data.entries });
-      this.recordLog("抑制清单核对完成：云端已无 " + absent + " 条，仍在云端 " + present + " 条，失败 " + failed + " 条", "INFO", "SYSTEM");
+      this.recordLog("抑制清单核对完成：网盘已无 " + absent + " 条，仍在网盘 " + present + " 条，失败 " + failed + " 条", "INFO", "SYSTEM");
     } catch (err) {
       return error("核对结果写回失败：" + err.message);
     }
-    return ok({ checked: targets.length, absent, present, failed, remaining: Math.max(0, all.length - targets.length) }, "核对完成：" + absent + " 条云端已无，" + present + " 条仍在云端，剩余 " + Math.max(0, all.length - targets.length) + " 条");
+    return ok({ checked: targets.length, absent, present, failed, remaining: Math.max(0, all.length - targets.length) }, "核对完成：" + absent + " 条网盘已无，" + present + " 条仍在网盘，剩余 " + Math.max(0, all.length - targets.length) + " 条");
   }
 
   dupSuppressClear(payload) {
@@ -9682,7 +9682,7 @@ class Server {
   }
 
   /** 移除单条抑制记录：按规范化绝对路径精确匹配。
-   *  只改抑制清单，不动本地文件、不动云端文件；移除后该路径可能被下次同步重新生成。 */
+   *  只改抑制清单，不动本地文件、不动网盘文件；移除后该路径可能被下次同步重新生成。 */
   dupSuppressRemove(payload) {
     if (this.store.getConfig().dup_enabled === false) return error("查重功能未启用");
     const raw = payload && typeof payload === "object" ? payload.path : "";
@@ -9710,14 +9710,14 @@ class Server {
         removed: 1,
         remaining: entries.length,
         entry: removedEntry,
-        hint: "该操作不删除云端文件；移除后对应文件可能被下次同步重新生成，下次查重会再次出现",
+        hint: "该操作不删除网盘文件；移除后对应文件可能被下次同步重新生成，下次查重会再次出现",
       });
     } catch (err) {
       return error("移除抑制条目失败：" + err.message);
     }
   }
 
-  // ── 1.6.8 清理安全阀状态（<DATA>/strm_cleanup_guard.json，按映射记忆最近三次候选数）──
+  // ── 1.6.8 清理安全阀状态（<DATA>/strm_cleanup_guard.json，按配对记忆最近三次候选数）──
   _cleanupGuardFile() {
     const dir = this.store.dir || this.store._dir || "";
     return dir ? path.join(dir, `${STRM_CLEANUP_GUARD_FILE}.json`) : "";
@@ -9859,11 +9859,11 @@ class Server {
   }
 
   // ── 一次性任务台 ──
-  /** 对指定的 115 目录立即生成一批 STRM，不落映射配置（记录照写，mapping_id 用 once:<cid>）。 */
+  /** 对指定的 115 目录立即生成一批 STRM，不落配对配置（记录照写，mapping_id 用 once:<cid>）。 */
   async strmOnce(payload) {
     const data = payload || {};
     if (this.store.getConfig().enabled !== true) {
-      return error("应用未启用：请先在设置 →「运行」里打开总开关，再生成播放文件");
+      return error("应用未启用：请先在设置 →「运行」里打开总开关，再生成 STRM");
     }
     try {
       const sourceCid = String(data.source_cid || "").trim();
@@ -9914,8 +9914,8 @@ class Server {
   }
 
   /**
-   * 把指定的本地目录传到指定的 115 目录一次，不落映射配置。
-   * 走的是与配置映射完全相同的上传循环（_runUploadMapping），只是映射对象是临时拼的。
+   * 把指定的本地目录传到指定的 115 目录一次，不落配对配置。
+   * 走的是与配置配对完全相同的上传循环（_runUploadMapping），只是配对对象是临时拼的。
    * 入队执行：单个文件之间有风控冷却，同步等会把网关请求挂死。
    */
   uploadOnce(payload) {
@@ -9948,7 +9948,7 @@ class Server {
     }
   }
 
-  /** 后台队列的任务分发：字符串＝配置映射的 id；对象＝一次性任务。 */
+  /** 后台队列的任务分发：字符串＝配置配对的 id；对象＝一次性任务。 */
   async _runWorkerJob(job) {
     const taskId = `upload-${Date.now()}-${hashString(typeof job === "string" ? job : JSON.stringify(job || {}))}`;
     this._currentTaskId = taskId;
@@ -9981,16 +9981,16 @@ class Server {
       if (this._autoStrmSkipLogged.has(reason)) return;
       this._autoStrmSkipLogged.add(reason);
       this.recordLog(
-        "上传后生成播放文件已开启，但本次没有生成：" + hint + "（同一原因只提示一次）",
+        "上传后生成 STRM 已开启，但本次没有生成：" + hint + "（同一原因只提示一次）",
         "WARN", "STRM"
       );
     } catch (err) { /* 日志失败不影响上传 */ }
   }
 
   /** 单文件 STRM 生成（1.1.5）：媒体文件上传成功后立即生成对应 .strm，
-   *  不打全量同步。匹配 STRM 映射：映射源云端目录 == 上传目标云端目录，
-   *  输出到映射 target_dir（多映射=多目录）。秒传/上传均触发；非媒体扩展名、
-   *  未开开关、无匹配映射、输出目录无效 → 静默跳过。 */
+   *  不打全量同步。匹配 STRM 配对：配对源网盘目录 == 上传目标网盘目录，
+   *  输出到配对 target_dir（多配对=多目录）。秒传/上传均触发；非媒体扩展名、
+   *  未开开关、无匹配配对、输出目录无效 → 静默跳过。 */
   _maybeAutoStrmForFile(uploadMapping, cloudRelPath, fileInfo, txId) {
     // outName 提到 try 外：catch 里写可见性日志要用它，块级 const 在 catch 中不可见。
     let outName = "";
@@ -10045,7 +10045,7 @@ class Server {
         return;
       }
       // 写入即记账：反向删除只认账本/内容坐标；秒传即时生成的 .strm 必须立刻有记录，
-      // 否则目录监听拿不到云端坐标，用户删了也不会反应。
+      // 否则目录监听拿不到网盘坐标，用户删了也不会反应。
       const cloudRel = String(cloudRelPath || "").replace(/\\/g, "/").replace(/^\/+/, "");
       const cloudRelDir = posixDirname(cloudRel);
       let sourceRaw = String(mapping.source_path || mapping.source_name || "").replace(/\\/g, "/");
@@ -10086,8 +10086,8 @@ class Server {
         }
       };
       const syncIdentity = () => {
-        // 同一路径可能有多个映射各记一条：上传成功后统一刷成新身份，
-        // 否则其它映射那条还停在旧 pickcode，反向删除依旧对不上。
+        // 同一路径可能有多个配对各记一条：上传成功后统一刷成新身份，
+        // 否则其它配对那条还停在旧 pickcode，反向删除依旧对不上。
         this._syncStrmIdentityForPath(outPath, {
           pickcode: String(fileInfo.pickcode || ""),
           name,
@@ -10110,13 +10110,13 @@ class Server {
         if (stat.isFile() && stat.size < 8192) current = fs.readFileSync(outPath, "utf8");
       } catch { /* 不存在 */ }
       const journalTx = Boolean(txId) && this._journalEnabled();
-      // 重传换身份：这条路径的播放文件马上会被改写，期间的短暂缺失不算用户删除
+      // 重传换身份：这条路径的 STRM 马上会被改写，期间的短暂缺失不算用户删除
       if (journalTx) this._noteSelfDelete(outPath, "retransfer");
       if (journalTx) {
-        // R2-1：先写台账。台账写失败就停在「已提交待确认」，绝不再改写播放文件。
+        // R2-1：先写台账。台账写失败就停在「已提交待确认」，绝不再改写 STRM。
         if (!accountStrm()) {
           this._stageRetransfer(txId, "committed_pending", { reason: "ledger_write_failed" });
-          this.recordLog("重传：记录写入失败，事务停在提交未完成（committed_pending），未改写播放文件", "ERROR", "STRM");
+          this.recordLog("重传：记录写入失败，事务停在提交未完成（committed_pending），未改写 STRM", "ERROR", "STRM");
           return;
         }
         this._stageRetransfer(txId, "committed", {});
@@ -10139,7 +10139,7 @@ class Server {
       tmpPath = "";   // rename 成功：无需清理
       if (!journalTx) accountStrm();
       if (journalTx) this._finishRetransfer(txId, { ok: true, strm: "written" });
-      console.debug(`[上传] ${outName} 已生成播放文件`);
+      console.debug(`[上传] ${outName} 已生成 STRM`);
     } catch (err) {
       // 失败时清掉写盘留下的临时文件：独立 try，清理失败不影响原始错误与日志行为
       if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { /* 清理失败忽略 */ } }
@@ -10155,7 +10155,7 @@ class Server {
   //   - 账本已记为「未变更」而被上传扫描跳过（server.js 增量分支不生成 STRM）、
   //     但本地 .strm 缺失（历史上传、或曾被失效清理删除）的媒体；
   //   - 同名不同扩展冲突（a.mkv/a.mp4）、字幕侧车等逐文件路径不处理的情形。
-  // 全量同步按云端目录树重建，天然覆盖上述缺口并清理失效项——即「上传后生成 STRM」
+  // 全量同步按网盘目录树重建，天然覆盖上述缺口并清理失效项——即「上传后生成 STRM」
   // 设计中原定接线的兜底通道（此前 UploadWorker onIdle 传 null 导致从未触发）。
   _scheduleUploadStrmSync() {
     try {
@@ -10163,10 +10163,10 @@ class Server {
       if (config.upload_generate_strm !== true) return; // 尊重用户开关，关闭时不自动同步
       const mappings = config.strm_mappings;
       if (!Array.isArray(mappings) || !mappings.some((m) => m && m.enabled !== false)) {
-        this._noteAutoStrmSkip("no_enabled_mapping", "没有任何启用的 STRM 配对，上传后不会生成播放文件");
+        this._noteAutoStrmSkip("no_enabled_mapping", "没有任何启用的 STRM 配对，上传后不会生成 STRM");
         return;
       }
-      // 防抖：一轮上传常提交多条映射，合并为一次全量同步，避免重复扫描云端目录树。
+      // 防抖：一轮上传常提交多条配对，合并为一次全量同步，避免重复扫描网盘目录树。
       if (this._uploadStrmSyncTimer) clearTimeout(this._uploadStrmSyncTimer);
       this._uploadStrmSyncTimer = setTimeout(() => {
         this._uploadStrmSyncTimer = null;
@@ -10215,7 +10215,7 @@ class Server {
   async link(payload) {
     const data = payload || {};
     const pickcode = String(data.pickcode || "").trim();
-    if (!pickcode) return error("该文件缺少云端标识，请重新扫描后再试");
+    if (!pickcode) return error("该文件缺少网盘标识，请重新扫描后再试");
     const userAgent = String(data.ua || data.user_agent || "").trim() || undefined;
     const mode = String(data.mode || "").trim() || undefined;
     try {
@@ -10309,7 +10309,7 @@ class Server {
     }
     // v1（无 expires）= 永久有效，等于签名一旦泄露就永久可用。
     // 默认拒绝；只有显式打开 redirect_allow_v1（迁移期临时开关）才放行。
-    // 旧的 v1 播放文件会在下一轮同步时被判为「不新鲜」并重写成 v2。
+    // 旧的 v1 STRM 会在下一轮同步时被判为「不新鲜」并重写成 v2。
     let allowV1 = false;
     try {
       allowV1 = this.store.getConfig().redirect_allow_v1 === true;
@@ -10318,7 +10318,7 @@ class Server {
     if (!this._v1RejectLogged) {
       this._v1RejectLogged = true;
       this.recordLog(
-        "已拒绝无过期时间的旧播放签名（v1）。旧播放文件会在下一轮同步自动重写为带 TTL 的新签名。",
+        "已拒绝无过期时间的旧播放签名（v1）。旧 STRM 会在下一轮同步自动重写为带 TTL 的新签名。",
         "WARN", "LINK"
       );
     }
@@ -11128,7 +11128,7 @@ class Server {
   }
 
   // 签名（批 2 起）：recordLog(text, level, source, event)。
-  //   source：新枚举（UPLOAD/SYNC/...）或旧 type 别名（STRM→SYNC）；显式传入时旧面板 y 按它映射。
+  //   source：新枚举（UPLOAD/SYNC/...）或旧 type 别名（STRM→SYNC）；显式传入时旧面板 y 按它配对。
   //   event ：仅传给新 sink；缺省时新记录为 SYSTEM_CONSOLE + legacy:true（设计 §2.3，不做关键词猜测）。
   // 旧 UI 字段 t/l/y/x 结构不变：l 仍为旧可识别级别；y 在缺省 source 时沿用 _inferType 兜底，
   // 保证旧日志页 8 个分类筛选不退化（设计 §8「旧 UI 不变」）。
@@ -11166,7 +11166,7 @@ class Server {
     return recordModel.legacySourceFromType(raw);
   }
 
-  // 旁路写统一记录 sink：把 recordLog 的一次调用映射成结构化记录。
+  // 旁路写统一记录 sink：把 recordLog 的一次调用配对成结构化记录。
   // 非法 source/event 归一为 SYSTEM/SYSTEM_CONSOLE，原值进 error.message 后重写（不吞信息）；
   // 归一后仍非法（如 level）才拒写并计数（_recordsSinkInvalid/_recordsSinkLastError）。
   // 写盘异常计数（_recordsSinkWriteErrors）并置 _recordsSinkErr，均不影响主日志与服务。
@@ -11437,7 +11437,7 @@ function itemPickcode(item) {
   return String(item.pc || item.pickcode || item.pick_code || "").trim();
 }
 
-/** 把 cloud_dir 换算成相对映射源目录的段数组；不在源目录内返回 null。 */
+/** 把 cloud_dir 换算成相对配对源目录的段数组；不在源目录内返回 null。 */
 function relativeCloudSegments(sourcePath, cloudDir) {
   const source = String(sourcePath || "/").replace(/\\/g, "/").replace(/\/+$/, "") || "/";
   const dir = String(cloudDir || "/").replace(/\\/g, "/").replace(/\/+$/, "") || "/";
@@ -11450,7 +11450,7 @@ function relativeCloudSegments(sourcePath, cloudDir) {
 
 /** .strm 同目录附属：同名字幕/刮削，加固定刮削文件名（movie.nfo/poster.jpg 等）。 */
 /**
- * 反向删除时「只属于这个媒体」的附属文件判定（云端侧）。
+ * 反向删除时「只属于这个媒体」的附属文件判定（网盘侧）。
  * 只认四类，全部与这个媒体绑定：
  *   ① 同名词幕：影片.srt/.ass/.ssa/.sup/.vtt
  *   ② 同名刮削：影片.nfo/.jpg/.png/.webp

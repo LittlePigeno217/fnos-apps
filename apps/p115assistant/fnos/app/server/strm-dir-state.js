@@ -1,9 +1,9 @@
 "use strict";
 
 /**
- * STRM 云端目录状态（P2，按 generated/incremental-sync-design.md）。
+ * STRM 网盘目录状态（P2，按 generated/incremental-sync-design.md）。
  *
- * 每个「云端目录」记三样：uet（115 的最后修改时间，实测新增/删除会变、改名不变）、
+ * 每个「网盘目录」记三样：uet（115 的最后修改时间，实测新增/删除会变、改名不变）、
  * 直接子项数、以及一份「子项清单指纹」（名字+大小+uet 的哈希）。
  *
  * 用法：
@@ -11,7 +11,7 @@
  *  - 交叉校验：真的下钻时，算一次指纹，uet 说没变但指纹变了 → 按「变了」处理（抓改名）；
  *  - 兜底：超过 wheelMs（默认 24h）一律下钻一次，防止 uet 失灵导致永久漏扫。
  *
- * 只读写自有 JSON，不碰云端、不删任何文件。
+ * 只读写自有 JSON，不碰网盘、不删任何文件。
  */
 
 const fs = require("node:fs");

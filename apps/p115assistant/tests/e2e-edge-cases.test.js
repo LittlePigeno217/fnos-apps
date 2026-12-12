@@ -47,7 +47,7 @@ function tempDir(tag) {
   return dir;
 }
 
-/** 固定返回一条云端媒体（pc1 / a.mkv）的 fake client；uploadFile 行为可按需注入。 */
+/** 固定返回一条网盘媒体（pc1 / a.mkv）的 fake client；uploadFile 行为可按需注入。 */
 function makeClient(counter, overrides) {
   const client = {
     async getDirList() {
@@ -177,7 +177,7 @@ test("E3 增量模式清孤儿 .strm，全量模式保留孤儿（同一映射�
     strm_mappings: [{ id: "m1", name: "m1", enabled: true, source_cid: "42", source_path: "/cloud", target_dir: outDir }],
   });
 
-  // 云端只有 a.mkv；本地预置一个"云端没有"的孤儿 orphan.strm
+  // 网盘只有 a.mkv；本地预置一个"网盘没有"的孤儿 orphan.strm
   const orphan = path.join(outDir, "orphan.strm");
   const OLD = new Date(Date.now() - 3600 * 1000);   // 绕过清理宽限期：模拟"历史遗留"
   fs.writeFileSync(orphan, "https://x/p?pickcode=ghost&sign=1\n");
@@ -189,7 +189,7 @@ test("E3 增量模式清孤儿 .strm，全量模式保留孤儿（同一映射�
   await server._runStrmMapping(
     server._getClient(), mapping, "42", outDir, "http://127.0.0.1:3667", true, exts, null
   );
-  assert.equal(fs.existsSync(orphan), false, "增量模式必须清理云端已不存在的孤儿 .strm");
+  assert.equal(fs.existsSync(orphan), false, "增量模式必须清理网盘已不存在的孤儿 .strm");
   assert.equal(fs.existsSync(path.join(outDir, "a.strm")), true, "正常文件应照常生成");
 
   // ② 全量模式：孤儿应保留（代码中清理 pass 仅 incremental 为真时执行）
@@ -202,7 +202,7 @@ test("E3 增量模式清孤儿 .strm，全量模式保留孤儿（同一映射�
   assert.equal(fs.existsSync(orphan2), true, "全量模式不执行孤儿清理，应保留");
 });
 
-// ───────────── 上传删源 × 监听器：先告知再删（不写墓碑、不删云端）─────────────
+// ───────────── 上传删源 × 监听器：先告知再删（不写墓碑、不删网盘）─────────────
 test("E1b 上传删源前告知监听器：不写墓碑、不触发反向删除、源文件确实被删", async () => {
   const dir = tempDir("e1b");
   const outDir = path.join(dir, "out");        // STRM 输出根（与上传源**不重叠**）
@@ -242,13 +242,13 @@ test("E1b 上传删源前告知监听器：不写墓碑、不触发反向删除�
     assert.equal(fs.existsSync(srcFile), false, "upload_delete_source 应删掉本地源文件");
     assert.ok(noted >= 1, "删源前必须调用 noteSelfUnlink 告知监听器（否则会被当成用户删除）");
 
-    // 断言可观察后果：没有墓碑、没有云端删除
+    // 断言可观察后果：没有墓碑、没有网盘删除
     assert.equal(watcher._ensureTombstones()[srcFile], undefined, "不得为删源建墓碑");
-    assert.equal(counter.del, 0, "不得触发任何云端删除");
+    assert.equal(counter.del, 0, "不得触发任何网盘删除");
     // 端到端：把"本地已消失"事件投递进来——因为已 noteSelfUnlink，watcher 必须直接跳过
     watcher._handleSettledPath(srcFile);
     assert.equal(watcher._ensureTombstones()[srcFile], undefined, "事件复核后仍不得建墓碑");
-    assert.equal(counter.del, 0, "事件复核后仍不得触发云端删除");
+    assert.equal(counter.del, 0, "事件复核后仍不得触发网盘删除");
     // 也不该因为这次删源而产生删除意图
     const intents = server._intents().stats();
     const hasIntent = Object.keys(server._intents().entries ? server._intents().entries() : {}).length > 0;

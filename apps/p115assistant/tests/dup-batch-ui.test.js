@@ -32,13 +32,13 @@ test("U3 范围单选默认都不选，且未选时按钮禁用", () => {
 
 test("U4 反向删除关闭时 cloud 项置灰并给出说明", () => {
   assert.match(html, /cloudInput\.disabled = !dupBatchReverseOn/);
-  assert.match(html, /当前未开启反向删除，无法连带删除云端/);
+  assert.match(html, /当前未开启反向删除，无法连带删除网盘/);
 });
 
 test("U5 口令为「确认删除」，确认区含三项要素", () => {
   assert.match(html, /phrase !== "确认删除"/);
   assert.match(html, /请输入「确认删除」/);
-  assert.match(html, /其中云端也会被删/);
+  assert.match(html, /其中网盘也会被删/);
   assert.match(html, /单次上限/);
   assert.match(html, /超出单次上限/);
 });

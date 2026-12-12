@@ -64,7 +64,7 @@ function makeServer(opts) {
   return { dir, outDir, store, server, watcher };
 }
 
-/** 在账本里登记一条"本应用生成过"的 .strm（含云端坐标）。 */
+/** 在账本里登记一条"本应用生成过"的 .strm（含网盘坐标）。 */
 function seedRecord(server, filePath, pickcode) {
   const records = server._getStrmRecords();
   server._upsertStrmRecord(records, {
@@ -128,7 +128,7 @@ test("C2 改名 + 同名重建（新 inode）→ 旧路径的 watcher 事件必�
 test("C3 反向断言：正常删除 .strm 仍必须落 watch 意图（E1 主链路不能被弄哑）", async () => {
   const { outDir, watcher } = makeServer({ reverse: false });
   const target = path.join(outDir, "a.strm");
-  seedRecord(watcher._server, target);            // 有记录 → 能解析云端坐标
+  seedRecord(watcher._server, target);            // 有记录 → 能解析网盘坐标
   watcher._openWatcher(outDir);
   const info = watcher._watchTargets.get(outDir);
   assert.equal(fs.existsSync(target), false);

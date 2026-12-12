@@ -44,7 +44,7 @@ function tempDir(tag) {
   return fs.mkdtempSync(path.join(os.tmpdir(), "p115-tm-" + (tag || "x") + "-"));
 }
 
-/** 云端假数据：/Media 下 1 个子目录，子目录里 1 个媒体（可选 1 个字幕） */
+/** 网盘假数据：/Media 下 1 个子目录，子目录里 1 个媒体（可选 1 个字幕） */
 function makeServer(opts) {
   const o = opts || {};
   const dir = tempDir("srv");
@@ -93,11 +93,11 @@ async function run(c) {
 function timingLines() {
   return LOGS.filter(function (l) { return l.indexOf("[STRM][timing]") >= 0; });
 }
-/** 1.6.14：汇总行（映射 xxx | …） */
+/** 1.6.14：汇总行（配对 xxx | …） */
 function summaryLines() {
-  return LOGS.filter(function (l) { return l.indexOf("[STRM][timing] 映射") === 0; });
+  return LOGS.filter(function (l) { return l.indexOf("[STRM][timing] 配对") === 0; });
 }
-/** 1.6.14：明细行（明细 映射 xxx | …） */
+/** 1.6.14：明细行（明细 配对 xxx | …） */
 function detailLines() {
   return LOGS.filter(function (l) { return l.indexOf("[STRM][timing] 明细") === 0; });
 }
@@ -109,14 +109,14 @@ test("T1 开启计时：输出一条汇总行，扫描 2 次 / 写 1 个", async
   await run(c);
 
   const lines = summaryLines();
-  assert.equal(lines.length, 1, "每次映射应只输出一条汇总行，实际：" + JSON.stringify(lines));
+  assert.equal(lines.length, 1, "每次配对应只输出一条汇总行，实际：" + JSON.stringify(lines));
   const line = lines[0];
   for (const seg of ["总计", "扫描", "写", "侧车stat", "侧车下载", "清理", "其他"]) {
     assert.ok(line.indexOf(seg) >= 0, "缺少分段：" + seg + " → " + line);
   }
   assert.ok(/扫描 \S+\/2次\/\d+ms/.test(line), "扫描应记 2 次（根目录 + keep）→ " + line);
   assert.ok(/写 \S+\/1个\/\d+ms/.test(line), "写应记 1 个 → " + line);
-  assert.ok(line.indexOf("映射 m1") >= 0, "应带映射名 → " + line);
+  assert.ok(line.indexOf("配对 m1") >= 0, "应带配对名 → " + line);
 });
 
 // ── T2 关闭：不输出，且 counts 与开启时一致 ────────────────────
@@ -216,7 +216,7 @@ test("T7 明细行：六项 + 其他未归类都在", async function () {
   const c = makeServer({ withSubtitle: true });
   await run(c);
   const lines = detailLines();
-  assert.equal(lines.length, 1, "每次映射应有一条明细行");
+  assert.equal(lines.length, 1, "每次配对应有一条明细行");
   const line = lines[0];
   for (const seg of ["账本读", "账本写", "快照读", "快照写", "侧车匹配", "日志", "内容解析", "其他未归类"]) {
     assert.ok(line.indexOf(seg) >= 0, "明细缺项：" + seg + " → " + line);

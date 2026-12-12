@@ -65,7 +65,7 @@ const TEMPLATES = Object.freeze({
   RISK_TRIGGERED: "上游限流，暂停后续任务",
 });
 
-// 旧 UI 标题（读时由 event 映射，不落盘）。
+// 旧 UI 标题（读时由 event 配对，不落盘）。
 const EVENT_TITLES = Object.freeze({
   UPLOAD_SCAN_STARTED: "开始上传扫描",
   UPLOAD_SCAN_DONE: "上传扫描完成",
@@ -87,7 +87,7 @@ const EVENT_TITLES = Object.freeze({
   RISK_RETRY_SCHEDULED: "已安排延后补跑",
   RISK_RETRY_EXHAUSTED: "补跑额度用尽",
   DELETE_INTENT_RECORDED: "记录删除意图",
-  DELETE_REVERSE_DONE: "云端反向删除完成",
+  DELETE_REVERSE_DONE: "网盘反向删除完成",
   WATCH_STARTED: "文件监听启动",
   WATCH_STOPPED: "文件监听停止",
   CONFIG_SAVED: "配置已保存",
@@ -304,7 +304,7 @@ function isSinkEnabled(env) {
   return value === "1" || value === "true" || value === "on";
 }
 
-// ───── 批 3：迁移器 + 新表读取 + 旧记录映射 ─────
+// ───── 批 3：迁移器 + 新表读取 + 旧记录配对 ─────
 /**
  * 设计 §6.2：任务/结果型事件 → 历史区（scope=task）；其余 → 日志区（scope=log）。
  * 两集互补，任何记录必落在且只落在一个区。

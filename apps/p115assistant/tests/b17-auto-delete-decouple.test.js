@@ -55,7 +55,7 @@ test("正在重传时自动删除不执行（转人工确认）", async () => {
   const server = new Server(store);
   const f = path.join(root, "retransferring.strm");
   let deleteCalls = 0;
-  // 判定/执行阶段会用到客户端与账本：这里只关心「有没有走到删云端」
+  // 判定/执行阶段会用到客户端与账本：这里只关心「有没有走到删网盘」
   server._getClient = () => ({ async deleteFile() { deleteCalls += 1; } });
   server._markRetransferBusy(f);
   const watcher = server._strmDeleteWatcher;
@@ -64,7 +64,7 @@ test("正在重传时自动删除不执行（转人工确认）", async () => {
     store.getConfig(),
     { confirmed: true });
   assert.equal(vermin, "deferred", "正在重传必须延后处理：" + vermin);
-  assert.equal(deleteCalls, 0, "不得真的调云端删除");
+  assert.equal(deleteCalls, 0, "不得真的调网盘删除");
   server._clearRetransferBusy(f);
 });
 

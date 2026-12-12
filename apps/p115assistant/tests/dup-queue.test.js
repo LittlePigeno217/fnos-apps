@@ -55,7 +55,7 @@ function writeTombstone(dir, filePath, state) {
   );
 }
 
-test("Q1 台账 deleted 覆盖审计 pending：完成（本地+云端已删）", async () => {
+test("Q1 台账 deleted 覆盖审计 pending：完成（本地+网盘已删）", async () => {
   const { dir, server } = fixture();
   const file = path.join(dir, "A.strm");
   writeAudit(dir, [{ path: file, groupKey: "g1", cloud: "pending" }]);
@@ -65,10 +65,10 @@ test("Q1 台账 deleted 覆盖审计 pending：完成（本地+云端已删）",
   assert.equal(r.data.active, false);
   assert.equal(r.data.items.length, 0);
   assert.equal(r.data.history[0].state, "done_both");
-  assert.match(r.data.history[0].text, /完成（本地\+云端已删）/);
+  assert.match(r.data.history[0].text, /完成（本地\+网盘已删）/);
 });
 
-test("Q2 台账 pending + 墓碑 pending：活跃项「等待云端删除…」", async () => {
+test("Q2 台账 pending + 墓碑 pending：活跃项「等待网盘删除…」", async () => {
   const { dir, server } = fixture();
   const file = path.join(dir, "B.strm");
   writeAudit(dir, [{ path: file, groupKey: "g1", cloud: "pending" }]);
@@ -78,7 +78,7 @@ test("Q2 台账 pending + 墓碑 pending：活跃项「等待云端删除…」"
   assert.equal(r.data.active, true);
   assert.equal(r.data.items.length, 1);
   assert.equal(r.data.items[0].state, "waiting_cloud");
-  assert.match(r.data.items[0].text, /等待云端删除/);
+  assert.match(r.data.items[0].text, /等待网盘删除/);
 });
 
 test("Q3 审计 pending 但台账无记录：unknown，绝不显示完成/处理中", async () => {
@@ -96,7 +96,7 @@ test("Q3 审计 pending 但台账无记录：unknown，绝不显示完成/处理
 test("Q4 仅删本地：完成（仅删本地）", async () => {
   const { dir, server } = fixture();
   const file = path.join(dir, "D.strm");
-  writeAudit(dir, [{ path: file, groupKey: "g1", cloud: "n/a", reason: "缺少唯一的云端坐标，仅移除本地文件" }]);
+  writeAudit(dir, [{ path: file, groupKey: "g1", cloud: "n/a", reason: "缺少唯一的网盘坐标，仅移除本地文件" }]);
   const r = await server.dupQueue();
   assert.equal(r.data.history[0].state, "done_local");
   assert.match(r.data.history[0].text, /完成（仅删本地）/);

@@ -2,7 +2,7 @@
 
 /**
  * 反向删除卡只留三样：开关 / 「待处理 N 项」入口 / 「上次处理」一句；
- * 点入口开弹窗，逐条处理（删掉云端 / 保留并重新生成 / 立即重新生成）。
+ * 点入口开弹窗，逐条处理（删掉网盘 / 保留并重新生成 / 立即重新生成）。
  */
 
 const test = require("node:test");
@@ -102,7 +102,7 @@ test("弹窗：两组各自列出条目，每项都有处理按钮", async () =>
   const rows = body.children.filter((c) => c.className === "strm-pending-row");
   assert.equal(rows.length, 3, "三条都要列出来");
   const actions = rows.map((r) => r.children[1].children.map((b) => b.textContent));
-  assert.deepEqual(actions[0], ["删掉云端", "保留并重新生成"]);
+  assert.deepEqual(actions[0], ["删掉网盘", "保留并重新生成"]);
   assert.deepEqual(actions[2], ["立即重新生成"]);
   api.closeStrmPending();
   assert.equal(el("strmPendingDialog").hidden, true);
@@ -117,10 +117,10 @@ test("空队列：弹窗显示暂无待处理", async () => {
   api.closeStrmPending();
 });
 
-test("逐条处理：删云端/保留都走单条 resolve，处理完刷新", async () => {
+test("逐条处理：删网盘/保留都走单条 resolve，处理完刷新", async () => {
   const { api, el, calls } = makePage(payload(), { confirm: true });
   api.renderStrmDeleteStatus(payload());
-  await api.strmPendingAct("confirm", "/Strm/剧/a.strm", "删掉云端", true);
+  await api.strmPendingAct("confirm", "/Strm/剧/a.strm", "删掉网盘", true);
   const del = calls.find((c) => c[0] === "strm_delete_resolve");
   assert.deepEqual(del[1], { action: "confirm", paths: ["/Strm/剧/a.strm"] }, "只处理这一条");
   await api.strmPendingAct("dismiss", "/Strm/剧/c.strm", "立即重新生成", false);
@@ -131,7 +131,7 @@ test("逐条处理：删云端/保留都走单条 resolve，处理完刷新", as
 
 test("取消确认：不发任何处理请求", async () => {
   const { api, calls } = makePage(payload(), { confirm: false });
-  await api.strmPendingAct("confirm", "/Strm/剧/a.strm", "删掉云端", true);
+  await api.strmPendingAct("confirm", "/Strm/剧/a.strm", "删掉网盘", true);
   assert.equal(calls.some((c) => c[0] === "strm_delete_resolve"), false);
 });
 
@@ -153,7 +153,7 @@ test("紧凑版：标题+状态+开关同一行，说明收进悬停提示", () 
   assert.match(head, /strm-reverse-title/, "要有标题");
   assert.match(head, /id="strmReverseBadge"/, "标题旁要有状态词");
   assert.match(head, /id="strmReverseSwitch"/, "开关在同一行");
-  assert.match(head, /title="[^"]*删掉本地播放文件/, "完整说明放悬停提示");
+  assert.match(head, /title="[^"]*删掉本地 STRM/, "完整说明放悬停提示");
   assert.equal(/setting-desc/.test(head), false, "这一块不再有常驻的说明大段");
 });
 
@@ -163,7 +163,7 @@ test("紧凑版：有 N 项主色突出，0 项灰化不可点", async () => {
   assert.equal(el("strmPendingBtn").textContent, "待处理 3 项");
   assert.match(el("strmPendingBtn").className, /\bprimary\b/, "有 N 项要用主色");
   assert.equal(el("strmPendingBtn").disabled, false);
-  assert.match(el("strmReverseBadge").textContent, /已开启 · 删了本地就删云端/);
+  assert.match(el("strmReverseBadge").textContent, /已开启 · 删了本地就删网盘/);
 
   api.renderStrmDeleteStatus({ enabled: true, auto_delete: { enabled: true }, confirm_queue: { items: [] }, rebuild_pending: [], auto_delete_runs: { runs: [] } });
   assert.equal(el("strmPendingBtn").textContent, "暂无待处理");

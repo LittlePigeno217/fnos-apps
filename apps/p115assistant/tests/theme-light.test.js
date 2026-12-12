@@ -202,7 +202,7 @@ test("L4 三档主题：首帧脚本 + localStorage + 跟随系统 + 按钮态",
   assert.match(html, /m\.addEventListener\("change", onSys\)/, "跟随系统时要监听系统明暗变化");
   assert.equal(html.includes("initTheme();"), true, "boot 里必须调用 initTheme()");
 
-  // 设置页三档按钮：三个 data-theme-pref + aria-pressed，点击只改本机偏好
+  // 设置页三档按钮：三个 data-theme-pref + aria-pressed，点只改本机偏好
   const pick = html.slice(html.indexOf('id="themePick"'), html.indexOf("</div>", html.indexOf('id="themePick"')));
   for (const pref of ["light", "dark", "system"]) {
     assert.ok(pick.includes('data-theme-pref="' + pref + '"'), "缺少 " + pref + " 按钮");

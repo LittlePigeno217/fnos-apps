@@ -3,13 +3,13 @@
 /**
  * D13：STRM 反向删除严格区分「事件级」与「扫描级」。
  *
- *   E1（origin=watch，实时 fs 事件）：用户删了 .strm → 自动删云端，恰好一次 deleteFile。
- *   E2（origin=snapshot，轮询扫到磁盘缺失）：**永不自动删云端**，只进待确认列表，
+ *   E1（origin=watch，实时 fs 事件）：用户删了 .strm → 自动删网盘，恰好一次 deleteFile。
+ *   E2（origin=snapshot，轮询扫到磁盘缺失）：**永不自动删网盘**，只进待确认列表，
  *      必须用户显式确认（strm_delete_resolve action=confirm）才执行；
  *      或者「放弃并重建」（action=dismiss）撤销意图、下次同步重建 .strm。
  *
  * 运行：node --test tests/d13-e1-e2.test.js
- * 约束：不连 115、不读凭据、不启动服务；云端交互全部由 fake client 顶替。
+ * 约束：不连 115、不读凭据、不启动服务；网盘交互全部由 fake client 顶替。
  */
 
 const test = require("node:test");
@@ -38,7 +38,7 @@ function tempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "p115-d13-"));
 }
 
-/** 开启反向删除、映射 m1 输出到 outDir 的实例。云端目录 /Media 下有 a.mkv(pc1) 与 b.mkv(pc9)。 */
+/** 开启反向删除、映射 m1 输出到 outDir 的实例。网盘目录 /Media 下有 a.mkv(pc1) 与 b.mkv(pc9)。 */
 function makeServer() {
   const dir = tempDir();
   const outDir = path.join(dir, "out");
@@ -141,7 +141,7 @@ test("D13-E2：扫描发现缺失不进自动队列，deleteFile 调用 0 次", 
   // 第 1 轮：只累计 miss_count，不建墓碑
   await watcher._tick();
   assert.deepEqual(Object.keys(watcher._ensureTombstones()), [], "首轮缺失不得直接进待确认");
-  assert.equal(calls.del, 0, "首轮缺失绝不允许动云端");
+  assert.equal(calls.del, 0, "首轮缺失绝不允许动网盘");
 
   // 第 2 轮：确认缺失 → 进待确认（pending_confirm），仍不执行
   await watcher._tick();
@@ -156,7 +156,7 @@ test("D13-E2：扫描发现缺失不进自动队列，deleteFile 调用 0 次", 
   await watcher._tick();
   await watcher._tick();
   assert.equal(calls.del, 0, "E2 自动流程必须 0 次 deleteFile");
-  assert.equal(calls.list, 0, "连云端列举都不该发生");
+  assert.equal(calls.list, 0, "连网盘列举都不该发生");
 
   const status = watcher.status();
   assert.equal(status.tombstones.pending_confirm, 1, "待确认要能被 status 看见");
@@ -211,7 +211,7 @@ test("D13-E2：未挂载/不可读的输出目录不做缺失推断（列表不�
 
 // ───────────────────── E1：事件级仍然自动删，且恰好一次 ─────────────────────
 
-test("D13-E1：实时删除 .strm 仍自动删云端，恰好 1 次 deleteFile", async () => {
+test("D13-E1：实时删除 .strm 仍自动删网盘，恰好 1 次 deleteFile", async () => {
   const { outDir, server, watcher, calls } = makeServer();
   const file = path.join(outDir, "a.strm");
   fs.writeFileSync(file, "x");
@@ -225,7 +225,7 @@ test("D13-E1：实时删除 .strm 仍自动删云端，恰好 1 次 deleteFile",
   await watcher._tick();                       // 兜底跑一轮（_ticking 时会直接返回）
 
   assert.equal(calls.del, 1, "事件级删除必须真正执行一次");
-  assert.deepEqual(calls.deleted, [["9"]], "删的就是这个 .strm 对应的云端媒体");
+  assert.deepEqual(calls.deleted, [["9"]], "删的就是这个 .strm 对应的网盘媒体");
   assert.equal(server._intents().get(file).state, "deleted");
   assert.equal(watcher.status().tombstones.pending_confirm, 0, "E1 不得落进待确认");
 });
@@ -326,7 +326,7 @@ test("D13-resolve：放弃并重建 → 撤销意图与台账，deleteFile 仍�
     0,
     "账本记录应清掉，下次同步才会重新生成"
   );
-  assert.equal(calls.del, 0, "放弃不得触碰云端");
+  assert.equal(calls.del, 0, "放弃不得触碰网盘");
 
   // 放弃之后再跑一轮自动流程，也不应该把它捡回来删掉
   await watcher._tick();

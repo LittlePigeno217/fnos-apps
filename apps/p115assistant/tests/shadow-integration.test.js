@@ -232,7 +232,7 @@ test("开启态：_runShadowOnce 生成报告并缓存（只记一行日志）",
     _shadowEnabled: Server.prototype._shadowEnabled,
     _shadowIntervalMs: Server.prototype._shadowIntervalMs,
     _runShadowOnce: Server.prototype._runShadowOnce,
-    // 2026-12-12：口径改为云端实况。这里用种子台账的 pickcode 构造一个「云端都在」的索引
+    // 2026-12-12：口径改为网盘实况。这里用种子台账的 pickcode 构造一个「网盘都在」的索引
     _cloudMediaIndex: async () => {
       const picks = new Set();
       for (const r of Object.values(store.getStrmRecords())) if (r && r.pickcode) picks.add(String(r.pickcode).toLowerCase());
@@ -244,7 +244,7 @@ test("开启态：_runShadowOnce 生成报告并缓存（只记一行日志）",
   assert.equal(fake._shadowLastReport, report, "报告应被缓存");
   assert.equal(logs.length, 1, "每次观测只记一行日志");
   assert.match(logs[0], /文件同步情况检查完成/);
-  assert.match(logs[0], /云端和本地都有/);
-  assert.match(logs[0], /云端有但本地缺/);
+  assert.match(logs[0], /网盘和本地都有/);
+  assert.match(logs[0], /网盘有但本地缺/);
   assert.equal(/SYNCED|CLOUD_ONLY|弱锚|shadow|pickcode|anchor/.test(logs[0]), false);
 });

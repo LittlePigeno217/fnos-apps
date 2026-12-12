@@ -9,7 +9,7 @@
  *           未触发时删除顺序/计数/登记与 1.6.7 的实现**逐条一致**。
  *
  * 运行：node --test tests/cleanup-guard.test.js
- * 约束：不连 115、不读凭据、不启动服务；云端交互全部由 fake client 顶替。
+ * 约束：不连 115、不读凭据、不启动服务；网盘交互全部由 fake client 顶替。
  */
 
 const test = require("node:test");
@@ -62,7 +62,7 @@ function makeServer(opts) {
       return String(cid) === "1" ? media : [];
     },
     async downloadFile() { return true; },
-    // D6：强制清理会独立回查云端；返回 null = 云端确实没有这个媒体
+    // D6：强制清理会独立回查网盘；返回 null = 网盘确实没有这个媒体
     async getItem() { return null; },
   };
   server._getClient = () => fake;
@@ -192,7 +192,7 @@ test("A9 触发时会写下 held（数量/比例/原因/样例≤20）", () => {
 });
 
 test("A10 侧车数量不影响比例判定（阈值只算媒体 .strm）", async () => {
-  const { server, outDir, mapping } = makeServer({ media: [] });   // 云端空 → 全部 .strm 都是候选
+  const { server, outDir, mapping } = makeServer({ media: [] });   // 网盘空 → 全部 .strm 都是候选
   // 20 个失效 .strm + 200 个侧车（.nfo/.jpg/.srt）
   for (let i = 0; i < 20; i += 1) {
     const f = path.join(outDir, `m/${i}.strm`);
@@ -229,7 +229,7 @@ test("A10 侧车数量不影响比例判定（阈值只算媒体 .strm）", asyn
 // ── B 集成：真实 _runStrmMapping 的清理路径 ────────────────────
 
 test("B1 触发阀门 → 本地一个文件都不删（但状态里能看到被拦）", async () => {
-  const { server, outDir, mapping } = makeServer({ media: [] });   // 云端空 → 全部候选
+  const { server, outDir, mapping } = makeServer({ media: [] });   // 网盘空 → 全部候选
   for (let i = 0; i < 20; i += 1) {
     const f = path.join(outDir, `s/${i}.strm`);
     fs.mkdirSync(path.dirname(f), { recursive: true });
@@ -318,7 +318,7 @@ test("B4 阶段 8/9 形状重放：.old 目录 + 有/无账本记录，两版删
   const layout = [
     "p8/stale/p8-del.strm",          // 有记录
     "p8/stale/p8-self.strm",         // 有记录
-    "_p8src/p8-del.strm",            // 无记录（upload_once 的云端副本投影）
+    "_p8src/p8-del.strm",            // 无记录（upload_once 的网盘副本投影）
     "p9sub/deepA/p9-a.strm",         // 有记录
     "p9sub/deepA.old/p9-a.strm",     // 无记录（.old 里的残留）
     "p9sub/deepB/p9-b.strm",         // 有记录
@@ -374,7 +374,7 @@ test("B4 阶段 8/9 形状重放：.old 目录 + 有/无账本记录，两版删
 });
 
 test("B3 未触发阀门时：删除顺序/计数与 1.6.7 实现逐条一致", async () => {
-  // 云端结构：/Media 下有子目录 keep/，keep/ 下有 a.mkv → expectedByRel = { "keep/a.strm" }
+  // 网盘结构：/Media 下有子目录 keep/，keep/ 下有 a.mkv → expectedByRel = { "keep/a.strm" }
   const mediaTree = () => ({
     "1": [{ cid: "9", fn: "keep", fc: "0" }],
     "9": [{ fid: "2", fn: "a.mkv", pc: "pcA", fc: "1", fs: 100, ut: 1 }],

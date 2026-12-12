@@ -7,7 +7,7 @@
  * 每组的断言链：
  *  A 配置回读一致（开关"设了要生效"）
  *  B 关键状态文件结构合法、无 tmp 残留
- *  C 无意外云端删除（fake client 计数必须为 0）
+ *  C 无意外网盘删除（fake client 计数必须为 0）
  *  D 核心操作不抛未捕获异常、返回结构合法
  *  E 分组特性断言（dup 开关、同步模式、影子账本、分段计时、抑制清单）
  */
@@ -103,7 +103,7 @@ function parseJsonFile(file) {
 }
 
 for (const group of GROUPS) {
-  test(group.id + " 组合冒烟：配置生效 + 状态文件合法 + 零意外云端删除", async () => {
+  test(group.id + " 组合冒烟：配置生效 + 状态文件合法 + 零意外网盘删除", async () => {
     const v = group.v;
     const dir = tmpRoot(group.id);
     const outDir = path.join(dir, "out");
@@ -250,7 +250,7 @@ for (const group of GROUPS) {
       assert.equal(Object.keys(parsed).length, 0, "B: 反向删除关闭时不得出现墓碑");
     }
 
-    // ── C 零意外云端删除（最高风险，每组必断言）──
-    assert.equal(calls.del, 0, "C: 本组不该发生任何云端删除调用，实际 " + calls.del + " 次");
+    // ── C 零意外网盘删除（最高风险，每组必断言）──
+    assert.equal(calls.del, 0, "C: 本组不该发生任何网盘删除调用，实际 " + calls.del + " 次");
   });
 }

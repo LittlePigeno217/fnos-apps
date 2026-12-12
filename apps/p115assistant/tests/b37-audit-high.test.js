@@ -63,7 +63,7 @@ test("K1 热更失败要回滚已替换的文件（写 rollback.json）", () => 
   assert.match(src, /热更失败，已回滚/, "报错要说清已回滚");
 });
 
-test("D6 强制清理：云端还在 → 不删；核对失败 → 不删；确认没了 → 删", async () => {
+test("D6 强制清理：网盘还在 → 不删；核对失败 → 不删；确认没了 → 删", async () => {
   const { out, store, server } = build({ strm_copy_sidecar: false });
   const mk = (name, cloudPath, mtimeAgo) => {
     const f = path.join(out, name);
@@ -92,10 +92,10 @@ test("D6 强制清理：云端还在 → 不删；核对失败 → 不删；确�
   });
   const mapping = { id: "m1", name: "m1", enabled: true, source_cid: "1", source_name: "/Media", target_dir: out };
   const counts = await server._runStrmMapping(server._getClient(), mapping, "1", out, "http://127.0.0.1:3667", true, new Set([".mkv"]), null, { forceCleanup: true });
-  assert.equal(fs.existsSync(fGone), false, "云端确认没有 → 删本地");
-  assert.equal(fs.existsSync(fLive), true, "云端还在 → 本地不许删");
+  assert.equal(fs.existsSync(fGone), false, "网盘确认没有 → 删本地");
+  assert.equal(fs.existsSync(fLive), true, "网盘还在 → 本地不许删");
   assert.equal(fs.existsSync(fErr), true, "核对失败 → 按不删处理");
-  assert.equal(fs.existsSync(fNoCoord), true, "没有云端坐标 → 不删");
+  assert.equal(fs.existsSync(fNoCoord), true, "没有网盘坐标 → 不删");
   assert.ok(counts.removed >= 1);
 });
 

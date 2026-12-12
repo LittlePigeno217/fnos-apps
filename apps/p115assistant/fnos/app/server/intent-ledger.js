@@ -130,7 +130,7 @@ class DeleteIntentLedger {
   }
 
   /** 是否应一票否决「重建投影」。除 deleted 外，任何状态的意图都算：用户删过就是删过。
-   *  例外：state=deleted 表示云端媒体已确认删除并落账，同步的云端清单里不会再有它，
+   *  例外：state=deleted 表示网盘媒体已确认删除并落账，同步的网盘清单里不会再有它，
    *  继续拦只会让台账永久污染重建（1.7.6 修确认队列断层时放开）。
    *  pending / absent / unresolved / failed 仍然一票否决。 */
   blocking(filePath) {
@@ -263,7 +263,7 @@ class DeleteIntentLedger {
     if (patch.last_error != null) entry.last_error = str(patch.last_error).slice(0, 300);
     if (patch.attempts != null) entry.attempts = intOr(patch.attempts, entry.attempts || 0);
     if (patch.source) entry.source = str(patch.source);
-    // 1.6.12：过期降级时保留原始信息（审计时要能看出"这条是被降级的，不是云端真的不存在"）
+    // 1.6.12：过期降级时保留原始信息（审计时要能看出"这条是被降级的，不是网盘真的不存在"）
     if (patch.expired_from_state != null) entry.expired_from_state = str(patch.expired_from_state);
     if (patch.expired_from_attempts != null) entry.expired_from_attempts = intOr(patch.expired_from_attempts, 0);
     if (TERMINAL_STATES.has(entry.state)) {

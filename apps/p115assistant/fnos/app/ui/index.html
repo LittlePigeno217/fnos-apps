@@ -379,7 +379,7 @@
   .seg-nav .toolbar .btn { flex: none; }
   .seg-note { font-size: 12px; color: var(--muted); margin: 0; line-height: 1.6; }
 
-  /* ---------- 卡片（映射卡 / 任务卡，JS 生成 div.pane） ---------- */
+  /* ---------- 卡片（配对卡 / 任务卡，JS 生成 div.pane） ---------- */
   div.pane {
     background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
     padding: var(--density-pad) var(--pad-x); box-shadow: var(--shadow); margin-bottom: var(--sp-3); min-width: 0;
@@ -1498,7 +1498,7 @@
     .topbar { padding: 10px var(--sp-3) 0; }
     .content { padding: 10px var(--sp-3) 28px; padding-bottom: calc(56px + env(safe-area-inset-bottom) + 16px); }
     div.pane { padding: var(--density-pad) var(--pad-x); }
-    /* 底栏在窄屏保持单行：7 项等分，宽度不足时可横滑；data-tab 与点击绑定不受影响 */
+    /* 底栏在窄屏保持单行：7 项等分，宽度不足时可横滑；data-tab 与点绑定不受影响 */
     .nav { flex-wrap: nowrap; gap: 0; }
     .nav button { flex: 1 1 0; min-width: 44px; height: 48px; padding: 2px; }
     .nav button svg { width: 20px; height: 20px; }
@@ -1695,7 +1695,7 @@
             <span class="muted" id="targetSel">未选择目录</span>
             <span style="display:flex;gap:8px">
               <button class="btn" onclick="closeTargetPicker()">取消</button>
-              <button class="btn primary" onclick="targetConfirm()" id="targetConfirmBtn" disabled>确认选择</button>
+              <button class="btn primary" onclick="targetConfirm()" id="targetConfirmBtn" disabled>确定选择</button>
             </span>
           </div>
         </div>
@@ -1723,7 +1723,7 @@
             <span class="muted" id="srcSel">未选择目录</span>
             <span style="display:flex;gap:8px">
               <button class="btn" onclick="closeSrcPicker()">取消</button>
-              <button class="btn primary" onclick="srcConfirm()" id="srcConfirmBtn" disabled>确认选择</button>
+              <button class="btn primary" onclick="srcConfirm()" id="srcConfirmBtn" disabled>确定选择</button>
             </span>
           </div>
         </div>
@@ -1746,16 +1746,16 @@
           <select class="input" id="dupBatchStrategy" onchange="dupBatchRecompute()"></select>
           <div class="dup-dialog-list" id="dupBatchRows"></div>
           <div class="dup-batch-scope">
-            <label><input type="radio" name="dupBatchScope" value="local" onchange="dupBatchScopeChanged()"> 仅删本地（云端文件保留）</label>
-            <label id="dupBatchCloudLabel"><input type="radio" name="dupBatchScope" value="cloud" onchange="dupBatchScopeChanged()"> 本地和云端都删（走反向删除）</label>
-            <p class="muted" id="dupBatchCloudNote" hidden style="font-size:12px">当前未开启反向删除，无法连带删除云端</p>
+            <label><input type="radio" name="dupBatchScope" value="local" onchange="dupBatchScopeChanged()"> 仅删本地（网盘文件保留）</label>
+            <label id="dupBatchCloudLabel"><input type="radio" name="dupBatchScope" value="cloud" onchange="dupBatchScopeChanged()"> 本地和网盘都删（走反向删除）</label>
+            <p class="muted" id="dupBatchCloudNote" hidden style="font-size:12px">当前未开启反向删除，无法连带删除网盘</p>
           </div>
           <label class="muted" for="dupBatchPhrase" style="font-size:12px">请输入「确认删除」以继续</label>
           <input class="input" id="dupBatchPhrase" style="width:100%;margin-top:6px" autocomplete="off" oninput="dupBatchValidate()">
           <p class="err" id="dupBatchHint" hidden></p>
           <div class="ui-dialog-actions">
             <button class="btn" id="dupBatchCancel">取消</button>
-            <button class="btn btn-danger" id="dupBatchOk" disabled>执行删除</button>
+            <button class="btn btn-danger" id="dupBatchOk" disabled>删除</button>
           </div>
         </div>
       </div>
@@ -1780,16 +1780,16 @@
           <div class="dup-dialog-list dup-body" id="dupGlobalRows"></div>
           <div class="dup-global-foot">
           <div class="dup-batch-scope">
-            <label><input type="radio" name="dupGlobalScope" value="local" onchange="dupGlobalScopeChanged()"> 仅删本地（云端文件保留）</label>
-            <label id="dupGlobalCloudLabel"><input type="radio" name="dupGlobalScope" value="cloud" onchange="dupGlobalScopeChanged()"> 本地和云端都删（走反向删除）</label>
-            <p class="muted" id="dupGlobalCloudNote" hidden style="font-size:12px">当前未开启反向删除，无法连带删除云端</p>
+            <label><input type="radio" name="dupGlobalScope" value="local" onchange="dupGlobalScopeChanged()"> 仅删本地（网盘文件保留）</label>
+            <label id="dupGlobalCloudLabel"><input type="radio" name="dupGlobalScope" value="cloud" onchange="dupGlobalScopeChanged()"> 本地和网盘都删（走反向删除）</label>
+            <p class="muted" id="dupGlobalCloudNote" hidden style="font-size:12px">当前未开启反向删除，无法连带删除网盘</p>
           </div>
           <label class="muted" for="dupGlobalPhrase" style="font-size:12px">请输入「确认删除」以继续</label>
           <input class="input" id="dupGlobalPhrase" style="width:100%;margin-top:6px" autocomplete="off" oninput="dupGlobalValidate()">
           <p class="err" id="dupGlobalHint" hidden></p>
           <div class="ui-dialog-actions">
             <button class="btn" id="dupGlobalCancel">取消</button>
-            <button class="btn btn-danger" id="dupGlobalOk" disabled>执行删除</button>
+            <button class="btn btn-danger" id="dupGlobalOk" disabled>删除</button>
           </div>
           </div>
         </div>
@@ -1806,7 +1806,7 @@
           <p class="err" id="uiDialogHint" hidden></p>
           <div class="ui-dialog-actions">
             <button class="btn" id="uiDialogCancel">取消</button>
-            <button class="btn btn-danger" id="uiDialogOk">确认</button>
+            <button class="btn btn-danger" id="uiDialogOk">确定</button>
           </div>
         </div>
       </div>
@@ -1919,7 +1919,7 @@
                   </table>
                 </div>
                 <div class="empty-state empty-no-match" id="upFailEmpty" hidden>
-                  <div class="empty-title">没有失败记录</div>
+                  <div class="empty-title">还没有失败记录</div>
                   <div class="empty-desc">当前上传队列没有失败的条目。</div>
                 </div>
               </div>
@@ -2004,7 +2004,7 @@
                 </table>
               </div>
               <div class="empty-state empty-no-data" id="signinHistEmpty" hidden>
-                <div class="empty-title">暂无签到记录</div>
+                <div class="empty-title">还没有签到记录</div>
                 <div class="empty-desc">完成一次签到后，这里会显示最近记录。</div>
               </div>
             </div>
@@ -2012,7 +2012,7 @@
         </div>
       </section>
 
-      <!-- STRM：状态与主操作 → 任务/映射列表 → 高级设置与危险区（保存行、「等你决定」常驻，不进折叠） -->
+      <!-- STRM：状态与主操作 → 任务/配对列表 → 高级设置与危险区（保存行、「等你决定」常驻，不进折叠） -->
       <section id="tab-link" class="pane" hidden>
         <div class="tab-stack">
           <div class="seg seg-flat strm-pairs">
@@ -2056,7 +2056,7 @@
               <details class="page-more" id="strmMore">
                 <summary class="btn">⋯ 更多</summary>
                 <div class="page-more-items">
-                  <p class="seg-note">STRM 只在本地生成播放链接，媒体文件仍留在 115 云端。</p>
+                  <p class="seg-note">STRM 只在本地生成播放链接，媒体文件仍留在 115 网盘。</p>
                   <p class="seg-note" id="strmHelp"></p>
                 </div>
               </details>
@@ -2236,7 +2236,7 @@
             <div class="setting-row">
               <div class="setting-main">
                 <div class="setting-label">媒体扩展名</div>
-                <div class="setting-desc">哪些后缀的文件会上传并生成播放文件，用英文逗号分隔</div>
+                <div class="setting-desc">哪些后缀的文件会上传并生成 STRM，用英文逗号分隔</div>
               </div>
               <div class="setting-control" style="flex:0 1 260px;min-width:0">
                 <input class="input mono" type="text" id="mediaExtensions" placeholder=".mp4,.mkv,.ts,.iso,…" autofocus onchange="markDirty('upload')" style="width:100%">
@@ -2245,7 +2245,7 @@
             <div class="setting-row">
               <div class="setting-main">
                 <div class="setting-label">附属文件扩展名</div>
-                <div class="setting-desc">配合「附属文件」开关生效：这些后缀会一起上传、一起生成播放文件</div>
+                <div class="setting-desc">配合「附属文件」开关生效：这些后缀会一起上传、一起生成 STRM</div>
               </div>
               <div class="setting-control" style="flex:0 1 260px;min-width:0">
                 <input class="input mono" type="text" id="sidecarExtensions" placeholder=".nfo,.jpg,.jpeg,.png,.srt,.ass,…" autofocus onchange="markDirty('upload')" style="width:100%">
@@ -2309,7 +2309,7 @@
             <div class="setting-row">
               <div class="setting-main">
                 <div class="setting-label">播放地址</div>
-                <div class="setting-desc">播放文件里用的地址，不填会自动检测。只需填地址，端口沿用「播放代理端口」</div>
+                <div class="setting-desc">STRM 里用的地址，不填会自动检测。只需填地址，端口沿用「播放代理端口」</div>
               </div>
               <div class="setting-control" style="flex:0 1 320px;min-width:0;flex-wrap:wrap">
                 <input class="input mono" type="text" id="strmBaseUrl" placeholder="留空自动检测" title="留空自动检测；公网播放填外网可访问地址，如 https://nas.example.com" autofocus onchange="markDirty('strm')" style="width:100%">
@@ -2320,7 +2320,7 @@
             <div class="setting-row">
               <div class="setting-main">
                 <div class="setting-label">上传后生成 STRM</div>
-                <div class="setting-desc">上传完会在各自的输出目录放一个很小的播放文件。</div>
+                <div class="setting-desc">上传完会在各自的输出目录放一个很小的 STRM。</div>
               </div>
               <div class="setting-control">
                 <label class="switch" title="上传后生成 STRM">
@@ -2344,7 +2344,7 @@
             <div class="setting-row">
               <div class="setting-main">
                 <div class="setting-label">增量生成</div>
-                <div class="setting-desc">开启：只做新加的和改过的，并清理云端已删除的多余播放文件；第一次用建议先全做一遍。关闭（全量）：只补齐缺失，不清理多余——要清理请点下方「强制清理孤儿」。</div>
+                <div class="setting-desc">开启：只做新加的和改过的，并清理网盘已删除的多余 STRM；第一次用建议先全做一遍。关闭（全量）：只补齐缺失，不清理多余——要清理请点下方「强制清理孤儿」。</div>
               </div>
               <div class="setting-control">
                 <label class="switch" title="增量生成">
@@ -2386,7 +2386,7 @@
                 <div class="dialog-foot">
                   <button class="btn btn-sm" onclick="strmPendingRetryQueued(this)">重试没删成的</button>
                   <span class="grow" style="flex:1"></span>
-                  <button class="btn btn-sm" onclick="strmPendingForceCleanup(this)">清理多余播放文件</button>
+                  <button class="btn btn-sm" onclick="strmPendingForceCleanup(this)">清理多余 STRM</button>
                 </div>
               </div>
                         
@@ -2394,11 +2394,11 @@
           <div class="settings-group danger-zone">
             <header>删除与清理</header>
             <div class="strm-guard">
-            <div class="strm-reverse-head" title="删掉本地播放文件，云端对应的媒体文件和它的字幕、海报会一起删（进 115 回收站，能找回）。同目录的剧集封面只在这个目录一集不剩时才清；程序自己删的一律跳过。">
+            <div class="strm-reverse-head" title="删掉本地 STRM，网盘对应的媒体文件和它的字幕、海报会一起删（进 115 回收站，能找回）。同目录的剧集封面只在这个目录一集不剩时才清；程序自己删的一律跳过。">
               <span class="strm-reverse-title">反向删除</span>
               <span class="pill" id="strmReverseBadge">已关闭</span>
               <span class="grow"></span>
-              <label class="switch" title="删掉本地播放文件，云端对应的媒体文件和它的字幕、海报会一起删（进 115 回收站，能找回）。同目录的剧集封面只在这个目录一集不剩时才清；程序自己删的一律跳过。 开关：开 = 删了本地就删云端">
+              <label class="switch" title="删掉本地 STRM，网盘对应的媒体文件和它的字幕、海报会一起删（进 115 回收站，能找回）。同目录的剧集封面只在这个目录一集不剩时才清；程序自己删的一律跳过。 开关：开 = 删了本地就删网盘">
                 <input type="checkbox" id="strmReverseSwitch" onchange="onStrmReverseToggle()">
                 <span class="track"></span>
               </label>
@@ -2485,7 +2485,7 @@
           <div class="log-empty-block" id="logEmptyBlock" hidden>
             <div class="log-empty-icon" aria-hidden="true">☰</div>
             <p class="empty-state" id="timelineEmpty">还没有日志</p>
-            <button class="btn btn-sm" id="clearLogFilterBtn" hidden onclick="clearLogFilters()">清除筛选</button>
+            <button class="btn btn-sm" id="clearLogFilterBtn" hidden onclick="clearLogFilters()">重置筛选</button>
           </div>
           <div class="log-follow-bar" id="logFollowBar" hidden>
             <span class="muted">已暂停跟随 · 有新日志</span>
@@ -2507,24 +2507,24 @@
             <summary><span id="dupOrphanLedgerNote"></span> <span class="dup-orphans-toggle">查看</span></summary>
             <ul class="dup-orphans-samples" id="dupOrphanLedgerSamples"></ul>
             <div class="dup-orphans-actions">
-              <button class="btn btn-sm" id="dupOrphanPruneBtn" type="button" onclick="dismissDupOrphans()">移除失效记录</button>
+              <button class="btn btn-sm" id="dupOrphanPruneBtn" type="button" onclick="dismissDupOrphans()">删除失效记录</button>
               <span class="muted" id="dupOrphanPruneResult"></span>
             </div>
           </details>
           <details class="dup-orphans" id="dupSuppress" hidden ontoggle="onDupSuppressToggle(this)">
             <summary><span id="dupSuppressNote">抑制清单</span> <span class="dup-orphans-toggle">查看</span></summary>
-            <p class="muted" id="dupSuppressIntro" style="margin:6px 0 0 0;font-size:12px">这里是被删除过的播放文件记录：有它在，同步时不会再把这些文件生成回来，也不会再出现在查重提示里。移除记录不会删除云端文件。</p>
+            <p class="muted" id="dupSuppressIntro" style="margin:6px 0 0 0;font-size:12px">这里是被删除过的 STRM 记录：有它在，同步时不会再把这些文件生成回来，也不会再出现在查重提示里。移除记录不会删除网盘文件。</p>
             <div class="field-row" id="dupSuppressTools" style="margin-top:6px;gap:8px;align-items:center">
               <input class="input" id="dupSuppressSearch" type="search" placeholder="按路径筛选…" oninput="renderDupSuppressList()" style="flex:1 1 220px;min-width:0">
               <span class="muted" id="dupSuppressCount" style="font-size:12px"></span>
               <span class="grow"></span>
-              <button class="btn btn-sm btn-danger" id="dupSuppressClearBtn" type="button" onclick="clearDupSuppress()" disabled>全部清空</button>
+              <button class="btn btn-sm btn-danger" id="dupSuppressClearBtn" type="button" onclick="clearDupSuppress()" disabled>清空</button>
             </div>
             <ul id="dupSuppressList" style="margin:6px 0 0 0;padding:0;list-style:none"></ul>
           </details>
           <div class="seg seg-flat">
             <div class="dup-body" id="dupGroups">
-              <p class="empty-state">点击「开始扫描」查找重复的播放文件。</p>
+              <p class="empty-state">还没有查重结果。点「开始扫描」查找重复的 STRM。</p>
             </div>
           </div>
           <div class="dup-recent" id="dupRecent" aria-live="polite"></div>
@@ -2535,7 +2535,7 @@
             </div>
             <div id="dupQueueActive" class="dup-queue-active"></div>
             <div id="dupQueueNote" class="dup-queue-note" hidden></div>
-            <div id="dupAuditList" class="dup-queue-history"><p class="empty-state">暂无记录。</p></div>
+            <div id="dupAuditList" class="dup-queue-history"><p class="empty-state">还没有记录</p></div>
           </div>
         </div>
       </section>
@@ -5106,7 +5106,7 @@ function bindLiveValidation(){
 const TITLES = { drive:"网盘", upload:"上传", signin:"签到", link:"STRM", records:"日志", dup:"查重", settings:"设置" };
 
 /* ---- 顶栏账号菜单（人性化交互：右上角账号 → 信息/切换/退出/清凭据） ---- */
-function confirmDanger(msg, phrase){ return openPhraseDialog({title:"确认操作",desc:msg+"\n请输入「"+phrase+"」。",phrase,okText:"确认"}); }
+function confirmDanger(msg, phrase){ return openPhraseDialog({title:"确认操作",desc:msg+"\n请输入「"+phrase+"」。",phrase,okText:"确定"}); }
 /** 自绘「知道了」提示：替代原生 alert（单按钮，不要求输入）。 */
 function showNotice(msg, title, okText){
   return openPhraseDialog({
@@ -5147,7 +5147,7 @@ async function testNotify(){
   else showToast((r&&r.message)||"发送失败，请检查飞书配置", false);
 }
 function closeAcct(){ const m=el("acctMenu"); if(m && !m.hidden){ m.hidden=true; const b=el("acctBtn"); if(b) b.setAttribute("aria-expanded","false"); } }
-// 点击菜单外关闭 / Esc 关闭
+// 点菜单外关闭 / Esc 关闭
 document.addEventListener("click", (ev)=>{ const box=el("acctBox"); if(box && !box.contains(ev.target)) closeAcct(); });
 document.addEventListener("keydown", (ev)=>{ if(ev.key==="Escape") closeAcct(); });
 function toggleAcctMenu(ev){ if(ev) ev.stopPropagation(); const m=el("acctMenu"), b=el("acctBtn"); const show = m.hidden; m.hidden = !show; if(b) b.setAttribute("aria-expanded", String(show)); }
@@ -5169,7 +5169,7 @@ function renderAccount(d){
     av.textContent="?"; nm.textContent="未登录"; nm.title="未登录";
     if (lab){ lab.textContent="未登录"; lab.title="未登录"; }
     if (btn) btn.title="账号 · 未登录";
-    sub.textContent="115 网盘助手 · 点击登录";
+    sub.textContent="115 网盘助手 · 点登录";
     return;
   }
   const uid = d.user_id || "";
@@ -5187,8 +5187,8 @@ async function acctLogout(){
   if(!await confirmAction({
     title: "退出登录",
     desc: "将清除本应用保存的 115 登录信息（1 个账号）。\n" +
-      "退出后上传、播放文件生成、取链都会暂停，直到重新登录。\n" +
-      "能恢复：重新扫码登录即可，云端文件与本地文件都不受影响。",
+      "退出后上传、STRM 生成、取链都会暂停，直到重新登录。\n" +
+      "能恢复：重新扫码登录即可，网盘文件与本地文件都不受影响。",
     okText: "退出登录",
   })) return;
   const r=await call("logout","POST",{});
@@ -5693,7 +5693,7 @@ function copyLinkResult(){
 }
 function enterDir(id, name){ stack.push(cid); nameStack.push(String(name ?? id)); cid=id; refreshDrive(); }
 function goUp(){ if (stack.length){ cid=stack.pop(); nameStack.pop(); refreshDrive(); } }
-bindDriveCrumb();   // 面包屑点击（一次性绑定）
+bindDriveCrumb();   // 面包屑点（一次性绑定）
 
 /** 目录删除预览：用 disk_list 拉一次目录内容（前 15 项 + 总数/合计大小/子目录数） */
 async function loadDirPreview(dirId) {
@@ -5740,13 +5740,13 @@ async function deleteItem(id, name, isDir){
   const shown = name || id;
   // 不再要求打字口令，只保留一次确认弹窗；但后果必须写清：删什么、连带删什么、能不能恢复。
   const desc = isDir
-    ? "删除云端文件夹「" + shown + "」：该文件夹本身、它下面的所有子文件夹和所有文件都会被删除，" +
+    ? "删除网盘文件夹「" + shown + "」：该文件夹本身、它下面的所有子文件夹和所有文件都会被删除，" +
       "不是只删空目录。\n" +
       "能恢复：这些内容都会进 115 回收站，可从回收站找回（应用里没有撤销按钮）。\n" +
-      "另外，本地对应的播放文件记录会一起失效，不会残留指向已删除文件的记录。"
-    : "删除云端文件「" + shown + "」：只删这一个文件，不动同目录的其它文件。\n" +
+      "另外，本地对应的 STRM 记录会一起失效，不会残留指向已删除文件的记录。"
+    : "删除网盘文件「" + shown + "」：只删这一个文件，不动同目录的其它文件。\n" +
       "能恢复：文件会进 115 回收站，可从回收站找回（应用里没有撤销按钮）。\n" +
-      "另外，本地对应的播放文件记录会一起失效，不会残留指向已删除文件的记录。";
+      "另外，本地对应的 STRM 记录会一起失效，不会残留指向已删除文件的记录。";
   const dlg = openPhraseDialog({
     title: "删除" + kind + " · " + shown,
     desc: desc,
@@ -5843,7 +5843,7 @@ async function pollLogin(ms){
     }
     if (st === -2){
       qrPolling=false;
-      showQrErr("二维码已过期，请点击刷新二维码");
+      showQrErr("二维码已过期，请点刷新二维码");
       return;
     }
     if (st === 1){
@@ -5873,7 +5873,7 @@ document.querySelectorAll("#qrMethods button").forEach(b=>{
 });
 
 /* ---- 上传 ---- */
-// ---- 上传映射卡片管理器 ----
+// ---- 上传配对卡片管理器 ----
 let mappingCards = [];          // 本地缓存 [{id,name,source,target_cid,target_path,enabled}]
 let activeEditRef = null;       // 当前正在编辑的卡片对象引用（选择器回填目标）
 // 不用 id 匹配：新卡片 id 为空串，保存后 id 更新+重渲染会使 id 匹配失效，
@@ -5971,7 +5971,7 @@ async function saveAllCfg(){
   if (typeof showErrorBar === "function") showErrorBar("settings", "保存失败 — " + detail);
 }
 
-/* ---- 1.6.3 危险组合预检（后端在 save_config / 映射保存里同样硬拦；这里只负责提前说清原因） ---- */
+/* ---- 1.6.3 危险组合预检（后端在 save_config / 配对保存里同样硬拦；这里只负责提前说清原因） ---- */
 let cfgSnapshot = {};   // 最近一次 get_config 的只读快照（loadAppSettings 写入）
 function normDirPath(v){ return String(v || "").trim().replace(/\\/g,"/").replace(/\/+$/,""); }
 function dirsOverlap(a, b){
@@ -6007,7 +6007,7 @@ async function saveUploadCfg(opts){
   };
   // 重传覆盖 × 反向删除可同开；这里只提示一句现状
   if (updates.upload_conflict_policy === "reupload" && cfgSnapshot.strm_reverse_delete === true){
-    console.warn("[STRM] 重传覆盖与反向删除同时开启：两者可同开；反向删除会直接删云端，程序自己删的会跳过");
+    console.warn("[STRM] 重传覆盖与反向删除同时开启：两者可同开；反向删除会直接删网盘，程序自己删的会跳过");
   }
   const r = await call("save_config", "POST", updates);
   if (r.success){ cfgSnapshot.upload_conflict_policy = updates.upload_conflict_policy; clearDirty("upload", opts && opts.silent); hideErrorBar("upload"); return { ok:true }; }
@@ -6069,7 +6069,7 @@ async function saveStrmCfg(opts){
   showErrorBar("strm", "保存失败：" + friendlyError(r), "strmSave");
   return { ok:false, reason:"保存失败：" + friendlyError(r) };
 }
-/* ---- STRM 反向删除（本地播放文件已删 → 云端媒体进 115 回收站） ---- */
+/* ---- STRM 反向删除（本地 STRM 已删 → 网盘媒体进 115 回收站） ---- */
 let strmDeleteTimer = null;   // 状态轮询定时器：仅 STRM 页签激活时存在
 /* 反向删除状态徽标：折叠收起时也要能看出开没开（值来自 config.strm_reverse_delete，
    随后由 strm_delete_status 的实时状态校正）。样式复用既有 .pill / .pill bad，不新增变量。 */
@@ -6080,8 +6080,8 @@ function renderStrmReverseBadge(on){
   b.textContent = enabled ? "已启用" : "未启用";
   b.className = "pill" + (enabled ? " bad" : "");
   b.title = enabled
-    ? "反向删除已启用：删本地播放文件会连带处理云端（115 回收站能找回）"
-    : "反向删除已关闭：删本地播放文件不动云端";
+    ? "反向删除已启用：删本地 STRM 会连带处理网盘（115 回收站能找回）"
+    : "反向删除已关闭：删本地 STRM 不动网盘";
 }
 /* B4：自动删除开关的状态与触发条件说明（让人知道什么情况下它自己动手）。 */
 /* 删除记录保存是否出问题，必须能在这里看到（失败次数 + 最近错误）。 */
@@ -6140,7 +6140,7 @@ function renderStrmPendingBadge(d){
   // 标题旁的状态词：开=会真删，只提醒=只记日志，关=不动
   const badge = el("strmReverseBadge");
   if (badge){
-    badge.textContent = enabled && autoOn ? "已开启 · 删了本地就删云端"
+    badge.textContent = enabled && autoOn ? "已开启 · 删了本地就删网盘"
       : (enabled ? "已开启 · 只记日志" : "已关闭");
     badge.className = "pill" + (enabled && autoOn ? " bad" : "");
   }
@@ -6187,7 +6187,7 @@ async function onStrmReverseToggle(){
   if (on){
     const ok = await confirmAction({
       title: "开启反向删除",
-      desc: "开启后：删掉本地播放文件，会立刻删掉云端对应的媒体文件及其字幕、海报（进 115 回收站，可找回）。\n" +
+      desc: "开启后：删掉本地 STRM，会立刻删掉网盘对应的媒体文件及其字幕、海报（进 115 回收站，可找回）。\n" +
         "同目录的剧集封面只在这个目录一集不剩时才清；程序自己删的一律跳过。\n" +
         "误删只能去 115 回收站找回。确认开启？",
       okText: "开启",
@@ -6273,8 +6273,8 @@ function renderStrmPendingList(d){
     for (const item of c.confirm){
       const p = String(item.path || "");
       const name = p.split("/").pop() || p;
-      body.appendChild(strmPendingRow(name, "本地播放文件已不见 · " + p, [
-        { text: "删掉云端", danger: true, onClick: () => strmPendingAct("confirm", p, "删掉云端", true) },
+      body.appendChild(strmPendingRow(name, "本地 STRM 已不见 · " + p, [
+        { text: "删掉网盘", danger: true, onClick: () => strmPendingAct("confirm", p, "删掉网盘", true) },
         { text: "保留并重新生成", onClick: () => strmPendingAct("dismiss", p, "保留并重新生成", false) },
       ]));
     }
@@ -6288,7 +6288,7 @@ function renderStrmPendingList(d){
       const p = String(item.path || "");
       const name = p.split("/").pop() || p;
       const at = Number(item.at) > 0 ? new Date(Number(item.at)).toLocaleString() : "-";
-      body.appendChild(strmPendingRow(name, "记录于 " + at + " · 下次生成会补回播放文件", [
+      body.appendChild(strmPendingRow(name, "记录于 " + at + " · 下次生成会补回 STRM", [
         { text: "立即重新生成", onClick: () => strmPendingAct("dismiss", p, "立即重新生成", false) },
       ]));
     }
@@ -6300,8 +6300,8 @@ async function strmPendingAct(action, pathText, label, isDelete){
   const ok = await confirmAction({
     title: label,
     desc: isDelete
-      ? "将从云端删掉「" + name + "」以及它的字幕/海报，进 115 回收站（可找回）。\n本地播放文件已经被删了，这次只是把云端也清掉。"
-      : "不会删除云端任何文件。\n会清掉这一条的处理记录，让下次生成把本地播放文件补回来。",
+      ? "将从网盘删掉「" + name + "」以及它的字幕/海报，进 115 回收站（可找回）。\n本地 STRM 已经被删了，这次只是把网盘也清掉。"
+      : "不会删除网盘任何文件。\n会清掉这一条的处理记录，让下次生成把本地 STRM 补回来。",
     okText: label,
   });
   if (!ok) return;
@@ -6330,8 +6330,8 @@ async function strmPendingForceCleanup(btn){
   if (btn) btn.disabled = true;
   try {
     const ok = await confirmAction({
-      title: "清理多余播放文件",
-      desc: "只删本地已经失效的播放文件，不动云端任何文件。\n被清掉的条目可能在下次同步时重新生成。",
+      title: "清理多余 STRM",
+      desc: "只删本地已经失效的 STRM，不动网盘任何文件。\n被清掉的条目可能在下次同步时重新生成。",
       okText: "开始清理",
     });
     if (!ok) return;
@@ -6343,9 +6343,9 @@ async function strmPendingForceCleanup(btn){
     await refreshStrmDeleteStatus();
   } finally { if (btn) btn.disabled = false; }
 }
-// 等你决定的队列（发现本地播放文件不见了）。只在用户点按钮时才操作云端。
+// 等你决定的队列（发现本地 STRM 不见了）。只在用户点按钮时才操作网盘。
 let strmConfirmPaths = [];
-/* 待重建清单里的出口：清除该路径的删除记录（云端不动），下次同步即可重建。 */
+/* 待重建清单里的出口：清除该路径的删除记录（网盘不动），下次同步即可重建。 */
 async function refreshStrmDeleteStatus(){
   const r = await call("strm_delete_status");
   if (!r.success || !r.data){ renderStrmDeleteStatus(null); return; }
@@ -6487,7 +6487,7 @@ function mappingRowEl(m){
   if (m.id) tr.dataset.mid = String(m.id);
   tr.innerHTML = `
     <td class="col-name" data-role="name-cell">
-      <span class="name-view mono" data-role="name-view" role="button" tabindex="0" title="${escAttr((m.name || "未命名配对") + "（点击重命名）")}">${esc(m.name || "未命名配对")}</span>
+      <span class="name-view mono" data-role="name-view" role="button" tabindex="0" title="${escAttr((m.name || "未命名配对") + "（点重命名）")}">${esc(m.name || "未命名配对")}</span>
       <input class="input mono" value="${escAttr(m.name)}" data-field="name" placeholder="配对名称" aria-label="配对名称" hidden>
     </td>
     <td class="col-target" data-role="target-cell">
@@ -6495,7 +6495,7 @@ function mappingRowEl(m){
       <div class="cell-ellipsis muted" data-role="tgt-show"></div>
       <div class="row-picks">
         <button class="btn btn-sm" data-act="pick-src">选本地</button>
-        <button class="btn btn-sm" data-act="pick-tgt">选云端</button>
+        <button class="btn btn-sm" data-act="pick-tgt">选网盘</button>
       </div>
     </td>
     <td class="col-status">
@@ -6505,7 +6505,7 @@ function mappingRowEl(m){
     <td class="ops">
       <div class="ops-btns">
         <button class="btn btn-sm" data-act="edit">编辑</button>
-        <button class="btn btn-sm btn-danger" data-act="del">移除</button>
+        <button class="btn btn-sm btn-danger" data-act="del">删除</button>
       </div>
     </td>`;
   m._srcShowEl = tr.querySelector('[data-role="src-show"]');
@@ -6513,7 +6513,7 @@ function mappingRowEl(m){
   m._targetCellEl = tr.querySelector('[data-role="target-cell"]');
   m._badgeEl = tr.querySelector('[data-role="map-badge"]');
   paintMappingTarget(m);
-  // 名称：只读文本 → 点击就地变 input；失焦/回车保存，Esc 取消
+  // 名称：只读文本 → 点就地变 input；失焦/回车保存，Esc 取消
   const nameView = tr.querySelector('[data-role="name-view"]');
   const nameInput = tr.querySelector('input[data-field="name"]');
   const beginNameEdit = () => {
@@ -6527,7 +6527,7 @@ function mappingRowEl(m){
       const v = nameInput.value.trim() || "未命名配对";
       if (v !== m.name){ m.name = v; saveMappingCard(m); }
       nameView.textContent = m.name || "未命名配对";
-      nameView.title = (m.name || "未命名配对") + "（点击重命名）";
+      nameView.title = (m.name || "未命名配对") + "（点重命名）";
     } else {
       nameInput.value = m.name || "";
     }
@@ -6552,7 +6552,7 @@ function mappingRowEl(m){
     if(!await confirmAction({
       title: "移除上传配对",
       desc: "将移除上传配对「" + (m.name || "") + "」。\n" +
-        "只删这条配置：本地文件、云端文件、上传记录都不动。\n" +
+        "只删这条配置：本地文件、网盘文件、上传记录都不动。\n" +
         "能恢复：重新添加同样的配对即可。",
       okText: "移除配对",
     })) return;
@@ -6833,7 +6833,7 @@ async function cancelTask(){
 }
 
 // ---- 实时文件监听（只读展示）+ 风控状态 ----
-// 常驻化（1.2.9）：监听由上传映射驱动，前端不再提供开关，仅只读展示后端返回的运行态。
+// 常驻化（1.2.9）：监听由上传配对驱动，前端不再提供开关，仅只读展示后端返回的运行态。
 let watchPollTimer = null;
 async function refreshWatchStatus(){
   const r=await call("watcher_status");
@@ -6986,7 +6986,7 @@ async function loadTargetDirs(cid){
   }
 }
 function targetDirClick(it){
-  // 点击目录：进入下一层，同时将该目录设为当前选中项
+  // 点目录：进入下一层，同时将该目录设为当前选中项
   targetCidStack.push(targetCid);
   targetNameStack.push(it.name);
   targetCid = String(it.cid);
@@ -7087,7 +7087,7 @@ async function saveStrmBase(){
   el("strmBaseUrl").value = d.manual_base_url || d.base_url || "";
   el("strmRelayHint").textContent =
     `实际地址：${d.base_url || "未确定"}（播放代理端口 ${d.relay_port}）`;
-  // 外网提示：手动填写公网可达地址 + 路由器映射代理端口，否则外网播放器无法访问
+  // 外网提示：手动填写公网可达地址 + 路由器配对代理端口，否则外网播放器无法访问
   const extHint = el("strmOutboundHint");
   if (extHint) {
     const manual = d.manual_base_url || "";
@@ -7155,7 +7155,7 @@ function strmCardEl(m){
         <input type="checkbox" data-field="enabled" ${m.enabled !== false ? "checked" : ""}>
         <span class="track"></span>
       </label>
-      <button class="btn btn-sm btn-danger" data-act="del">移除</button>
+      <button class="btn btn-sm btn-danger" data-act="del">删除</button>
     </div>
     <div class="field-row" style="margin-top:10px;align-items:center;gap:8px">
       <span class="muted" style="width:62px;flex:none">115 目录</span>
@@ -7182,12 +7182,12 @@ function strmCardEl(m){
     if(!await confirmAction({
       title: "移除 STRM 配对",
       desc: "将移除 STRM 配对「" + (m.name || "") + "」。\n" +
-        "只删这条配置：本地播放文件、云端文件都不会被删除。\n" +
+        "只删这条配置：本地 STRM、网盘文件都不会被删除。\n" +
         (records > 0
           ? "该名下已有 " + records + " 条记录。移除后这些记录会失去归属（文件仍在，但不再被这条配对管理），" +
             "以后可能显示为「无主记录」。\n"
-          : "该名下暂无记录。\n") +
-        "能恢复：重新添加同样的配对即可（已有的播放文件会按新配对继续同步）。",
+          : "该名下还没有记录\n") +
+        "能恢复：重新添加同样的配对即可（已有的 STRM 会按新配对继续同步）。",
       okText: "移除配对",
     })) return;
     if(m.id) await call("delete_strm_mapping", "POST", { id: m.id });
@@ -7271,7 +7271,7 @@ document.addEventListener("visibilitychange", () => {
   const active = document.querySelector("#tabs button.active");
   if (active && active.dataset.tab === "link") void resumeStrmJob();
 });
-// 第四批：任务状态 → 文案/配色（只做展示映射，不改变既有状态判定）
+// 第四批：任务状态 → 文案/配色（只做展示配对，不改变既有状态判定）
 function strmStateInfo(job){
   if (!job) return { label: "—", cls: "neutral" };
   switch (job.state){
@@ -8261,13 +8261,13 @@ function dupGlobalRender() {
       '<span class="dup-card-note" title="' + escAttr(String(p.keep || "")) + '">保留：' + esc(keepName) + (keepTag ? "（" + esc(keepTag) + "）" : "") + '</span>' +
       '<div class="dup-global-badges">' +
       '<span style="color:' + (p.manual ? "var(--warn-text)" : "var(--ok-text)") + '">' + (p.manual ? "需人工判断" : "建议明确") + '</span>' +
-      (cloud ? '<span class="muted">云端 ' + cloud + '</span>' : "") +
+      (cloud ? '<span class="muted">网盘 ' + cloud + '</span>' : "") +
       (over ? '<span class="err">超出上限</span>' : "") +
       '</div>' +
       (open ? '<div class="dup-dialog-list" style="max-height:40vh">' + detail + '</div>' : "") +
       '</div>');
   });
-  rows.innerHTML = html.join("") || '<p class="empty-state">当前筛选下没有需要处理的组</p>';
+  rows.innerHTML = html.join("") || '<p class="empty-state">没有匹配的组（当前筛选条件）</p>';
   dupGlobalUpdateSummary();
   dupGlobalUpdateFilterButtons();
 }
@@ -8308,7 +8308,7 @@ function dupGlobalUpdateDanger() {
   if (!box) return;
   if (dupGlobalScope !== "cloud") { box.hidden = true; box.textContent = ""; return; }
   var t = dupGlobalSummaryCalc(dupGlobalPlans, dupGlobalSel, "cloud");
-  box.textContent = t.cloud > 0 ? ("注意：本次还会删除 " + t.cloud + " 个云端文件（进 115 回收站）") : "";
+  box.textContent = t.cloud > 0 ? ("注意：本次还会删除 " + t.cloud + " 个网盘文件（进 115 回收站）") : "";
   box.hidden = t.cloud === 0;
 }
 
@@ -8316,9 +8316,9 @@ function dupGlobalUpdateSummary() {
   var sum = el("dupGlobalSummary");
   if (!sum) return;
   var t = dupGlobalSummaryCalc(dupGlobalPlans, dupGlobalSel, dupGlobalScope);
-  var scopeText = dupGlobalScope === "local" ? "仅删本地" : (dupGlobalScope === "cloud" ? "本地 + 云端" : "未选择范围");
+  var scopeText = dupGlobalScope === "local" ? "仅删本地" : (dupGlobalScope === "cloud" ? "本地 + 网盘" : "未选择范围");
   dupGlobalUpdateDanger();
-  sum.textContent = "共 " + dupGlobalPlans.length + " 组 / 涉及 " + t.files + " 个文件 / 建议删除 " + t.del + " 个（其中云端 " + t.cloud + " 个会一并删）；已选 " + t.groups + " 组，将删 " + t.del + " 条（范围：" + scopeText + "；单次上限 " + dupGlobalLimit + " 条）";
+  sum.textContent = "共 " + dupGlobalPlans.length + " 组 / 涉及 " + t.files + " 个文件 / 建议删除 " + t.del + " 个（其中网盘 " + t.cloud + " 个会一并删）；已选 " + t.groups + " 组，将删 " + t.del + " 条（范围：" + scopeText + "；单次上限 " + dupGlobalLimit + " 条）";
 }
 function dupGlobalToggle(input) {
   var row = input.closest("[data-dup-global-key]");
@@ -8402,7 +8402,7 @@ async function dupGlobalExecute() {
       }).filter(Boolean);
       renderDupReport(dupCurrentReport);
     }
-    var lines = ["成功 " + ((sum.localDeleted || 0) + (sum.cloudQueued || 0)) + " 条（本地 " + (sum.localDeleted || 0) + " / 云端 " + (sum.cloudQueued || 0) + "）", "失败 " + failed.length + " 条"];
+    var lines = ["成功 " + ((sum.localDeleted || 0) + (sum.cloudQueued || 0)) + " 条（本地 " + (sum.localDeleted || 0) + " / 网盘 " + (sum.cloudQueued || 0) + "）", "失败 " + failed.length + " 条"];
     failed.slice(0, 5).forEach(function (x) { lines.push("· " + dupBatchCodeText(x.code) + "：" + x.path); });
     if (el("dupGlobalRows")) el("dupGlobalRows").innerHTML = '<p class="muted" style="padding:6px 0">' + esc(lines.join("\n")) + "</p>";
     showToast("批量处理完成：成功 " + ((sum.localDeleted || 0) + (sum.cloudQueued || 0)) + " / 失败 " + failed.length, failed.length === 0);
@@ -8507,8 +8507,8 @@ function dupBatchUpdateMetric() {
   if (dupBatchScope === "cloud") {
     (dupBatchGroup ? dupBatchGroup.files : []).forEach(function (f) { if (paths.indexOf(f.path) >= 0 && f.hasCoords) cloud += 1; });
   }
-  var scopeText = dupBatchScope === "local" ? "仅删本地" : (dupBatchScope === "cloud" ? "本地 + 云端" : "未选择范围");
-  metric.textContent = "将删除本地 " + paths.length + " 个；其中云端也会被删 " + cloud + " 个（范围：" + scopeText + "；单次上限 " + dupBatchLimit + " 条）";
+  var scopeText = dupBatchScope === "local" ? "仅删本地" : (dupBatchScope === "cloud" ? "本地 + 网盘" : "未选择范围");
+  metric.textContent = "将删除本地 " + paths.length + " 个；其中网盘也会被删 " + cloud + " 个（范围：" + scopeText + "；单次上限 " + dupBatchLimit + " 条）";
 }
 function dupBatchToggle(input) {
   dupBatchSelection.set(input.dataset.dupBatchPath, !!input.checked);
@@ -8593,7 +8593,7 @@ async function dupBatchExecute() {
     }
     var sum = (r.data && r.data.summary) || {};
     var failed = Array.isArray(r.data && r.data.results) ? r.data.results.filter(function (x) { return !x.ok; }) : [];
-    var lines = ["成功 " + ((sum.localDeleted || 0) + (sum.cloudQueued || 0)) + " 条（本地 " + (sum.localDeleted || 0) + " / 云端 " + (sum.cloudQueued || 0) + "）", "失败 " + failed.length + " 条"];
+    var lines = ["成功 " + ((sum.localDeleted || 0) + (sum.cloudQueued || 0)) + " 条（本地 " + (sum.localDeleted || 0) + " / 网盘 " + (sum.cloudQueued || 0) + "）", "失败 " + failed.length + " 条"];
     failed.slice(0, 5).forEach(function (x) { lines.push("· " + dupBatchCodeText(x.code) + "：" + x.path); });
     if (el("dupBatchRows")) el("dupBatchRows").innerHTML = '<p class="muted" style="padding:6px 0">' + esc(lines.join("\n")) + '</p>';
     showToast("批量删除完成：成功 " + ((sum.localDeleted || 0) + (sum.cloudQueued || 0)) + " / 失败 " + failed.length, failed.length === 0);
@@ -8738,17 +8738,17 @@ async function readDupReverseDelete(){
   return typeof state === "boolean" ? state : null;
 }
 function dupDeleteCopy(enabled, hasCoords){
-  if (enabled === false) return "仅删除本地 1 个，云端文件保留。";
-  if (!hasCoords) return "仅删除本地 1 个；未记录云端位置，云端文件不动。";
-  if (enabled === true) return "删除本地 1 个，云端对应文件也会删除（可从 115 回收站找回）。";
-  return "无法确认云端是否保留，可能一并删除。";
+  if (enabled === false) return "仅删除本地 1 个，网盘文件保留。";
+  if (!hasCoords) return "仅删除本地 1 个；未记录网盘位置，网盘文件不动。";
+  if (enabled === true) return "删除本地 1 个，网盘对应文件也会删除（可从 115 回收站找回）。";
+  return "无法确认网盘是否保留，可能一并删除。";
 }
 function dupCloudFeedback(cloud, reason){
-  if (cloud === "pending") return "云端处理中…";
-  if (cloud === "done") return reason || "云端已删除";
-  if (cloud === "failed") return "本地已删除，云端仍在" + (reason ? "：" + reason : "");
-  if (cloud === "unknown") return "云端状态未知，请稍后刷新本页查看";
-  if (cloud === "skipped") return reason?.includes("未确认") ? reason : "未记录云端位置，云端文件不动";
+  if (cloud === "pending") return "网盘处理中…";
+  if (cloud === "done") return reason || "网盘已删除";
+  if (cloud === "failed") return "本地已删除，网盘仍在" + (reason ? "：" + reason : "");
+  if (cloud === "unknown") return "网盘状态未知，请稍后刷新本页查看";
+  if (cloud === "skipped") return reason?.includes("未确认") ? reason : "未记录网盘位置，网盘文件不动";
   return "";
 }
 function dupMediaName(files){
@@ -8771,7 +8771,7 @@ function dupRenderFile(groupKey, file, result){
     '<span class="dup-path" title="' + escAttr(file.path) + '">' + esc(file.path) + '</span>' +
     '<span class="muted dup-file-size">' + esc(fmtDupSize(file.size)) + '</span>' +
     '<span class="muted" title="' + escAttr(when) + '">' + esc(when) + '</span>' +
-    '<div class="dup-file-actions"><small class="dup-coords" title="云端文件位置是否已记录 ' + (file.hasCoords ? '✓' : '—') + '"><span>云端状态</span> ' + (file.hasCoords ? '✓' : '—') + '</small>' +
+    '<div class="dup-file-actions"><small class="dup-coords" title="网盘文件位置是否已记录 ' + (file.hasCoords ? '✓' : '—') + '"><span>网盘状态</span> ' + (file.hasCoords ? '✓' : '—') + '</small>' +
      (dupLocallyDeleted(result) ? '' : button) + '</div>' + dupFeedbackHtml(result) + '</div>';
 }
 function dupRenderableGroups(report){
@@ -8789,7 +8789,7 @@ function renderDupOrphanLedger(orphan){
   list.innerHTML = samples.map(p=>'<li title="' + escAttr(p) + '">' + esc(p) + '</li>').join("");
 }
 
-/** 一键移除「文件已不存在」的失效记录：只删本地已消失的 .strm 账本条目，不动云端 */
+/** 一键移除「文件已不存在」的失效记录：只删本地已消失的 .strm 账本条目，不动网盘 */
 async function dismissDupOrphans() {
   const btn = el("dupOrphanPruneBtn"), out = el("dupOrphanPruneResult");
   if (btn && btn.disabled) return;
@@ -8822,9 +8822,9 @@ let dupSuppressTotal = 0;   // 抑制清单总条数（清空弹窗显示影响�
 let dupSuppressLoaded = false;
 function dupSuppressStateText(cloudDelete){
   const s = String(cloudDelete || "");
-  if (s === "pending") return "云端已排队";
-  if (s === "staged") return "云端未处理";
-  if (s === "skipped") return "云端未动";
+  if (s === "pending") return "网盘已排队";
+  if (s === "staged") return "网盘未处理";
+  if (s === "skipped") return "网盘未动";
   return "";
 }
 function dupSuppressShortPath(p){
@@ -8868,7 +8868,7 @@ function renderDupSuppressList(){
       '<span class="dup-path" title="' + escAttr(p) + '">' + esc(dupSuppressShortPath(p)) + '</span>' +
       '<span class="muted">' + esc(when) + '</span>' +
       '<span class="muted">' + esc(state) + '</span>' +
-      '<div class="dup-file-actions"><button class="btn btn-sm btn-danger" type="button" data-path="' + escAttr(p) + '" onclick="removeDupSuppressEntry(this.dataset.path,this)">移除</button></div>' +
+      '<div class="dup-file-actions"><button class="btn btn-sm btn-danger" type="button" data-path="' + escAttr(p) + '" onclick="removeDupSuppressEntry(this.dataset.path,this)">删除</button></div>' +
       '</li>';
   }).join("");
 }
@@ -8895,7 +8895,7 @@ async function clearDupSuppress(){
   const ok = await openPhraseDialog({
     title: "清空抑制清单" + (total ? " · " + total + " 条" : ""),
     desc: "将清空抑制清单" + (total ? "（当前 " + total + " 条）" : "") + "。\n" +
-      "不会删除云端文件，也不会还原任何已删内容。\n" +
+      "不会删除网盘文件，也不会还原任何已删内容。\n" +
       "不可恢复：清空后这些记录找不回来；相关文件可能在下次查重时重新出现并被提示删除。\n" +
       "请输入「清空」确认。",
     phrase: "清空",
@@ -8916,7 +8916,7 @@ async function removeDupSuppressEntry(path, btn){
   if (!path) return;
   const ok = await openPhraseDialog({
     title: "移除抑制记录",
-    desc: "移除后这条记录不再阻止重建：该文件可能在下次同步时被重新生成，下次查重会再次出现。\n不会删除云端文件，也不会还原任何已删内容。\n操作不可撤销。",
+    desc: "移除后这条记录不再阻止重建：该文件可能在下次同步时被重新生成，下次查重会再次出现。\n不会删除网盘文件，也不会还原任何已删内容。\n操作不可撤销。",
     okText: "移除",
   });
   if (!ok) return;
@@ -8945,7 +8945,7 @@ function renderDupReport(report){
   renderDupOrphanLedger(valid ? report.orphanLedger : null);
   if (!valid){
     dupCurrentReport = null;
-    box.innerHTML = '<p class="empty-state">点击「开始扫描」查找重复的播放文件。</p>';
+    box.innerHTML = '<p class="empty-state">还没有查重结果。点「开始扫描」查找重复的 STRM。</p>';
     closeDupGroupDialog();
     dupGlobalSyncButton();
     return;
@@ -8957,7 +8957,7 @@ function renderDupReport(report){
       '" onclick="openDupGroupDialog(this.dataset.group)"><span class="dup-card-name" title="' + escAttr(name) + '">' + esc(name) + '</span>' +
       '<span class="dup-card-note" title="' + escAttr(g.note || "") + '">' + esc(g.note || "") + '</span>' +
       '<span class="dup-metric">' + esc(dupGroupMetric(g)) + (removed ? '<small class="dup-deleted-count">已删 ' + removed + '</small>' : '') + '</span></button>';
-  }).join("") || '<p class="empty-state">没有发现重复的播放文件（共检查 ' + (Number(report.scannedFiles) || 0) + ' 个）</p>';
+  }).join("") || '<p class="empty-state">没有发现重复的 STRM（共检查 ' + (Number(report.scannedFiles) || 0) + ' 个）</p>';
   if (recent) recent.innerHTML = [...dupRowResults.values()].filter(dupLocallyDeleted)
     .map(row => dupRenderFile(row.groupKey,row.file,row)).join("");
   renderDupGroupDialog();
@@ -9014,8 +9014,8 @@ function dupQueueStateText(state, reason){
   const detail = String(reason || "");
   if (state === "queued") return "排队中";
   if (state === "deleting_local") return "正在删除本地";
-  if (state === "waiting_cloud") return "等待云端删除…";
-  if (state === "done_both") return detail ? "完成（本地+云端已删）· " + detail : "完成（本地+云端已删）";
+  if (state === "waiting_cloud") return "等待网盘删除…";
+  if (state === "done_both") return detail ? "完成（本地+网盘已删）· " + detail : "完成（本地+网盘已删）";
   if (state === "done_local") return detail ? "完成（仅删本地）· " + detail : "完成（仅删本地）";
   if (state === "failed") return detail ? "失败：" + detail : "失败";
   return detail ? "状态未知（" + detail + "）" : "状态未知";
@@ -9058,7 +9058,7 @@ function renderDupQueue(data){
   if (list){
     const rows = view && Array.isArray(view.history) ? view.history : [];
     list.innerHTML = rows.length ? rows.map(it => dupQueueRow(it, true)).join("")
-      : '<p class="empty-state">暂无已完成记录。</p>';
+      : '<p class="empty-state">还没有已完成记录</p>';
   }
   if (meta) meta.textContent = !view ? "刷新失败" : (view.active ? "处理中 · 每 2 秒自动刷新" : "已完成 · 已停止自动刷新");
   if (note){
@@ -9100,7 +9100,7 @@ async function runDupSingleDelete(path, groupKey){
     let confirmed;
     try {
       confirmed = await openPhraseDialog({
-        title:"删除 1 个播放文件", desc:dupDeleteCopy(enabled,file.hasCoords) + "\n" + path + "（" + fmtDupSize(file.size) + "）\n本地文件将直接删除，不可还原。", okText:"删除",
+        title:"删除 1 个 STRM", desc:dupDeleteCopy(enabled,file.hasCoords) + "\n" + path + "（" + fmtDupSize(file.size) + "）\n本地文件将直接删除，不可还原。", okText:"删除",
       });
     } finally {
       if (fromDialog && detail) detail.inert = false;
@@ -9231,7 +9231,7 @@ async function runStrmOnce(){
   const okOnce = await confirmAction({
     title: "生成一次 STRM",
     desc: `源目录：${s.source_name || s.source_cid}\n输出目录：${s.target_dir}\n\n` +
-      "只会跑这一次，不保存成配对。已有播放文件会被更新，不会删除任何东西。",
+      "只会跑这一次，不保存成配对。已有 STRM 会被更新，不会删除任何东西。",
     okText: "开始生成",
   });
   if (!okOnce) return;

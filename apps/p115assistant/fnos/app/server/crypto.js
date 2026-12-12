@@ -199,8 +199,8 @@ function rsaDecrypt(cipherData, randKey = RSA_RAND_KEY) {
 
 const ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz";
 
-// 前缀 → 把密文字符映射回明文字符（PREFIX_TO_TRANSTAB_REV 的字符映射方向）
-// 每个表：str.maketrans("密文字符串", ALPHABET) 的反向映射，即 密文 char → 明文 char
+// 前缀 → 把密文字符配对回明文字符（PREFIX_TO_TRANSTAB_REV 的字符配对方向）
+// 每个表：str.maketrans("密文字符串", ALPHABET) 的反向配对，即 密文 char → 明文 char
 const PREFIX_TO_REV = {
   a: _rev("fuln1ytpj3smg8d5a094qh7cxkbi62zvewro"),
   b: _rev("sk721n9a0emlfpcrzbqdw3gjh6ty5xui48vo"),

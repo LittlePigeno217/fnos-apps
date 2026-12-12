@@ -70,7 +70,7 @@ test("E1 映射不一致：不自动删", () => {
     mappingId: "m1", mapping: null, filePath: "/out/a.strm", cloudDir: "/媒体库/t",
   });
   assert.equal(v.ok, false);
-  assert.match(v.reason, /映射不一致/);
+  assert.match(v.reason, /配对不一致/);
 });
 
 test("E2 云目录不一致：不自动删", () => {
@@ -150,6 +150,6 @@ test("E7 开关关闭：一条都不删（零删除）", async () => {
     strm_mappings: [MAP], upload_media_extensions: ".mkv",
   }, {});
   assert.notEqual(res, "deleted");
-  assert.equal(calls, 0, "关闭态不得删除任何云端文件");
+  assert.equal(calls, 0, "关闭态不得删除任何网盘文件");
 });
 

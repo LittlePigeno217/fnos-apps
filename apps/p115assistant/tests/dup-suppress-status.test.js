@@ -1,6 +1,6 @@
 "use strict";
 
-/** 抑制清单：测试残留清理 + 云端删除结果回写（只改记录，不改删除行为）。 */
+/** 抑制清单：测试残留清理 + 网盘删除结果回写（只改记录，不改删除行为）。 */
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -70,7 +70,7 @@ test("R2 空清单清理不报错", () => {
   assert.equal(r.data.removed, 0);
 });
 
-test("R3 云端结果回写：pending → deleted/absent，且不移除抑制项", () => {
+test("R3 网盘结果回写：pending → deleted/absent，且不移除抑制项", () => {
   const { dir, server } = makeServer();
   const p1 = "/vol1/1000/媒体库/Strm/成人库/202612/ABF-125/ABF-125.strm";
   const p2 = "/vol1/1000/媒体库/Strm/成人库/202612/CAWB-040/CAWB-040.strm";
@@ -96,7 +96,7 @@ test("R4 回写不存在的路径返回 false，不改文件", () => {
   assert.equal(fs.readFileSync(path.join(dir, "strm_projection_suppress.json"), "utf8"), before);
 });
 
-test("R5 对账：云端仍在→present，云端已无→absent（假客户端）", async () => {
+test("R5 对账：网盘仍在→present，网盘已无→absent（假客户端）", async () => {
   const { dir, server } = makeServer();
   server.store.updateConfig({ strm_mappings: [{ id: "m1", source_cid: "100", source_name: "/媒体库/已整理" }] });
   const p1 = "/vol1/1000/媒体库/Strm/成人库/X/a.strm";

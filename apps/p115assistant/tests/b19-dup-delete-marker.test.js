@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * 漏洞修复：查重「只清本地」删掉 .strm 时，反向删除不得当成用户删除去删云端。
+ * 漏洞修复：查重「只清本地」删掉 .strm 时，反向删除不得当成用户删除去删网盘。
  * 做法：查重删除写抑制项时带 selfDeleted 标记；反向删除（事件与轮询两条路）看到就跳过。
  */
 
@@ -47,7 +47,7 @@ test.after(() => {
   }
 });
 
-test("查重「只清本地」删 .strm 会写 selfDeleted 标记，且不排云端", async () => {
+test("查重「只清本地」删 .strm 会写 selfDeleted 标记，且不排网盘", async () => {
   const root = tmp();
   const out = path.join(root, "out");
   fs.mkdirSync(out, { recursive: true });
@@ -66,15 +66,15 @@ test("查重「只清本地」删 .strm 会写 selfDeleted 标记，且不排云
     noCloud: true,   // 用户选的就是「仅本地」
   });
   assert.equal(applied.local, "deleted", "本地要删掉");
-  assert.notEqual(applied.cloud, "pending", "不能排云端删除");
+  assert.notEqual(applied.cloud, "pending", "不能排网盘删除");
   const entry = server._dupSuppressedEntry(file);
   assert.ok(entry, "应当留下抑制项");
   assert.equal(entry.selfDeleted, true, "必须带「查重自己删的」标记");
   assert.equal(entry.cloudDelete, "skipped");
-  assert.equal(deleted, 0, "不得调用云端删除");
+  assert.equal(deleted, 0, "不得调用网盘删除");
 });
 
-test("反向删除看到 selfDeleted 标记就跳过：不建墓碑、不写意图、不调云端", async () => {
+test("反向删除看到 selfDeleted 标记就跳过：不建墓碑、不写意图、不调网盘", async () => {
   const root = tmp();
   const out = path.join(root, "out");
   fs.mkdirSync(out, { recursive: true });
@@ -87,10 +87,10 @@ test("反向删除看到 selfDeleted 标记就跳过：不建墓碑、不写意�
   server._getClient = () => ({ async deleteFile() { deleted += 1; } });
   const watcher = server._strmDeleteWatcher;
   const handled = watcher._handleSettledPath(file);
-  assert.equal(handled, false, "不得进入云端排队");
+  assert.equal(handled, false, "不得进入网盘排队");
   assert.equal(watcher.tombstoneFor(file), null, "不应建墓碑");
   assert.equal(server._intents().get(file), null, "不应写删除意图");
-  assert.equal(deleted, 0, "不得调用云端删除");
+  assert.equal(deleted, 0, "不得调用网盘删除");
 });
 
 test("对照：没有标记的普通消失仍按用户删除处理（保留原有能力）", async () => {

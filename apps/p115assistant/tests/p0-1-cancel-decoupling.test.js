@@ -5,8 +5,8 @@
  *
  * 背景：扫描/对账/写回三处循环原先都是
  *     if (this._strmCancelled() || this._uploadWorker.cancelled()) break;
- * 于是「上传被取消」会把正在跑的 STRM 同步一起掐断 —— 云端一个文件都没扫到，
- * expectedByRel 为空，后面的失效清理把目录里所有旧 .strm 当成「云端已删」清掉。
+ * 于是「上传被取消」会把正在跑的 STRM 同步一起掐断 —— 网盘一个文件都没扫到，
+ * expectedByRel 为空，后面的失效清理把目录里所有旧 .strm 当成「网盘已删」清掉。
  * 用户裁决：取消上传不应连带停同步。补丁只删掉 `|| this._uploadWorker.cancelled()`
  * 这一半，`_strmCancelled()`（STRM 自身取消）保持原样。
  *
@@ -17,7 +17,7 @@
  *   D4 上传取消不再让旧 .strm 进入清理候选 —— 改前红 / 改后绿
  *
  * 运行：node --test tests/p0-1-cancel-decoupling.test.js
- * 约束：不联网、不连 NAS；云端交互全部由 fake client 顶替。
+ * 约束：不联网、不连 NAS；网盘交互全部由 fake client 顶替。
  */
 
 const test = require("node:test");
@@ -47,7 +47,7 @@ function tempDir(tag) {
   return fs.mkdtempSync(path.join(os.tmpdir(), "p115-p01d-" + (tag || "x") + "-"));
 }
 
-// 云端目录树：cid -> 该目录下的原始项数组。媒体项形如
+// 网盘目录树：cid -> 该目录下的原始项数组。媒体项形如
 //   { fn: "a.mkv", pc: "pcA", size: 100, fc: "1" }
 // fc !== "0" 即视为文件（U115Client._isDirectory）。
 function fakeClient(tree, counters) {
@@ -129,7 +129,7 @@ async function runStrm(server, mapping, outDir, incremental) {
   );
 }
 
-// 两个媒体文件的云端目录树（根目录 cid "1"）。
+// 两个媒体文件的网盘目录树（根目录 cid "1"）。
 const TREE_TWO = {
   "1": [
     { fn: "a.mkv", pc: "pcA", size: 100, fc: "1" },
@@ -150,7 +150,7 @@ test("D1 上传任务被取消时，STRM 扫描继续推进（写出 .strm）", 
   assert.equal(counts.added, 2, "上传取消不应阻止 STRM 扫描写出两个 .strm");
   assert.equal(exists(c.outDir, "a.strm"), true, "a.strm 应被写出");
   assert.equal(exists(c.outDir, "b.strm"), true, "b.strm 应被写出");
-  assert.ok(c.counters.dirList >= 1, "应至少扫描过一次云端目录");
+  assert.ok(c.counters.dirList >= 1, "应至少扫描过一次网盘目录");
 });
 
 // ── D2 STRM 自身取消仍然中断扫描（回归护栏）────────────────────
@@ -185,7 +185,7 @@ test("D3 上传取消本身仍然生效（上传循环第一行就退出，不�
 // ── D4 上传取消不再让旧 .strm 进入清理候选 ─────────────────────
 test("D4 上传取消时，旧 .strm 不再被当作失效文件清理", async function () {
   const c = makeServer({ tree: TREE_TWO });
-  // 目标目录里已有与云端对应的两个旧 .strm（mtime 1 小时前，避开「本轮新增」宽限）。
+  // 目标目录里已有与网盘对应的两个旧 .strm（mtime 1 小时前，避开「本轮新增」宽限）。
   writeFile(c.outDir, "a.strm", 3600);
   writeFile(c.outDir, "b.strm", 3600);
   // 账本里也有这两条旧记录（synced_at 远古）。
@@ -197,7 +197,7 @@ test("D4 上传取消时，旧 .strm 不再被当作失效文件清理", async f
 
   const counts = await runStrm(c.server, c.mapping, c.outDir, true);
 
-  assert.equal(counts.removed, 0, "云端仍存在的 .strm 不应被清理");
+  assert.equal(counts.removed, 0, "网盘仍存在的 .strm 不应被清理");
   assert.equal(exists(c.outDir, "a.strm"), true, "a.strm 应保留");
   assert.equal(exists(c.outDir, "b.strm"), true, "b.strm 应保留");
 });

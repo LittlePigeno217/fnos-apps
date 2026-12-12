@@ -295,7 +295,7 @@ test("E10 M1：处理移动后 watcher 不产生 unresolved 意图", async () =>
   }
 });
 
-test("E11 清账静默失败返回部分失败，保留抑制和审计且不触发云端", async () => {
+test("E11 清账静默失败返回部分失败，保留抑制和审计且不触发网盘", async () => {
   const {dir,media,files,server} = makeFixture(60,"e11");
   const done = allowDir(media), store = new Store(dir), p = files[5];
   const watcher=server._strmDeleteWatcher, before=store.getStrmRecords();
@@ -310,7 +310,7 @@ test("E11 清账静默失败返回部分失败，保留抑制和审计且不触�
     const result = res.data.rejected[0];
     assert.equal(result.path,p); assert.equal(result.ok,false); assert.equal(result.local,"deleted");
     assert.equal(result.ledger,"failed"); assert.equal(result.cloud,"skipped");
-    assert.match(result.reason,/文件已删，账本未删.*未触发云端删除/);
+    assert.match(result.reason,/文件已删，账本未删.*未触发网盘删除/);
     assert.throws(()=>fs.statSync(p),{code:"ENOENT"});
     assert.deepEqual(store.getStrmRecords(),before);
     assert.equal(server._projectionBlocked(p),true);
@@ -576,7 +576,7 @@ test("dup_cloud_status 按路径返回意图/墓碑状态，缺失或损坏只�
   assert.deepEqual(server.dupCloudStatus({paths:[a,b,c,d,e,f,g,b]}).data.items,[
     {path:a,cloud:"done"},{path:b,cloud:"pending",reason:"需人工确认"},
     {path:c,cloud:"failed",reason:"坐标不足"},{path:d,cloud:"failed",reason:"配额不足"},
-    {path:e,cloud:"done",reason:"云端文件已不存在"},{path:f,cloud:"pending"},{path:g,cloud:"unknown"},
+    {path:e,cloud:"done",reason:"网盘文件已不存在"},{path:f,cloud:"pending"},{path:g,cloud:"unknown"},
   ]);
   assert.equal(fs.readFileSync(intent,"utf8"),i); assert.equal(fs.readFileSync(tomb,"utf8"),t);
   fs.writeFileSync(intent,"{bad");const entries=fs.readdirSync(dir).sort();
@@ -633,7 +633,7 @@ test("拒绝原因分三条：同步中、上传中、历史记录各不相同�
 });
 
 // ── noCloud（仅删本地）：逐条语义、守卫不绕过、混批可区分 ──
-test("N1 noCloud=true + 反向删除开启 → 只删本地、云端零删除、留痕", async () => {
+test("N1 noCloud=true + 反向删除开启 → 只删本地、网盘零删除、留痕", async () => {
   const fixture = makeFixture(3, "nocloud-on");
   const files = fixture.files; const server = fixture.server;
   server.store.updateConfig({ strm_reverse_delete: true });
@@ -647,13 +647,13 @@ test("N1 noCloud=true + 反向删除开启 → 只删本地、云端零删除、
   assert.equal(row.local, "deleted");
   assert.match(String(row.reason || ""), /按用户要求仅删本地/);
   assert.equal(fs.existsSync(p), false);
-  assert.notEqual(row.cloud, "pending", "noCloud 不得把云端交给反向删除");
+  assert.notEqual(row.cloud, "pending", "noCloud 不得把网盘交给反向删除");
   const sup = server._dupSuppressedEntry(p);
   assert.ok(sup, "抑制项仍要写（防止投影重建）");
   assert.equal(sup.cloudDelete, "skipped", "抑制项必须标 skipped，不能 pending");
 });
 
-test("N2 noCloud 缺省 + 反向删除开启 → 按「仅本地」处理（安全默认，云端零删除）", async () => {
+test("N2 noCloud 缺省 + 反向删除开启 → 按「仅本地」处理（安全默认，网盘零删除）", async () => {
   const fixture = makeFixture(3, "nocloud-off");
   const files = fixture.files; const server = fixture.server;
   server.store.updateConfig({ strm_reverse_delete: true });
@@ -666,7 +666,7 @@ test("N2 noCloud 缺省 + 反向删除开启 → 按「仅本地」处理（安�
   assert.equal(row.ok, true, row.reason);
   assert.equal(fs.existsSync(p), false);
   assert.match(String(row.reason || ""), /按用户要求仅删本地/, "缺省必须是仅本地语义");
-  assert.notEqual(row.cloud, "pending", "缺省不得把云端交给反向删除");
+  assert.notEqual(row.cloud, "pending", "缺省不得把网盘交给反向删除");
   const sup = server._dupSuppressedEntry(p);
   assert.ok(sup, "抑制项仍要写");
   assert.equal(sup.selfDeleted, true, "要带「查重自己删的」标记，反向删除据此跳过");
@@ -736,7 +736,7 @@ test("S1 批量缺 scope → 被拒且零变更", async () => {
   assert.deepEqual(files.map((f) => fs.existsSync(f)), before, "被拒时不得改动任何文件");
 });
 
-test("S2 scope=local + 全局反向删除开启 → 云端零删除、台账留仅本地记录", async () => {
+test("S2 scope=local + 全局反向删除开启 → 网盘零删除、台账留仅本地记录", async () => {
   const fixture = makeFixture(120, "scope-local");
   const files = fixture.files; const server = fixture.server;
   server.store.updateConfig({ strm_reverse_delete: true });
@@ -746,7 +746,7 @@ test("S2 scope=local + 全局反向删除开启 → 云端零删除、台账留�
   assert.equal(r.success, true, r.message);
   assert.equal(r.data.scope, "local");
   assert.equal(r.data.summary.localDeleted, 2);
-  assert.equal(r.data.summary.cloudQueued, 0, "仅本地不得排队云端删除");
+  assert.equal(r.data.summary.cloudQueued, 0, "仅本地不得排队网盘删除");
   for (const row of r.data.results) { assert.match(String(row.reason || ""), /按用户要求仅删本地/); }
   for (const p of [files[0], files[1]]) {
     const sup = server._dupSuppressedEntry(p);
@@ -768,7 +768,7 @@ test("S3 scope=cloud + 全局反向删除关闭 → 被拒且零变更", async (
   assert.deepEqual(files.map((f) => fs.existsSync(f)), before);
 });
 
-test("S4 scope=cloud + 全局开启 → 按原语义连带删云端（回归）", async () => {
+test("S4 scope=cloud + 全局开启 → 按原语义连带删网盘（回归）", async () => {
   const fixture = makeFixture(120, "scope-cloud-on");
   const files = fixture.files; const server = fixture.server;
   server.store.updateConfig({ strm_reverse_delete: true });
