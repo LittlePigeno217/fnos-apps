@@ -7958,6 +7958,7 @@ class Server {
     // 磁盘上已经不存在的记录：P0-1 先写删除意图（落盘成功），再清账本。
     // 反序（先清账本再记）会在中途失败时同时丢掉「文件没了」和「该删网盘」的证据。
     // 输出目录不可读（未挂载/权限变更）时整段跳过：existsSync 为 false 不代表用户删了。
+    const __tSave0 = Date.now();
     let outDirReadable = true;
     try { fs.readdirSync(targetDir); } catch { outDirReadable = false; }
     if (!outDirReadable) {
@@ -7978,12 +7979,17 @@ class Server {
       delete records[key];
     }
     this._saveStrmRecords(records);
+    if (Date.now() - __tSave0 > 500) console.log(`[BLOCK] 账本保存 ${Date.now() - __tSave0}ms（${Object.keys(records).length} 条）`);
+    const __tFlush0 = Date.now();
     try {
       if (fullMode) dirState.markFull(Date.now());
       if (fullMode) this._strmRememberDirsTotal(mappingId, scannedPrefixes.size);
+      if (Date.now() - __tFlush0 > 500) console.log(`[BLOCK] 目录状态落盘 ${Date.now() - __tFlush0}ms`);
       // 硬规则：全量生成结束后对齐两个账本的身份（只改 pickcode，以云端列目录为准）
       if (fullMode) {
+        const __tAlign = Date.now();
         try { this._alignLedgerIdentities(); } catch { /* 对齐失败不影响同步结果 */ }
+        if (Date.now() - __tAlign > 500) console.log(`[BLOCK] 身份对齐 ${Date.now() - __tAlign}ms`);
       }
       dirState.flush();
     } catch (err) { this._probe?.("strm_dir_state_flush"); /* 状态落盘失败不影响同步 */ }
