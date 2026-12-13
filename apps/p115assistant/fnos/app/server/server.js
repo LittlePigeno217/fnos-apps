@@ -7569,8 +7569,14 @@ class Server {
           }
           const tmp = `${target.outputPath}.${process.pid}.tmp`;
           try {
+            const __tw = Date.now();
             await this._fsOp(fs.promises.writeFile(tmp, target.content), "write");
+            const __wMs = Date.now() - __tw;
+            if (__wMs > 2000) console.log(`[BLOCK] write ${target.outputPath} ${__wMs}ms`);
+            const __tr = Date.now();
             await this._fsOp(fs.promises.rename(tmp, target.outputPath), "rename");
+            const __rMs = Date.now() - __tr;
+            if (__rMs > 2000) console.log(`[BLOCK] rename ${target.outputPath} ${__rMs}ms`);
           } catch (writeErr) {
             try { await fs.promises.unlink(tmp); } catch { this._probe?.("tmp_cleanup"); /* 清理失败忽略 */ }
             if (writeErr && writeErr.code === "FS_TIMEOUT") {
@@ -8278,7 +8284,10 @@ class Server {
     if (failed && failed.has(failKey)) return 0;
     const tDl = timing ? Date.now() : 0;
     try {
+      const __td = Date.now();
       await client.downloadFile(sidecar.pickcode, outPath, true, sidecar.size);
+      const __dMs = Date.now() - __td;
+      if (__dMs > 2000) console.log(`[BLOCK] sidecar-download ${outPath} ${__dMs}ms`);
       if (timing) { timing.dlMs += Date.now() - tDl; timing.dlN += 1; }
       if (sidecar.kind === "subtitle") counts.subtitles += 1;
       else counts.scrapes += 1;
