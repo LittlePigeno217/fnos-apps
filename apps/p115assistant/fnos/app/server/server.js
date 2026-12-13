@@ -443,7 +443,7 @@ class FileWatcher {
 
   _saveState() {
     try { fs.writeFileSync(this._statePath, JSON.stringify(this._state)); }
-    catch { /* 状态保存失败不影响监听 */ }
+    catch { this._probe?.("watch_state_save"); /* 状态保存失败不影响监听 */ }
   }
 
   start() {
@@ -811,7 +811,7 @@ class StrmDeleteWatcher {
           kept_watch_tombstones: parseInt(parsed.kept_watch_tombstones, 10) || 0,
         };
       }
-    } catch { /* 首次运行或损坏：保持 0，由 start() 重建 */ }
+    } catch { this._probe?.("baseline_load"); /* 首次运行或损坏：保持 0，由 start() 重建 */ }
     return this._baselineAt;
   }
 
@@ -826,7 +826,7 @@ class StrmDeleteWatcher {
       fs.renameSync(tmp, file);
       tmpPath = "";
     } catch (err) {
-      if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { /* 清理失败忽略 */ } }
+      if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { this._probe?.("tmp_cleanup"); /* 清理失败忽略 */ } }
       console.warn(`[STRM] 反向删除基准保存失败：${err.message}`);
     }
   }
@@ -920,7 +920,7 @@ class StrmDeleteWatcher {
     try {
       const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) this._snapshot = parsed;
-    } catch { /* 首次运行或快照损坏：从空快照开始 */ }
+    } catch { this._probe?.("snapshot_load"); /* 首次运行或快照损坏：从空快照开始 */ }
     if (tPerf) perfAdd("snapReadMs", "snapReadN", tPerf);
     return this._snapshot;
   }
@@ -963,7 +963,7 @@ class StrmDeleteWatcher {
       fs.renameSync(tmp, file);
       tmpPath = "";
     } catch (err) {
-      if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { /* 清理失败忽略 */ } }
+      if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { this._probe?.("tmp_cleanup"); /* 清理失败忽略 */ } }
       console.warn(`[STRM] 反向删除快照保存失败：${err.message}`);
     } finally {
       if (tPerf) perfAdd("snapWriteMs", "snapWriteN", tPerf);
@@ -978,7 +978,7 @@ class StrmDeleteWatcher {
     try {
       const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) this._tombstones = parsed;
-    } catch { /* 首次运行或墓碑损坏：从空开始 */ }
+    } catch { this._probe?.("tombstone_load"); /* 首次运行或墓碑损坏：从空开始 */ }
     return this._tombstones;
   }
 
@@ -998,7 +998,7 @@ class StrmDeleteWatcher {
       fs.renameSync(tmp, file);
       tmpPath = "";
     } catch (err) {
-      if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { /* 清理失败忽略 */ } }
+      if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { this._probe?.("tmp_cleanup"); /* 清理失败忽略 */ } }
       console.warn(`[STRM] 反向删除的待删除记录保存失败：${err.message}`);
     }
   }
@@ -1102,7 +1102,7 @@ class StrmDeleteWatcher {
           return this._pickEntry(record);
         }
       }
-    } catch { /* 账本暂不可读：当作未跟踪 */ }
+    } catch { this._skipTrace?.("REVERSE","查台账","","S_LEDGER_LOOKUP","账本暂不可读，按未跟踪处理"); /* 账本暂不可读：当作未跟踪 */ }
     return null;
   }
 
@@ -1761,7 +1761,7 @@ class StrmDeleteWatcher {
         );
         return true;
       }
-    } catch (err) { /* 状态读不到就按原流程 */ }
+    } catch (err) { this._skipTrace?.("REVERSE","已落定路径","","S_SETTLED_HANDLE","状态读不到，按原流程处理"); /* 状态读不到就按原流程 */ }
     // 1.6.3：动网盘前的两道闸门（此前只有单路径 existsSync，挂载一断就整批误删）。
     // 闸门 1：输出根必须可读且身份未变 —— 根不可读时的「文件不存在」不是删除证据。
     const ownerRoot = this._ownerRootFor(key);
@@ -1914,7 +1914,7 @@ class StrmDeleteWatcher {
     let enabled = false;
     try {
       enabled = this._server.store.getConfig().strm_reverse_delete === true;
-    } catch { /* 配置暂不可读时按关闭处理 */ }
+    } catch { this._probe?.("status_config_read"); /* 配置暂不可读时按关闭处理 */ }
     const snapshot = this._ensureSnapshot();
     const tombstones = this._ensureTombstones();
     let pending = 0;
@@ -2535,7 +2535,7 @@ class StrmDeleteWatcher {
       throw new Error("删除结果没能写入记录，保留待删除项等下次重试");
     }
     // 网盘删除拿到确定结果 → 把抑制清单的 pending 改成明确状态（只补记录，不改删除行为）
-    try { this._server._dupSuppressMarkCloud(filePath, outcomeState); } catch { /* 回写失败不影响删除结果 */ }
+    try { this._server._dupSuppressMarkCloud(filePath, outcomeState); } catch { this._skipTrace?.("REVERSE","墓碑处理","","S_TOMBSTONE_SUPPRESS","抑制清单回写失败，删除结果不受影响"); /* 回写失败不影响删除结果 */ }
     this._deleteTombstone(key);
     this._removeEntry(filePath);
     // unresolved：保留账本记录（坐标仍不可解析，删记录等于丢证据）。
@@ -2840,7 +2840,7 @@ class StrmDeleteWatcher {
         if (String(rec.path || "") !== String(filePath || "")) continue;
         if (marked(rec)) return true;
       }
-    } catch (err) { /* 读不到账本按原流程 */ }
+    } catch (err) { this._skipTrace?.("REVERSE","判断云端删除","","S_CLOUD_DELETED_CHECK","读不到账本，按原流程判断"); /* 读不到账本按原流程 */ }
     return false;
   }
 
@@ -3288,7 +3288,7 @@ class Server {
       const txt = fs.readFileSync(envPath, "utf8");
       const m = txt.match(/P115ASSISTANT_VERSION=([0-9.]+)/);
       if (m) return m[1];
-    } catch { /* 读不到则回退 config.version */ }
+    } catch { this._probe?.("fpk_version_read"); /* 读不到则回退 config.version */ }
     return "";
   }
 
@@ -3613,6 +3613,8 @@ class Server {
         user_id: cookieUserIdText(client),
         // M0 观测：事件循环延迟（p50/p99/max，毫秒），只读
         event_loop: this._loopStats(),
+        // 第二批：探测型 catch 的计数（只读，不写日志）
+        probes: this.probeStats(),
       });
     } catch (err) {
       console.error(`读取登录状态失败：${err.message}`);
@@ -3885,7 +3887,7 @@ class Server {
           this._strmDeleteWatcher.updateSnapshotIdentity(String(rec.path || ""), {
             pickcode: rec.pickcode, cloud_path: rec.cloud_path, name: rec.name,
           });
-        } catch (err) { /* 快照更新失败不影响台账 */ }
+        } catch (err) { this._skipTrace?.("STRM","云端改名","","S_CLOUD_RENAME","快照更新失败，台账不受影响"); /* 快照更新失败不影响台账 */ }
       }
     }
 
@@ -3949,7 +3951,7 @@ class Server {
         const item = await client.getItemById(id);
         const pc = String((item && (item.pickcode || item.pc)) || "").trim();
         if (pc) pickcodes.push(pc);
-      } catch (err) { /* 单个解析失败不阻断删除 */ }
+      } catch (err) { this._skipTrace?.("REVERSE","云端删除","","S_CLOUD_DELETE_META","删除前读取云端身份失败，跳过该条"); /* 单个解析失败不阻断删除 */ }
     }
     try {
       await client.deleteFile(ids);
@@ -4683,21 +4685,21 @@ class Server {
       try {
         const st = this._projectionState.get(key);
         if (st && String(st.state) === "held") return true;
-      } catch { /* 新表不可读：退回老表判定 */ }
+      } catch { this._skipTrace?.("REVERSE","删除判定","","S_STATE_UNREADABLE","新状态表不可读，退回老表判定"); /* 新表不可读：退回老表判定 */ }
       try {
         if (this._dupSuppressCheck(key)) return true;
-      } catch { /* 抑制清单不可读：不拦 */ }
+      } catch { this._skipTrace?.("REVERSE","删除判定","","S_SUPPRESS_UNREADABLE","抑制清单不可读，本次不拦"); /* 抑制清单不可读：不拦 */ }
       return false;
     }
     try {
       if (this._strmDeleteWatcher.tombstoneFor(key)) return true;
-    } catch { /* 墓碑不可读：继续看意图台账 */ }
+    } catch { this._skipTrace?.("REVERSE","删除判定","","S_TOMBSTONE_UNREADABLE","墓碑不可读，继续看意图台账"); /* 墓碑不可读：继续看意图台账 */ }
     try {
       if (this._dupSuppressCheck(key)) return true;
-    } catch { /* 抑制清单不可读：不拦 */ }
+    } catch { this._skipTrace?.("REVERSE","删除判定","","S_SUPPRESS_UNREADABLE","抑制清单不可读，本次不拦"); /* 抑制清单不可读：不拦 */ }
     try {
       if (this._intents().blocking(key)) return true;
-    } catch { /* 台账不可读：按未拦处理，避免整批 STRM 静默不生成 */ }
+    } catch { this._skipTrace?.("REVERSE","删除判定","","S_INTENT_UNREADABLE","意图台账不可读，按未拦处理"); /* 台账不可读：按未拦处理，避免整批 STRM 静默不生成 */ }
     return false;
   }
 
@@ -5128,7 +5130,7 @@ class Server {
       require("fs").mkdirSync(require("path").dirname(statePath), { recursive: true });
       require("fs").writeFileSync(statePath + ".tmp", JSON.stringify(state));
       require("fs").renameSync(statePath + ".tmp", statePath);
-    } catch (e) { /* 进度落盘失败：下一轮从头来，不影响结果正确性 */ }
+    } catch (e) { this._probe?.("index_progress_save"); /* 进度落盘失败：下一轮从头来，不影响结果正确性 */ }
 
     const index = {
       at: now,
@@ -5696,7 +5698,7 @@ class Server {
             });
             this._riskState.consecutiveFailures = 0;
             this._clearUploadFailure(filePath);
-            try { this._uploadDirty.remove(filePath); } catch (err) { /* 脏集合清理失败不影响上传 */ }
+            try { this._uploadDirty.remove(filePath); } catch (err) { this._probe?.("upload_dirty_remove"); /* 脏集合清理失败不影响上传 */ }
             // TOP5：先把账本落盘、再删源。markUploaded 只改内存，若在整批结束前
             // （大目录 + 风控拖时窗口）崩溃或热升级被杀，会「源已删而账本未落盘」→
             // 账本与网盘脱节。改为每项上传成功即增量落盘，崩溃最多丢最后一项。
@@ -6634,7 +6636,7 @@ class Server {
       try {
         const u = new URL(/^https?:\/\//i.test(configured) ? configured : `http://${configured}`);
         if (u.hostname) return u.hostname;
-      } catch { /* 非法配置忽略，回退自动检测 */ }
+      } catch { this._probe?.("relay_host_parse"); /* 非法配置忽略，回退自动检测 */ }
     }
     const ifaces = require("node:os").networkInterfaces();
     // 优先真实网卡：跳过虚拟/容器/隧道网卡（docker0/bridge/tailscale 等），
@@ -7217,7 +7219,7 @@ class Server {
           childCount: items.length,
           fingerprint: fp,
         });
-      } catch (err) { /* 状态记录失败不影响同步 */ }
+      } catch (err) { this._skipTrace?.("STRM","记录目录状态","","S_STRM_DIR_STATE","目录状态记录失败，本轮按已变更处理"); /* 状态记录失败不影响同步 */ }
       if (report) report({ phase: "scan", dirsScanned: 1, filesFound: items.length });
       if (this._strmTraceT0 && cloudFiles.length > (this._strmTraceFiles || 0)) {
         this._strmTraceFiles = cloudFiles.length;
@@ -7529,7 +7531,7 @@ class Server {
             await this._fsOp(fs.promises.writeFile(tmp, target.content), "write");
             await this._fsOp(fs.promises.rename(tmp, target.outputPath), "rename");
           } catch (writeErr) {
-            try { await fs.promises.unlink(tmp); } catch { /* 清理失败忽略 */ }
+            try { await fs.promises.unlink(tmp); } catch { this._probe?.("tmp_cleanup"); /* 清理失败忽略 */ }
             if (writeErr && writeErr.code === "FS_TIMEOUT") {
               counts.fs_timeout_skipped += 1;
               console.warn(`[STRM] 写入超时，跳过 ${target.outputPath}（下一轮再处理）`);
@@ -7938,7 +7940,7 @@ class Server {
     try {
       if (fullMode) dirState.markFull(Date.now());
       dirState.flush();
-    } catch (err) { /* 状态落盘失败不影响同步 */ }
+    } catch (err) { this._probe?.("strm_dir_state_flush"); /* 状态落盘失败不影响同步 */ }
     console.log(
       `[STRM][sync] mode=${mode} 目录 扫 ${scannedPrefixes.size}/跳 ${skippedCloudDirs}` +
         ` 文件 ${expectedByRel.size}`
@@ -8464,7 +8466,7 @@ class Server {
       );
       return{  updated: 0, error: String((err && err.message) || err) };
     }
-    try{  this._strmDeleteWatcher.updateSnapshotIdentity(target, info); } catch (err){  /* 快照失败不影响台账 */ }
+    try{  this._strmDeleteWatcher.updateSnapshotIdentity(target, info); } catch (err){  this._skipTrace?.("STRM","同步 STRM 身份","","S_STRM_IDENTITY","快照身份更新失败，台账照常写入"); /* 快照失败不影响台账 */ }
     return{  updated: updated };
   }
 
@@ -9305,7 +9307,7 @@ class Server {
       if (parsed && Array.isArray(parsed.entries)) {
         data = { entries: parsed.entries.filter((e) => e && typeof e.path === "string") };
       }
-    } catch { /* 坏文件按空处理 */ }
+    } catch { this._probe?.("suppress_read"); /* 坏文件按空处理 */ }
     this._dupSuppressCache = { file, mtimeMs: stat.mtimeMs, size: stat.size, data };
     return data;
   }
@@ -9318,7 +9320,7 @@ class Server {
       fs.writeFileSync(tmp, JSON.stringify(payload, null, 2) + "\n");
       fs.renameSync(tmp, file);
     } catch (writeErr) {
-      try { fs.unlinkSync(tmp); } catch { /* 清理失败忽略 */ }
+      try { fs.unlinkSync(tmp); } catch { this._probe?.("tmp_cleanup"); /* 清理失败忽略 */ }
       throw writeErr;
     }
     this._dupSuppressCache = null;
@@ -9451,7 +9453,7 @@ class Server {
         groups = r.groups.length;
         files = r.groups.reduce((a, g) => a + (Array.isArray(g && g.files) ? g.files.length : 0), 0);
       }
-    } catch { /* 读失败按 0 处理 */ }
+    } catch { this._skipTrace?.("DUP","清理查重历史","","S_DUP_CLEAR_READ","读取查重结果失败，按 0 条处理"); /* 读失败按 0 处理 */ }
     const auditN = this._dupAuditCount();
     const backup = {};
     for (const f of [reportFile, auditFile]) {
@@ -9492,6 +9494,16 @@ class Server {
    * 每个跳过点只调用 _skipTrace()，轮次结束时 _flushSkipTrace() 统一落一条 WARN：
    *   [跳过] 上传 · 上传 12 个（S_ALREADY_UPLOADED）：已上传过；样本 a.mkv、b.mkv
    * 超过单轮 50 条同类上限的只记一条汇总。 */
+  _probe(name) {
+    if (!this._probeCounts) this._probeCounts = new Map();
+    const k = String(name || "unknown");
+    this._probeCounts.set(k, (this._probeCounts.get(k) || 0) + 1);
+  }
+
+  probeStats() {
+    return Object.fromEntries(Array.from(this._probeCounts || new Map()).sort((a, b) => b[1] - a[1]));
+  }
+
   _skipTrace(category, action, target, code, reason) {
     if (!this._skipAgg) this._skipAgg = new Map();
     const key = `${category}|${action}|${code}`;
@@ -9787,7 +9799,7 @@ class Server {
       fs.unlinkSync(p); // ② 仅删除已复核的本地 .strm
     } catch (err) {
       const reason = err.message;
-      if (suppressed) try { this._dupSuppressRemove(p); } catch { /* 保留主错误 */ }
+      if (suppressed) try { this._dupSuppressRemove(p); } catch { this._skipTrace?.("DUP","查重删除","","S_DUP_SUPPRESS","抑制项回滚失败，保留主错误"); /* 保留主错误 */ }
       if (self) watcher.clearSelfUnlink(p);
       this._dupAuditAppend({at:new Date().toISOString(),action:"execute",path:p,groupKey,ok:false,error:reason,cloud:"n/a",cloudDelete:"skipped"});
       return {path:p,ok:false,local:"failed",cloud:"n/a",reason:"处理失败："+reason};
@@ -9815,9 +9827,9 @@ class Server {
       try {
         this._dupSuppressAdd(p,groupKey,{cloudDelete:"pending",coords});
         if (watcher._handleSettledPath(p)) cloud = "pending";
-      } catch { /* 本地已完成，不能误报网盘已排队 */ }
+      } catch { this._skipTrace?.("DUP","查重删除","","S_DUP_HANDOFF","交接反向删除失败，本地已删除但网盘未排队"); /* 本地已完成，不能误报网盘已排队 */ }
       if (cloud !== "pending") {
-        try { this._dupSuppressAdd(p,groupKey,{cloudDelete:"skipped",coords:null}); } catch { /* 保持现有抑制 */ }
+        try { this._dupSuppressAdd(p,groupKey,{cloudDelete:"skipped",coords:null}); } catch { this._skipTrace?.("DUP","查重删除","","S_DUP_SUPPRESS","抑制项写入失败，保持现有抑制状态"); /* 保持现有抑制 */ }
         reason = "本地已删除，未确认反向删除已排队";
       }
     } else if (!coords) reason = "缺少唯一的网盘坐标，仅移除本地文件";
@@ -10056,7 +10068,7 @@ class Server {
       fs.renameSync(tmp, file);
     tmpPath = "";
     } catch (err) {
-    if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { /* 清理失败忽略 */ } }
+    if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { this._probe?.("tmp_cleanup"); /* 清理失败忽略 */ } }
       console.warn(`[STRM] 清理安全阀状态写入失败（本轮结论不落盘）：${err.message}`);
     }
   }
@@ -10437,7 +10449,7 @@ class Server {
       console.debug(`[上传] ${outName} 已生成 STRM`);
     } catch (err) {
       // 失败时清掉写盘留下的临时文件：独立 try，清理失败不影响原始错误与日志行为
-      if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { /* 清理失败忽略 */ } }
+      if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { this._probe?.("tmp_cleanup"); /* 清理失败忽略 */ } }
       // B2：失败不能只留在控制台。此处原本只有 console.warn，但 Server 构造时已把
       // console.warn 挂到 recordLog（server.js:2432），二者并存会在界面重复记一条；
       // 因此改为单条显式 WARN，既保留文件名+原因，又不双写。
@@ -10839,7 +10851,7 @@ class Server {
       } catch {
         try {
           legacyNonEmpty = fs.existsSync(historyPath) && fs.statSync(historyPath).size > 2;
-        } catch { /* 读不到按"未知"处理：保守不拦 */ }
+        } catch { this._skipTrace?.("SYSTEM","记录迁移","","S_RECORDS_MARKER","迁移标记读不到，按未知处理（保守不拦）"); /* 读不到按"未知"处理：保守不拦 */ }
       }
 
       let res = runMigrate();
@@ -10849,7 +10861,7 @@ class Server {
         try {
           const mk = JSON.parse(fs.readFileSync(this._recordsMarker, "utf8"));
           poisoned = Number((mk && mk.from_history) || 0) === 0;
-        } catch { /* marker 读不了就保持 skipped */ }
+        } catch { this._skipTrace?.("SYSTEM","记录迁移","","S_RECORDS_MARKER","迁移标记不可读，保持 skipped"); /* marker 读不了就保持 skipped */ }
         if (poisoned) {
           try { fs.unlinkSync(this._recordsMarker); } catch { /* 删不掉就保持 skipped */ }
           res = runMigrate();
@@ -10876,7 +10888,7 @@ class Server {
             `[records] 迁移完成：历史 ${Number(res.fromHistory || 0)} 条、日志 ${Number(res.fromLog || 0)} 条，` +
             `新表 ${Number(res.total || 0)} 条，冻结=${this._recordsFrozenFlag}，耗时 ${this._recordsMigrateMs} ms\n`
           );
-        } catch { /* 输出失败不影响迁移结果 */ }
+        } catch { this._skipTrace?.("SYSTEM","记录迁移","","S_RECORDS_MIGRATE","迁移输出失败，保留原记录"); /* 输出失败不影响迁移结果 */ }
       }
     } catch (err) {
       this._recordsMigrate = { ok: false, reason: "exception", error: String((err && err.message) || err) };
@@ -10972,7 +10984,7 @@ class Server {
           fs.writeFileSync(tmp, body ? body + "\n" : "");
           fs.renameSync(tmp, file);
         } catch (writeErr) {
-          try { fs.unlinkSync(tmp); } catch { /* 清理失败忽略 */ }
+          try { fs.unlinkSync(tmp); } catch { this._probe?.("tmp_cleanup"); /* 清理失败忽略 */ }
           throw writeErr;
         }
       }
@@ -11338,7 +11350,7 @@ class Server {
           fs.writeFileSync(tmp, body ? body + "\n" : "");
           fs.renameSync(tmp, file);
         } catch (writeErr) {
-          try { fs.unlinkSync(tmp); } catch { /* 清理失败忽略 */ }
+          try { fs.unlinkSync(tmp); } catch { this._probe?.("tmp_cleanup"); /* 清理失败忽略 */ }
           throw writeErr;
         }
       }
@@ -11562,7 +11574,7 @@ class Server {
       tmpPath = "";
       this._logAppendCount = 0;
     } catch {
-      if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { /* 清理失败忽略 */ } }
+      if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { this._probe?.("tmp_cleanup"); /* 清理失败忽略 */ } }
       /* 压实失败下次达阈值再试，不影响运行 */
     }
   }
@@ -11636,7 +11648,7 @@ class Server {
       tmpPath = "";
       return true;
     } catch (err) {
-      if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { /* 清理失败忽略 */ } }
+      if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { this._probe?.("tmp_cleanup"); /* 清理失败忽略 */ } }
       console.warn(`签到状态写入失败：${err.message}`);
       return false;
     }

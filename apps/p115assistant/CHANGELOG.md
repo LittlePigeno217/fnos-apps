@@ -2,6 +2,16 @@
 
 ## 未发布（2.0.7 内）
 
+### Changed
+
+- **第二批静默 catch**：删除判定链优先补 reason_code（S_STATE_UNREADABLE / S_SUPPRESS_UNREADABLE /
+  S_TOMBSTONE_UNREADABLE / S_INTENT_UNREADABLE / S_LEDGER_LOOKUP 等），记录走同因聚合；
+  探测型 catch 改为计数器，状态接口新增 `probes` 字段（只读、不写日志）。
+  原分类里 20 处实为清理/日志路径，按 C 类保持静默。
+
+
+## 未发布（2.0.7 内）
+
 ### Added
 
 - **第一批跳过留痕**：上传（已上传/身份冲突三档）、STRM（墓碑拦截/未变化/超时/清理保护）、
