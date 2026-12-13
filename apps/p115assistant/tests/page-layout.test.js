@@ -14,7 +14,7 @@ test('PL1 链接配对先于概览和操作，一次生成在操作行可见', (
   assert.match(h, /id="strmList"[\s\S]*id="strmOverview"[\s\S]*runStrmSync\(\)[\s\S]*strm-actions-note/);
   assert.match(h, /id="strmGenerateBtn"[\s\S]*id="strmOnceBtn"[\s\S]*>对指定目录生成一次<\/button>[\s\S]*strm-actions-note/);
   assert.doesNotMatch(h, /id="strmMore"|⋯ 更多/, "STRM 页不再有「更多」折叠");
-  assert.match(h, /STRM 只在本地生成播放链接[\s\S]*id="strmHelp"/, "说明与帮助直接可见");
+  assert.match(h, /STRM（播放文件，\.strm）只在本地生成播放链接[\s\S]*id="strmHelp"/, "说明与帮助直接可见");
   for (const id of ['strmList','strmOverview','strmOnceCard','strmHelp']) assert.equal(h.split(`id="${id}"`).length, 2);
 });
 test('PL2 签到状态和按钮同区，结果走 toast，设置折叠', () => {

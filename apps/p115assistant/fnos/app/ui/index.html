@@ -763,10 +763,14 @@
   .page-desc { margin: 0; color: var(--muted); font-size: var(--fs-12); line-height: 1.55; }
   .log-head { display: flex; flex-direction: column; gap: var(--sp-1); }
   /* 概览条：首屏一眼回答「有没有问题」，点一下切到只看问题 */
+  .link-btn {
+    border: 0; background: none; padding: 0; font: inherit; color: var(--accent-text);
+    text-decoration: underline; text-underline-offset: 2px; cursor: pointer; min-height: 24px;
+  }
   .log-overview {
     display: flex; align-items: center; gap: var(--sp-2); width: 100%;
-    padding: var(--sp-2) 0; border: 0; border-bottom: 1px solid var(--line);
-    background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer;
+    padding: var(--sp-2) 0; border-bottom: 1px solid var(--line);
+    color: var(--ink); font: inherit; text-align: left;
   }
   .log-overview-err { color: var(--log-error); font-weight: 650; }
   .log-overview-warn { color: var(--log-warn); font-weight: 650; }
@@ -1319,7 +1323,8 @@
   .page-more { min-width: 0; max-width: 100%; }
   .page-more > summary { cursor: pointer; list-style: none; }
   .page-more > summary::-webkit-details-marker { display: none; }
-  .page-more-items { display: grid; gap: var(--sp-2); padding-top: var(--sp-2); }
+  .page-more-items { display: none; gap: var(--sp-2); padding-top: var(--sp-2); }
+  .page-more[open] .page-more-items { display: grid; }
   .page-more-items > button { justify-self: start; }
   #strmJobArea:not(:has(> :not([hidden]))) { display: none; }
   .retransfer-card { padding-bottom: var(--sp-2); }
@@ -2206,7 +2211,7 @@
               <span>最近比对 <span id="projectionLast">—</span></span>
               <span class="grow"></span>
               <button class="btn btn-sm primary" id="projectionSwitchBtn" disabled onclick="switchProjection()">切换到新状态表</button>
-              <button class="btn btn-sm" id="projectionRollbackBtn" hidden onclick="rollbackProjection()">回退到老状态表</button>
+              <button class="link-btn" id="projectionRollbackBtn" hidden onclick="rollbackProjection()">回退到老状态表</button>
             </div>
             <div class="muted" id="projectionHint"></div>
           </div>
@@ -2265,7 +2270,7 @@
                 添加配对
               </button>
               <button class="btn" id="strmOnceBtn" onclick="toggleOnceCard('strmOnceCard')">对指定目录生成一次</button>
-              <p class="seg-note strm-actions-note">STRM 只在本地生成播放链接，媒体文件仍留在 115 网盘。<span id="strmHelp"></span></p>
+              <p class="seg-note strm-actions-note">STRM（播放文件，.strm）只在本地生成播放链接，媒体文件仍留在 115 网盘。<span id="strmHelp"></span></p>
             </div>
             <div id="strmResult" hidden></div>
           </div>
@@ -2668,13 +2673,13 @@
             </button>
             <button class="btn btn-sm btn-danger" id="clearLogsBtn" onclick="withBusy(this,()=>clearLogs())">清空日志</button>
           </div>
-          <button class="log-overview" id="logOverview" type="button" onclick="showLogProblems()" aria-label="查看最近日志的结果分布">
+          <div class="log-overview" id="logOverview">
             <span class="log-overview-scope">最近 <b id="logOverviewScope">200</b> 条</span>
             <span class="log-overview-done">完成 <b id="logOverviewDone">0</b></span>
             <span class="log-overview-skip">跳过 <b id="logOverviewSkip">0</b></span>
             <span class="log-overview-err">失败 <b id="logOverviewErr">0</b></span>
-            <span class="log-overview-go">只看失败 →</span>
-          </button>
+            <button class="log-overview-go link-btn" type="button" onclick="showLogFilterFailed()" aria-label="只看失败">只看失败 →</button>
+          </div>
           <div class="log-quick" role="group" aria-label="结果筛选">
             <button class="btn btn-sm log-quick-btn is-on" data-log-result="ALL" onclick="setLogResult('ALL')">全部</button>
             <button class="btn btn-sm log-quick-btn" data-log-result="done" onclick="setLogResult('done')">完成</button>
@@ -2749,7 +2754,12 @@
             <span class="grow"></span>
             <button class="btn primary" id="dupScanBtn" onclick="withBusy(this,()=>runDupScan())">开始扫描</button>
             <button class="btn" id="dupGlobalBtn" disabled onclick="openDupGlobalDialog()">批量处理</button>
-            <button class="btn" id="dupClearHistoryBtn" onclick="clearDupHistory()">清理查重历史</button>
+            <details class="page-more" id="dupMore">
+              <summary class="btn">维护</summary>
+              <div class="page-more-items">
+                <button class="btn btn-sm" id="dupClearHistoryBtn" onclick="clearDupHistory()">清理查重历史</button>
+              </div>
+            </details>
             <div class="ui-errorbar" id="dupErrorBar" role="alert" hidden>
               <span class="ui-errorbar-msg"></span>
               <button class="btn btn-sm" onclick="retryErrorBar(this.dataset.retry)">重试</button>
@@ -8407,6 +8417,9 @@ function setLogLevel(level, fromSelect){
   if (fromSelect) renderLogStream(); else renderLogStream();
 }
 /* 概览条点击：切到「只看问题」（警告+错误） */
+function showLogFilterFailed(){
+  setLogResult("failed");
+}
 function showLogProblems(){
   if (warnPlus) setLogLevel("ALL"); else setLogLevel("WARN+");
 }
@@ -9308,6 +9321,14 @@ function renderDupOrphanLedger(orphan){
 async function dismissDupOrphans() {
   const btn = el("dupOrphanPruneBtn"), out = el("dupOrphanPruneResult");
   if (btn && btn.disabled) return;
+  const ok = await confirmAction({
+    title: "删除失效记录",
+    desc: "将删除「本地播放文件已不存在」的失效记录（不影响云端文件）。\n" +
+      "可恢复：重新同步后，仍存在的文件会重新生成记录。\n" +
+      "不会动：云端文件、抑制清单、上传台账。",
+    okText: "删除",
+  });
+  if (!ok) return;
   if (btn) { btn.disabled = true; btn.textContent = "正在清理…"; }
   try {
     const r = await call("dup_orphan_prune", "POST", { });
