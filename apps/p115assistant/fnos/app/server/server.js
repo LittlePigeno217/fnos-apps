@@ -7412,6 +7412,7 @@ class Server {
     const tombstoneSkipLogged = new Set();
     // 1.7.8：写失败明细（最多 20 条），供清理安全阀说明「为什么不能清理」。
     const writeFailures = [];
+    let writeFailureCount = 0;
     // 1.6.5：本轮由 walkRemove（同步自身的失效清理）删掉的路径。它们是本应用删的，
     // 不是用户删的 —— 第 5 步的账本清理不得据此写删除意图（否则 revoff 被自清理污染）。
     const removedByCleanup = new Set();
@@ -7548,9 +7549,26 @@ class Server {
         //  ReferenceError 只有一句话，完全看不出是哪个变量在哪一行。
         const __frame = String(err && err.stack || "").split("\n").find((line) => /\bat .*\(?\//.test(line));
         console.warn(`[STRM] 写入失败 ${target.outputPath}：${err.message}${__frame ? "（" + __frame.trim() + "）" : ""}`);
+        writeFailureCount += 1;
         if (writeFailures.length < 20) writeFailures.push(`${outName}：${err.message}`);
       }
     }
+    // 审查第 1 条：写入失败按批聚合成一条 WARN 进记录（console 早就不入库，界面看不到）
+    if (writeFailureCount > 0) {
+      const reasons = new Map();
+      for (const line of writeFailures) {
+        const msg = String(line).split("：").slice(1).join("：") || String(line);
+        reasons.set(msg, (reasons.get(msg) || 0) + 1);
+      }
+      const top = Array.from(reasons.entries()).sort((a, b) => b[1] - a[1]).slice(0, 3)
+        .map(([msg, n]) => `${msg}${n > 1 ? "（" + n + " 次）" : ""}`).join("；");
+      this.recordLog(
+        `STRM 写入失败 ${writeFailureCount} 个（配对 ${mapping.name}）：${top}` +
+          (writeFailures.length < writeFailureCount ? `；另有 ${writeFailureCount - writeFailures.length} 个同类未列出` : ""),
+        "WARN", "STRM"
+      );
+    }
+
     // 预扫阶段的限流：等 .strm 循环跑完再上抛（计数口径与改造前一致）
     if (sidecarLimitErr) {
       sidecarLimitErr.partialCounts = Object.assign({}, counts);

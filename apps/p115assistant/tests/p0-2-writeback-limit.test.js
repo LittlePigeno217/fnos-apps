@@ -135,8 +135,10 @@ test("W2 写回普通错误：按单文件失败计数，任务不整体变 erro
   assert.equal(Number(job.errors), 1, "普通写入失败仍应计 1 个错误，实际：" + job.errors);
 });
 
-test("W3 连续两个普通写入失败：errors=2（计数语义不变）", async () => {
+test("W3 连续两个普通写入失败：errors=2（计数语义不变），并聚合成一条 WARN 记录", async () => {
   const { server, outDir, mappings, ctx } = makeHarness();
+  const logs = [];
+  server.recordLog = (msg, level) => logs.push([level, String(msg)]);
   blockWrite(outDir, "lab-a", "w3a");
   blockWrite(outDir, "lab-b", "w3b");
   server._getClient = () => ({
@@ -149,5 +151,9 @@ test("W3 连续两个普通写入失败：errors=2（计数语义不变）", asy
   const { job } = await runJob(server, mappings, ctx);
 
   assert.equal(Number(job.errors), 2, "两个文件失败应计 2 个错误，实际：" + job.errors);
+  const warn = logs.filter(([level, msg]) => level === "WARN" && msg.includes("STRM 写入失败"));
+  assert.equal(warn.length, 1, "写入失败应聚合成一条 WARN 记录，实际 " + JSON.stringify(logs));
+  assert.match(warn[0][1], /写入失败 2 个/);
+  assert.match(warn[0][1], /配对/);
   assert.notEqual(job.state, "error", "普通写入失败不应把任务整体判为 error，实际：" + job.state);
 });
