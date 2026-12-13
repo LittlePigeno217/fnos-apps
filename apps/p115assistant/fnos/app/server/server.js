@@ -7408,6 +7408,7 @@ class Server {
       return a.sanRel < b.sanRel ? -1 : 1;
     });
     console.log(`[TRANS] prep-sort-after ${Date.now() - __tPrep0}ms`);
+    let __nameMs = 0;
     for (const { file, sanRel, base } of prepared) {
       if (!sanRel) { // 名称清洗后为空，跳过
         counts.errors += 1;
@@ -7415,7 +7416,9 @@ class Server {
         continue;
       }
       // 同基础名多文件 → 保留原扩展以区分（a.mp4.strm / a.mkv.strm）
+      const __tn = Date.now();
       let outName = baseCount.get(base) > 1 ? strmOutName(sanRel, true) : base;
+      __nameMs += Date.now() - __tn;
       // 仍冲突（sanitize 后完全同名）→ 追加 -N 序号，杜绝静默覆盖
       if (expectedByRel.has(outName)) {
         const stem = outName.replace(/\.strm$/i, "");
@@ -7526,7 +7529,7 @@ class Server {
         }
       }
     }
-    console.log(`[TRANS] write-start expected=${expectedByRel.size} t=${Date.now()}`);
+    console.log(`[TRANS] write-start expected=${expectedByRel.size} nameMs=${__nameMs} t=${Date.now()}`);
     for (const [outName, target] of expectedByRel) {
       if (this._strmCancelled()) break;
       await yieldIfDue();
