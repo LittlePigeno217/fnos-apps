@@ -5624,6 +5624,16 @@ class Server {
             );
             slot = { ok: true, parked: null, skipped: true };
           }
+          // 复用让位判定的目录列表：把台账里 24 位/空身份按 同名+同大小 回填成真实 17 位
+          if (slot && Array.isArray(slot.listing) && slot.listing.length) {
+            try {
+              let localSize = 0;
+              try { localSize = fs.statSync(filePath).size; } catch { /* 读不到就按记录大小 */ }
+              if (this._reconcileRecordIdentity(records, filePath, localName, slot.listing, localSize)) {
+                this.store.saveUploadRecords(records);
+              }
+            } catch { /* 回填失败不影响上传 */ }
+          }
           // 三档把上传拦在这里：不上传、不删除、不改网盘（询问/采用远端两条）
           if (slot && slot.deferred === true) {
             conflicts += 1;
@@ -5693,7 +5703,7 @@ class Server {
             }
             records.markUploaded(filePath, targetCid, undefined, {
               method: result.reused ? "reused" : "upload",
-              pickcode: String((result.fileItem && result.fileItem.pickcode) || ""),
+              pickcode: this._pickcodeForLedger((result.fileItem && result.fileItem.pickcode) || ""),
               name: path.basename(filePath),
             });
             this._riskState.consecutiveFailures = 0;
@@ -8269,6 +8279,33 @@ class Server {
   /** 上传成功后要写进台账的身份事实：name / pickcode / size / mtime。
    *  fileItem 里只有 id 和 pickcode，size/mtime 以本地文件为准（上传成功即字节一致）。 */
   /** 上传前把该目录里「同名旧文件」改名让位（不删除，可回滚）。 */
+  /** 上传响应里的 pickcode 有两种编码：17 位（与列目录一致）和 24 位十六进制（对不上）。
+   * 只有 17 位才写台账；24 位留空，等下一次列目录按「同名 + 同大小」回填，避免身份永远对不上。 */
+  _pickcodeForLedger(raw) {
+    const pc = String(raw || "").trim();
+    if (!pc) return "";
+    if (/^[0-9a-fA-F]{24}$/.test(pc)) return "";
+    return /^[0-9A-Za-z]{17}$/.test(pc) ? pc : "";
+  }
+
+  /** 用一次已有的目录列表，把台账里「身份为空/24 位」的记录按 同名+同大小 回填成真实 17 位 id。 */
+  _reconcileRecordIdentity(records, filePath, localName, items, localSize) {
+    if (!records || !items || !Array.isArray(items)) return false;
+    const rec = records.get ? records.get(filePath) : null;
+    if (!rec || typeof rec !== "object") return false;
+    const cur = String(rec.pickcode || "");
+    if (cur && !/^[0-9a-fA-F]{24}$/.test(cur)) return false;   // 已经是正常身份
+    const size = Number(localSize || rec.size || 0);
+    const same = items.filter((it) => it && typeof it === "object" &&
+      U115Client._isDirectory(it) !== true && U115Client._itemName(it) === String(localName || "") &&
+      (!size || Number(U115Client._itemSize(it) || 0) === size));
+    if (same.length !== 1) return false;   // 多个候选不猜
+    const pc = this._pickcodeForLedger(itemPickcode(same[0]));
+    if (!pc) return false;
+    records.updateMetadata(filePath, { pickcode: pc });
+    return true;
+  }
+
   async _parkCloudDuplicate(client, dirId, localName, options) {
     const name = String(localName || "");
     if (!dirId || !name) return { ok: true, dirId: "", parked: null, skipped: true };
@@ -8277,7 +8314,7 @@ class Server {
       (it) => it && typeof it === "object" && U115Client._isDirectory(it) !== true &&
         U115Client._itemName(it) === name
     );
-    if (same.length === 0) return { ok: true, dirId: dirId, parked: null };
+    if (same.length === 0) return { ok: true, dirId: dirId, parked: null, listing: Array.isArray(items) ? items : [] };
     // 复用这次目录列表做身份冲突判定（不再多发一次请求，保证上传不变慢）：
     // 调用方给 onSameName 时，先问一句再决定要不要让位。
     const onSameName = options && typeof options.onSameName === "function" ? options.onSameName : null;
@@ -8319,6 +8356,7 @@ class Server {
       ok: true,
       dirId: dirId,
       parked: { id: id, backupName: backupName, pickcode: String(itemPickcode(target) || "") },
+      listing: Array.isArray(items) ? items : [],
     };
   }
 
