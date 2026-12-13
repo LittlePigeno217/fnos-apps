@@ -268,8 +268,11 @@ class Store {
    * 永远稳定（不依赖任何运行时环境变量），是本机唯一权威的落盘密钥。
    * 攻击者只拿到数据目录 JSON 无法解密（需知道派生盐与算法），同时不做明文落盘。 */
   _redirectFileKey() {
+    if (this._redirectFileKeyCache) return this._redirectFileKeyCache;
     const basis = `p115assistant|${this._dir}`;
-    return crypto.pbkdf2Sync(basis, ENCRYPTION_SALT + ":redirect:v1", 100000, 32, "sha256");
+    const key = crypto.pbkdf2Sync(basis, ENCRYPTION_SALT + ":redirect:v1", 100000, 32, "sha256");
+    this._redirectFileKeyCache = key;
+    return key;
   }
 
   /** 历史「环境密钥」：由运行环境 TRIM_API_TOKEN 派生（缺失时退化为稳定基础）。
@@ -291,6 +294,21 @@ class Store {
   }
 
   getRedirectSecret() {
+    let key = "";
+    try {
+      const fp = path.join(this._dir, `${REDIRECT_SECRET_KEY}.json`);
+      const st = fs.statSync(fp);
+      key = `${st.mtimeMs}:${st.size}`;
+    } catch { key = ""; }
+    if (key && this._redirectSecretCache && this._redirectSecretCache.key === key) {
+      return this._redirectSecretCache.value;
+    }
+    const value = this._getRedirectSecretUncached();
+    if (key) this._redirectSecretCache = { key, value };
+    return value;
+  }
+
+  _getRedirectSecretUncached() {
     const stored = this._readJson(REDIRECT_SECRET_KEY);
     if (stored && typeof stored === "string") {
       // 新格式：Fernet 密文（base64url）。依次尝试候选密钥，任一解出（len>=16）即成功。
