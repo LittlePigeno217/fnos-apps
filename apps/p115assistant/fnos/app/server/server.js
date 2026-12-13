@@ -2936,6 +2936,10 @@ class UploadWorker {
 class Server {
   constructor(store) {
     this.store = store;
+    // 坏配置文件要让用户看见：Store 的解析失败/阻止回写事件进「日志」页
+    try {
+      store.setLogHandler((msg, level) => this.recordLog(msg, level || "ERROR", "SYSTEM"));
+    } catch { /* 测试桩可能没有该钩子 */ }
     this._checkinLedgerInstance = null;   // 签到账本（懒加载，独立文件）
     this._checkinLedgerMigrated = false;
     this._notifier = new Notifier(() => store.getConfig());
@@ -3523,7 +3527,10 @@ class Server {
       updates.strm_delete_poll_seconds = 10;
       updates.strm_intent_retention_days = 90;
       updates.strm_retransfer_journal = true;
-      this.store.updateConfig(updates);
+      const saved = this.store.updateConfig(updates);
+      if (saved === false) {
+        return error("配置没有保存：config.json 已损坏（已备份为 .corrupt-时间），先人工处理备份文件再改");
+      }
       const after = this.store.getConfig();
       this._syncWatcher();   // 常驻化：总开关（enabled）变更后对齐监听启停
       // STRM 反向删除：开关或检查间隔变更 → 立即启停/重设轮询定时器（关闭必须真正停止）。

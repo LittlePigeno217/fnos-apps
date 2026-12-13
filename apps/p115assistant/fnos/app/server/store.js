@@ -186,7 +186,20 @@ class Store {
     this._dir = dataDir || TRIM_PKGVAR;
     fs.mkdirSync(this._dir, { recursive: true });
     this._encryptionKeyCache = null;
+    this._corrupt = new Map();   // name → { backup, error }：坏文件只备份一次，禁止整份回写
+    this._logHandler = null;
   }
+
+  /** 运行日志钩子：坏文件等事件要能进「日志」页，而不是只打 console。 */
+  setLogHandler(fn) { this._logHandler = typeof fn === "function" ? fn : null; }
+
+  _logCorrupt(msg, level) {
+    try { if (this._logHandler) this._logHandler(String(msg), level || "ERROR"); } catch { /* 记录失败不影响读取 */ }
+    try { console.warn("[STORE] " + msg); } catch { /* 忽略 */ }
+  }
+
+  /** 当前处于「坏文件、已阻止回写」状态的键（供状态接口展示）。 */
+  corruptFiles() { return Array.from(this._corrupt.keys()); }
 
   /** 数据目录（应用持久目录）：供运行日志等落盘持久化定位路径。 */
   get dir() {
@@ -201,14 +214,34 @@ class Store {
   // ---- 通用 JSON 读写 ----
   _readJson(name) {
     const filePath = path.join(this._dir, `${name}.json`);
+    let raw = null;
     try {
-      return JSON.parse(fs.readFileSync(filePath, "utf8"));
+      raw = fs.readFileSync(filePath, "utf8");
     } catch {
+      return null;   // 文件不存在：正常
+    }
+    try {
+      return JSON.parse(raw);
+    } catch (err) {
+      // 解析失败 ≠ 文件不存在：先备份成 .corrupt-时间，记 ERROR，并禁止整份回写
+      if (!this._corrupt.has(name)) {
+        const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+        const backup = `${filePath}.corrupt-${stamp}`;
+        try { fs.writeFileSync(backup, raw, { mode: 0o600 }); } catch { /* 备份失败也要继续记录 */ }
+        this._corrupt.set(name, { backup, error: String(err.message || err) });
+        this._logCorrupt(`配置文件解析失败：${name}.json（${String(err.message || err)}）；已备份为 ${path.basename(backup)}，本次不回写`, "ERROR");
+      }
       return null;
     }
   }
 
   _writeJson(name, value) {
+    const corrupt = this._corrupt.get(name);
+    if (corrupt) {
+      // 坏文件存在时禁止整份回写，否则一份解析失败就会把用户数据洗成默认值
+      this._logCorrupt(`已阻止回写 ${name}.json：文件损坏（备份 ${path.basename(corrupt.backup)}），请先人工处理`, "ERROR");
+      return false;
+    }
     const filePath = path.join(this._dir, `${name}.json`);
     const tmp = path.join(this._dir, `${name}.json.tmp`);
     const fd = fs.openSync(tmp, "w");
@@ -219,6 +252,7 @@ class Store {
       fs.closeSync(fd);
     }
     fs.renameSync(tmp, filePath);
+    return true;
   }
 
   // ---- 302 取链 secret 与加密密钥 ----
@@ -310,10 +344,14 @@ class Store {
   }
 
   saveConfig(config) {
-    this._writeJson(CONFIG_KEY, this._encryptConfig(config));
+    return this._writeJson(CONFIG_KEY, this._encryptConfig(config)) !== false;
   }
 
   updateConfig(updates) {
+    if (this._corrupt.has(CONFIG_KEY)) {
+      this._logCorrupt("已阻止保存配置：config.json 损坏，先处理备份文件后再改", "ERROR");
+      return false;
+    }
     const config = this.getConfig();
     for (const [key, value] of Object.entries(updates || {})) {
       if (key in DEFAULT_CONFIG) config[key] = value;
