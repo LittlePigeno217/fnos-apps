@@ -448,6 +448,15 @@
   .field-row .input { flex: 1; min-width: 200px; }
   /* 空态占位条：没有文案时不占高度，否则列表底部会多出一段空白 */
   .empty-state:empty { display: none; }
+  /* P2：统一空态 / 加载态样式 */
+  .loading-state { display: flex; align-items: center; gap: var(--sp-2); color: var(--muted); font-size: var(--fs-12); }
+  .loading-state::before {
+    content: ""; width: 12px; height: 12px; border-radius: 50%;
+    border: 2px solid var(--border); border-top-color: var(--accent); animation: p2spin .8s linear infinite;
+  }
+  @keyframes p2spin { to { transform: rotate(360deg); } }
+  :root { --text-ok: var(--ok); --text-warn: var(--warn); --text-danger: var(--danger); }
+  .page-title { margin: 0 0 2px; font-size: var(--fs-16); font-weight: 700; letter-spacing: .2px; }
 
   /* ---------- 按钮 ---------- */
   .btn {
@@ -7942,7 +7951,8 @@ function recordLineHtml(rec, variant, opts){
     const detail = '<span class="ls-detail">' +
       '<span class="ls-detail-row"><b>结果</b>' + escapeHtml(meta.result === "failed" ? "失败" : (meta.result === "skipped" ? "跳过" : "完成")) +
       (meta.code ? ' · reason_code <code>' + escapeHtml(meta.code) + '</code>' : '') + '</span>' +
-      '<span class="ls-detail-row"><b>原文</b>' + escapeHtml(String(rec.x || "")) + '</span>' +
+      '<span class="ls-detail-row"><b>原文</b>' + escapeHtml(String(rec.x || "")) +
+        '<button class="link-btn ls-copy" type="button" onclick="copyLogDetail(this)">复制原文</button></span>' +
       '</span>';
     return `<span class="ls-time">${escapeHtml(time)}</span>` +
       `<span class="ls-level ls-area-level${o.showLevel === false ? " ls-cell-empty" : ""}">${escapeHtml({INFO:"信息",WARN:"警告",ERROR:"错误",DEBUG:"调试"}[lv.toUpperCase()] || lv.toUpperCase())}</span>` +
@@ -8633,8 +8643,8 @@ async function clearLogs(){
 }
 function fmtDupSize(n){
   const v = Number(n) || 0;
-  if (v >= 1024 * 1024 * 1024) return (v / 1024 / 1024 / 1024).toFixed(1) + " GB";
-  if (v >= 1024 * 1024) return (v / 1024 / 1024).toFixed(1) + " MB";
+  if (v >= 1024 * 1024 * 1024) return fmtSize(v);
+  if (v >= 1024 * 1024) return fmtSize(v);
   if (v >= 1024) return (v / 1024).toFixed(1) + " KB";
   return v + " B";
 }
@@ -9822,7 +9832,23 @@ async function runStrmOnce(){
 }
 
 /* ---- 工具 ---- */
-function fmtSize(n){ n=Number(n||0); if(n<1024)return n+"B"; const u=["KB","MB","GB","TB"]; let i=-1; do{n/=1024;i++;}while(n>=1024&&i<3); return n.toFixed(1)+u[i]; }
+async function copyLogDetail(btn){
+  try {
+    const detail = btn && btn.closest ? btn.closest(".ls-detail") : null;
+    const raw = detail ? detail.querySelector(".ls-detail-row:last-child") : null;
+    const text = raw ? String(raw.textContent || "").replace(/^原文\s*/, "").replace(/复制原文$/, "").trim() : "";
+    if (!text) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text);
+    else {
+      const ta = document.createElement("textarea");
+      ta.value = text; document.body.appendChild(ta); ta.select();
+      document.execCommand("copy"); document.body.removeChild(ta);
+    }
+    btn.textContent = "已复制";
+    setTimeout(function(){ btn.textContent = "复制原文"; }, 1500);
+  } catch (e) { showToast("复制失败，请手动选择文本", false); }
+}
+function fmtSize(n){ n=Number(n||0); if(!Number.isFinite(n)) n=0; if(n<1024) return n+" B"; const u=["KB","MB","GB","TB"]; let i=-1; do{n/=1024;i++;}while(n>=1024&&i<3); return n.toFixed(1)+" "+u[i]; }
 function esc(s){ return escapeHtml(s, true); }
 function escjs(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/\\/g,"\\\\").replace(/'/g,"\\'").replace(/"/g,'\\"'); }
 
