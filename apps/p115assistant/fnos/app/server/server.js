@@ -7371,6 +7371,7 @@ class Server {
       if (!mediaBaseByDir.has(d)) mediaBaseByDir.set(d, new Set());
       mediaBaseByDir.get(d).add(base);
     }
+    console.log(`[TRANS] media-index t=${Date.now()} dirs=${mediaBaseByDir.size}`);
     for (const [dirKey, candidates] of sidecarMap) {
       const kept = candidates.filter((candidate) => {
         if (candidate.kind !== "scrape") return true;
@@ -7385,6 +7386,7 @@ class Server {
     // TOP4：文件名先 sanitize（防路径穿越）；同名不同扩展（a.mp4 / a.mkv → a.strm）
     // 会互相覆盖并被增量清理误删 → 冲突时保留原扩展（a.mp4.strm / a.mkv.strm），
     // 仍冲突再追加 -N 序号，保证一网盘文件对应唯一 .strm，绝不静默覆盖。
+    console.log(`[TRANS] sidecar-filter t=${Date.now()}`);
     const expectedByRel = new Map();
     // 预处理：sanitize + 统计基础输出名出现次数（判定是否需要保留扩展去冲突）
     const prepared = cloudFiles.map((file) => {
