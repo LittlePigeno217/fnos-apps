@@ -567,7 +567,10 @@ class FileWatcher {
           // 重启恢复时把「已上传文件」全部误判为待上传（整目录重传）。
           const absolutePath = path.join(source, relPath);
           try {
-            if (!records.hasChanged(absolutePath, targetCid)) continue; // 已有记录：已上传过，跳过
+            if (!records.hasChanged(absolutePath, targetCid)) {
+              this._skipTrace?.("UPLOAD", "上传", absolutePath, "S_ALREADY_UPLOADED", "台账已有记录（大小/时间未变）");
+              continue; // 已有记录：已上传过，跳过
+            }
           } catch {
             /* 记录异常按待上传处理 */
           }
@@ -2611,6 +2614,7 @@ class StrmDeleteWatcher {
     // 唯一保留的拦阻：这条正在重传（旧文件刚改名、新文件还没落）。
     // 其余判定（五条证据、保护期、一次性任务）全部去掉：开关打开就直删。
     if (this._server._retransferBusyPaths().has(filePath)) {
+      this._server._skipTrace("REVERSE", "反向删除", filePath, "S_RETRANSFER_BUSY", "该文件正在重传，稍后重试");
       this._server.recordLog(
         "反向删除跳过（正在重传）：" + filePath + "，本次不删，稍后重试", "WARN", "STRM"
       );
@@ -5594,16 +5598,16 @@ class Server {
             slot = await this._parkCloudDuplicate(client, dirId, localName, {
               onSameName: (remote, remotePickcode, sameCount) => {
                 // C7：同名文件多于一个 → 不猜、不删、不上传，交给用户处理
-                if (Number(sameCount) > 1) {
-                  return { proceed: false, reason: "identity_conflict_multiple", policy: "multiple" };
-                }
+                if (Number(sameCount) > 1) { this._skipTrace?.("UPLOAD","上传",filePath,"S_IDENTITY_MULTIPLE","多候选"); return { proceed: false, reason: "identity_conflict_multiple", policy: "multiple" }; }
                 // 记录里没有身份或远端没有身份 → 无从判定，按原路径上传
                 if (!recordedPickcode || !remotePickcode) return { proceed: true };
                 if (remotePickcode === recordedPickcode) return { proceed: true };
                 if (conflictPolicy === "ask") {
+                  this._skipTrace?.("UPLOAD", "上传", String(filePath || ""), "S_IDENTITY_ASK", "身份冲突，按「询问」挂起");
                   return { proceed: false, reason: "identity_conflict_ask", policy: "ask" };
                 }
                 if (conflictPolicy === "adopt") {
+                  this._skipTrace?.("UPLOAD", "上传", String(filePath || ""), "S_IDENTITY_ADOPT", "身份冲突，按「采用远端」跳过上传");
                   return { proceed: false, reason: "identity_conflict_adopt", policy: "adopt" };
                 }
                 return { proceed: true };   // reupload：照旧覆盖
@@ -5790,6 +5794,7 @@ class Server {
       }
       this.store.saveUploadRecords(records);
       const counts = `新增 ${uploaded}，秒传 ${reused}，失败 ${failed}，冲突 ${conflicts}，未变更 ${unchanged}`;
+      this._flushSkipTrace?.("上传");
       const summary = abortedByRisk
         ? `因风控冷却中止（本轮未完成）：${counts}`
         : (this._uploadWorker.cancelled() ? `已按请求停止：${counts}` : counts);
@@ -6877,6 +6882,7 @@ class Server {
         ` 90s缓存 命中 ${tr.cacheHits} / 未命中 ${tr.cacheMiss}`, "INFO", "STRM");
     }
     this.recordLog(`STRM 同步${stateWord}：${detail}`, okFlag ? "INFO" : "WARN", "STRM");
+    this._flushSkipTrace?.("STRM 同步");
     this._currentTaskId = null;
     return totals;
   }
@@ -7466,6 +7472,7 @@ class Server {
         // 用户删掉的 .strm 绝不写回，否则删除意图被同步复活。
         if (this._projectionBlocked(target.outputPath)) {
           counts.skipped += 1;
+          this._skipTrace?.("STRM", "生成 STRM", target.outputPath, "S_TOMBSTONE_OR_INTENT", "有删除意图/墓碑，不写回");
           if (report) report({ phase: "write", skipped: 1 });
           if (!tombstoneSkipLogged.has(target.outputPath)) {
             tombstoneSkipLogged.add(target.outputPath);
@@ -7489,6 +7496,7 @@ class Server {
           if (err && err.code === "FS_TIMEOUT") {
             // 存储卡住：跳过这个文件，下一轮同步再处理（不写、不删、不记账）
             counts.fs_timeout_skipped += 1;
+            this._skipTrace?.("STRM", "生成 STRM", target.outputPath, "S_FS_TIMEOUT", "存储读取超时，下一轮再处理");
             if (timing) { timing.writeMs += Date.now() - tWrite; timing.writeN += 1; }
             console.warn(`[STRM] 文件操作超时，跳过 ${target.outputPath}：${err.message}（下一轮再处理）`);
             this.recordLog(
@@ -7506,6 +7514,7 @@ class Server {
         if (timing) { timing.writeMs += Date.now() - tWrite; timing.writeN += 1; }
         if (writeSkip) {
           counts.skipped += 1;
+          this._skipTrace?.("STRM", "生成 STRM", target.outputPath, "S_UNCHANGED", "内容未变化");
           if (report) report({ phase: "write", skipped: 1 });
         } else {
           if (incremental && current) {
@@ -7642,6 +7651,7 @@ class Server {
               recordSyncedMs >= syncStartedAt - STRM_SYNC_CLEANUP_GRACE_MS) {
             counts.cleanup_skipped += 1;
             if (report) report({ phase: "finalize", cleanup_skipped: 1 });
+            this._skipTrace?.("STRM", "清理失效 STRM", fullPath, "S_NEW_FILE_PROTECTION", "本轮新增，保护 5 秒");
             console.log(`[STRM] 清理跳过（本轮新增）：${relPart}`);
             continue;
           }
@@ -8876,8 +8886,9 @@ class Server {
         const reject = reason => {
           results.push({path:input,ok:false,local:"failed",cloud:"n/a",reason,code:codeOf(String(reason)) });
           this._dupQueueSettle(results[results.length - 1]);
-          // 拦截（条件不满足放弃删除）不得静默：复用既有运行日志留一条 WARN，日志失败不影响本次结果。
-          try { this.recordLog(`查重拦截：未删除 ${input || "(空路径)"}（${reason}）；组 ${groupKey || "(空)"}`, "WARN", "SYSTEM"); } catch { /* 忽略日志异常 */ }
+          // 拦截（条件不满足放弃删除）不得静默：交给聚合器，同类原因一轮只落一条
+          const skipCode = "S_DUP_" + String(codeOf(String(reason)) || "rejected").toUpperCase();
+          this._skipTrace?.("DUP", "查重删除", input, skipCode, String(reason));
         };
         if (!path.isAbsolute(input) || path.resolve(input) !== input || !/\.strm$/i.test(input)) { reject("仅支持绝对路径的 .strm 文件"); continue; }
         if (seen.has(input)) { reject("同一路径重复提交"); continue; }
@@ -8910,6 +8921,7 @@ class Server {
         cloudQueued: results.filter((r) => r.cloud === "pending").length,
         failed: results.filter((r) => r.ok === false).length,
       };
+      this._flushSkipTrace?.("查重");
       return ok({ results, scope: scopeLocalOnly ? "local" : (rawScope === "cloud" ? "cloud" : "default"), summary });
     } catch (err) { return error("查重处理失败："+err.message); }
     finally { this._dupQueueEnd(); this._dupBusy = false; }
@@ -9474,6 +9486,44 @@ class Server {
     const file = this._dupAuditFile();
     if (!file) return 0;
     try { return fs.readFileSync(file, "utf8").split("\n").filter((l) => l.trim()).length; } catch { return 0; }
+  }
+
+  /* 跳过原因留痕（第一批）：同因聚合 + 单轮上限，避免日志暴涨。
+   * 每个跳过点只调用 _skipTrace()，轮次结束时 _flushSkipTrace() 统一落一条 WARN：
+   *   [跳过] 上传 · 上传 12 个（S_ALREADY_UPLOADED）：已上传过；样本 a.mkv、b.mkv
+   * 超过单轮 50 条同类上限的只记一条汇总。 */
+  _skipTrace(category, action, target, code, reason) {
+    if (!this._skipAgg) this._skipAgg = new Map();
+    const key = `${category}|${action}|${code}`;
+    let rec = this._skipAgg.get(key);
+    if (!rec) {
+      rec = { category, action, code, reason: String(reason || ""), count: 0, samples: [] };
+      this._skipAgg.set(key, rec);
+    }
+    rec.count += 1;
+    const name = String(target || "").split("/").pop();
+    if (name && rec.samples.length < 3 && !rec.samples.includes(name)) rec.samples.push(name);
+  }
+
+  _flushSkipTrace(roundLabel) {
+    const agg = this._skipAgg;
+    this._skipAgg = new Map();
+    if (!agg || !agg.size) return 0;
+    const items = Array.from(agg.values()).sort((a, b) => b.count - a.count);
+    const MAX_LINES = 50;
+    let lines = 0, overflow = 0;
+    for (const it of items) {
+      if (lines >= MAX_LINES) { overflow += it.count; continue; }
+      this.recordLog(
+        `[跳过] ${it.category} · ${it.action} ${it.count} 个（result=skipped reason_code=${it.code}）：${it.reason}` +
+          (it.samples.length ? `；样本 ${it.samples.join("、")}` : ""),
+        "WARN", "SYSTEM"
+      );
+      lines += 1;
+    }
+    if (overflow) this.recordLog(`[跳过] 另有 ${overflow} 个同类未列出（超过单轮 ${MAX_LINES} 条上限）`, "WARN", "SYSTEM");
+    if (roundLabel) console.log(`[跳过] ${roundLabel}：${lines} 类 / ${items.reduce((a, b) => a + b.count, 0)} 个`);
+    return lines;
   }
 
   _dupAuditFile() {
