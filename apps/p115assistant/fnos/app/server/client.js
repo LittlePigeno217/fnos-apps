@@ -775,7 +775,17 @@ class U115Client {
 
   // ───── 目录浏览 ─────
   async getDirList(cid) {
-    return this._getOpenDirList(cid || "0");
+    const t0 = Date.now();
+    try {
+      const out = await this._getOpenDirList(cid || "0");
+      const ms = Date.now() - t0;
+      if (ms > 5000) console.log(`[SLOW] getDirList cid=${cid || "0"} ${ms}ms ok items=${Array.isArray(out) ? out.length : 0}`);
+      return out;
+    } catch (err) {
+      const ms = Date.now() - t0;
+      if (ms > 5000) console.log(`[SLOW] getDirList cid=${cid || "0"} ${ms}ms FAIL ${err && err.message}`);
+      throw err;
+    }
   }
 
   async _getOpenDirList(cid) {
@@ -1662,6 +1672,17 @@ class U115Client {
   }
 
   async downloadFile(pickcode, outputPath, createParent, expectedSize) {
+    const t0 = Date.now();
+    try {
+      return await this._downloadFileInner(pickcode, outputPath, createParent, expectedSize);
+    } catch (err) {
+      const ms = Date.now() - t0;
+      if (ms > 5000) console.log(`[SLOW] downloadFile ${pickcode} ${ms}ms FAIL ${err && err.message}`);
+      throw err;
+    }
+  }
+
+  async _downloadFileInner(pickcode, outputPath, createParent, expectedSize) {
     const userAgent = this.iosUserAgent;
     const url = await this.getDownloadUrl(pickcode, userAgent);
     if (!url) throw new U115ApiError("未获取到 115 下载地址");

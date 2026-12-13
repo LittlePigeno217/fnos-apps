@@ -6782,6 +6782,14 @@ class Server {
         this._strmJob = job;
         job.state = "running";
         job.startedAt = Date.now();
+        try {
+          if (this._strmHeartbeat) clearInterval(this._strmHeartbeat);
+          this._strmHeartbeat = setInterval(() => {
+            const j = this._strmJob;
+            if (!j || j.state !== "running") return;
+            console.log(`[HEARTBEAT] phase=${j.phase} 目录 ${j.dirsScanned || 0} 媒体 ${j.filesFound || 0} 已用时 ${Math.round((Date.now() - (j.startedAt || Date.now())) / 1000)}s`);
+          }, 5000);
+        } catch { /* 心跳失败不影响任务 */ }
         // SYNC-TRACE：只观测，不影响任何判定
         job._trace = { t0: job.startedAt, lastFiles: 0, lastChangeAt: job.startedAt, cacheHits: 0, cacheMiss: 0 };
         try {
@@ -6900,6 +6908,7 @@ class Server {
     job.state = cancelled ? "cancelled" : (riskMessage ? "error" : "done");
     job.message = cancelled ? "STRM 生成已取消" : (riskMessage || this._lastCleanupBlockedMessage || "");
     job.finishedAt = Date.now();
+    try { if (this._strmHeartbeat) { clearInterval(this._strmHeartbeat); this._strmHeartbeat = null; } } catch { /* 忽略 */ }
     const sideSummary =
       `字幕 ${totals.subtitles}/${totals.subtitles_skipped}/${totals.subtitles_errors}，` +
       `刮削 ${totals.scrapes}/${totals.scrapes_skipped}/${totals.scrapes_errors}`;
@@ -7707,7 +7716,9 @@ class Server {
           cleanupCandidates.push({ fullPath, relPart });
         }
       };
+      const __twc = Date.now();
       walkCollect(targetDir);
+      if (Date.now() - __twc > 2000) console.log(`[BLOCK] cleanup-walk ${Date.now() - __twc}ms`);
 
       // 1.6.8 清理安全阀：① 本轮有 .strm 写失败 → 不清理；② 删除比例超阈值 → 不清理；
       // ③ 连续三次删除量 CV 不稳 → 不清理。三者任一触发都只"拦住并暴露"，绝不擅自删除。
