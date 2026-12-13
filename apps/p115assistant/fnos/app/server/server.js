@@ -7396,11 +7396,15 @@ class Server {
     const baseCount = new Map();
     for (const p of prepared) baseCount.set(p.base, (baseCount.get(p.base) || 0) + 1);
     // 稳定顺序：按 sanRel + pickcode 排序，保证冲突去重结果与遍历顺序无关（可复现）
-    prepared.sort((a, b) =>
-      a.sanRel === b.sanRel
-        ? String(a.file.pickcode).localeCompare(String(b.file.pickcode))
-        : a.sanRel.localeCompare(b.sanRel)
-    );
+    // 4096 条路径排序用 localeCompare 极慢（全量实测该段约 7.9 秒）；
+    // 这里只需稳定可复现的顺序，直接用码点比较即可（同一进程内结果一致）。
+    prepared.sort((a, b) => {
+      if (a.sanRel === b.sanRel) {
+        const pa = String(a.file.pickcode), pb = String(b.file.pickcode);
+        return pa < pb ? -1 : (pa > pb ? 1 : 0);
+      }
+      return a.sanRel < b.sanRel ? -1 : 1;
+    });
     for (const { file, sanRel, base } of prepared) {
       if (!sanRel) { // 名称清洗后为空，跳过
         counts.errors += 1;
