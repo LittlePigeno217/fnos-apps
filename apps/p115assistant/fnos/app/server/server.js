@@ -7363,6 +7363,7 @@ class Server {
     // 刮削候选统一过滤：cloudFiles 已收集完毕，按同目录媒体 base 匹配（isScrapeSidecar），
     // 任一媒体命中即保留，全不匹配则移除。dirKey 语义：空字符串 = 根目录。
     const tMatch = PERF.on ? Date.now() : 0;
+    console.log(`[TRANS] scan-done dirs=${scannedPrefixes.size} files=${cloudFiles.length} t=${Date.now()}`);
     const mediaBaseByDir = new Map();
     for (const f of cloudFiles) {
       const d = f.relPath.includes("/") ? f.relPath.slice(0, f.relPath.lastIndexOf("/")) : "";
@@ -7516,6 +7517,7 @@ class Server {
         }
       }
     }
+    console.log(`[TRANS] write-start expected=${expectedByRel.size} t=${Date.now()}`);
     for (const [outName, target] of expectedByRel) {
       if (this._strmCancelled()) break;
       await yieldIfDue();

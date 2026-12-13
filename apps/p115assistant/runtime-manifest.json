@@ -1,7 +1,7 @@
 {
   "version": "2.0.7",
-  "commit": "20f0602",
-  "generated_at": "2026-12-13T06:14:30Z",
+  "commit": "ca60749",
+  "generated_at": "2026-12-13T06:26:51Z",
   "files": {
     "server/auto-delete-runs.js": {
       "sha256": "a28f823e79a19e7793ce21db3b7274518db46e86129cbcb9f6d02d90d73cadbf",
@@ -68,8 +68,8 @@
       "size": 7898
     },
     "server/server.js": {
-      "sha256": "615e575d8a8b6686bd845c9d98d848fca43547276868bbe9ecfda0be09b995db",
-      "size": 578035
+      "sha256": "658b69c19db067cb43c772bf8f1a5615a583bbba3c5cacb6ab55e86d1809958f",
+      "size": 578232
     },
     "server/shadow.js": {
       "sha256": "72c3597a30dfef0c8db993c80afecbfb9578be564182e5b6275639c50675cba9",
