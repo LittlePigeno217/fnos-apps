@@ -8300,6 +8300,7 @@ class Server {
         .map((m) => String(m.source || "").replace(/\/+$/, ""))
         .filter(Boolean);
       const byLocalPath = new Map();
+      const byNameSize = new Map();   // 兜底：同名+同大小（唯一时才用）
       for (const rec of Object.values(strm)) {
         if (!rec || typeof rec !== "object") continue;
         const pc = String(rec.pickcode || "");
@@ -8310,11 +8311,18 @@ class Server {
         for (const root of srcRoots) {
           byLocalPath.set(root + "/" + (relDir ? relDir + "/" : "") + name, pc);
         }
+        const nk = name.toLowerCase() + "|" + (Number(rec.size) || 0);
+        if (byNameSize.has(nk)) byNameSize.set(nk, null);   // 多个同名同大小 → 不猜
+        else byNameSize.set(nk, pc);
       }
       const stamp = new Date().toISOString();
       for (const [filePath, rec] of Object.entries(up)) {
         if (!rec || typeof rec !== "object") continue;
-        const want = byLocalPath.get(filePath);
+        let want = byLocalPath.get(filePath);
+        if (!want) {
+          const nk = path.basename(filePath).toLowerCase() + "|" + (Number(rec.size) || 0);
+          want = byNameSize.get(nk) || "";
+        }
         if (!want) continue;
         if (String(rec.pickcode || "") === want) continue;
         if (samples.length < 5) samples.push({ path: filePath, from: String(rec.pickcode || ""), to: want });
