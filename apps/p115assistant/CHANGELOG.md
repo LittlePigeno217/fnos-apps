@@ -4,6 +4,18 @@
 
 ### Changed
 
+- **第三批日志页重构**：
+  - 顶部概览改为「完成 / 跳过 / 失败」计数（按 `result=skipped` 与 ERROR 判定）；
+  - 结果筛选 chips（全部/完成/跳过/失败），类别沿用「更多筛选 → 来源」；
+  - 「按任务分组」开关：打开后按类别聚合为可折叠任务组，默认保持时间顺序；
+  - 点行展开显示「结果 + reason_code + 原文原因」；
+  - 手机端页头保持 96px；六档宽度无横向溢出。
+
+
+## 未发布（2.0.7 内）
+
+### Changed
+
 - **第二批静默 catch**：删除判定链优先补 reason_code（S_STATE_UNREADABLE / S_SUPPRESS_UNREADABLE /
   S_TOMBSTONE_UNREADABLE / S_INTENT_UNREADABLE / S_LEDGER_LOOKUP 等），记录走同因聚合；
   探测型 catch 改为计数器，状态接口新增 `probes` 字段（只读、不写日志）。

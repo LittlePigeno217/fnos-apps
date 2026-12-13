@@ -780,6 +780,18 @@
   .log-more > summary { cursor: pointer; color: var(--muted); font-size: var(--fs-12); padding: 2px 0; }
   /* 长消息展开 */
   .ls-line.expanded .ls-area-msg { -webkit-line-clamp: unset; display: block; white-space: normal; }
+  .ls-group { border: 0; }
+  .ls-group > summary {
+    cursor: pointer; padding: 4px 8px; margin: 6px 0 2px; list-style: none;
+    color: var(--muted); font-size: var(--fs-11); background: var(--surface); border-radius: var(--radius-xs);
+  }
+  .ls-group > summary::-webkit-details-marker { display: none; }
+  .ls-detail { display: none; grid-column: 1 / -1; gap: 2px; padding-top: 4px; color: var(--muted); font-size: var(--fs-12); }
+  .ls-line.expanded .ls-detail { display: flex; flex-direction: column; }
+  .ls-detail-row b { color: var(--ink); font-weight: 600; margin-right: 6px; }
+  .ls-detail code { font-family: var(--font-mono); font-size: var(--fs-11); }
+  .log-overview-done { color: var(--muted); font-weight: 650; }
+  .log-overview-skip { color: var(--log-warn); font-weight: 650; }
   .log-toolbar-main { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: var(--sp-1) 0; }
   .log-title { font-size: var(--fs-14); font-weight: 650; }
   .log-title-sub { font-size: var(--fs-12); }
@@ -2653,18 +2665,22 @@
             </button>
             <button class="btn btn-sm btn-danger" id="clearLogsBtn" onclick="withBusy(this,()=>clearLogs())">清空日志</button>
           </div>
-          <button class="log-overview" id="logOverview" type="button" onclick="showLogProblems()" aria-label="查看最近日志里的错误和警告">
+          <button class="log-overview" id="logOverview" type="button" onclick="showLogProblems()" aria-label="查看最近日志的结果分布">
             <span class="log-overview-scope">最近 <b id="logOverviewScope">200</b> 条</span>
-            <span class="log-overview-err">错误 <b id="logOverviewErr">0</b></span>
-            <span class="log-overview-warn">警告 <b id="logOverviewWarn">0</b></span>
-            <span class="log-overview-go">只看问题 →</span>
+            <span class="log-overview-done">完成 <b id="logOverviewDone">0</b></span>
+            <span class="log-overview-skip">跳过 <b id="logOverviewSkip">0</b></span>
+            <span class="log-overview-err">失败 <b id="logOverviewErr">0</b></span>
+            <span class="log-overview-go">只看失败 →</span>
           </button>
-          <div class="log-quick" role="group" aria-label="级别筛选">
-            <button class="btn btn-sm log-quick-btn is-on" data-log-level="ALL" onclick="setLogLevel('ALL')">全部</button>
-            <button class="btn btn-sm log-quick-btn" data-log-level="WARN+" onclick="setLogLevel('WARN+')">警告+错误</button>
-            <button class="btn btn-sm log-quick-btn" data-log-level="ERROR" onclick="setLogLevel('ERROR')">仅错误</button>
+          <div class="log-quick" role="group" aria-label="结果筛选">
+            <button class="btn btn-sm log-quick-btn is-on" data-log-result="ALL" onclick="setLogResult('ALL')">全部</button>
+            <button class="btn btn-sm log-quick-btn" data-log-result="done" onclick="setLogResult('done')">完成</button>
+            <button class="btn btn-sm log-quick-btn" data-log-result="skipped" onclick="setLogResult('skipped')">跳过</button>
+            <button class="btn btn-sm log-quick-btn" data-log-result="failed" onclick="setLogResult('failed')">失败</button>
           </div>
+          
           <div class="log-filter-chips">
+            
             <details class="log-more">
               <summary>更多筛选</summary>
               <label class="log-chip">
@@ -2685,6 +2701,7 @@
             </label>
             <label class="log-chip">
               <span class="muted">时间</span>
+              <button class="btn btn-sm" id="logGroupToggle" aria-pressed="false" onclick="toggleLogGroup(this)">按任务分组</button>
               <div class="log-more-actions">
                 <button class="btn btn-sm" onclick="pollLog()">刷新</button>
                 <button class="btn btn-sm btn-danger" onclick="withBusy(this,()=>clearLogs())">清空日志</button>
@@ -7876,10 +7893,16 @@ function recordLineHtml(rec, variant, opts){
     const time = String(rec.t || "");
     // level/type 也来自后端日志数据，统一转义，避免构造的日志行注入 HTML。
     // 固定输出四个单元格：隐藏列用空 span 占位，保持四列网格对齐。
+    const meta = (typeof logMeta === "function") ? logMeta(rec) : { result: "done", code: "" };
+    const detail = '<span class="ls-detail">' +
+      '<span class="ls-detail-row"><b>结果</b>' + escapeHtml(meta.result === "failed" ? "失败" : (meta.result === "skipped" ? "跳过" : "完成")) +
+      (meta.code ? ' · reason_code <code>' + escapeHtml(meta.code) + '</code>' : '') + '</span>' +
+      '<span class="ls-detail-row"><b>原文</b>' + escapeHtml(String(rec.x || "")) + '</span>' +
+      '</span>';
     return `<span class="ls-time">${escapeHtml(time)}</span>` +
       `<span class="ls-level ls-area-level${o.showLevel === false ? " ls-cell-empty" : ""}">${escapeHtml({INFO:"信息",WARN:"警告",ERROR:"错误",DEBUG:"调试"}[lv.toUpperCase()] || lv.toUpperCase())}</span>` +
       `<span class="ls-src ls-area-src${o.showSource === false ? " ls-cell-empty" : ""}">${escapeHtml(typ)}</span>` +
-      `<span class="ls-msg ls-area-msg">${escapeHtml(rec.x || "")}</span>`;
+      `<span class="ls-msg ls-area-msg">${escapeHtml(rec.x || "")}</span>` + detail;
   }
   return "";
 }
@@ -7981,21 +8004,62 @@ function logFollowNext(paused, gap){
   if (gap <= LOG_FOLLOW_RESUME_GAP) return false;
   return paused;
 }
+function logMeta(rec){
+  const lv = String((rec && rec.l) || "INFO").toUpperCase();
+  const text = String((rec && rec.x) || "");
+  const skipped = /\[跳过\]|result=skipped/.test(text);
+  const failed = lv === "ERROR";
+  const m = text.match(/reason_code=([A-Z0-9_]+)/);
+  return { result: failed ? "failed" : (skipped ? "skipped" : "done"), code: m ? m[1] : "" };
+}
+let logResultFilter = "ALL";
+let logGroupByTask = false;
+function toggleLogGroup(btn){
+  logGroupByTask = !logGroupByTask;
+  if (btn){ btn.setAttribute("aria-pressed", logGroupByTask ? "true" : "false"); btn.classList.toggle("is-on", logGroupByTask); }
+  renderLogStream();
+}
+function logResultPass(rec){
+  if (logResultFilter === "ALL") return true;
+  return logMeta(rec).result === logResultFilter;
+}
+function setLogResult(v){
+  logResultFilter = String(v || "ALL");
+  document.querySelectorAll('#tab-records [data-log-result]').forEach(function(b){
+    const on = b.dataset.logResult === logResultFilter;
+    b.classList.toggle("is-on", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+  renderLogStream();
+}
+function setLogCategory(v){
+  const sel = el("logSourceSel");
+  if (sel) sel.value = v || "";
+  document.querySelectorAll('#tab-records [data-log-cat]').forEach(function(b){
+    const on = (b.dataset.logCat || "") === (v || "");
+    b.classList.toggle("is-on", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+  reloadLogStream();
+}
 function updateLogOverview(all){
   const scope = el("logOverviewScope");
+  const doneEl = el("logOverviewDone");
+  const skipEl = el("logOverviewSkip");
   const errEl = el("logOverviewErr");
-  const warnEl = el("logOverviewWarn");
-  if (!errEl || !warnEl) return;
+  if (!errEl || !doneEl || !skipEl) return;
   const recent = (all || []).slice(-200);
-  let errs = 0, warns = 0;
+  let done = 0, skipped = 0, failed = 0;
   for (const r of recent){
-    const lv = String((r && r.l) || "INFO").toUpperCase();
-    if (lv === "ERROR") errs += 1;
-    else if (lv === "WARN") warns += 1;
+    const meta = logMeta(r);
+    if (meta.result === "failed") failed += 1;
+    else if (meta.result === "skipped") skipped += 1;
+    else done += 1;
   }
   if (scope) scope.textContent = String(recent.length);
-  errEl.textContent = String(errs);
-  warnEl.textContent = String(warns);
+  doneEl.textContent = String(done);
+  skipEl.textContent = String(skipped);
+  errEl.textContent = String(failed);
 }
 function logFollowBtn(){
   const bar = el("logFollowBar");
@@ -8121,7 +8185,7 @@ function renderLogStream(){
   const box = el("recordsTimeline");
   if (!box) return;
   const all = logStreamItems();
-  const items = all.filter(logLevelPass);
+  const items = all.filter(logLevelPass).filter(function(r){ return typeof logResultPass === "function" ? logResultPass(r) : true; });
   const units = buildLogUnits(items);
   const start = timelineWindowStart(units.length, timelineRenderFrom);
   const visible = units.slice(start);
@@ -8139,10 +8203,34 @@ function renderLogStream(){
       (logEarlierLegacyOnly ? '更早记录已归档，无法继续加载' : '加载更早') + '</button>';
   }
   let prevLine = null;
+  let openGroup = "";
+  const groupCount = {};
+  const grouped = (typeof logGroupByTask !== "undefined") && !!logGroupByTask;
+  if (grouped){
+    // 分组视图：先按类别再按时间，保证同类聚在一起（默认仍是时间顺序）
+    visible.sort(function(a,b){
+      if (a.type !== "line" || b.type !== "line") return 0;
+      const sa = String(a.rec.y || "SYSTEM"), sb = String(b.rec.y || "SYSTEM");
+      if (sa !== sb) return sa < sb ? -1 : 1;
+      return (a.rec._ts || 0) - (b.rec._ts || 0);
+    });
+  }
   for (const u of visible){
+    if (u.type === "line"){
+      const src = String(u.rec.y || "SYSTEM");
+      groupCount[src] = (groupCount[src] || 0) + 1;
+      if (grouped && src !== openGroup){
+        if (openGroup) html += "</details>";
+        const label = (typeof TYPE_LABELS === "object" && TYPE_LABELS[src]) ? TYPE_LABELS[src] : src;
+        const esc = (typeof escapeHtml === "function") ? escapeHtml : function(x){ return String(x); };
+        html += '<details class="ls-group" data-src="' + esc(src, true) + '" open><summary>' + esc(label) + ' 任务组</summary>';
+        openGroup = src;
+      }
+    }
     html += logUnitHtml(u, prevLine);
     if (u.type === "line") prevLine = { lv: String(u.rec.l || "INFO").toUpperCase(), src: String(u.rec.y || "SYSTEM") };
   }
+  if (openGroup) html += "</details>";
   box.innerHTML = html;
   if (typeof applyLogCompact === "function"){
     applyLogCompact(box);
