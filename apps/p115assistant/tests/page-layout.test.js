@@ -118,3 +118,15 @@ test('LN8 临时反馈浮层不占位，危险删除带确认短语', () => {
   assert.doesNotMatch(html, /const phrase = isDir \? "删除目录" : "删除文件";/, "删除不再要求打字口令");
   assert.match(html, /openPhraseDialog\(\{/);
 });
+
+test('P1 体验四项：失败徽标 / 网盘按钮文字 / 设置吸顶 / 签到回执', () => {
+  const upload = page('upload');
+  assert.match(upload, /id="uploadFailBadge"[\s\S]*id="uploadFailCount"/, "上传页头有失败直达入口");
+  assert.match(html, /function jumpToUploadFailures\(/, "有直达函数");
+  const drive = page('drive');
+  for (const t of ['上级', '扫码登录', '新建文件夹']) assert.ok(drive.includes(t), "网盘按钮要有文字：" + t);
+  assert.match(html, /\.settings-group > header \{[\s\S]*position: sticky/, "设置组头吸顶");
+  assert.match(html, /\.setting-row\.save-row \{[\s\S]*position: sticky[\s\S]*bottom: 0/, "保存行吸底");
+  assert.match(page('signin'), /id="signinSavedAt"/, "签到有行内回执");
+  assert.match(html, /已保存 " \+ String\(d\.getHours\(\)\)/, "保存后写入时间");
+});
