@@ -793,6 +793,15 @@
   .log-overview-done { color: var(--muted); font-weight: 650; }
   .log-overview-skip { color: var(--log-warn); font-weight: 650; }
   .log-toolbar-main { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: var(--sp-1) 0; }
+  /* 桌面端：概览收进工具行横向合并（手机端保持分行布局） */
+  @media (min-width: 768px) {
+    .log-head { flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+    .log-overview { order: 1; width: auto; flex: 0 0 auto; border-bottom: 0; padding: 0; gap: var(--sp-3); }
+    .log-toolbar-main { order: 2; flex: 1 1 auto; padding: 0; }
+    .log-quick { order: 3; flex: 0 0 auto; }
+    .log-filter-chips { order: 4; flex: 1 1 100%; padding-bottom: 0; }
+    .log-more > summary { padding: 0; }
+  }
   .log-title { font-size: var(--fs-14); font-weight: 650; }
   .log-title-sub { font-size: var(--fs-12); }
   .log-filter-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding-bottom: var(--sp-2); }
