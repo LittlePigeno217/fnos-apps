@@ -7949,6 +7949,10 @@ class Server {
     this._saveStrmRecords(records);
     try {
       if (fullMode) dirState.markFull(Date.now());
+      // 硬规则：全量生成结束后对齐两个账本的身份（只改 pickcode，以云端列目录为准）
+      if (fullMode) {
+        try { this._alignLedgerIdentities(); } catch { /* 对齐失败不影响同步结果 */ }
+      }
       dirState.flush();
     } catch (err) { this._probe?.("strm_dir_state_flush"); /* 状态落盘失败不影响同步 */ }
     console.log(
@@ -8279,6 +8283,54 @@ class Server {
   /** 上传成功后要写进台账的身份事实：name / pickcode / size / mtime。
    *  fileItem 里只有 id 和 pickcode，size/mtime 以本地文件为准（上传成功即字节一致）。 */
   /** 上传前把该目录里「同名旧文件」改名让位（不删除，可回滚）。 */
+  /** 硬规则：全量生成结束后，上传台账与 strm_records 的 pickcode 必须一致。
+   * 以 strm_records（= 云端列目录拿到的真实身份）为准，回写上传台账里过期的身份。
+   * 只改 pickcode 字段，不动大小/时间/路径。 */
+  _alignLedgerIdentities() {
+    let changed = 0;
+    const samples = [];
+    try {
+      const config = this.store.getConfig();
+      const strm = this.store.getStrmRecords() || {};
+      const upStore = this.store.getUploadRecords();
+      const up = upStore && typeof upStore.toDict === "function" ? upStore.toDict() : null;
+      if (!up) return { changed: 0, samples };
+      const srcRoots = (config.upload_mappings || [])
+        .filter((m) => m && m.enabled !== false)
+        .map((m) => String(m.source || "").replace(/\/+$/, ""))
+        .filter(Boolean);
+      const byLocalPath = new Map();
+      for (const rec of Object.values(strm)) {
+        if (!rec || typeof rec !== "object") continue;
+        const pc = String(rec.pickcode || "");
+        const rel = String(rec.rel || "");
+        const name = String(rec.name || "");
+        if (!pc || !rel || !name) continue;
+        const relDir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
+        for (const root of srcRoots) {
+          byLocalPath.set(root + "/" + (relDir ? relDir + "/" : "") + name, pc);
+        }
+      }
+      const stamp = new Date().toISOString();
+      for (const [filePath, rec] of Object.entries(up)) {
+        if (!rec || typeof rec !== "object") continue;
+        const want = byLocalPath.get(filePath);
+        if (!want) continue;
+        if (String(rec.pickcode || "") === want) continue;
+        if (samples.length < 5) samples.push({ path: filePath, from: String(rec.pickcode || ""), to: want });
+        upStore.updateMetadata(filePath, { pickcode: want, identity_status: "aligned", identity_aligned_at: stamp });
+        changed += 1;
+      }
+      if (changed) {
+        this.store.saveUploadRecords(upStore);
+        this.recordLog(`全量生成后身份对齐：回写 ${changed} 条上传台账 pickcode（以云端列目录为准）`, "WARN", "UPLOAD");
+      }
+    } catch (err) {
+      this.recordLog("全量生成后身份对齐失败：" + err.message, "WARN", "UPLOAD");
+    }
+    return { changed, samples };
+  }
+
   /** 上传响应里的 pickcode 有两种编码：17 位（与列目录一致）和 24 位十六进制（对不上）。
    * 只有 17 位才写台账；24 位留空，等下一次列目录按「同名 + 同大小」回填，避免身份永远对不上。 */
   _pickcodeForLedger(raw) {
