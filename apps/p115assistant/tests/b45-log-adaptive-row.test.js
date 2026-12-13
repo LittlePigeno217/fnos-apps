@@ -28,7 +28,7 @@ test("判定有保护：容器没宽度或量不出宽度时不乱判", () => {
 });
 
 test("渲染后与页签显示/窗口变化时都会重新判定", () => {
-  assert.match(HTML, /\[0, 120, 500\]\.forEach/);
+  assert.match(HTML, /\[0, 120, 500, 1200, 2000\]\.forEach/);
   assert.match(HTML, /addEventListener\("resize"/);
   assert.match(HTML, /b\.dataset\.tab === "records"[\s\S]{0,200}applyLogCompact/);
 });

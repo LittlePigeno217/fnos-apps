@@ -762,6 +762,24 @@
   .page-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2); }
   .page-desc { margin: 0; color: var(--muted); font-size: var(--fs-12); line-height: 1.55; }
   .log-head { display: flex; flex-direction: column; gap: var(--sp-1); }
+  /* 概览条：首屏一眼回答「有没有问题」，点一下切到只看问题 */
+  .log-overview {
+    display: flex; align-items: center; gap: var(--sp-2); width: 100%;
+    padding: var(--sp-2) 0; border: 0; border-bottom: 1px solid var(--line);
+    background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer;
+  }
+  .log-overview-err { color: var(--log-error); font-weight: 650; }
+  .log-overview-warn { color: var(--log-warn); font-weight: 650; }
+  .log-overview-scope { color: var(--muted); font-size: var(--fs-12); }
+  .log-overview-go { margin-left: auto; color: var(--accent-text); font-size: var(--fs-12); }
+  /* 快捷筛选：三个按钮，一次点按 */
+  .log-quick { display: flex; gap: var(--sp-2); }
+  .log-quick-btn { flex: 1 1 0; min-height: 40px; }
+  .log-quick-btn.is-on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); font-weight: 650; }
+  .log-more { min-width: 0; }
+  .log-more > summary { cursor: pointer; color: var(--muted); font-size: var(--fs-12); padding: 2px 0; }
+  /* 长消息展开 */
+  .ls-line.expanded .ls-area-msg { -webkit-line-clamp: unset; display: block; white-space: normal; }
   .log-toolbar-main { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: var(--sp-1) 0; }
   .log-title { font-size: var(--fs-14); font-weight: 650; }
   .log-title-sub { font-size: var(--fs-12); }
@@ -809,7 +827,7 @@
     display: grid; grid-template-columns: var(--log-grid); gap: 10px; align-items: start;
     border-left: 3px solid transparent; padding: var(--pad-row);
     font-size: var(--fs-log); line-height: 1.625; border-bottom: 1px solid var(--line);
-    min-width: 0; overflow-wrap: anywhere;
+    min-width: 0; overflow-wrap: anywhere; cursor: pointer;
   }
   .ls-line.ls-error { border-left-color: var(--err); }
   .ls-line.ls-warn { border-left-color: var(--warn); }
@@ -856,6 +874,10 @@
     /* 手机端：日志说明收起，工具行 44 + 筛选 40 + 间距 4 ≈ 88px */
     .log-head .page-desc { display: none; }
     .log-head { gap: 2px; }
+    .log-toolbar-main { display: none; }   /* 手机端标题行收起，刷新/清空移入「更多筛选」 */
+    .log-more-actions { display: flex; gap: var(--sp-2); margin-bottom: var(--sp-1); }
+    .log-overview { padding: 4px 0; }
+    .log-quick-btn { min-height: 40px; font-size: var(--fs-12); padding: 0 var(--sp-2); }
     .log-toolbar-main { padding: 2px 0; }
     .log-filter-chips { padding-bottom: 0; gap: var(--sp-2); }
     .log-chip { padding-top: 0; padding-bottom: 0; }
@@ -883,6 +905,12 @@
     .ls-line.ls-compact .ls-area-msg {
       display: block; -webkit-line-clamp: unset; overflow: hidden;
       white-space: nowrap; text-overflow: ellipsis;
+    }
+    /* 点按展开：压过上面的 2 行截断与单行省略 */
+    .ls-line.expanded .ls-area-msg,
+    .ls-line.ls-compact.expanded .ls-area-msg {
+      display: block; -webkit-line-clamp: unset; overflow: visible;
+      white-space: normal; text-overflow: clip;
     }
     .records-timeline { padding-left: var(--sp-2); background-image: none; }
     .ls-hour { margin-left: 0; padding-left: 0; }
@@ -2625,17 +2653,30 @@
             </button>
             <button class="btn btn-sm btn-danger" id="clearLogsBtn" onclick="withBusy(this,()=>clearLogs())">清空日志</button>
           </div>
+          <button class="log-overview" id="logOverview" type="button" onclick="showLogProblems()" aria-label="查看最近日志里的错误和警告">
+            <span class="log-overview-scope">最近 <b id="logOverviewScope">200</b> 条</span>
+            <span class="log-overview-err">错误 <b id="logOverviewErr">0</b></span>
+            <span class="log-overview-warn">警告 <b id="logOverviewWarn">0</b></span>
+            <span class="log-overview-go">只看问题 →</span>
+          </button>
+          <div class="log-quick" role="group" aria-label="级别筛选">
+            <button class="btn btn-sm log-quick-btn is-on" data-log-level="ALL" onclick="setLogLevel('ALL')">全部</button>
+            <button class="btn btn-sm log-quick-btn" data-log-level="WARN+" onclick="setLogLevel('WARN+')">警告+错误</button>
+            <button class="btn btn-sm log-quick-btn" data-log-level="ERROR" onclick="setLogLevel('ERROR')">仅错误</button>
+          </div>
           <div class="log-filter-chips">
-            <label class="log-chip">
-              <span class="muted">级别</span>
-              <select id="logLevelSel" class="input" onchange="renderLogStream()">
-                <option value="ALL">全部</option>
-                <option value="WARN+">警告及以上</option>
-                <option value="ERROR">仅错误</option>
-              </select>
-            </label>
-            <label class="log-chip">
-              <span class="muted">来源</span>
+            <details class="log-more">
+              <summary>更多筛选</summary>
+              <label class="log-chip">
+                <span class="muted">级别</span>
+                <select id="logLevelSel" class="input" onchange="setLogLevel(this.value, true)">
+                  <option value="ALL">全部</option>
+                  <option value="WARN+">警告及以上</option>
+                  <option value="ERROR">仅错误</option>
+                </select>
+              </label>
+              <label class="log-chip">
+                <span class="muted">来源</span>
               <select id="logSourceSel" class="input" onchange="reloadLogStream()">
                 <option value="">全部</option>
                 <option value="UPLOAD">上传</option><option value="STRM">STRM</option><option value="WATCH">监听</option><option value="RISK">风控</option>
@@ -2644,12 +2685,17 @@
             </label>
             <label class="log-chip">
               <span class="muted">时间</span>
+              <div class="log-more-actions">
+                <button class="btn btn-sm" onclick="pollLog()">刷新</button>
+                <button class="btn btn-sm btn-danger" onclick="withBusy(this,()=>clearLogs())">清空日志</button>
+              </div>
               <select id="logRangeSel" class="input" onchange="reloadLogStream()">
                 <option value="all">全部</option>
                 <option value="today">今天</option>
                 <option value="3d">近 3 天</option>
               </select>
-            </label>
+              </label>
+            </details>
             <div class="ui-errorbar log-error-layer" role="alert">
               <span class="err ui-errorbar-msg" id="logError" hidden></span>
               <button class="btn btn-sm" id="logRetryBtn" hidden onclick="pollLog()">重试</button>
@@ -2672,8 +2718,7 @@
             <button class="btn btn-sm" id="clearLogFilterBtn" hidden onclick="clearLogFilters()">重置筛选</button>
           </div>
           <div class="log-follow-bar" id="logFollowBar" hidden>
-            <span class="muted">已暂停跟随 · 有新日志</span>
-            <button class="btn btn-sm" id="logNewBtn" onclick="scrollLogToBottom()">回到最新 ↓</button>
+            <button class="btn btn-sm primary" id="logNewBtn" onclick="scrollLogToBottom()">回到最新 ↓</button>
           </div>        </div>
       </section>
 
@@ -5538,6 +5583,7 @@ document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{
 
 /* ---- 日志页：纯运行日志流；进入页时拉一次并吸附底部 ---- */
 let logSavedScrollTop = 0, logSavedFollowPaused = false, logSavedAtBottom = true;
+let logPinUntil = 0;   // 首次渲染后的一小段「强制贴底」窗口
 function captureLogView(){
   const box = el("recordsTimeline");
   if (!box) return;
@@ -7935,20 +7981,41 @@ function logFollowNext(paused, gap){
   if (gap <= LOG_FOLLOW_RESUME_GAP) return false;
   return paused;
 }
+function updateLogOverview(all){
+  const scope = el("logOverviewScope");
+  const errEl = el("logOverviewErr");
+  const warnEl = el("logOverviewWarn");
+  if (!errEl || !warnEl) return;
+  const recent = (all || []).slice(-200);
+  let errs = 0, warns = 0;
+  for (const r of recent){
+    const lv = String((r && r.l) || "INFO").toUpperCase();
+    if (lv === "ERROR") errs += 1;
+    else if (lv === "WARN") warns += 1;
+  }
+  if (scope) scope.textContent = String(recent.length);
+  errEl.textContent = String(errs);
+  warnEl.textContent = String(warns);
+}
 function logFollowBtn(){
   const bar = el("logFollowBar");
   const btn = el("logNewBtn");
   if (bar) bar.hidden = !logFollowPaused;
   if (!btn) return;
-  btn.textContent = pendingNewCount > 0 ? "回到最新 ↓（" + pendingNewCount + " 条新日志）" : "回到最新 ↓";
+  btn.textContent = pendingNewCount > 0 ? "回到最新 · " + pendingNewCount + " 条新" : "回到最新 ↓";
 }
 /* 用户滚动监听：程序化吸附后的 200ms 内忽略，避免被自身滚动误判为用户上滚。 */
 function initLogFollow(){
   const box = el("recordsTimeline");
   if (!box || box.dataset.logFollowBound === "1") return;
   box.dataset.logFollowBound = "1";
+  box.addEventListener("click", function(ev){
+    const row = ev.target && ev.target.closest ? ev.target.closest(".ls-line") : null;
+    if (row) row.classList.toggle("expanded");
+  });
   box.addEventListener("scroll", function(){
     if (logNow() < logScrollGuardUntil) return;
+    if (logNow() < logPinUntil) return;   // 首次贴底期间不因高度变化误判「用户上滚」
     const gap = box.scrollHeight - box.scrollTop - box.clientHeight;
     logFollowPaused = logFollowNext(logFollowPaused, gap);
     if (!logFollowPaused) pendingNewCount = 0;
@@ -7987,6 +8054,7 @@ function logFilterActive(){
     (el("logRangeSel") && el("logRangeSel").value !== "all"));
 }
 function updateLogChrome(all, items, atBottom){
+  updateLogOverview(all);
   const sk = el("logSkeleton");
   if (sk) sk.hidden = true;
   const block = el("logEmptyBlock");
@@ -8059,6 +8127,10 @@ function renderLogStream(){
   const visible = units.slice(start);
   let atBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 40;
   if (logFollowPaused) atBottom = false;
+  if (timelineRenderFrom === null && !logFollowPaused) {
+    atBottom = true;               // 首次渲染强制吸附最新
+    logPinUntil = logNow() + 2500; // 期间忽略滚动事件，等自适应行稳定后再判定
+  }
   const prevT = box.scrollTop;
   let html = "";
   if (logHasEarlier || logEarlierLegacyOnly){
@@ -8075,14 +8147,27 @@ function renderLogStream(){
   if (typeof applyLogCompact === "function"){
     applyLogCompact(box);
     // 首屏可能还在隐藏容器里（字体/宽度没算出来），多补几次
-    [0, 120, 500].forEach(function(ms){
-      setTimeout(function(){ try { applyLogCompact(box); } catch (e) {} }, ms);
+    [0, 120, 500, 1200, 2000].forEach(function(ms){
+      setTimeout(function(){
+        try { applyLogCompact(box); } catch (e) {}
+        // 自适应行改变高度后重新贴底，避免「首次渲染没到底」
+        if (atBottom && (!logFollowPaused || logNow() < logPinUntil)) box.scrollTop = box.scrollHeight;
+      }, ms);
     });
   }
   lastRenderedUnits = copyLogUnits(visible);
   logScrollGuardUntil = logNow() + 200;
   box.scrollTop = logScrollAfterAppend(box, atBottom, prevT);
   updateLogChrome(all, items, atBottom);
+  // 首次/整段渲染后，等自适应行稳定再贴一次底（避免被后续高度变化顶离最新）
+  setTimeout(function(){
+    if (!logFollowPaused || logNow() < logPinUntil){
+      box.scrollTop = box.scrollHeight;
+      logFollowPaused = false;
+      pendingNewCount = 0;
+      if (typeof logFollowBtn === "function") logFollowBtn();
+    }
+  }, 650);
 }
 /* 自适应行：短消息压成单行（时间 · 级别 · 消息），放不下才用两行式。
  * 判定用 canvas 量文本宽度，比按字数猜准；每行一次测量，2000 行也在毫秒级。 */
@@ -8217,6 +8302,22 @@ function reloadLogStream(){
   logFollowPaused = false;
   pendingNewCount = 0;
   pollLog();
+}
+/* 级别快捷按钮：一个点按切换，同步「更多」里的下拉 */
+function setLogLevel(level, fromSelect){
+  const v = String(level || "ALL");
+  warnPlus = v === "WARN+";
+  const sel = el("logLevelSel");
+  if (sel && sel.value !== v) sel.value = v;
+  document.querySelectorAll("#tab-records .log-quick-btn").forEach(function(b){
+    b.classList.toggle("is-on", b.dataset.logLevel === v);
+    b.setAttribute("aria-pressed", b.dataset.logLevel === v ? "true" : "false");
+  });
+  if (fromSelect) renderLogStream(); else renderLogStream();
+}
+/* 概览条点击：切到「只看问题」（警告+错误） */
+function showLogProblems(){
+  if (warnPlus) setLogLevel("ALL"); else setLogLevel("WARN+");
 }
 function toggleWarnPlus(){
   warnPlus = !warnPlus;

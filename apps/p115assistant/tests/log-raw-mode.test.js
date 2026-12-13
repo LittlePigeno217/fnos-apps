@@ -32,7 +32,8 @@ test("D1 日志行无可点的详情入口", () => {
   assert.equal(fn.includes("JSON.stringify"), false, "日志行不得渲染 JSON 详情");
 
   const css = sliceBetween(".ls-line {\n", "\n  }\n");
-  assert.equal(css.includes("cursor: pointer"), false, "日志行不应呈现可点光标");
+  assert.match(html, /\.ls-line\.expanded/, "允许展开全文（点按行切换），但不是详情入口");
+  assert.match(html, /closest\("\.ls-line"\)/, "点击行为委托到行本身，不新增详情按钮");
   assert.equal(html.includes(".ls-line:hover"), false, "日志行不应保留 hover 交互反馈");
 });
 

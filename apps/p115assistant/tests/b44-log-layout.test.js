@@ -41,7 +41,7 @@ test("空态三态分开：无日志 / 无匹配 / 加载失败", () => {
 
 test("跟随提示改成底部条，不再用浮动按钮", () => {
   assert.ok(section.includes('id="logFollowBar"'), "底部跟随条");
-  assert.ok(section.includes("已暂停跟随"));
+  assert.match(HTML, /回到最新 · " \+ pendingNewCount \+ " 条新/, "合并成一个计数控件");
   assert.equal(/id="logNewBtn"[^>]*position:sticky/.test(section), false, "不再是浮动按钮");
   assert.match(HTML, /bar\.hidden = !logFollowPaused/);
 });
