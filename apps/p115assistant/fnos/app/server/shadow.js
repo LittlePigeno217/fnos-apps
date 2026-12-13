@@ -259,6 +259,18 @@ function deriveShadowItems(input) {
     return strmIndex.has(base);
   };
 
+  // 以 strm_records 里记录的绝对路径为准，建立「本地确实存在的 .strm 基名」集合：
+  // 上传账本判定时不再自己拼路径，避免路径/命名差异把已存在误判成「本地缺」。
+  const existingStrmBases = new Set();
+  for (const record of Object.values(strmRecords)) {
+    if (!record || typeof record !== "object") continue;
+    const p = String(record.path || "");
+    if (!p || !/\.strm$/i.test(p)) continue;
+    let ok = false;
+    try { ok = exists(p) === true; } catch { ok = false; }
+    if (ok) existingStrmBases.add(path.basename(p, path.extname(p)).toLowerCase());
+  }
+
   const items = new Map();
   const stats = {
     strm_records: 0,
@@ -417,7 +429,8 @@ function deriveShadowItems(input) {
       pickcode: record.pickcode,
       local_path: filePath,
     });
-    const verdict = sameNameStrm(upName)
+    const upBase = path.basename(upName, upExt).toLowerCase();
+    const verdict = (existingStrmBases.has(upBase) || sameNameStrm(upName))
       ? { state: STATES.SYNCED, reason: "", degraded: !record.pickcode }
       : classifyUploadRecord({ pickcode: record.pickcode });
     const item = upsert(anchor, {
