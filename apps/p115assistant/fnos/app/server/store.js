@@ -186,6 +186,7 @@ class Store {
     this._dir = dataDir || TRIM_PKGVAR;
     fs.mkdirSync(this._dir, { recursive: true });
     this._encryptionKeyCache = null;
+    this._strmCache = { key: "", data: null, hits: 0, misses: 0 };   // 5.9MB 账本按 mtime+size 缓存
     this._corrupt = new Map();   // name → { backup, error }：坏文件只备份一次，禁止整份回写
     this._logHandler = null;
   }
@@ -252,6 +253,13 @@ class Store {
       fs.closeSync(fd);
     }
     fs.renameSync(tmp, filePath);
+    if (name === STRM_RECORDS_KEY) {
+      try {
+        const st = fs.statSync(filePath);
+        this._strmCache.key = `${st.mtimeMs}:${st.size}`;
+        this._strmCache.data = value;
+      } catch { /* 写穿失败下次读盘 */ }
+    }
     return true;
   }
 
@@ -487,8 +495,24 @@ class Store {
   // 每生成一个 .strm 就记一条：网盘媒体大小/pickcode/云目录/本地输出路径，外加一次
   // 网盘核对的结果（verify_state）。媒体账本与失效清理都以它为准，两者都不打 115 请求。
   getStrmRecords() {
+    const filePath = path.join(this._dir, `${STRM_RECORDS_KEY}.json`);
+    let st = null;
+    try { st = fs.statSync(filePath); } catch { st = null; }
+    const key = st ? `${st.mtimeMs}:${st.size}` : "";
+    const cache = this._strmCache;
+    if (key && cache.data && cache.key === key) {
+      cache.hits += 1;
+      return cache.data;
+    }
     const records = this._readJson(STRM_RECORDS_KEY);
-    return records && typeof records === "object" && !Array.isArray(records) ? records : {};
+    const data = records && typeof records === "object" && !Array.isArray(records) ? records : {};
+    if (key) { cache.key = key; cache.data = data; cache.misses += 1; }
+    return data;
+  }
+
+  /** 账本缓存命中统计（只读，供诊断）。 */
+  strmCacheStats() {
+    return { hits: this._strmCache.hits, misses: this._strmCache.misses, size: this._strmCache.data ? Object.keys(this._strmCache.data).length : 0 };
   }
 
   strmRecordsFilePath() {

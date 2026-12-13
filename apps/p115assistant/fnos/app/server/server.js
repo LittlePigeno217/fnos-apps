@@ -8978,7 +8978,15 @@ class Server {
   _getStrmRecords() {
     const tPerf = PERF.on ? Date.now() : 0;
     try {
-      return this.store.getStrmRecords();
+      // 顶层 + 每条记录各拷贝一层：调用方会改记录字段，不能直接改缓存对象；
+      // 5977 条浅拷贝约几毫秒，仍比重复解析 5.9MB（实测 26–50ms）便宜，且不会污染缓存。
+      const src = this.store.getStrmRecords();
+      const out = {};
+      for (const key of Object.keys(src)) {
+        const rec = src[key];
+        out[key] = rec && typeof rec === "object" && !Array.isArray(rec) ? Object.assign({}, rec) : rec;
+      }
+      return out;
     } catch (err) {
       console.warn(`[STRM] 读取记录失败：${err.message}`);
       return {};
