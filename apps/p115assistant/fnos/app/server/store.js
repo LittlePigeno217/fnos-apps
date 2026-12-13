@@ -294,6 +294,12 @@ class Store {
   }
 
   getRedirectSecret() {
+    // 每文件签名都会调到这里；stat 在 FUSE 上约 2–3ms，3067 次≈8s。
+    // 因此 stat 结果也做短窗口缓存（500ms），窗口内直接复用上次 key。
+    const now = Date.now();
+    if (this._redirectSecretProbe && now - this._redirectSecretProbe.at < 500) {
+      return this._redirectSecretProbe.value;
+    }
     let key = "";
     try {
       const fp = path.join(this._dir, `${REDIRECT_SECRET_KEY}.json`);
@@ -301,10 +307,12 @@ class Store {
       key = `${st.mtimeMs}:${st.size}`;
     } catch { key = ""; }
     if (key && this._redirectSecretCache && this._redirectSecretCache.key === key) {
+      this._redirectSecretProbe = { at: now, value: this._redirectSecretCache.value };
       return this._redirectSecretCache.value;
     }
     const value = this._getRedirectSecretUncached();
     if (key) this._redirectSecretCache = { key, value };
+    this._redirectSecretProbe = { at: now, value };
     return value;
   }
 
