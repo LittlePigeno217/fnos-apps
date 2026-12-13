@@ -2252,7 +2252,7 @@
             <div id="strmList"></div>
             <div class="empty-state empty-no-data" id="strmEmpty" hidden>
               <div class="empty-title">还没有配对</div>
-              <div class="empty-desc">点「添加配对」→ 选 115 目录 → 选输出目录 → 点「立即生成」。</div>
+              <div class="empty-desc">点「添加配对」→ 选 115 目录 → 选输出目录 → 点「全量生成」。</div>
             </div>
           </div>
           <div class="seg strm-head">
@@ -2278,9 +2278,9 @@
               </div>
               <button class="so-toggle" id="strmStatsToggle" type="button" aria-expanded="false" aria-controls="strmOverview" onclick="toggleStrmOverview()">明细</button>
             </div>
-            <p class="strm-overview-empty" id="strmOverviewEmpty" hidden>还没有同步记录，点「立即生成」开始</p>
+            <p class="strm-overview-empty" id="strmOverviewEmpty" hidden>还没有同步记录，点「全量生成」开始</p>
             <div class="toolbar strm-actions">
-              <button class="btn primary" id="strmGenerateBtn" onclick="withBusy(this,()=>runStrmSync())">立即生成</button>
+              <button class="btn primary" id="strmGenerateBtn" onclick="withBusy(this,()=>runStrmSync())">全量生成</button>
               <button class="btn" onclick="addStrmCard()">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
                 添加配对
@@ -7715,7 +7715,9 @@ function renderStrmJob(job, queue){
       pct = (idx / total) * 100;
     } else {
       const name = job.mappingName ? ` ${job.mappingName}` : "";
-      label = `扫描中：已扫描 ${job.dirsScanned || 0} 个目录，发现 ${job.filesFound || 0} 个文件（${mp}${name}）`;
+      const dt = Number(job.dirsTotal) || 0;
+      const dirTxt = dt > 0 ? `${job.dirsScanned || 0}/${dt}` : `${job.dirsScanned || 0}`;
+      label = `全量生成中：目录 ${dirTxt}，媒体 ${job.filesFound || 0} 个（${mp}${name}）`;
       pct = ((idx - 1) + 0.1) / total * 100;
     }
   } else if (job){

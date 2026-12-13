@@ -6719,6 +6719,21 @@ class Server {
     return ok({ queued: true, job_id: job.id, queue: queueLength }, "已加入生成队列");
   }
 
+  _strmDirsTotals() {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(this.store.dir || this.store._dir || "", "strm_dirs_total.json"), "utf8")) || {};
+    } catch { return {}; }
+  }
+
+  _strmRememberDirsTotal(mappingId, total) {
+    try {
+      const file = path.join(this.store.dir || this.store._dir || "", "strm_dirs_total.json");
+      const cur = this._strmDirsTotals();
+      cur[String(mappingId)] = Number(total) || 0;
+      fs.writeFileSync(file, JSON.stringify(cur));
+    } catch { /* 记录失败不影响同步 */ }
+  }
+
   _strmCreateJob(mappings) {
     this._strmJobSeq += 1;
     return {
@@ -6769,6 +6784,12 @@ class Server {
         job.startedAt = Date.now();
         // SYNC-TRACE：只观测，不影响任何判定
         job._trace = { t0: job.startedAt, lastFiles: 0, lastChangeAt: job.startedAt, cacheHits: 0, cacheMiss: 0 };
+        try {
+          const totals = this._strmDirsTotals();
+          const first = (this._strmJobCtx.get(job.id) || {}).mappings || [];
+          const mid = first[0] && first[0].id ? String(first[0].id) : "";
+          job.dirsTotal = Number(totals[mid] || 0);
+        } catch { /* 没有历史就不显示总数 */ }
         this.recordLog(`[SYNC-TRACE] 本轮开始 job=${job.id} 配对=${job.mappingTotal} 个`, "INFO", "STRM");
         this._lastCleanupBlockedMessage = "";   // 1.7.8：每个任务开始清一次，避免串消息
         job.finishedAt = null;
@@ -6915,6 +6936,7 @@ class Server {
   _strmApplyProgress(job, delta) {
     if (!job || !delta || typeof delta !== "object") return;
     if (delta.phase) job.phase = String(delta.phase);
+    if (delta.dirsTotal != null) job.dirsTotal = Number(delta.dirsTotal) || 0;
     for (const key of STRM_COUNT_KEYS) {
       const value = Number(delta[key]);
       if (Number.isFinite(value) && value !== 0) job[key] = (Number(job[key]) || 0) + value;
@@ -7230,7 +7252,16 @@ class Server {
           fingerprint: fp,
         });
       } catch (err) { this._skipTrace?.("STRM","记录目录状态","","S_STRM_DIR_STATE","目录状态记录失败，本轮按已变更处理"); /* 状态记录失败不影响同步 */ }
-      if (report) report({ phase: "scan", dirsScanned: 1, filesFound: items.length });
+      if (report) {
+        const mediaFound = (Array.isArray(items) ? items : []).filter((it) => {
+          if (!it || typeof it !== "object") return false;
+          if (U115Client._isDirectory(it)) return false;
+          const nm = String(U115Client._itemName(it) || "");
+          const ext = path.extname(nm).toLowerCase();
+          return mediaExts.has(ext);
+        }).length;
+        report({ phase: "scan", dirsScanned: 1, filesFound: mediaFound });
+      }
       if (this._strmTraceT0 && cloudFiles.length > (this._strmTraceFiles || 0)) {
         this._strmTraceFiles = cloudFiles.length;
         try {
@@ -7949,6 +7980,7 @@ class Server {
     this._saveStrmRecords(records);
     try {
       if (fullMode) dirState.markFull(Date.now());
+      if (fullMode) this._strmRememberDirsTotal(mappingId, scannedPrefixes.size);
       // 硬规则：全量生成结束后对齐两个账本的身份（只改 pickcode，以云端列目录为准）
       if (fullMode) {
         try { this._alignLedgerIdentities(); } catch { /* 对齐失败不影响同步结果 */ }
