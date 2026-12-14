@@ -461,7 +461,8 @@ test("T10 开关关闭：完全旧行为，不建新文件", () => {
     server.recordLog("[UPLOAD] 开关关闭仍走旧路径", "INFO");
     assert.equal(fs.existsSync(recordModel.recordsMarkerPath(dir)), false);
     assert.equal(fs.existsSync(path.join(dir, "records.ndjson")), false);
-    assert.ok(fs.statSync(runLogPath).size > beforeSize, "旧运行日志照常增长");
+    assert.equal(fs.statSync(runLogPath).size, beforeSize, "run-log 已停写");
+    assert.ok(fs.existsSync(path.join(dir, "logs", "app.log")), "统一日志文件在写");
 
     const res = server.logTail(0, 10);
     const last = res.data.lines[res.data.lines.length - 1];

@@ -3021,13 +3021,13 @@ class Server {
     // 使运行日志不因应用重启/热更而清空。上限与内存环一致（_logMax），追加累计到阈值压实一次界定文件大小。
     this._logMax = 2000;
     this._logFile = path.join(store.dir, "run-log.ndjson");
-    // 统一日志账本 v2（Momo 风格日志页）：内存环 1500 + logs-v2.ndjson；启动时一次性迁移三份历史。
+    // 统一日志：logs/app.log 单一文件（四段格式、5MB 轮转），内存环 1500；启动迁移 + 尾部回读。
     try {
-      const { LoggerV2 } = require("./logger-v2");
-      this._logV2 = new LoggerV2(store.dir);
-      this._logV2Migrate = this._logV2.migrateHistory();
+      const { LogStore } = require("./logs");
+      this._logStore = new LogStore(store.dir);
+      this._logV2Migrate = this._logStore.init();
     } catch (err) {
-      this._logV2 = null;
+      this._logStore = null;
       this._logV2Migrate = { ok: false, error: String((err && err.message) || err) };
     }
     // P1 上传增量：脏集合（断点续跑）+ 目录状态（未变目录跳过逐文件 stat）
@@ -11594,6 +11594,7 @@ class Server {
         const res = this.records({ scope: "log", limit: 2000 });
         if (!res.success) return error(res.message);
         lines = res.data.items.map((it) => it.legacy);
+        if (!lines.length) lines = this._logTail.slice();   // 统一日志后新表可能为空：回落内存环，保证可见
       } else {
         lines = this._logTail.slice();
       }
@@ -11662,16 +11663,16 @@ class Server {
   logsList(params) {
     const p = params && typeof params === "object" ? params : {};
     const mv = this._logV2Migrate || { ok: true };
-    if (!this._logV2) {
+    if (!this._logStore) {
       return ok({ items: [], latestId: 0, degraded: true, reason: String(mv.error || "日志账本未初始化") });
     }
-    const items = this._logV2.list({
+    const items = this._logStore.list({
       since: p.since, limit: p.limit, level: p.level || "", source: p.source || "", q: p.q || "",
     });
     return ok({
       items,
-      latestId: this._logV2.latestId(),
-      total: this._logV2.entries.length,
+      latestId: this._logStore.latestId(),
+      total: this._logStore.entries.length,
       degraded: mv.ok === false,
       ...(mv.ok === false ? { reason: String(mv.error || "") } : {}),
     });
@@ -11679,8 +11680,8 @@ class Server {
 
   /** 日志页 v2：清空（只清内存环与 logs-v2.ndjson；历史源文件保持只读不动）。 */
   logsClear() {
-    if (!this._logV2) return error("日志账本未初始化");
-    this._logV2.clear();
+    if (!this._logStore) return error("日志账本未初始化");
+    this._logStore.clear();
     return ok({ cleared: true });
   }
 
@@ -11704,12 +11705,11 @@ class Server {
     if (this._logTail.length > this._logMax) {
       this._logTail = this._logTail.slice(-this._logMax);
     }
-    this._persistLog(entry);
-    if (this._logV2) {
+    if (this._logStore) {
       try {
         const srcName = String(src || "SYSTEM").toUpperCase();
-        this._logV2.push(lvl, srcName, String(text), now.getTime());
-      } catch { /* 日志账本异常不影响主流程 */ }
+        this._logStore.push(lvl, srcName, String(text), now.getTime());
+      } catch { /* 日志写入异常不影响主流程 */ }
     }
     // 统一记录模型旁路：只在开关打开时写 records.ndjson，不影响上面旧路径的任何行为。
     // 设计 §2.1：DEBUG 默认不落盘（仅内存环保留），因此不进 sink；其余级别照常。

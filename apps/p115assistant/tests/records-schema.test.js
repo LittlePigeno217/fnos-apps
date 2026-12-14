@@ -209,7 +209,8 @@ test("S5 开关关闭：recordLog 不产生 records.ndjson/额外文件", () => 
     assert.equal(after.includes("records.ndjson"), false);
     assert.equal(after.includes("records.ndjson.tmp"), false);
     const added = after.filter((name) => !before.has(name));
-    assert.deepEqual(added, ["logs-v2.ndjson", "run-log.ndjson"], "只允许旧链路 run-log.ndjson 与日志账本 v2 落盘");
+    assert.deepEqual(added, [], "顶层不再新增文件；统一日志写在 logs/ 子目录");
+    assert.ok(fs.existsSync(path.join(dir, "logs", "app.log")), "logs/app.log 在写");
     assert.equal(server._logTail.length, 1, "旧内存日志仍正常工作");
   });
 });
