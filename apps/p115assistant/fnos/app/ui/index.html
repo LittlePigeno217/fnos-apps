@@ -1768,6 +1768,14 @@
     .strm-head .toolbar.strm-actions > details > summary.btn { width: 100%; justify-content: center; }
     #strmGenerateBtn { width: 100%; }
   }
+
+  /* STRM 页：进阶折叠区（状态表对比、重传记录） */
+  .strm-advanced { margin-top: var(--sp-3); }
+  .strm-advanced > summary { cursor: pointer; padding: 10px 0.75rem; border: 1px solid var(--line); border-radius: 10px; font-size: 13px; color: var(--muted); list-style: none; }
+  .strm-advanced > summary::-webkit-details-marker { display: none; }
+  .strm-advanced > summary::before { content: "▸ "; }
+  .strm-advanced[open] > summary::before { content: "▾ "; }
+  .strm-advanced[open] > summary { margin-bottom: var(--sp-2); }
 </style>
 </head>
 <body>
@@ -2212,7 +2220,81 @@
       <!-- STRM：状态与主操作 → 任务/配对列表 → 高级设置与危险区（保存行、「等你决定」常驻，不进折叠） -->
       <section id="tab-link" class="pane" hidden>
         <div class="tab-stack">
-            <div class="page-head"><p class="page-desc">管理配对与 STRM 生成；删本地 STRM 可连带清理网盘。</p></div>
+            <div class="page-head"><p class="page-desc">管理配对与 STRM 生成。删本地 STRM 是否连带清理网盘，在「设置」里控制。</p></div>
+          <div class="seg seg-flat strm-pairs">
+            <div id="strmList"></div>
+            <div class="empty-state empty-no-data" id="strmEmpty" hidden>
+              <div class="empty-title">还没有配对</div>
+              <div class="empty-desc">点「添加配对」→ 选 115 目录 → 选输出目录 → 点「生成 STRM（全量）」。</div>
+            </div>
+          </div>
+          <div class="seg strm-head">
+            <div class="strm-overview" id="strmOverview" aria-label="同步概览">
+              <div class="so-cell so-time">
+                <div class="so-label">上次同步</div>
+                <div class="so-value" id="strmStatTime">—</div>
+                <div class="so-sub" id="strmStatDuration" hidden></div>
+              </div>
+              <div class="so-cell so-result">
+                <div class="so-label">结果</div>
+                <div class="so-value">
+                  <span class="pill neutral" id="strmStatResult">—</span><span class="so-err" id="strmStatErrors" hidden></span>
+                </div>
+              </div>
+              <div class="so-cell so-change">
+                <div class="so-label">变更</div>
+                <div class="so-value" id="strmStatAddUpd">—</div>
+              </div>
+              <div class="so-cell so-clean">
+                <div class="so-label">清理</div>
+                <div class="so-value" id="strmStatDelSkip">—</div>
+              </div>
+              <button class="so-toggle" id="strmStatsToggle" type="button" aria-expanded="false" aria-controls="strmOverview" onclick="toggleStrmOverview()">明细</button>
+            </div>
+            <p class="strm-overview-empty" id="strmOverviewEmpty" hidden>还没有同步记录，点「生成 STRM（全量）」开始</p>
+            <div class="toolbar strm-actions">
+              <button class="btn primary" id="strmAddBtn" onclick="addStrmCard()">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                添加配对
+              </button>
+              <button class="btn" id="strmGenerateBtn" onclick="withBusy(this,()=>runStrmSync())">生成 STRM（全量）</button>
+              <button class="btn" id="strmOnceBtn" onclick="toggleOnceCard('strmOnceCard')">临时生成一次</button>
+              <p class="seg-note strm-actions-note">STRM（播放文件，.strm）只在本地生成播放链接，媒体文件仍留在 115 网盘。<span id="strmHelp"></span></p>
+            </div>
+          <div id="strmJobArea">
+            <div class="card card-flush" id="strmJobCard" hidden>
+              <div class="card-header">
+                <span class="pill info" id="strmJobState">任务</span>
+                <span class="strm-job-text grow" id="strmJobText">等待任务…</span>
+                <button class="btn btn-sm btn-danger" id="strmJobCancelBtn" onclick="withBusy(this,()=>cancelStrmJob())" hidden>中止</button>
+              </div>
+              <div class="card-body">
+                <div class="progress"><div class="progress-fill" id="strmJobBar"></div></div>
+              </div>
+            </div>
+            <div class="pane" id="strmOnceCard" hidden style="padding:var(--sp-4) 16px">
+              <p class="seg-note" style="margin-bottom:var(--sp-3)">临时生成：把 115 目录里的片子一次生成到输出目录，不保存成配对。</p>
+              <div class="field-row" style="align-items:center">
+                <span class="muted" style="width:84px;flex:none">115 目录</span>
+                <button class="btn" onclick="pickOnce('strm','src115')">选择 115 目录</button>
+                <div style="flex:1;min-width:0" id="strmOnceSource"><span class="muted">未选择</span></div>
+              </div>
+              <div class="field-row" style="margin-top:var(--sp-3);align-items:center">
+                <span class="muted" style="width:84px;flex:none">输出目录</span>
+                <button class="btn" onclick="pickOnce('strm','tgtlocal')">选择输出目录</button>
+                <div style="flex:1;min-width:0" id="strmOnceTarget"><span class="muted">未选择</span></div>
+              </div>
+              <div class="field-row" style="margin-top:var(--sp-4);justify-content:flex-end">
+                <span class="muted" id="strmOnceResult" hidden></span>
+                <button class="btn" onclick="toggleOnceCard('strmOnceCard')">关闭</button>
+                <button class="btn primary" id="strmOnceRunBtn" onclick="withBusy(this,()=>runStrmOnce())" disabled>生成一次</button>
+              </div>
+            </div>
+          </div>
+            <div id="strmResult" hidden></div>
+          </div>
+          <details class="strm-advanced" id="strmAdvanced">
+            <summary>进阶（状态表对比、重传记录）</summary>
           <div class="seg ui-card projection-card" id="projectionCard">
             <div class="card-header">
               <span>新旧状态表对比</span>
@@ -2248,78 +2330,7 @@
               <div class="retransfer-list" id="retransferDoneList"></div>
             </details>
           </div>
-          <div class="seg seg-flat strm-pairs">
-            <div id="strmList"></div>
-            <div class="empty-state empty-no-data" id="strmEmpty" hidden>
-              <div class="empty-title">还没有配对</div>
-              <div class="empty-desc">点「添加配对」→ 选 115 目录 → 选输出目录 → 点「全量生成」。</div>
-            </div>
-          </div>
-          <div class="seg strm-head">
-            <div class="strm-overview" id="strmOverview" aria-label="同步概览">
-              <div class="so-cell so-time">
-                <div class="so-label">上次同步</div>
-                <div class="so-value" id="strmStatTime">—</div>
-                <div class="so-sub" id="strmStatDuration" hidden></div>
-              </div>
-              <div class="so-cell so-result">
-                <div class="so-label">结果</div>
-                <div class="so-value">
-                  <span class="pill neutral" id="strmStatResult">—</span><span class="so-err" id="strmStatErrors" hidden></span>
-                </div>
-              </div>
-              <div class="so-cell so-change">
-                <div class="so-label">变更</div>
-                <div class="so-value" id="strmStatAddUpd">—</div>
-              </div>
-              <div class="so-cell so-clean">
-                <div class="so-label">清理</div>
-                <div class="so-value" id="strmStatDelSkip">—</div>
-              </div>
-              <button class="so-toggle" id="strmStatsToggle" type="button" aria-expanded="false" aria-controls="strmOverview" onclick="toggleStrmOverview()">明细</button>
-            </div>
-            <p class="strm-overview-empty" id="strmOverviewEmpty" hidden>还没有同步记录，点「全量生成」开始</p>
-            <div class="toolbar strm-actions">
-              <button class="btn primary" id="strmGenerateBtn" onclick="withBusy(this,()=>runStrmSync())">全量生成</button>
-              <button class="btn" onclick="addStrmCard()">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-                添加配对
-              </button>
-              <button class="btn" id="strmOnceBtn" onclick="toggleOnceCard('strmOnceCard')">对指定目录生成一次</button>
-              <p class="seg-note strm-actions-note">STRM（播放文件，.strm）只在本地生成播放链接，媒体文件仍留在 115 网盘。<span id="strmHelp"></span></p>
-            </div>
-            <div id="strmResult" hidden></div>
-          </div>
-          <div class="seg seg-flat" id="strmJobArea">
-            <div class="card card-flush" id="strmJobCard" hidden>
-              <div class="card-header">
-                <span class="pill info" id="strmJobState">任务</span>
-                <span class="strm-job-text grow" id="strmJobText">等待任务…</span>
-                <button class="btn btn-sm btn-danger" id="strmJobCancelBtn" onclick="withBusy(this,()=>cancelStrmJob())" hidden>中止</button>
-              </div>
-              <div class="card-body">
-                <div class="progress"><div class="progress-fill" id="strmJobBar"></div></div>
-              </div>
-            </div>
-            <div class="pane" id="strmOnceCard" hidden style="padding:var(--sp-4) 16px">
-              <p class="seg-note" style="margin-bottom:var(--sp-3)">临时生成：把 115 目录里的片子一次生成到输出目录，不保存成配对。</p>
-              <div class="field-row" style="align-items:center">
-                <span class="muted" style="width:84px;flex:none">115 目录</span>
-                <button class="btn" onclick="pickOnce('strm','src115')">选择 115 目录</button>
-                <div style="flex:1;min-width:0" id="strmOnceSource"><span class="muted">未选择</span></div>
-              </div>
-              <div class="field-row" style="margin-top:var(--sp-3);align-items:center">
-                <span class="muted" style="width:84px;flex:none">输出目录</span>
-                <button class="btn" onclick="pickOnce('strm','tgtlocal')">选择输出目录</button>
-                <div style="flex:1;min-width:0" id="strmOnceTarget"><span class="muted">未选择</span></div>
-              </div>
-              <div class="field-row" style="margin-top:var(--sp-4);justify-content:flex-end">
-                <span class="muted" id="strmOnceResult" hidden></span>
-                <button class="btn" onclick="toggleOnceCard('strmOnceCard')">关闭</button>
-                <button class="btn primary" id="strmOnceRunBtn" onclick="withBusy(this,()=>runStrmOnce())" disabled>生成一次</button>
-              </div>
-            </div>
-          </div>
+          </details>
         </div>
       </section>
 
@@ -7539,6 +7550,23 @@ async function loadStrmMappings(){
   const box = el("strmList");
   box.innerHTML = "";
   el("strmEmpty").hidden = strmCards.length > 0;
+  try {
+    var gb = el("strmGenerateBtn");
+    if (gb){
+      var has = strmCards.length > 0;
+      gb.disabled = !has;
+      gb.title = has ? "" : "先添加配对，再生成 STRM";
+      var note = el("strmActionsHint");
+      if (!note && gb.parentNode){
+        note = document.createElement("span");
+        note.id = "strmActionsHint";
+        note.className = "muted";
+        note.style.fontSize = "12px";
+        gb.parentNode.insertBefore(note, gb.nextSibling);
+      }
+      if (note) note.textContent = has ? "" : "先点「添加配对」，再生成 STRM";
+    }
+  } catch (e) {}
   for (const m of strmCards){
     if (!m || typeof m !== "object") continue;
     try { box.appendChild(strmCardEl(m)); }
