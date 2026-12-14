@@ -104,7 +104,7 @@ test("B1 主操作与添加按钮生效尺寸一致", () => {
   const addSize = effectiveSize(buttonTags[0]);
   const mainSize = effectiveSize(mainTag);
   assert.deepEqual(addSize, mainSize, "主操作与添加按钮尺寸不一致：" + JSON.stringify({ mainSize, addSize }));
-  assert.deepEqual(mainSize, { height: "28px", padding: "0 var(--sp-2)", "font-size": "12px" }, "统一为 btn-sm 实测值");
+  assert.deepEqual(mainSize, { height: "32px", padding: "0 var(--sp-2)", "font-size": "12px" }, "统一为 btn-sm 实测值");
   for (const sel of [".btn.primary {", ".btn.btn-primary {", ".btn.btn-danger {"]) {
     assert.doesNotMatch(
       cssBlockAt(style, sel),

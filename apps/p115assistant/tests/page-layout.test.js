@@ -92,9 +92,10 @@ test('LN3 文本左、状态操作居中、数字右等宽', () => {
   assert.match(html, /#driveTable td\.ops \{[^}]*text-align: right/);
 });
 test('LN4 默认操作与主操作同规格，危险是描边变体', () => {
-  assert.doesNotMatch(html, /\bbtn-(?:mini|md|lg)\b/);
-  assert.match(html, /\.btn \{[^}]*height: 28px; padding: 0 var\(--sp-2\)/);
-  assert.match(html, /\.btn-sm \{ height: 28px; padding: 0 var\(--sp-2\)/);
+  assert.doesNotMatch(html, /\bbtn-(?:mini|md)\b/);
+  assert.match(html, /\.btn-lg \{ height: 44px/);
+  assert.match(html, /\.btn \{[^}]*height: 36px; padding: 0 var\(--sp-3\)/);
+  assert.match(html, /\.btn-sm \{ height: 32px; padding: 0 var\(--sp-2\)/);
   assert.match(html, /\.btn\.btn-danger \{[^}]*border-color:[^}]*background: var\(--card\)/);
 });
 test('LN5 普通布局间距不再硬编码 12/14px', () => {

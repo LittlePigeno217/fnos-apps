@@ -330,7 +330,7 @@ test("Y3 主操作与「添加配对」统一 btn-sm 尺寸类", () => {
   assert.match(buttons[0], /\bbtn-sm\b/, "添加按钮声明 btn-sm");
   assert.match(buttons[0], /onclick="addMappingCard\(\)"/, "添加按钮动作不变");
   const sm = cssBlockAt(html, "\n  .btn-sm {");
-  assert.match(sm, /height:\s*28px/, "btn-sm 高 28px");
+  assert.match(sm, /height:\s*32px/, "btn-sm 高 28px");
   assert.match(sm, /padding:\s*0 var\(--sp-2\)/, "btn-sm 内边距用 --sp-2");
   assert.match(sm, /font-size:\s*var\(--fs-12\)/, "btn-sm 字号走 --fs-12");
 });

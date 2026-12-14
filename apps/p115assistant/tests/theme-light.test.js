@@ -217,7 +217,7 @@ test("L4 三档主题：首帧脚本 + localStorage + 跟随系统 + 按钮态",
 // ── L5：组件级覆盖 ────────────────────────────────────────────
 test("L5 组件级覆盖：toast 字色与开关球", function () {
   assert.match(html, /html\[data-theme="light"\] \.toast \{ color: var\(--ink\);/, "亮色 toast 必须改深字，否则白字白底");
-  assert.match(html, /html\[data-theme="light"\] \.switch \.track::after \{ background: var\(--card\);/, "亮色开关球必须改白");
+  assert.match(html, /html\[data-theme="light"\] \.switch \.track::after \{ background: white;/, "亮色开关球必须改白");
   // 覆盖规则要写在基准规则之后，既符合层叠直觉，也不打乱既有测试对规则切片的假设
   assert.ok(html.indexOf("html[data-theme=\"light\"] .toast ") > html.indexOf(".toast-err {"), "覆盖规则应在 .toast-err 之后");
 });
