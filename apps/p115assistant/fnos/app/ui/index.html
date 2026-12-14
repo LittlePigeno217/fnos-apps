@@ -1818,10 +1818,6 @@
   .mapping-manager .table td { padding: 6px 8px; font-size: 12px; border-bottom: 1px solid var(--border); }
   .mapping-manager .table tr:last-child td { border-bottom: 0; }
 
-  .mq-row { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:var(--sp-2); align-items:center; padding:8px 0; border-bottom:1px solid var(--border); font-size:12px; }
-  .mq-row:last-child { border-bottom:0; }
-  .mq-name { font-family:ui-monospace,Menlo,monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .mq-meta { color:var(--muted); font-size:11px; }
   #strmPendingDialog { z-index: 160; }
   #uiDialog, #nameDialog { z-index: 180; }
 </style>
@@ -2311,16 +2307,6 @@
                 <button class="btn" id="strmOnceRunBtn" onclick="withBusy(this,()=>runStrmOnce())" disabled>生成一次</button>
               </div>
             </div>
-          </div>
-          <div class="seg ui-card" id="mediaQueueCard">
-            <div class="card-header">
-              <span>待删除清单（媒体文件消失）</span>
-              <span class="grow"></span>
-              <span class="muted" id="mediaQueueSummary">0 条</span>
-              <button class="btn btn-sm" onclick="loadMediaQueue()">刷新</button>
-            </div>
-            <p class="seg-note" style="margin:0">只挂清单，不会自动删除；连续缺失满 3 轮（约 3 分钟）才显示，等待期内媒体回来会自动撤销。</p>
-            <div id="mediaQueueList"></div>
           </div>
           <details class="fold strm-advanced" id="strmAdvanced">
             <summary>进阶（状态表对比、重传记录）</summary>
@@ -5725,7 +5711,7 @@ document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{
   else { stopDupQueuePoll(); stopDupCloudPolls(); closeDupGroupDialog(false); }
   if (b.dataset.tab === "upload"){ loadMappings(); loadExtensions(); startWatchPolling(); uploadStatus(); }
   if (b.dataset.tab === "settings"){ loadMappings(); loadExtensions(); loadStrmMappings(); startStrmDeletePoll(); startWatchPolling(); }
-  if (b.dataset.tab === "link"){ loadStrmMappings(); startStrmDeletePoll(); void resumeStrmJob(); void loadRetransfer(); void loadProjectionCompare(); loadMediaQueue(); setInterval(loadMediaQueue, 10000); }
+  if (b.dataset.tab === "link"){ loadStrmMappings(); startStrmDeletePoll(); void resumeStrmJob(); void loadRetransfer(); void loadProjectionCompare(); }
   if (b.dataset.tab === "signin"){ refreshSigninRange(); refreshSigninStatus(); }
   // T7：autofocus 只对初始可见元素生效；切到含文本输入的面板时聚焦首个主输入
   const paneEl = el("tab-"+b.dataset.tab);
@@ -7607,27 +7593,6 @@ async function refreshStrmPage(){
   try { if (typeof loadRetransfer === "function") await loadRetransfer(); } catch (e) {}
   try { if (typeof refreshStrmStatus === "function") await refreshStrmStatus(); } catch (e) {}
   showToast("已刷新", true);
-}
-async function loadMediaQueue(){
-  const r = await call("strm_delete_queue");
-  const box = el("mediaQueueList"); if (!box) return;
-  const sum = el("mediaQueueSummary");
-  if (!r || !r.success || !r.data){ box.innerHTML = '<div class="muted" style="padding:8px 0">读取失败</div>'; return; }
-  const d = r.data, items = Array.isArray(d.items) ? d.items : [];
-  if (sum) sum.textContent = items.filter(x=>x.state==="pending").length + " 条待删除 · 等待期 " + (d.grace_hours || 24) + " 小时";
-  if (!items.length){ box.innerHTML = '<div class="muted" style="padding:8px 0">暂无条目。只有本地曾真实存在过媒体文件、之后消失的才会进这里。</div>'; return; }
-  box.innerHTML = "";
-  for (const it of items.slice().reverse().slice(0, 200)){
-    const row = document.createElement("div"); row.className = "mq-row";
-    const stateText = it.state === "pending" ? "待到 " + String(it.due_at || "").slice(0,16).replace("T"," ") : (it.state === "cancelled" ? "已撤销" : it.state);
-    row.innerHTML = '<div><div class="mq-name" title="'+escAttr(it.media_path||"")+'">'+esc(String(it.media_path||"").split("/").pop())+'</div>'
-      + '<div class="mq-meta">'+esc(stateText)+' · 缺失确认 '+(Number(it.missing_checks)||0)+' 轮</div></div>'
-      + '<span class="pill neutral">'+esc(it.state||"")+'</span>'
-      + (it.state==="pending" ? '<button class="btn btn-sm" data-mq-cancel="'+escAttr(it.id)+'">撤销</button>' : '<span></span>');
-    const btn = row.querySelector("[data-mq-cancel]");
-    if (btn) btn.onclick = async function(){ const rr = await call("strm_delete_queue_cancel","POST",{id:this.getAttribute("data-mq-cancel")}); if(rr&&rr.success) loadMediaQueue(); else if(window.showToast) showToast((rr&&rr.message)||"撤销失败", false); };
-    box.appendChild(row);
-  }
 }
 async function loadStrmMappings(){
   const r = await call("strm_mappings");

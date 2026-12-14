@@ -3108,14 +3108,6 @@ class Server {
     this._uploadStrmRiskRetryTimer = null; // 冷却期兜底同步的「延后补跑」定时器（每轮冷却最多 1 次）
     this._strmRiskRetryUsed = false;       // 当前冷却周期是否已用掉那次延后补跑
     this._strmDeleteWatcher = new StrmDeleteWatcher(this); // STRM 反向删除（本地 .strm 消失 → 网盘进回收站）
-    // 媒体消失 → 延迟删除清单（只检测与挂清单，不执行删除）
-    try {
-      const { MediaMissingQueue } = require("./media-missing");
-      this._mediaMissingQueue = new MediaMissingQueue(this);
-      this._mediaMissingQueue.start();
-    } catch (err) {
-      this._mediaMissingQueue = null;
-    }
     // P0-4：删除意图台账（关闭态也记录）。只读写自有 JSON，绝不调用 115。
     // 懒加载：首次用到才创建，避免纯读配置路径产生 IO。
     this._intentLedger = null;
@@ -5479,17 +5471,7 @@ class Server {
     }).catch(() => {});
   }
 
-  strmDeleteQueue() {
-    if (!this._mediaMissingQueue) return error("媒体消失检测未初始化");
-    return ok(this._mediaMissingQueue.status());
-  }
 
-  strmDeleteQueueCancel(payload) {
-    if (!this._mediaMissingQueue) return error("媒体消失检测未初始化");
-    const id = String((payload || {}).id || "");
-    if (!id) return error("缺少清单 id");
-    return this._mediaMissingQueue.cancel(id) ? ok(undefined, "已从清单撤销") : error("清单项不存在");
-  }
 
 
 
