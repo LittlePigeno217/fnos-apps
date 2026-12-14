@@ -33,6 +33,7 @@ function harness(results, gate) {
   const calls = [];
   const el = (id) => els[id] ||= {
     textContent: "", disabled: false, attrs: Object.create(null),
+    classList: { add(){}, remove(){}, toggle(){}, contains(){ return false; } },
     setAttribute(k, v) { this.attrs[k] = v; },
     removeAttribute(k) { delete this.attrs[k]; },
     getAttribute(k) { return this.attrs[k]; },
@@ -58,7 +59,7 @@ test("S1 结构：设置页有吸顶保存条，按钮默认禁用", () => {
   assert.match(settings, /id="settingsSaveBar"/, "应有吸顶保存条");
   assert.match(settings, /id="saveAllBtn"[\s\S]*?disabled>保存全部更改</, "按钮默认禁用且文案正确");
   assert.match(html, /\.settings-savebar {\s*position:\s*fixed;/, "保存条固定在底部");
-  assert.match(html, /id="settingsSaveBar" hidden/, "没有改动时不显示");
+  assert.match(settings, /id="settingsDirtyHint">没有需要保存的更改</, "无改动时给出明确说明");
 });
 
 test("S2 脏计数：按区块数显示，清脏后递减", () => {

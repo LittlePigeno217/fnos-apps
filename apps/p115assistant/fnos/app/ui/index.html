@@ -2424,7 +2424,7 @@
               <span class="grow"></span>
               <span class="muted" id="appCfgStatus"></span>
               <button class="btn" id="testNotifyBtn" onclick="testNotify()">发送测试通知</button>
-              <button class="btn primary" id="appSaveBtn" onclick="withBusy(this,()=>saveNotifyCfg())">保存通知</button>
+              <button class="btn" id="appSaveBtn" onclick="withBusy(this,()=>saveNotifyCfg())">保存通知</button>
             </div>
           </div>
           <div class="settings-group" id="advUploadExt">
@@ -2504,7 +2504,7 @@
               <span class="muted" id="advExtResult"></span>
               <button class="btn" onclick="restoreDefaultExtensions()">恢复默认</button>
               <span class="muted" id="uploadCfgStatus"></span>
-              <button class="btn primary" id="uploadSaveBtn" onclick="withBusy(this,()=>saveUploadCfg())">保存上传</button>
+              <button class="btn" id="uploadSaveBtn" onclick="withBusy(this,()=>saveUploadCfg())">保存上传</button>
             </div>
             <details class="mapping-manager" id="mappingManager">
               <summary>
@@ -2607,7 +2607,7 @@
             <div class="setting-row save-row">
               <span class="grow"></span>
               <span class="muted" id="strmCfgStatus"></span>
-              <button class="btn primary" id="strmSaveBtn" onclick="withBusy(this,()=>saveStrmCfg())">保存 STRM</button>
+              <button class="btn" id="strmSaveBtn" onclick="withBusy(this,()=>saveStrmCfg())">保存 STRM</button>
             </div>
             
             <div class="dialog-backdrop" id="strmPendingDialog" hidden>
@@ -2676,8 +2676,8 @@
               </div>
             </div>
           </div>
-          <div class="settings-savebar" id="settingsSaveBar" hidden>
-            <span class="muted" id="settingsDirtyHint">全部更改已保存</span>
+          <div class="settings-savebar" id="settingsSaveBar">
+            <span class="muted" id="settingsDirtyHint">没有需要保存的更改</span>
             <span class="grow"></span>
             <button class="btn primary" id="saveAllBtn" type="button" onclick="withBusy(this,()=>saveAllCfg())" disabled>保存全部更改</button>
           </div>
@@ -6279,6 +6279,7 @@ async function loadExtensions(){
 const SAVE_BTN = { upload:"uploadSaveBtn", signin:"signinSaveBtn", strm:"strmSaveBtn", settings:"runSaveBtn", notify:"appSaveBtn" };
 const SAVE_STATUS = { upload:"uploadCfgStatus", signin:"signinCfgStatus", strm:"strmCfgStatus", settings:"runCfgStatus", notify:"appCfgStatus" };
 const AREA_NAME = { settings:"运行", notify:"通知", upload:"上传", strm:"STRM", signin:"签到" };
+const SAVE_LABEL = { settings:"保存运行", notify:"保存通知", upload:"保存上传", strm:"保存 STRM", signin:"保存" };
 const DIRTY = new Set();
 const SAVE_FN = {
   settings:()=>saveRunCfg({ silent:true }),
@@ -6309,28 +6310,28 @@ function enhanceSettingDesc(root){
 function updateDirtySummary(){
   const n = DIRTY.size, btn = el("saveAllBtn"), hint = el("settingsDirtyHint");
   const bar = el("settingsSaveBar");
-  if (bar) bar.hidden = n === 0;   // 有改动才出现，避免常驻占位
+  if (bar) bar.hidden = false;   // 底部条常显：无改动时给出明确说明，而不是消失
   if (typeof document !== "undefined" && document.body) document.body.classList.toggle("has-savebar", n > 0);
   if (btn){
     btn.disabled = n === 0;
     btn.textContent = n === 0 ? "保存全部更改" : "保存全部更改（" + n + " 处）";
   }
   if (hint){
-    hint.textContent = n === 0 ? "全部更改已保存"
+    hint.textContent = n === 0 ? "没有需要保存的更改"
       : "有 " + n + " 个区块未保存：" + Array.from(DIRTY).map(a=>AREA_NAME[a]||a).join("、");
   }
 }
 function markDirty(area){
   DIRTY.add(area);
   const b = el(SAVE_BTN[area]), st = el(SAVE_STATUS[area]);
-  if (b) b.textContent = "保存设置（有更改）";
+  if (b){ b.textContent = SAVE_LABEL[area] || "保存设置"; b.classList.add("primary"); }
   if (st) st.textContent = "有未保存的更改";
   updateDirtySummary();
 }
 function clearDirty(area, silent){
   DIRTY.delete(area);
   const b = el(SAVE_BTN[area]), st = el(SAVE_STATUS[area]);
-  if (b) b.textContent = "保存设置";
+  if (b){ b.textContent = SAVE_LABEL[area] || "保存设置"; b.classList.remove("primary"); }
   if (st) st.textContent = "";
   updateDirtySummary();
   if (silent !== true) showToast("已保存",true);
