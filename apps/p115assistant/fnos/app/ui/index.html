@@ -2669,8 +2669,8 @@
               </div>
             </div>
           </div>
-          <div class="settings-savebar" id="settingsSaveBar">
-            <span class="muted" id="settingsDirtyHint">没有需要保存的更改</span>
+          <div class="settings-savebar" id="settingsSaveBar" hidden>
+            <span class="muted" id="settingsDirtyHint">全部更改已保存</span>
             <span class="grow"></span>
             <button class="btn primary" id="saveAllBtn" type="button" onclick="withBusy(this,()=>saveAllCfg())" disabled>保存全部更改</button>
           </div>
@@ -6284,14 +6284,14 @@ const SAVE_FN = {
 function updateDirtySummary(){
   const n = DIRTY.size, btn = el("saveAllBtn"), hint = el("settingsDirtyHint");
   const bar = el("settingsSaveBar");
-  if (bar) bar.hidden = false;   // 底部条常显：无改动时给出明确说明，而不是消失
+  if (bar) bar.hidden = n === 0;   // 有改动才出现，无改动整条隐藏
   if (typeof document !== "undefined" && document.body) document.body.classList.toggle("has-savebar", n > 0);
   if (btn){
     btn.disabled = n === 0;
     btn.textContent = n === 0 ? "保存全部更改" : "保存全部更改（" + n + " 处）";
   }
   if (hint){
-    hint.textContent = n === 0 ? "没有需要保存的更改"
+    hint.textContent = n === 0 ? "全部更改已保存"
       : "有 " + n + " 个区块未保存：" + Array.from(DIRTY).map(a=>AREA_NAME[a]||a).join("、");
   }
 }
