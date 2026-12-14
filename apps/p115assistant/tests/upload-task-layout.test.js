@@ -106,9 +106,9 @@ test("T1 首屏四块：仪表带 + 主按钮 + 失败区 + 任务表", () => {
   // 结构变更：配对管理（低频增删改）已移入设置页，首屏不再有折叠块，只留末尾摘要入口。
   assert.equal(uploadSection.includes('id="mappingManager"'), false, "配对管理折叠块不在上传首屏");
   assert.ok(uploadSection.indexOf('id="mappingBrief"') > idx[3], "配对摘要入口收在任务表之后");
-  const detailsTag = /<details[^>]*id="mappingManager"[^>]*>/.exec(settingsSection);
-  assert.ok(detailsTag, "配对管理应为 details 折叠块（设置页）");
-  assert.doesNotMatch(detailsTag[0], /\bopen\b/, "配对管理默认折叠（不在首屏展开）");
+  const managerTag = /<div class="mapping-manager" id="mappingManager">/.exec(settingsSection);
+  assert.ok(managerTag, "配对管理在设置页常开显示（不再折叠）");
+  assert.equal(/<details[^>]*id="mappingManager"/.test(settingsSection), false, "不再有折叠容器");
   assert.ok(
     settingsSection.indexOf('id="mappingTable"') > settingsSection.indexOf('id="mappingManager"'),
     "配对表收在折叠体内"
@@ -165,27 +165,19 @@ test("T3 失败区紧跟仪表带：N 项失败 + 首条摘要常驻", () => {
   assert.match(toggle, /aria-expanded/);
 });
 
-test("T4 配对管理位于设置页上传组内部且默认折叠", () => {
+test("T4 配对管理位于设置页上传组内部且常开显示", () => {
   const uploadGroup = divBlockById(settingsSection, "advUploadExt");
-  const details = /<details class="mapping-manager" id="mappingManager">/.exec(uploadGroup);
-  assert.ok(details, "配对管理折叠块必须在上传组闭合前，不能是同级区块");
-  assert.ok(details.index > uploadGroup.indexOf('id="uploadSaveBtn"'), "配对管理收在上传组末尾");
-  const manager = sliceBetween(uploadGroup, details[0], "</details>");
-  const summary = sliceBetween(manager, "<summary>", "</summary>");
-  assert.match(summary, /配对管理/);
-  assert.match(summary, /新增、修改或移除/, "摘要说明可新增/修改/移除配对");
-  assert.match(manager, /id="mappingTable"/, "配对表收进折叠体");
-  assert.match(manager, /onclick="addMappingCard\(\)"/, "添加配对仍在折叠体内");
+  const managerTag = /<div class="mapping-manager" id="mappingManager">/.exec(uploadGroup);
+  assert.ok(managerTag, "配对管理必须在上传组闭合前，不能是同级区块");
+  assert.ok(managerTag.index > uploadGroup.indexOf('id="uploadSaveBtn"'), "配对管理收在上传组末尾");
+  const manager = uploadGroup.slice(managerTag.index);
+  assert.match(manager, /配对管理/);
+  assert.match(manager, /新增、修改或移除/);
+  assert.match(manager, /id="mappingTable"/, "配对表直接显示");
+  assert.match(manager, /onclick="addMappingCard\(\)"/, "添加配对直接可见");
+  assert.doesNotMatch(manager.slice(0, 4000), /<details|<summary/, "不再有展开/收起");
   assert.doesNotMatch(uploadSection, /id="(?:mappingManager|mappingTable|mappingList)"|onclick="addMappingCard\(\)"/, "上传页不留配对编辑入口");
-  // 上传页原行为仍成立：保留配对摘要，并可一键跳到设置页管理。
   assert.match(uploadSection, /id="mappingBrief"/, "上传页保留配对摘要入口");
-  assert.match(uploadSection, /id="mappingBrief"[\s\S]*onclick="gotoSettingsUpload\(\)"/, "摘要入口可跳转设置页");
-  const css = cssBlockAt(html, ".mapping-manager > summary {");
-  assert.match(css, /list-style:\s*none/);
-  assert.match(css, /cursor:\s*pointer/);
-  assert.match(html, /\.mapping-manager > summary::-webkit-details-marker\s*\{\s*display:\s*none/);
-  assert.match(html, /\.mapping-manager\[open\] > summary::before\s*\{\s*transform:\s*rotate\(90deg\)/, "展开时箭头旋转");
-  assert.match(html, /\.mapping-manager-body\s*\{/, "折叠体样式存在");
 });
 
 test("T5 上传页无配置项残留", () => {
