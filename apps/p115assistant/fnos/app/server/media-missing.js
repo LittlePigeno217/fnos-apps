@@ -158,7 +158,11 @@ class MediaMissingQueue {
     });
   }
 
-  list() { return this.items; }
+  /** 清单可见条目：待删除需连续缺失满 3 轮；不足 3 轮只在内部计数，不展示。 */
+  _visibleItems() {
+    return this.items.filter((it) => (it.state === "pending" ? (Number(it.missing_checks) || 0) >= CONFIRM_ROUNDS : true));
+  }
+  list() { return this._visibleItems(); }
   cancel(id) {
     const it = this.items.find((x) => x.id === String(id));
     if (!it) return false;
@@ -172,8 +176,8 @@ class MediaMissingQueue {
       enabled: true, executing: false,
       grace_hours: this.graceHours(),
       last_tick_at: this._lastTickAt ? new Date(this._lastTickAt).toISOString() : "",
-      counts: this.items.reduce((a, it) => { a[it.state] = (a[it.state] || 0) + 1; return a; }, {}),
-      items: this.items,
+      counts: this._visibleItems().reduce((a, it) => { a[it.state] = (a[it.state] || 0) + 1; return a; }, {}),
+      items: this._visibleItems(),
     };
   }
 }

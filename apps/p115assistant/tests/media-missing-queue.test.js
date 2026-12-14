@@ -24,8 +24,14 @@ test("检测：基线→消失挂清单；回来自动撤销；不执行删除",
 
   fs.unlinkSync(media);                 // 模拟影视删了媒体
   await q.tick();
-  const it = q.items.find((x) => x.media_path === media);
-  assert.ok(it, "消失后应进清单");
+  let it = q.items.find((x) => x.media_path === media);
+  assert.ok(it, "内部应有检测计数");
+  assert.equal(q.list().some((x) => x.media_path === media), false, "缺失不足 3 轮不显示");
+  await q.tick(); await q.tick();
+  it = q.items.find((x) => x.media_path === media);
+  assert.ok(it, "消失后应有条目");
+  assert.equal(it.missing_checks >= 3, true, "连续缺失满 3 轮");
+  assert.equal(q.list().some((x) => x.media_path === media), true, "满 3 轮才在清单显示");
   assert.equal(it.state, "pending");
   assert.equal(it.grace_hours, 24, "默认等待 24 小时");
   assert.ok(Date.parse(it.due_at) > Date.now(), "未满等待期");
