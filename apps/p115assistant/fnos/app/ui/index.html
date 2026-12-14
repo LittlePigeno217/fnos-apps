@@ -2682,7 +2682,13 @@
           @keyframes lv2Shimmer { 0% { background-position:200% 0; } 100% { background-position:-200% 0; } }
           #lv2Root .lv2-foot { display:flex; justify-content:space-between; gap:var(--sp-2); padding:var(--sp-2) var(--sp-4) 0; font-size:11px; color:var(--muted,#9a9a9a); opacity:.75; flex-wrap:wrap; }
           @media (max-width:768px){ #lv2Root .lv2-row { grid-template-columns:62px 46px minmax(0,1fr); } #lv2Root .lv2-src { display:none; } }
-          @media (max-width:520px){ #lv2Root .lv2-search { margin-left:0; width:100%; } #lv2Root .lv2-body { height:calc(100vh - 340px); } }
+          @media (max-width:520px){
+            #lv2Root .lv2-toolbar { gap:var(--sp-1); }
+            #lv2Root .lv2-search { order:-1; margin-left:0; width:100%; }
+            #lv2Root .lv2-seg { max-width:100%; overflow-x:auto; }
+            #lv2Root .lv2-seg button { padding:3px 6px; font-size:11px; }
+            #lv2Root .lv2-body { height:calc(100vh - 470px); min-height:240px; }
+          }
         </style>
         <div class="page-head"><p class="page-desc">查看运行日志；按级别、来源、关键词筛选。</p></div>
         <div id="lv2Root">
