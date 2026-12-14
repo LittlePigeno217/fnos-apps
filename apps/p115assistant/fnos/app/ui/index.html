@@ -2567,6 +2567,7 @@
               <span class="muted" id="advExtResult"></span>
               <button class="btn" onclick="restoreDefaultExtensions()">恢复默认</button>
               <span class="muted" id="uploadCfgStatus"></span>
+              <button class="btn btn-sm" id="mappingDiscardBtn" hidden onclick="discardMappingChanges()">放弃配对改动</button>
               <button class="btn" id="uploadSaveBtn" onclick="withBusy(this,()=>saveUploadCfg())">保存上传</button>
             </div>
           </div>
@@ -6303,11 +6304,59 @@ let activeEditRef = null;       // 当前正在编辑的卡片对象引用（选
 // 导致「确认后不生效」。直接用对象引用，保存/重渲染均不受影响。
 function activeEditMapping(){ return activeEditRef; }
 function escAttr(s){ return esc(String(s ?? "")); }
+let _mappingOrig = null;          // 上次保存后的配对快照（JSON），用于放弃/回滚
+let _deletedMappingIds = [];      // 草稿中已移除、保存时才真正删除的 id
 async function loadMappings(){
   const r = await call("upload_mappings");
   mappingCards = (r.success && r.data && Array.isArray(r.data.mappings)) ? r.data.mappings : [];
+  for (const m of mappingCards) m._saved = true;
+  _mappingOrig = JSON.stringify(mappingCards);
+  _deletedMappingIds = [];
   renderMappingCards();
   return r;
+}
+/* 配对草稿：新增/改名/启停/换目录只改内存，点「保存上传」才落库 */
+function markMappingDraft(m){
+  if (m) m._saved = false;
+  markDirty("upload");
+  refreshMappingStatusCells();
+  var db = el("mappingDiscardBtn"); if (db) db.hidden = false;
+}
+function rollbackMappingDraft(){
+  if (_mappingOrig) {
+    try { mappingCards = JSON.parse(_mappingOrig); } catch (e) { /* 忽略 */ }
+    for (const m of mappingCards) m._saved = true;
+  }
+  _deletedMappingIds = [];
+  renderMappingCards();
+  refreshMappingStatusCells();
+}
+function discardMappingChanges(){
+  rollbackMappingDraft();
+  clearDirty("upload", true);
+  var db = el("mappingDiscardBtn"); if (db) db.hidden = true;
+  showToast("已放弃配对改动", true);
+}
+async function commitMappingDraft(){
+  // 先删后存：删除已移除的，再保存新增/改过的
+  for (const id of _deletedMappingIds) {
+    const r = await call("delete_upload_mapping", "POST", { id });
+    if (!r || !r.success) return { ok:false, reason:"移除配对失败：" + friendlyError(r) };
+  }
+  for (const m of mappingCards) {
+    if (!m || m._saved === true && m.id) continue;
+    const r = await call("save_upload_mapping", "POST", {
+      id: m.id || "",
+      name: m.name || "未命名配对",
+      source: m.source || "",
+      target_cid: m.target_cid || "0",
+      target_path: m.target_path || "/",
+      enabled: m.enabled !== false,
+    });
+    if (!r || !r.success) return { ok:false, reason:"保存配对失败：" + friendlyError(r) };
+    if (!m.id && r.data && r.data.id) m.id = r.data.id;
+  }
+  return { ok:true };
 }
 // 上传页只读摘要 → 跳到设置页「上传」组管理配对
 function gotoSettingsUpload(){
@@ -6422,6 +6471,27 @@ async function uploadDeleteSourceOverlap(){
   return null;
 }
 async function saveUploadCfg(opts){
+  // 配对草稿先落库；失败回滚 UI 到上次保存的配对（其它上传设置不提交）
+  try {
+    const hasDraft = _deletedMappingIds.length > 0 || mappingCards.some((m) => m && (m._saved === false || !m.id));
+    if (hasDraft) {
+      const cr = await commitMappingDraft();
+      if (!cr.ok) {
+        rollbackMappingDraft();
+        showErrorBar("upload", cr.reason, "upload");
+        const st = el("uploadCfgStatus"); if (st) { st.textContent = cr.reason; st.style.color = "var(--danger)"; }
+        return { ok:false, reason:cr.reason };
+      }
+      await loadMappings();
+      refreshWatchStatus();
+      var db = el("mappingDiscardBtn"); if (db) db.hidden = true;
+    }
+  } catch (err) {
+    rollbackMappingDraft();
+    const msg = "保存配对失败：" + (err && err.message ? err.message : err);
+    showErrorBar("upload", msg, "upload");
+    return { ok:false, reason:msg };
+  }
   const e1 = validateField(el("mediaExtensions")), e2 = validateField(el("sidecarExtensions"));
   if (e1 || e2){ const msg = "请先修正表单：" + (e1 || e2); showErrorBar("upload", msg, "upload"); return { ok:false, reason:msg }; }
   const updates = {
@@ -6964,7 +7034,7 @@ function mappingRowEl(m){
     if (nameInput.hidden) return;
     if (commit){
       const v = nameInput.value.trim() || "未命名配对";
-      if (v !== m.name){ m.name = v; saveMappingCard(m); }
+      if (v !== m.name){ m.name = v; markMappingDraft(m); }
       nameView.textContent = m.name || "未命名配对";
       nameView.title = (m.name || "未命名配对") + "（点重命名）";
     } else {
@@ -6980,7 +7050,7 @@ function mappingRowEl(m){
   });
   nameInput.addEventListener("blur", ()=>endNameEdit(true));
   const ena = tr.querySelector('input[data-field="enabled"]');
-  ena.addEventListener("change", ()=>{ m.enabled = ena.checked; saveMappingCard(m); refreshMappingStatusCells(); });
+  ena.addEventListener("change", ()=>{ m.enabled = ena.checked; markMappingDraft(m); refreshMappingStatusCells(); });
   const editBtn = tr.querySelector('[data-act="edit"]');
   editBtn.addEventListener("click", ()=>{
     const on = !tr.classList.contains("editing");
@@ -6995,10 +7065,11 @@ function mappingRowEl(m){
         "能恢复：重新添加同样的配对即可。",
       okText: "移除配对",
     })) return;
-    if(m.id) await call("delete_upload_mapping", "POST", { id: m.id });
+    if(m.id) _deletedMappingIds.push(String(m.id));
     mappingCards = mappingCards.filter(x => String(x.id) !== String(m.id));
     renderMappingCards();
-    try { refreshWatchStatus(); } catch (e) {}
+    markDirty("upload");
+    var db = el("mappingDiscardBtn"); if (db) db.hidden = false;
   });
   tr.querySelector('[data-act="pick-src"]').addEventListener("click", ()=>{ activeStrmRef = null; activeEditRef = m; onceMode = null; openSrcPicker(); });
   tr.querySelector('[data-act="pick-tgt"]').addEventListener("click", ()=>{ activeStrmRef = null; activeEditRef = m; onceMode = null; openTargetPicker(); });
@@ -7067,35 +7138,10 @@ function refreshMappingStatusCells(){
 }
 
 async function saveMappingCard(m){
-  _lastMappingSave = m;
-  const r = await call("save_upload_mapping", "POST", {
-    id: m.id || "",
-    name: m.name || "未命名配对",
-    source: m.source || "",
-    target_cid: m.target_cid || "0",
-    target_path: m.target_path || "/",
-    enabled: m.enabled !== false,
-  });
-  if (r.success) {
-    m._saved = true;
-    showToast("已保存", true);   // 轻提示挂 body，不占布局；失败才动错误条
-    try { refreshWatchStatus(); } catch (e) {}
-    const bar = el("uploadErrorBar");
-    const btn = bar && bar.querySelector("button");
-    if (btn && btn.getAttribute("data-retry") === "mappingSave") hideErrorBar("upload");
-    if (!m.id && r.data && r.data.id) {
-      m.id = r.data.id;   // 新卡片拿到正式 id → 重渲染以绑定后续编辑
-      renderMappingCards();
-    } else {
-      renderTaskRows();   // 改名/改目标后任务总览同步可见
-      refreshMappingStatusCells();
-    }
-  } else {
-    m._saved = false;
-    showErrorBar("upload", "保存失败：" + friendlyError(r), "mappingSave");
-    refreshMappingStatusCells();
-  }
+  if (m) markMappingDraft(m);
+  return saveUploadCfg({ silent: true });
 }
+
 
 // 局部刷新行内显示的源目录/目标目录（确认选择后立即可见，不整表重渲染）
 function refreshMappingCard(m){ paintMappingTarget(m); }
@@ -7103,6 +7149,8 @@ async function addMappingCard(){
   const m = { id: "", name: "新配对 " + (mappingCards.length + 1), source: "", target_cid: "0", target_path: "/", enabled: true, _saved: false };
   mappingCards.push(m);
   renderMappingCards();
+  markDirty("upload");
+  var db0 = el("mappingDiscardBtn"); if (db0) db0.hidden = false;
   const views = el("mappingList").querySelectorAll('tr.upload-map-row [data-role="name-view"]');
   const last = views[views.length - 1];
   if (last) last.click();   // 新行自动进入重命名态
@@ -7411,7 +7459,7 @@ function srcConfirm(){
   const sm = activeStrmEdit();
   if (sm) { sm.target_dir = fullPath; saveStrmCard(sm); refreshStrmCard(sm); closeSrcPicker(); return; }
   const m = activeEditMapping();
-  if (m) { m.source = fullPath; saveMappingCard(m); refreshMappingCard(m); }
+  if (m) { m.source = fullPath; markMappingDraft(m); refreshMappingCard(m); }
   closeSrcPicker();
 }
 let targetCid = "0";            // 当前选中目标目录 id（0=根）
@@ -7474,7 +7522,7 @@ function targetConfirm(){
   const sm = activeStrmEdit();
   if (sm) { sm.source_cid = targetCid; sm.source_name = el("targetCrumb").textContent; saveStrmCard(sm); refreshStrmCard(sm); closeTargetPicker(); return; }
   const m = activeEditMapping();
-  if (m) { m.target_cid = targetCid; m.target_path = el("targetCrumb").textContent; saveMappingCard(m); refreshMappingCard(m); }
+  if (m) { m.target_cid = targetCid; m.target_path = el("targetCrumb").textContent; markMappingDraft(m); refreshMappingCard(m); }
   closeTargetPicker();
 }
 

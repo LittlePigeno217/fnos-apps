@@ -257,7 +257,8 @@ test("X1 操作列不再有行内「已保存」文本及写入逻辑", () => {
 
 test("X2 保存成功改 toast，提示挂 body 不占表格布局", () => {
   const saveFn = fnSourceFor(html, "saveMappingCard");
-  assert.match(saveFn, /showToast\(\s*"已保存"\s*,\s*true\s*\)/, "成功提示走 showToast");
+  assert.match(saveFn, /saveUploadCfg/, "配对改成草稿后由「保存上传」统一提交");
+  assert.match(html, /showToast\("已保存",\s*true\)/, "成功提示走 showToast");
   const toastFn = fnSourceFor(html, "showToast");
   assert.match(toastFn, /document\.body\.appendChild\(/, "toast 挂 body（表格外）");
   assert.match(toastFn, /setTimeout\(/, "toast 自动消失");
