@@ -9984,7 +9984,7 @@ window.dispatchEvent(new Event("trimapp-ready"));
       var text=filtered().map(function(e){ return new Date(e.time).toISOString()+" ["+e.level.toUpperCase()+"] ["+e.source+"] "+e.message; }).join("\n");
       var a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([text],{type:"text/plain;charset=utf-8"})); a.download="p115-logs-"+new Date().toISOString().slice(0,19).replace(/[:T]/g,"-")+".log"; a.click(); setTimeout(function(){URL.revokeObjectURL(a.href);},2000);
     };
-    byId("lv2ClearBtn").onclick=function(){ if(!window.confirm("清空日志缓冲？历史源文件不会被删除。")) return; Promise.resolve(window.call ? window.call("logs_clear","POST",{}) : null).then(function(r){ if(r&&r.success){ items=[]; lastId=0; render(); if(window.showToast) showToast("已清空",true); } }); };
+    byId("lv2ClearBtn").onclick=function(){ if(!window.confirm("清空日志缓冲？历史源文件不会被删除。")) return; Promise.resolve(window.call ? window.call("logs_clear","POST",{from:"页面"}) : null).then(function(r){ if(r&&r.success){ items=[]; lastId=0; render(); if(window.showToast) showToast("已清空",true); } }); };
     fetchLogs(true); startPoll();
   }
   if (document.readyState==="loading") document.addEventListener("DOMContentLoaded", init); else init();

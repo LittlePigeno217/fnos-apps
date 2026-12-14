@@ -11678,11 +11678,20 @@ class Server {
     });
   }
 
-  /** 日志页 v2：清空（只清内存环与 logs-v2.ndjson；历史源文件保持只读不动）。 */
-  logsClear() {
+  /** 日志页 v2：清空（只清内存环与 logs/app.log；历史 .legacy 与 records 保持不动）。 */
+  logsClear(payload) {
     if (!this._logStore) return error("日志账本未初始化");
+    const p = payload && typeof payload === "object" ? payload : {};
+    const from = String(p.from || p.source || "").trim() || "接口";
+    const before = this._logStore.entries.length;
     this._logStore.clear();
-    return ok({ cleared: true });
+    const after = this._logStore.entries.length;
+    // 审计写进「清空后」的日志：谁清的、清了多少、什么时候，可追溯
+    this.recordLog(
+      `日志已清空：来源=${from}，清空前 ${before} 条，清空后 ${after} 条，时间=${new Date().toISOString()}`,
+      "INFO", "SYSTEM"
+    );
+    return ok({ cleared: true, before, after, from });
   }
 
   recordLog(text, level = "INFO", source = "", event = "", taskId = null) {

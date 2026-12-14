@@ -1,7 +1,7 @@
 {
   "version": "2.0.7",
-  "commit": "06bde1b",
-  "generated_at": "2026-12-14T10:02:46Z",
+  "commit": "e5f547e",
+  "generated_at": "2026-12-14T10:09:02Z",
   "files": {
     "server/auto-delete-runs.js": {
       "sha256": "a28f823e79a19e7793ce21db3b7274518db46e86129cbcb9f6d02d90d73cadbf",
@@ -72,8 +72,8 @@
       "size": 7898
     },
     "server/server.js": {
-      "sha256": "1c020b06725ed1f3dd59e33b7d1928392a5ff12de3603cdd546042e8e1301410",
-      "size": 582583
+      "sha256": "a2188b95157ba5798d1db80cd7c93e358a55dcd94c92d18b4ad54ef1cf339ac1",
+      "size": 583131
     },
     "server/shadow.js": {
       "sha256": "72c3597a30dfef0c8db993c80afecbfb9578be564182e5b6275639c50675cba9",
@@ -96,8 +96,8 @@
       "size": 7923
     },
     "www/index.html": {
-      "sha256": "b9cc8b0247bba12d97ab025420723c1ce8c301289bf732ae508d6d902945011d",
-      "size": 460862
+      "sha256": "55976bd4942320e5d41bd88cb297de05816803a5bbda29116aca73d258fee5b8",
+      "size": 460875
     },
     "www/qrcode.js": {
       "sha256": "18ae399f81182bc9de916e9c77b195df20cc58d6f2d55a62b085a299f1bf1780",
