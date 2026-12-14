@@ -1828,6 +1828,20 @@
 
   #strmPendingDialog { z-index: 160; }
   #uiDialog, #nameDialog { z-index: 180; }
+
+  /* SearchInput：36px + surface2 底 + 左侧放大镜 + 有值清除（对齐 Momo） */
+  .search-input { position:relative; display:flex; align-items:center; min-width:0; }
+  .search-input > input { width:100%; height:36px; padding:0 32px 0 34px; border:1px solid var(--border); border-radius:8px; background:var(--surface-2); color:var(--ink); font:inherit; font-size:12px; }
+  .search-input > input::placeholder { color:var(--muted); opacity:.6; }
+  .search-input .search-ico { position:absolute; left:11px; width:14px; height:14px; color:var(--muted); pointer-events:none; }
+  .search-input .search-clear { position:absolute; right:6px; border:0; background:none; color:var(--muted); font-size:16px; line-height:1; padding:4px; cursor:pointer; }
+  /* Dialog：统一头/体/脚内距 + fade-up */
+  @keyframes momoFadeUp { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:none; } }
+  .dialog-head { padding:16px 20px !important; }
+  .dialog-body { padding:0 20px 16px !important; max-height:70vh; overflow-y:auto; }
+  .dialog-foot { padding:0.75rem 20px 0.875rem !important; }
+  .ui-dialog { padding:20px; animation:momoFadeUp .35s ease both; }
+  .ui-dialog-actions { padding-top:0.875rem; }
 </style>
 </head>
 <body>
@@ -2705,7 +2719,7 @@
             <div class="lv2-seg" id="lv2Source" role="group" aria-label="来源">
               <button data-v="all" class="on">全部</button><button data-v="SYSTEM">系统</button><button data-v="UPLOAD">上传</button><button data-v="STRM">STRM</button><button data-v="LINK">取链</button><button data-v="CONFIG">配置</button>
             </div>
-            <input class="lv2-search" id="lv2Search" type="search" placeholder="搜索消息…">
+            <span class="search-input" style="width:260px;max-width:100%"><svg class="search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input class="lv2-search" id="lv2Search" type="search" placeholder="搜索消息…"><button type="button" class="search-clear" hidden aria-label="清除搜索">×</button></span>
             <button class="btn btn-sm" id="lv2LiveBtn">暂停</button>
             <button class="btn btn-sm" id="lv2ExportBtn">导出</button>
             <button class="btn btn-sm btn-danger" id="lv2ClearBtn">清空</button>
@@ -2840,7 +2854,7 @@
             <summary><span id="dupSuppressNote">抑制清单</span> <span class="dup-orphans-toggle">查看</span></summary>
             <p class="muted" id="dupSuppressIntro" style="margin:var(--sp-2) 0 0 0;font-size:12px">这里是被删除过的 STRM 记录：有它在，同步时不会再把这些文件生成回来，也不会再出现在查重提示里。移除记录不会删除网盘文件。</p>
             <div class="field-row" id="dupSuppressTools" style="margin-top:var(--sp-2);gap:var(--sp-2);align-items:center">
-              <input class="input" id="dupSuppressSearch" type="search" placeholder="按路径筛选…" oninput="renderDupSuppressList()" style="flex:1 1 220px;min-width:0">
+              <span class="search-input" style="flex:1 1 220px;min-width:0"><svg class="search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="dupSuppressSearch" type="search" placeholder="按路径筛选…" oninput="renderDupSuppressList()"><button type="button" class="search-clear" hidden aria-label="清除搜索">×</button></span>
               <span class="muted" id="dupSuppressCount" style="font-size:12px"></span>
               <span class="grow"></span>
               <button class="btn btn-sm btn-danger" id="dupSuppressClearBtn" type="button" onclick="clearDupSuppress()" disabled>清空</button>
@@ -5634,6 +5648,22 @@ function initTheme(){
   });
 }
 
+document.addEventListener("input", function(ev){
+  const wrap = ev.target && ev.target.closest && ev.target.closest(".search-input");
+  if (!wrap) return;
+  const btn = wrap.querySelector(".search-clear");
+  if (btn) btn.hidden = !String(ev.target.value || "").trim();
+});
+document.addEventListener("click", function(ev){
+  const btn = ev.target && ev.target.closest && ev.target.closest(".search-clear");
+  if (!btn) return;
+  const wrap = btn.parentElement, input = wrap && wrap.querySelector("input");
+  if (!input) return;
+  input.value = "";
+  btn.hidden = true;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.focus();
+});
 async function boot(){
   initTheme();
   await refreshDrive();
