@@ -104,14 +104,14 @@ test("T1 首屏四块：仪表带 + 主按钮 + 失败区 + 任务表", () => {
   assert.match(top, /id="uploadMainBtn"/, "主操作在仪表带同行");
   assert.equal((top.match(/<button\b/g) || []).length, 1, "仪表带同行只允许唯一主操作按钮");
   // 结构变更：配对管理（低频增删改）已移入设置页，首屏不再有折叠块，只留末尾摘要入口。
-  assert.ok(uploadSection.indexOf('id="mappingManager"') > idx[3], "配对管理收在任务表之后，不占首屏");
-  assert.ok(uploadSection.indexOf('id="uploadMappingsCard"') > idx[3], "配对管理收在任务表之后");
-  const managerTag = /<div class="mapping-manager" id="mappingManager">/.exec(uploadSection);
+  assert.equal(uploadSection.includes('id="mappingManager"'), false, "配对管理折叠块不在上传首屏");
+  assert.ok(uploadSection.indexOf('id="mappingBrief"') > idx[3], "配对摘要入口收在任务表之后");
+  const managerTag = /<div class="mapping-manager" id="mappingManager">/.exec(settingsSection);
   assert.ok(managerTag, "配对管理在设置页常开显示（不再折叠）");
   assert.equal(/<details[^>]*id="mappingManager"/.test(settingsSection), false, "不再有折叠容器");
   assert.ok(
-    uploadSection.indexOf('id="mappingTable"') > uploadSection.indexOf('id="mappingManager"'),
-    "配对表在上传页配对区内"
+    settingsSection.indexOf('id="mappingTable"') > settingsSection.indexOf('id="mappingManager"'),
+    "配对表收在折叠体内"
   );
   assert.match(uploadSection, /id="riskBar"[^>]*hidden/, "风险条默认隐藏");
   assert.match(uploadSection, /id="uploadErrorBar"[^>]*hidden/, "错误条默认隐藏");
@@ -167,15 +167,15 @@ test("T3 失败区紧跟仪表带：N 项失败 + 首条摘要常驻", () => {
 
 test("T4 配对管理位于设置页上传组内部且常开显示", () => {
   const uploadGroup = divBlockById(settingsSection, "advUploadExt");
-  const managerTag = /<div class="mapping-manager" id="mappingManager">/.exec(uploadSection);
-  assert.ok(managerTag, "配对管理已回到上传页");
-  const manager = uploadSection.slice(managerTag.index);
+  const managerTag = /<div class="mapping-manager" id="mappingManager">/.exec(uploadGroup);
+  assert.ok(managerTag, "配对管理必须在上传组闭合前，不能是同级区块");
+  assert.ok(managerTag.index < uploadGroup.indexOf('id="uploadSaveBtn"'), "配对管理在保存按钮上方");
+  const manager = uploadGroup.slice(managerTag.index);
   assert.match(manager, /id="mappingTable"/, "配对表直接显示");
   assert.match(manager, /onclick="addMappingCard\(\)"/, "添加配对直接可见");
   assert.doesNotMatch(manager.slice(0, 4000), /<details|<summary/, "不再有展开/收起");
-  assert.match(uploadSection, /id="mappingManager"/, "配对管理已回到上传页");
-  assert.doesNotMatch(settingsSection, /id="mappingManager"/, "设置页不再有配对管理");
-  assert.match(uploadSection, /id="uploadMappingsCard"/, "上传页保留配对管理卡");
+  assert.doesNotMatch(uploadSection, /id="(?:mappingManager|mappingTable|mappingList)"|onclick="addMappingCard\(\)"/, "上传页不留配对编辑入口");
+  assert.match(uploadSection, /id="mappingBrief"/, "上传页保留配对摘要入口");
 });
 
 test("T5 上传页无配置项残留", () => {

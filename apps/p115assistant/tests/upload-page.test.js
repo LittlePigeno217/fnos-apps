@@ -67,7 +67,7 @@ const settingsSection = sliceBetween(html, 'id="tab-settings"', "</section>");
 const statusBar = sliceBetween(uploadSection, 'id="uploadStats"', "</div>");
 // 结构变更：配对管理是低频操作，已从上传页整体移入设置页（上传页只留 #mappingBrief
 // 摘要 + 「去设置页管理配对」跳转）。断言对象随之改为设置页，检查项本身不变。
-const mappingTable = sliceBetween(html, 'id="mappingTable"', "</table>");
+const mappingTable = sliceBetween(settingsSection, 'id="mappingTable"', "</table>");
 const CONFIG_IDS = [
   "uploadIncludeSidecars", "upConflict", "upRisk", "rateLimit",
   "mediaExtensions", "sidecarExtensions", "advExtResult",
@@ -115,7 +115,7 @@ test("V4 失败区紧贴仪表带、摘要常驻、明细可展开、0 项消失
   // 配对管理折叠块已移入设置页：上传页不得再有 <details>，末位只留配对摘要入口，
   // 「失败区 + 任务表在低频配对块之前」的原意改由摘要入口承接。
   assert.equal(uploadSection.includes("<details"), false, "配对管理折叠块已移出上传页");
-  assert.ok(iTasks < uploadSection.indexOf('id="uploadMappingsCard"'), "失败区与任务表都在配对管理之前");
+  assert.ok(iTasks < uploadSection.indexOf('id="mappingBrief"'), "失败区与任务表都在配对摘要入口之前");
   const failSlice = sliceBetween(uploadSection, 'class="card card-flush ui-card upload-fails"', '<div class="risk-bar"');
   assert.match(failSlice, /id="uploadFailuresBox"[\s\S]*hidden/, "初始隐藏，待数据返回再出现");
   assert.match(failSlice, /失败 <span class="pill danger" id="upFailCount">/, "标题含 失败 N 项");
@@ -285,7 +285,7 @@ test("X3 操作列固定两按钮，无随保存态变化的子节点", () => {
 test("Y1 上传组无折叠容器，6 个配置项直接可见", () => {
   // 配对管理 details 现在位于「上传配置组 → 危险区」之间，切片终点改到它之前，
   // 保证本用例只覆盖上传配置组本身（原意不变：配置平铺、无折叠）。
-  const group = sliceBetween(settingsSection, 'id="advUploadExt"', '<div class="settings-group ui-card adv-card strm-card"');
+  const group = sliceBetween(settingsSection, 'id="advUploadExt"', '<div class="mapping-manager"');
   assert.doesNotMatch(group, /<details|<summary|aria-expanded/, "上传组不得再有折叠容器/触发器");
   assert.doesNotMatch(group, /adv-block|adv-flat|adv-frow/, "不得再套折叠/平铺专用样式类");
   assert.doesNotMatch(group.slice(group.indexOf('<header>上传</header>')), /\shidden(\s|>)/, "配置区不得初始隐藏");
@@ -324,7 +324,7 @@ test("Y3 主操作与「添加配对」统一 btn-sm 尺寸类", () => {
   assert.match(mainTag, /\bprimary\b/, "主操作保留 primary 变体");
   assert.doesNotMatch(mainTag, /\bbtn-md\b|\bbtn-lg\b/, "主操作不使用大尺寸类");
   // 配对工具栏随配对管理移入设置页：按钮尺寸/唯一性断言不变，只改取样位置。
-  const toolbar = sliceBetween(html, 'id="mappingManager"', '</button>');
+  const toolbar = sliceBetween(settingsSection, '<div class="toolbar mapping-toolbar">', "</div>");
   const buttons = toolbar.match(/<button[^>]*>/g) || [];
   assert.equal(buttons.length, 1, "配对工具栏只保留添加按钮");
   assert.match(buttons[0], /\bbtn-sm\b/, "添加按钮声明 btn-sm");
