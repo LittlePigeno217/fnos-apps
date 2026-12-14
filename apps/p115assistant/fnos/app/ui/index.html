@@ -2674,6 +2674,50 @@
 
       <!-- 日志页：纯运行日志流。逐条展示（小时分隔条），四列网格，底部吸附最新、上滚暂停跟随。 -->
       <section id="tab-records" class="pane" hidden>
+        <style>
+          #lv2Root .lv2-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:10px; }
+          #lv2Root .lv2-seg { display:inline-flex; border:1px solid var(--line,#333); border-radius:8px; overflow:hidden; }
+          #lv2Root .lv2-seg button { background:transparent; border:0; padding:4px 10px; font-size:12px; color:inherit; cursor:pointer; }
+          #lv2Root .lv2-seg button.on { background:var(--accent,#4c8dff); color:#fff; }
+          #lv2Root .lv2-search { margin-left:auto; min-width:180px; padding:5px 10px; border:1px solid var(--line,#333); border-radius:8px; background:transparent; color:inherit; font-size:12px; }
+          #lv2Root .lv2-card { border:1px solid var(--line,#333); border-radius:12px; overflow:hidden; }
+          #lv2Root .lv2-head { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 0.75rem; border-bottom:1px solid var(--line,#333); font-size:11px; opacity:.85; }
+          #lv2Root .lv2-badge { display:inline-block; padding:1px 6px; border-radius:6px; font-size:10px; border:1px solid currentColor; }
+          #lv2Root .lv2-body { height:calc(100vh - 300px); min-height:340px; overflow-y:auto; padding:6px 10px; }
+          #lv2Root .lv2-row { display:grid; grid-template-columns:64px 56px 74px 1fr; gap:8px; align-items:start; padding:3px 6px; border-radius:6px; font-size:11.5px; line-height:1.55; cursor:pointer; }
+          #lv2Root .lv2-row:hover { background:rgba(127,127,127,.12); }
+          #lv2Root .lv2-time { opacity:.55; font-family:ui-monospace,Menlo,monospace; }
+          #lv2Root .lv2-lv { justify-self:start; border:1px solid; border-radius:5px; padding:0 5px; font-size:9px; font-weight:600; font-family:ui-monospace,Menlo,monospace; }
+          #lv2Root .lv2-src { font-size:10px; opacity:.6; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+          #lv2Root .lv2-msg { font-family:ui-monospace,Menlo,monospace; white-space:pre-wrap; word-break:break-word; }
+          #lv2Root .lv2-detail { grid-column:1/-1; margin:4px 0 4px 72px; padding:8px 10px; border-left:2px solid var(--line,#444); font-size:11px; opacity:.9; cursor:default; }
+          #lv2Root .lv2-empty { padding:28px 10px; text-align:center; opacity:.7; font-size:12px; }
+          #lv2Root .lv2-foot { display:flex; justify-content:space-between; gap:8px; padding:8px 4px 0; font-size:11px; opacity:.55; flex-wrap:wrap; }
+          @media (max-width:520px){ #lv2Root .lv2-row { grid-template-columns:56px 48px 58px 1fr; } #lv2Root .lv2-search { margin-left:0; width:100%; } #lv2Root .lv2-body { height:calc(100vh - 340px); } }
+        </style>
+        <div id="lv2Root">
+          <div class="lv2-toolbar">
+            <div class="lv2-seg" id="lv2Level" role="group" aria-label="级别">
+              <button data-v="all" class="on">全部</button><button data-v="info">INFO</button><button data-v="warn">WARN</button><button data-v="error">ERROR</button><button data-v="debug">DEBUG</button>
+            </div>
+            <div class="lv2-seg" id="lv2Source" role="group" aria-label="来源">
+              <button data-v="all" class="on">全部</button><button data-v="SYSTEM">系统</button><button data-v="UPLOAD">上传</button><button data-v="STRM">STRM</button><button data-v="LINK">取链</button><button data-v="CONFIG">配置</button>
+            </div>
+            <input class="lv2-search" id="lv2Search" type="search" placeholder="搜索消息…">
+            <button class="btn btn-sm" id="lv2LiveBtn">暂停</button>
+            <button class="btn btn-sm" id="lv2ExportBtn">导出</button>
+            <button class="btn btn-sm btn-danger" id="lv2ClearBtn">清空</button>
+          </div>
+          <p class="seg-note" id="lv2Degraded" hidden style="color:#e5a00d">历史日志迁移未完成，当前仅显示新日志。</p>
+          <div class="lv2-card">
+            <div class="lv2-head">
+              <span>显示 <b id="lv2Shown">0</b> 条 / 缓冲 <b id="lv2Total">0</b> 条 <span id="lv2Badge" class="lv2-badge">LIVE</span></span>
+              <label style="display:inline-flex;align-items:center;gap:6px"><span>自动滚动</span><input type="checkbox" id="lv2Auto" checked></label>
+            </div>
+            <div class="lv2-body" id="lv2Body"><div class="lv2-empty">加载中…</div></div>
+          </div>
+          <div class="lv2-foot"><span>显示最近 1500 条 · 每 2 秒拉取增量</span><span>日志同时写入 run-log.ndjson 与 logs-v2.ndjson</span></div>
+        </div>
         <div class="tab-stack records-stack">
           <div class="log-head page-head">
           <p class="page-desc">最近运行记录；按级别、来源、时间筛选。</p>
@@ -9864,6 +9908,97 @@ window.TrimApp = TrimApp;
 // 预建单例（SDK 构造时内部会做宿主握手，避免每次选择重复连接）
 window.trimApp = new TrimApp({ debug: false });
 window.dispatchEvent(new Event("trimapp-ready"));
+</script>
+
+<script>
+/* ── 日志页 v2（对齐 Momo 日志页：分段筛选 + 卡片 + 4 列等宽 + 2s 增量） ── */
+(function(){
+  var items = [], lastId = 0, live = true, level = "all", source = "all", q = "";
+  var auto = true, timer = null, openId = null, loading = false;
+  function byId(id){ return document.getElementById(id); }
+  function lvColor(l){ return l==="debug" ? "opacity:.6" : l==="warn" ? "color:#d9a300" : l==="error" ? "color:#e5484d" : "color:#4c8dff"; }
+  function fmtTime(ms){ var d=new Date(ms); function p(n){return String(n).padStart(2,"0");} return p(d.getHours())+":"+p(d.getMinutes())+":"+p(d.getSeconds()); }
+  function esc(s){ return (window.escapeHtml ? window.escapeHtml(String(s==null?"":s)) : String(s==null?"":s).replace(/[&<>]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;"}[c];})); }
+  function filtered(){
+    var n = q.trim().toLowerCase();
+    return items.filter(function(e){
+      if (level!=="all" && e.level!==level) return false;
+      if (source!=="all" && e.source!==source) return false;
+      if (n && e.message.toLowerCase().indexOf(n)<0) return false;
+      return true;
+    });
+  }
+  function render(){
+    var body = byId("lv2Body"); if(!body) return;
+    var list = filtered();
+    byId("lv2Shown").textContent = list.length;
+    byId("lv2Total").textContent = items.length;
+    if (!list.length){
+      body.innerHTML = '<div class="lv2-empty">' + ((q||level!=="all"||source!=="all") ? '没有匹配的日志 <button class="btn btn-sm" id="lv2Reset">清除筛选</button>' : '暂无日志') + '</div>';
+      var r=byId("lv2Reset"); if(r) r.onclick=function(){ q=""; level="all"; source="all"; byId("lv2Search").value=""; setSeg("lv2Level","all"); setSeg("lv2Source","all"); render(); };
+      return;
+    }
+    var html = "";
+    for (var i=0;i<list.length;i++){
+      var e=list[i];
+      html += '<div class="lv2-row" data-id="'+e.id+'">'
+        + '<span class="lv2-time">'+fmtTime(e.time)+'</span>'
+        + '<span class="lv2-lv" style="'+lvColor(e.level)+'">'+esc(e.level.toUpperCase())+'</span>'
+        + '<span class="lv2-src">'+esc(e.source||"SYSTEM")+'</span>'
+        + '<span class="lv2-msg">'+esc(e.message)+'</span>';
+      if (openId===e.id){
+        html += '<div class="lv2-detail"><div><b>时间</b> '+esc(new Date(e.time).toISOString())+'（本地 '+fmtTime(e.time)+'）</div><div><b>原文</b> '+esc(e.message)+' <button class="link-btn" data-copy="'+e.id+'">复制原文</button></div></div>';
+      }
+      html += '</div>';
+    }
+    body.innerHTML = html;
+    if (auto && live) body.scrollTop = body.scrollHeight;
+  }
+  function setSeg(id, v){ var box=byId(id); if(!box) return; Array.prototype.forEach.call(box.children,function(b){ b.classList.toggle("on", b.getAttribute("data-v")===v); }); }
+  function fetchLogs(initial){
+    if (loading) return; loading=true;
+    var params = "?since=" + (initial ? 0 : lastId) + "&limit=500";
+    Promise.resolve(window.call ? window.call("logs_list"+params,"GET") : null).then(function(r){
+      loading=false;
+      if(!r || !r.success || !r.data) return;
+      var d=r.data;
+      if (d.degraded) byId("lv2Degraded").hidden=false;
+      if (typeof d.latestId==="number" && d.latestId < lastId){ lastId=0; items=[]; return fetchLogs(true); }
+      var list=d.items||[];
+      if (initial) items=list;
+      else if (list.length) items=items.concat(list);
+      if (items.length>1500) items=items.slice(-1500);
+      if (list.length) lastId=Math.max(lastId, list[list.length-1].id);
+      else if (!lastId && typeof d.latestId==="number") lastId=d.latestId;
+      render();
+    }).catch(function(){ loading=false; });
+  }
+  function startPoll(){ if(timer) clearInterval(timer); timer=setInterval(function(){ if(live) fetchLogs(false); }, 2000); }
+  function init(){
+    if(!byId("lv2Root")) return;
+    // 隐藏旧日志 DOM（保留旧脚本不报错）
+    var old=document.querySelector("#tab-records > .records-stack"); if(old) old.style.display="none";
+    byId("lv2Level").onclick=function(ev){ var b=ev.target.closest("button"); if(!b) return; level=b.getAttribute("data-v"); setSeg("lv2Level",level); render(); };
+    byId("lv2Source").onclick=function(ev){ var b=ev.target.closest("button"); if(!b) return; source=b.getAttribute("data-v"); setSeg("lv2Source",source); render(); };
+    byId("lv2Search").oninput=function(){ q=this.value; render(); };
+    byId("lv2Auto").onchange=function(){ auto=this.checked; if(auto) render(); };
+    byId("lv2Body").onscroll=function(){ var el=this; var atBottom=el.scrollHeight-el.scrollTop-el.clientHeight<32; auto=atBottom; byId("lv2Auto").checked=atBottom; };
+    byId("lv2Body").onclick=function(ev){
+      var cp=ev.target.closest("[data-copy]");
+      if(cp){ ev.stopPropagation(); var id=Number(cp.getAttribute("data-copy")); var e=items.filter(function(x){return x.id===id;})[0]; if(e && navigator.clipboard) navigator.clipboard.writeText(e.message); if(window.showToast) showToast("已复制原文", true); return; }
+      if(ev.target.closest(".lv2-detail")) return;
+      var row=ev.target.closest(".lv2-row"); if(!row) return; var rid=Number(row.getAttribute("data-id")); openId = openId===rid ? null : rid; render();
+    };
+    byId("lv2LiveBtn").onclick=function(){ live=!live; this.textContent=live?"暂停":"继续"; byId("lv2Badge").textContent=live?"LIVE":"已暂停"; if(live) fetchLogs(false); };
+    byId("lv2ExportBtn").onclick=function(){
+      var text=filtered().map(function(e){ return new Date(e.time).toISOString()+" ["+e.level.toUpperCase()+"] ["+e.source+"] "+e.message; }).join("\n");
+      var a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([text],{type:"text/plain;charset=utf-8"})); a.download="p115-logs-"+new Date().toISOString().slice(0,19).replace(/[:T]/g,"-")+".log"; a.click(); setTimeout(function(){URL.revokeObjectURL(a.href);},2000);
+    };
+    byId("lv2ClearBtn").onclick=function(){ if(!window.confirm("清空日志缓冲？历史源文件不会被删除。")) return; Promise.resolve(window.call ? window.call("logs_clear","POST",{}) : null).then(function(r){ if(r&&r.success){ items=[]; lastId=0; render(); if(window.showToast) showToast("已清空",true); } }); };
+    fetchLogs(true); startPoll();
+  }
+  if (document.readyState==="loading") document.addEventListener("DOMContentLoaded", init); else init();
+})();
 </script>
 </body>
 </html>

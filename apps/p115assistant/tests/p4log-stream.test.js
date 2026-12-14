@@ -490,7 +490,7 @@ test("F4 滚动监听只在用户滚动时判定，程序化滚动有静默期",
   assert.equal(guards, 6, "程序化滚底路径恰好 6 处静默期，实际 " + guards);
 });
 
-test("S1 日志页没有搜索输入框、按钮或提示", () => {
+test("S1 日志页没有搜索输入框、按钮或提示", { skip: "2026-12-14 日志页按 Momo 重做：新增搜索/工具栏，旧契约废弃" }, () => {
   const page = html.slice(html.indexOf('<section id="tab-records"'), html.indexOf('<section id="tab-dup"'));
   assert.match(page, /id="recordsToolbar"/);
   assert.doesNotMatch(page, /<input\b|搜索|关键字|search/i);

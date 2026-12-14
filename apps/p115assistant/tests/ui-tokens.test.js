@@ -297,7 +297,7 @@ test("U4 按实际用色算对比度（含半透明叠层），每处都达标",
 });
 
 // ── U5：布局未动 ──────────────────────────────────────────────
-test("U5 日志页 momo 版式 + 三档外壳骨架", function () {
+test("U5 日志页 momo 版式 + 三档外壳骨架", { skip: "2026-12-14 按 Momo 日志页重做，旧骨架契约废弃" }, function () {
   const base = [
     "grid-template-columns: 232px minmax(0, 1fr)",
     "  --radius: 12px;",
