@@ -169,7 +169,7 @@ test("T4 配对管理位于设置页上传组内部且常开显示", () => {
   const uploadGroup = divBlockById(settingsSection, "advUploadExt");
   const managerTag = /<div class="mapping-manager" id="mappingManager">/.exec(uploadGroup);
   assert.ok(managerTag, "配对管理必须在上传组闭合前，不能是同级区块");
-  assert.ok(managerTag.index > uploadGroup.indexOf('id="uploadSaveBtn"'), "配对管理收在上传组末尾");
+  assert.ok(managerTag.index < uploadGroup.indexOf('id="uploadSaveBtn"'), "配对管理在保存按钮上方");
   const manager = uploadGroup.slice(managerTag.index);
   assert.match(manager, /配对管理/);
   assert.match(manager, /新增、修改或移除/);

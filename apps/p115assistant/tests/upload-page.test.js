@@ -287,7 +287,7 @@ test("Y1 上传组无折叠容器，6 个配置项直接可见", () => {
   const group = sliceBetween(settingsSection, 'id="advUploadExt"', '<div class="mapping-manager"');
   assert.doesNotMatch(group, /<details|<summary|aria-expanded/, "上传组不得再有折叠容器/触发器");
   assert.doesNotMatch(group, /adv-block|adv-flat|adv-frow/, "不得再套折叠/平铺专用样式类");
-  assert.doesNotMatch(sliceBetween(group, '<header>上传</header>', '<div class="setting-row save-row">'), /\shidden(\s|>)/, "配置区不得初始隐藏");
+  assert.doesNotMatch(group.slice(group.indexOf('<header>上传</header>')), /\shidden(\s|>)/, "配置区不得初始隐藏");
   const ids = ["uploadIncludeSidecars", "upRisk", "rateLimit", "mediaExtensions", "sidecarExtensions", "upConflict"];
   let last = -1;
   for (const id of ids) {

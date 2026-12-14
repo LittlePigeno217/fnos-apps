@@ -2527,13 +2527,6 @@
             </select>
             </div>
             </div>
-            <div class="setting-row save-row">
-              <span class="grow"></span>
-              <span class="muted" id="advExtResult"></span>
-              <button class="btn" onclick="restoreDefaultExtensions()">恢复默认</button>
-              <span class="muted" id="uploadCfgStatus"></span>
-              <button class="btn" id="uploadSaveBtn" onclick="withBusy(this,()=>saveUploadCfg())">保存上传</button>
-            </div>
             <div class="mapping-manager" id="mappingManager">
               <div class="mm-head">
                 <span class="mm-title">配对管理</span>
@@ -2565,6 +2558,13 @@
                   <div class="empty-desc">点「添加配对」，选好「本地目录 → 115 目录」，放进来的文件会自动上传。</div>
                 </div>
               </div>
+            </div>
+            <div class="setting-row save-row">
+              <span class="grow"></span>
+              <span class="muted" id="advExtResult"></span>
+              <button class="btn" onclick="restoreDefaultExtensions()">恢复默认</button>
+              <span class="muted" id="uploadCfgStatus"></span>
+              <button class="btn" id="uploadSaveBtn" onclick="withBusy(this,()=>saveUploadCfg())">保存上传</button>
             </div>
           </div>
           <div class="settings-group ui-card adv-card strm-card" id="strmGenGroup">
