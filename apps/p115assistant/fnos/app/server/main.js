@@ -90,7 +90,6 @@ const ACTIONS = new Map([
   ["retransfer_journal", ["GET", "retransferJournal"]],
   ["shadow_report", ["GET", "shadowReport"]],
   ["shadow_rebuild", ["POST", "shadowRebuild"]],
-  ["logs_bundle", ["POST", "logsBundle"]],
   ["strm_reverse_retry", ["POST", "strmReverseRetry"]],
   ["strm_delete_resolve", ["POST", "strmDeleteResolve"]],
   ["task_cancel", ["POST", "taskCancel"]],
@@ -266,9 +265,6 @@ class TrimHandler {
         this._uiRelPath = "index.html";
       }
       return this._serveUI();
-    }
-    if (pathname.startsWith("/logs-bundle/")) {
-      return this._serveBundleFile(pathname.slice("/logs-bundle/".length));
     }
     let actionName;
     // 匿名 302 跳转兼容路径：应用自身 /redirect 与插件同源格式
