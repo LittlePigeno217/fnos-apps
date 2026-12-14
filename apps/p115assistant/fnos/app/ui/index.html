@@ -1806,6 +1806,17 @@
           #lv2Root .lv2-switch.is-on .lv2-knob { transform:translateX(18px); }
 
   .acct-ct { margin-left:6px; padding:1px 6px; border-radius:999px; border:1px solid var(--border); font-size:10px; line-height:1.6; color:var(--muted); white-space:nowrap; cursor:help; }
+
+  /* 配对管理：融入上传组——无独立卡片、紧凑行样式 */
+  .mapping-manager { border-top: 1px solid var(--border); margin-top: var(--sp-2); }
+  .mapping-manager .mm-head { display: flex; align-items: baseline; gap: var(--sp-2); padding: var(--sp-2) var(--pad-x); font-size: var(--density-fs); font-weight: 600; }
+  .mapping-manager .mm-hint { font-weight: 400; font-size: 12px; color: var(--muted); }
+  .mapping-manager-body { border-top: 0; padding: 0 var(--pad-x) var(--sp-2); }
+  .mapping-toolbar { margin: var(--sp-1) 0 var(--sp-2); }
+  .mapping-manager .table-wrap { border: 0; background: transparent; box-shadow: none; padding: 0; }
+  .mapping-manager .table th { padding: 6px 8px; font-size: 11.5px; color: var(--muted); font-weight: 500; border-bottom: 1px solid var(--border); }
+  .mapping-manager .table td { padding: 6px 8px; font-size: 12px; border-bottom: 1px solid var(--border); }
+  .mapping-manager .table tr:last-child td { border-bottom: 0; }
 </style>
 </head>
 <body>
@@ -1858,12 +1869,12 @@
         <button class="acct-btn" id="acctBtn" onclick="toggleAcctMenu(event)" aria-haspopup="true" aria-expanded="false" title="账号">
           <span class="acct-avatar" id="acctAvatar">?</span>
           <span class="acct-label" id="acctLabel" title="未登录">未登录</span>
-          <span class="acct-ct" id="acctClientType" hidden></span>
         </button>
         <div class="acct-menu" id="acctMenu" hidden>
           <div class="acct-head">
             <div class="acct-name" id="acctName">未登录</div>
             <div class="acct-sub" id="acctSub">115 网盘助手</div>
+            <div class="acct-sub" id="acctClientLine" hidden></div>
           </div>
           <button class="acct-item" onclick="acctLogin()">登录 / 切换账号</button>
           <button class="acct-item acct-danger" onclick="acctLogout()">退出登录</button>
@@ -5576,7 +5587,7 @@ function clientTypeHint(name, raw){
     "。不同客户端在取链、下载链接等能力上可能不同；若遇到取链失败或播放异常，可在「登录 / 切换账号」里换一种客户端重新扫码。";
 }
 function renderAccount(d){
-  const av=el("acctAvatar"), nm=el("acctName"), sub=el("acctSub"), lab=el("acctLabel"), btn=el("acctBtn"), ctEl=el("acctClientType");
+  const av=el("acctAvatar"), nm=el("acctName"), sub=el("acctSub"), lab=el("acctLabel"), btn=el("acctBtn"), ctEl=el("acctClientLine");
   if (!d || !d.authenticated){
     av.textContent="?"; nm.textContent="未登录"; nm.title="未登录";
     if (lab){ lab.textContent="未登录"; lab.title="未登录"; }
@@ -5593,15 +5604,16 @@ function renderAccount(d){
   const rawCt = String(d.client_type || d.login_client_type || "").trim();
   const ctName = clientTypeName(rawCt);
   const hint = ctName ? clientTypeHint(ctName, rawCt) : "";
-  if (lab){ lab.textContent=fullName; lab.title=fullName + (hint ? "\n" + hint : ""); }
+  if (lab){ lab.textContent=fullName; lab.title=fullName; }
   if (ctEl){
     if (ctName){ ctEl.hidden=false; ctEl.textContent=ctName; ctEl.title=hint; }
     else { ctEl.hidden=true; ctEl.textContent=""; }
   }
-  if (btn) btn.title="账号 · "+fullName + (hint ? " · " + ctName + "\n" + hint : "");
+  if (btn) btn.title="账号 · "+fullName;
   const mode = d.auth_mode==="open" ? "令牌登录" : d.auth_mode==="cookie" ? "扫码登录" : "已登录";
-  sub.textContent = "115 网盘助手 · "+mode + (ctName ? " · " + ctName : "");
-  sub.title = hint || "";
+  sub.textContent = "115 网盘助手 · "+mode;
+  sub.title = "";
+  if (ctEl){ if (ctName){ ctEl.hidden=false; ctEl.textContent="登录客户端：" + ctName; ctEl.title=hint; } else { ctEl.hidden=true; ctEl.textContent=""; } }
 }
 function acctLogin(){ closeAcct(); openQr(); }
 async function acctLogout(){
