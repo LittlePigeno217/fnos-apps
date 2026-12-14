@@ -2673,42 +2673,6 @@
             </div>
             </div>
           </div>
-                  <div class="settings-group ui-card" id="embyGroup">
-            <header>Emby 监测</header>
-            <div class="setting-row">
-              <div class="setting-main">
-                <div class="setting-label">Emby 地址</div>
-                <div class="setting-desc">本机默认 http://127.0.0.1:8096；只用于读取库条目做删除监测。</div>
-              </div>
-              <div class="setting-control" style="flex:0 1 260px;min-width:0">
-                <input class="input mono" type="text" id="embyUrl" placeholder="http://127.0.0.1:8096" style="width:100%">
-              </div>
-            </div>
-            <div class="setting-row">
-              <div class="setting-main">
-                <div class="setting-label">API Key</div>
-                <div class="setting-desc">在 Emby 后台「设置 → 高级 → API 密钥」生成；加密保存，不显示明文，留空保存则保持不变。</div>
-              </div>
-              <div class="setting-control" style="flex:0 1 260px;min-width:0">
-                <input class="input" type="password" id="embyApiKey" placeholder="已配置请留空" style="width:100%" autocomplete="off">
-              </div>
-            </div>
-            <div class="setting-row">
-              <div class="setting-main">
-                <div class="setting-label">轮询分钟数</div>
-                <div class="setting-desc">多久拉一次 Emby 全库条目做比对，范围 10–30 分钟。</div>
-              </div>
-              <div class="setting-control">
-                <input class="input mono" type="number" id="embyPollMinutes" min="10" max="30" step="1" placeholder="20" style="width:96px">
-              </div>
-            </div>
-            <div class="setting-row save-row">
-              <span class="grow"></span>
-              <span class="muted" id="embyCfgStatus"></span>
-              <button class="btn btn-sm" id="embyTestBtn" onclick="withBusy(this,()=>testEmbyConnection())">测试连接</button>
-              <button class="btn" id="embySaveBtn" onclick="withBusy(this,()=>saveEmbyCfg())">保存 Emby</button>
-            </div>
-          </div>
           <div class="settings-group ui-card">
             <header>关于</header>
             <div class="setting-row">
@@ -6397,7 +6361,7 @@ async function loadExtensions(){
 /* 手动保存模式：控件 onchange 只标记，各页设置区底部「保存设置」统一提交 */
 
 // 组内保存与「保存全部更改」并存；settings=运行组，notify=通知组（两组的字段不再混存）
-const SAVE_BTN = { upload:"uploadSaveBtn", signin:"signinSaveBtn", strm:"strmSaveBtn", settings:"runSaveBtn", notify:"appSaveBtn", mappings:"mappingSaveBtn", emby:"embySaveBtn" };
+const SAVE_BTN = { upload:"uploadSaveBtn", signin:"signinSaveBtn", strm:"strmSaveBtn", settings:"runSaveBtn", notify:"appSaveBtn", mappings:"mappingSaveBtn" };
 const SAVE_STATUS = { upload:"uploadCfgStatus", signin:"signinCfgStatus", strm:"strmCfgStatus", settings:"runCfgStatus", notify:"appCfgStatus" };
 const AREA_NAME = { settings:"运行", notify:"通知", upload:"上传", strm:"STRM", signin:"签到" };
 const SAVE_LABEL = { settings:"保存运行", notify:"保存通知", upload:"保存上传", strm:"保存 STRM", signin:"保存" };
@@ -8048,44 +8012,6 @@ window.addEventListener("beforeunload", () => { stopStrmJobPoll(false); stopStrm
 window.addEventListener("pagehide", stopDupCloudPolls);
 
 /* ---- 设置（配置项已迁移至应用中心「运行设置」，此处仅展示版本） ---- */
-function loadEmbySettings(d){
-  if (!d) return;
-  const u = el("embyUrl"); if (u) u.value = d.emby_url || "http://127.0.0.1:8096";
-  const k = el("embyApiKey"); if (k){ k.value = ""; k.placeholder = d.emby_configured ? "已配置（留空不改）" : "粘贴 API Key"; }
-  const m = el("embyPollMinutes"); if (m) m.value = String(d.emby_poll_minutes || 20);
-}
-async function saveEmbyCfg(){
-  const url = (el("embyUrl").value || "").trim() || "http://127.0.0.1:8096";
-  if (!/^https?:\/\/[^\s]+$/i.test(url)){ showErrorBar("settings","Emby 地址应以 http:// 或 https:// 开头","settings"); return { ok:false }; }
-  const mins = parseInt(el("embyPollMinutes").value || "20", 10);
-  if (!Number.isFinite(mins) || mins < 10 || mins > 30){ showErrorBar("settings","轮询分钟数必须在 10–30 之间","settings"); return { ok:false }; }
-  const updates = { emby_url: url, emby_poll_minutes: mins };
-  const key = (el("embyApiKey").value || "").trim();
-  if (key) updates.emby_api_key = key;
-  const r = await call("save_config","POST",updates);
-  const st = el("embyCfgStatus");
-  if (r && r.success){
-    el("embyApiKey").value = "";
-    if (st) st.textContent = "已保存";
-    hideErrorBar("settings");
-    if (cfgSnapshot){ cfgSnapshot.emby_url = url; cfgSnapshot.emby_poll_minutes = mins; if (key) cfgSnapshot.emby_configured = true; }
-    clearDirty("emby", true);
-    return { ok:true };
-  }
-  const msg = "保存失败：" + ((r && r.message) || "未知错误");
-  if (st){ st.textContent = msg; st.style.color = "var(--danger)"; }
-  showErrorBar("settings", msg, "settings");
-  return { ok:false, reason: msg };
-}
-async function testEmbyConnection(){
-  const st = el("embyCfgStatus");
-  const payload = { emby_url: (el("embyUrl").value || "").trim() || "http://127.0.0.1:8096" };
-  const key = (el("embyApiKey").value || "").trim();
-  if (key) payload.emby_api_key = key;
-  const r = await call("emby_test","POST",payload);
-  if (r && r.success){ if (st){ st.textContent = r.message || "连接成功"; st.style.color = "var(--ok, inherit)"; } if (window.showToast) showToast(r.message || "连接成功", true); }
-  else { const msg = (r && r.message) || "连接失败"; if (st){ st.textContent = msg; st.style.color = "var(--danger)"; } if (window.showToast) showToast(msg, false); }
-}
 async function loadSettings(){
   const r=await call("get_config");
   if(!r.success || !r.data)return;
@@ -8097,7 +8023,6 @@ async function loadSettings(){
     el("appVersion").textContent = d.build_label || ("v" + ver + (d.build_commit ? " · " + d.build_commit : ""));
   }
   await loadAppSettings(d);
-  loadEmbySettings(d);
 }
 /* 应用设置：全部迁移到前端（原应用中心运行设置字段），单一入口 */
 function setCfgCheck(id, v){ const e=el(id); if (e) e.checked = v === true || v === "true"; }

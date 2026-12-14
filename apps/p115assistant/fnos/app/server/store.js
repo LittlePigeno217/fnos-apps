@@ -88,16 +88,13 @@ const DEFAULT_CONFIG = {
   checkin_time_range: "06:00-09:00",
   checkin_notify: false,
   feishu_webhook: "",
-  emby_url: "http://127.0.0.1:8096",
-  emby_poll_minutes: 20,
-  emby_api_key: "",
   feishu_enabled: false,
   watch_enabled: false,
   upload_risk_profile: "conservative",
 };
 
 const ENCRYPTION_SALT = "p115liteassistant_v1";
-const ENCRYPTED_FIELDS = ["cookie", "tokens", "fnos_password", "feishu_webhook", "emby_api_key"];
+const ENCRYPTED_FIELDS = ["cookie", "tokens", "fnos_password", "feishu_webhook"];
 const REDIRECT_SECRET_KEY = "p115liteassistant_redirect_secret";
 const CONFIG_KEY = "p115assistant_config";
 const HISTORY_KEY = "p115assistant_history";
