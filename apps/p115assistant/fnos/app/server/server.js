@@ -3021,6 +3021,15 @@ class Server {
     // 使运行日志不因应用重启/热更而清空。上限与内存环一致（_logMax），追加累计到阈值压实一次界定文件大小。
     this._logMax = 2000;
     this._logFile = path.join(store.dir, "run-log.ndjson");
+    // 统一日志账本 v2（Momo 风格日志页）：内存环 1500 + logs-v2.ndjson；启动时一次性迁移三份历史。
+    try {
+      const { LoggerV2 } = require("./logger-v2");
+      this._logV2 = new LoggerV2(store.dir);
+      this._logV2Migrate = this._logV2.migrateHistory();
+    } catch (err) {
+      this._logV2 = null;
+      this._logV2Migrate = { ok: false, error: String((err && err.message) || err) };
+    }
     // P1 上传增量：脏集合（断点续跑）+ 目录状态（未变目录跳过逐文件 stat）
     // P2：STRM 网盘目录状态（uet 收敛 + 指纹交叉校验 + 深扫兜底）
     // 反向删除重设计第一期：新投影状态表（只双写 + 对比，不参与任何判定）
@@ -11649,6 +11658,32 @@ class Server {
   //   event ：仅传给新 sink；缺省时新记录为 SYSTEM_CONSOLE + legacy:true（设计 §2.3，不做关键词猜测）。
   // 旧 UI 字段 t/l/y/x 结构不变：l 仍为旧可识别级别；y 在缺省 source 时沿用 _inferType 兜底，
   // 保证旧日志页 8 个分类筛选不退化（设计 §8「旧 UI 不变」）。
+  /** 日志页 v2：增量查询（Momo 模型）。since/limit/level/source/q。 */
+  logsList(params) {
+    const p = params && typeof params === "object" ? params : {};
+    const mv = this._logV2Migrate || { ok: true };
+    if (!this._logV2) {
+      return ok({ items: [], latestId: 0, degraded: true, reason: String(mv.error || "日志账本未初始化") });
+    }
+    const items = this._logV2.list({
+      since: p.since, limit: p.limit, level: p.level || "", source: p.source || "", q: p.q || "",
+    });
+    return ok({
+      items,
+      latestId: this._logV2.latestId(),
+      total: this._logV2.entries.length,
+      degraded: mv.ok === false,
+      ...(mv.ok === false ? { reason: String(mv.error || "") } : {}),
+    });
+  }
+
+  /** 日志页 v2：清空（只清内存环与 logs-v2.ndjson；历史源文件保持只读不动）。 */
+  logsClear() {
+    if (!this._logV2) return error("日志账本未初始化");
+    this._logV2.clear();
+    return ok({ cleared: true });
+  }
+
   recordLog(text, level = "INFO", source = "", event = "", taskId = null) {
     const now = new Date();
     const pad = (n) => String(n).padStart(2, "0");
@@ -11670,6 +11705,12 @@ class Server {
       this._logTail = this._logTail.slice(-this._logMax);
     }
     this._persistLog(entry);
+    if (this._logV2) {
+      try {
+        const srcName = String(src || "SYSTEM").toUpperCase();
+        this._logV2.push(lvl, srcName, String(text), now.getTime());
+      } catch { /* 日志账本异常不影响主流程 */ }
+    }
     // 统一记录模型旁路：只在开关打开时写 records.ndjson，不影响上面旧路径的任何行为。
     // 设计 §2.1：DEBUG 默认不落盘（仅内存环保留），因此不进 sink；其余级别照常。
     if (this._recordsSink && lvl !== "DEBUG") this._recordSinkWrite(text, level, source, event, now, taskId);

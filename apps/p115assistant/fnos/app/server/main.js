@@ -89,6 +89,8 @@ const ACTIONS = new Map([
   ["strm_state_rollback", ["POST", "strmStateRollback"]],
   ["retransfer_journal", ["GET", "retransferJournal"]],
   ["shadow_report", ["GET", "shadowReport"]],
+  ["logs_list", ["GET", "logsList"]],
+  ["logs_clear", ["POST", "logsClear"]],
   ["shadow_rebuild", ["POST", "shadowRebuild"]],
   ["strm_reverse_retry", ["POST", "strmReverseRetry"]],
   ["strm_delete_resolve", ["POST", "strmDeleteResolve"]],
