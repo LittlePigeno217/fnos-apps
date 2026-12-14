@@ -471,11 +471,29 @@ class FileWatcher {
 
   status() {
     const entries = [];
+    const seen = new Set();
     for (const [mappingId, snap] of this._snapshots) {
       const status = this._watcherMappingStatus(mappingId, snap);
       entries.push(status);
+      seen.add(String(mappingId));
+    }
+    // 已启用、已配源目录、但还没跑到第一轮扫描 → starting（前端显示「启动中」，不显示「未监听」）
+    const config = this._server.store.getConfig();
+    for (const m of (config.upload_mappings || [])) {
+      if (!m || typeof m !== "object" || m.enabled === false || !m.source) continue;
+      const id = String(m.id || "");
+      if (!id || seen.has(id)) continue;
+      entries.push({ id, name: m.name || "?", source: m.source, enabled: true, files: 0, pending: 0, starting: true });
     }
     return { running: this._started, interval_ms: this._intervalMs, mappings: entries };
+  }
+
+  /** 清掉已不存在/已停用配对的快照（删配对、停用配对时调用）。 */
+  pruneSnapshots(activeIds) {
+    const keep = activeIds instanceof Set ? activeIds : new Set(Array.from(activeIds || []).map(String));
+    for (const key of Array.from(this._snapshots.keys())) {
+      if (!keep.has(String(key))) this._snapshots.delete(key);
+    }
   }
 
   _watcherMappingStatus(mappingId, snap) {
@@ -4320,6 +4338,19 @@ class Server {
         this._fileWatcher.stop();
         running = this._fileWatcher.status().running;
         this.recordLog("无可用上传配对，文件监听已自动关闭（空闲不轮询）", "INFO", "WATCH");
+      }
+      // 删除/停用配对后清掉对应快照；已启用未建快照的配对保持 starting 直到下一轮扫描
+      if (shouldWatch) {
+        const activeIds = new Set((config.upload_mappings || [])
+          .filter((m) => m && typeof m === "object" && m.enabled !== false && m.source)
+          .map((m) => String(m.id || "")));
+        if (typeof this._fileWatcher.pruneSnapshots === "function") this._fileWatcher.pruneSnapshots(activeIds);
+        if (running) {
+          // 配对有增改：立刻补扫一轮，不等 30 秒定时 tick
+          setImmediate(() => { try { if (typeof this._fileWatcher._tick === "function") this._fileWatcher._tick().catch(() => {}); } catch { /* 忽略 */ } });
+        }
+      } else {
+        if (typeof this._fileWatcher.pruneSnapshots === "function") this._fileWatcher.pruneSnapshots(new Set());
       }
       // watch_enabled 是兼容字段：写的是「实际运行态」，不是「想不想监听」。
       // 这样界面读到的状态与真实一致，不会出现「显示监听中、其实停着」。

@@ -6853,6 +6853,7 @@ async function restoreDefaultExtensions(){
 }
 let watchRunning = false;                 // watcher_status.running（只读展示）
 let watchPendingByMapping = {};           // mappingId → pending 数（来自 watcher_status.watch.mappings）
+let watchStartingByMapping = {};          // mappingId → true：已启用但后端还没建快照
 
 function renderMappingCards(){
   const box = el("mappingList");
@@ -6974,6 +6975,7 @@ function mappingRowEl(m){
     if(m.id) await call("delete_upload_mapping", "POST", { id: m.id });
     mappingCards = mappingCards.filter(x => String(x.id) !== String(m.id));
     renderMappingCards();
+    try { refreshWatchStatus(); } catch (e) {}
   });
   tr.querySelector('[data-act="pick-src"]').addEventListener("click", ()=>{ activeStrmRef = null; activeEditRef = m; onceMode = null; openSrcPicker(); });
   tr.querySelector('[data-act="pick-tgt"]').addEventListener("click", ()=>{ activeStrmRef = null; activeEditRef = m; onceMode = null; openTargetPicker(); });
@@ -7019,10 +7021,12 @@ function refreshMappingStatusCells(){
   for (const m of mappingCards){
     if (!m) continue;
     const watched = m.id != null && m.id !== "" && Object.prototype.hasOwnProperty.call(watchPendingByMapping, String(m.id));
+    const starting = m.id != null && watchStartingByMapping[String(m.id)] === true;
     let text = "未监听", cls = "b-off", lead = "off";
     if (m._saved === false) { text = "未保存"; cls = "b-warn"; lead = "warn"; }
     else if (m.enabled === false) { text = "已停用"; cls = "b-off"; lead = "off"; }
     else if (watchRunning && watched) { text = "● 监听中"; cls = "b-ok"; lead = "ok"; }
+    else if (watchRunning && starting) { text = "● 启动中"; cls = "b-warn"; lead = "warn"; }
     const p = Number(watchPendingByMapping[String(m.id)] || 0);
     const title = p > 0 ? `待稳定 ${p} 个文件（接口未提供逐文件进度）` : "";
     if (m._badgeEl) {
@@ -7052,6 +7056,7 @@ async function saveMappingCard(m){
   if (r.success) {
     m._saved = true;
     showToast("已保存", true);   // 轻提示挂 body，不占布局；失败才动错误条
+    try { refreshWatchStatus(); } catch (e) {}
     const bar = el("uploadErrorBar");
     const btn = bar && bar.querySelector("button");
     if (btn && btn.getAttribute("data-retry") === "mappingSave") hideErrorBar("upload");
@@ -7273,9 +7278,11 @@ async function refreshWatchStatus(){
   const w=d.watch||{};
   watchRunning = !!d.running;
   watchPendingByMapping = {};
+  watchStartingByMapping = {};
   if(Array.isArray(w.mappings)){
     for(const mp of w.mappings){
       if(mp && mp.id != null) watchPendingByMapping[String(mp.id)] = Number(mp.pending)||0;
+      if(mp && mp.id != null && mp.starting === true) watchStartingByMapping[String(mp.id)] = true;
     }
   }
   const wv=el("upStatWatch");
