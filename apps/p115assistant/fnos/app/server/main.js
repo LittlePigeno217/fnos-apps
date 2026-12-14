@@ -71,6 +71,8 @@ const ACTIONS = new Map([
   ["watcher_start", ["POST", "watcherStart"]],
   ["watcher_stop", ["POST", "watcherStop"]],
   ["watcher_status", ["GET", "watcherStatus"]],
+  ["strm_delete_queue", ["GET", "strmDeleteQueue"]],
+  ["strm_delete_queue_cancel", ["POST", "strmDeleteQueueCancel"]],
   ["strm_mappings", ["GET", "strmMappings"]],
   ["save_strm_mapping", ["POST", "saveStrmMapping"]],
   ["delete_strm_mapping", ["POST", "deleteStrmMapping"]],
