@@ -10,7 +10,7 @@ const path = require("node:path");
 const { MediaMissingQueue } = require("../fnos/app/server/media-missing");
 
 function mkServer(dir, target) {
-  return { store: { dir, getConfig: () => ({ upload_mappings: [{ id: "m1", enabled: true, target_path: target }] }) } };
+  return { store: { dir, getConfig: () => ({ strm_mappings: [{ id: "m1", enabled: true, target_dir: target }] }) } };
 }
 
 test("检测：基线→消失挂清单；回来自动撤销；不执行删除", async () => {

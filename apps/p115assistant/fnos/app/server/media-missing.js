@@ -69,10 +69,11 @@ class MediaMissingQueue {
     this._ticking = true;
     try {
       const cfg = this._server.store.getConfig() || {};
-      const mappings = (cfg.upload_mappings || []).filter((m) => m && m.enabled !== false && m.target_path);
+      // STRM 配对的本地输出目录才是媒体文件落地处（upload_mappings.target_path 是网盘路径）
+      const mappings = (cfg.strm_mappings || []).filter((m) => m && m.enabled !== false && m.target_dir);
       const seenNow = new Set();
       for (const m of mappings) {
-        const root = String(m.target_path || "");
+        const root = String(m.target_dir || "");
         let st;
         try { st = fs.statSync(root); } catch { continue; }       // 根不可读：本轮跳过（冻结）
         if (!st.isDirectory()) continue;
