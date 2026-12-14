@@ -105,7 +105,8 @@ function migrateRecords(dataDir) {
     const time = Date.parse(r.ts);
     if (!Number.isFinite(time)) continue;
     const event = String(r.event || "").trim();
-    const msg = String(r.message == null ? "" : r.message);
+    let msg = String(r.message == null ? "" : r.message);
+    if (r.reason_code && msg.indexOf("reason_code") < 0) msg += `（reason_code=${r.reason_code}）`;
     out.push({
       time,
       level: normalizeLevel(r.level),
