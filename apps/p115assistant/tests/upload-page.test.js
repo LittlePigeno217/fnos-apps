@@ -116,7 +116,7 @@ test("V4 失败区紧贴仪表带、摘要常驻、明细可展开、0 项消失
   // 「失败区 + 任务表在低频配对块之前」的原意改由摘要入口承接。
   assert.equal(uploadSection.includes("<details"), false, "配对管理折叠块已移出上传页");
   assert.ok(iTasks < uploadSection.indexOf('id="mappingBrief"'), "失败区与任务表都在配对摘要入口之前");
-  const failSlice = sliceBetween(uploadSection, 'class="card card-flush upload-fails"', '<div class="risk-bar"');
+  const failSlice = sliceBetween(uploadSection, 'class="card card-flush ui-card upload-fails"', '<div class="risk-bar"');
   assert.match(failSlice, /id="uploadFailuresBox"[\s\S]*hidden/, "初始隐藏，待数据返回再出现");
   assert.match(failSlice, /失败 <span class="pill danger" id="upFailCount">/, "标题含 失败 N 项");
   assert.match(failSlice, /id="upFailFirst"/, "摘要展示第一条失败");
@@ -284,7 +284,7 @@ test("X3 操作列固定两按钮，无随保存态变化的子节点", () => {
 test("Y1 上传组无折叠容器，6 个配置项直接可见", () => {
   // 配对管理 details 现在位于「上传配置组 → 危险区」之间，切片终点改到它之前，
   // 保证本用例只覆盖上传配置组本身（原意不变：配置平铺、无折叠）。
-  const group = sliceBetween(settingsSection, '<div class="settings-group" id="advUploadExt">', '<div class="mapping-manager"');
+  const group = sliceBetween(settingsSection, 'id="advUploadExt"', '<div class="mapping-manager"');
   assert.doesNotMatch(group, /<details|<summary|aria-expanded/, "上传组不得再有折叠容器/触发器");
   assert.doesNotMatch(group, /adv-block|adv-flat|adv-frow/, "不得再套折叠/平铺专用样式类");
   assert.doesNotMatch(sliceBetween(group, '<header>上传</header>', '<div class="setting-row save-row">'), /\shidden(\s|>)/, "配置区不得初始隐藏");

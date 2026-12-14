@@ -1778,6 +1778,16 @@
   .fold[open] > summary::before { transform: rotate(90deg); }
   .fold[open] > summary { border-bottom: 1px solid var(--border); color: var(--ink); }
   .fold .fold-body { padding: 10px 0.875rem; }
+
+  /* ---------- 卡片统一：所有内容容器共用一套圆角/边框/底色/阴影 ---------- */
+  .ui-card, .card, .card-flush, .seg, .settings-group {
+    border: 1px solid var(--border); border-radius: var(--radius);
+    background: var(--card); box-shadow: var(--shadow);
+  }
+  .seg.ui-card, .seg-flat.ui-card {
+    background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+    box-shadow: var(--shadow); padding: var(--density-pad) var(--pad-x);
+  }
 </style>
 </head>
 <body>
@@ -2063,7 +2073,7 @@
           </div>
           <div id="driveLinkSlot" class="drive-result-slot" hidden></div>
           <template id="driveLinkTemplate">
-          <div class="card card-flush link-result-card" id="linkResultCard">
+          <div class="card card-flush ui-card link-result-card" id="linkResultCard">
             <div class="card-header">
               <span id="linkResultName">取链结果</span>
               <span class="grow"></span>
@@ -2088,7 +2098,7 @@
               <span class="grow"></span>
               <button class="btn btn-sm btn-danger" id="uploadFailBadge" hidden onclick="jumpToUploadFailures()">失败 <b id="uploadFailCount">0</b> 条</button>
             </div>
-          <div class="seg upload-head">
+          <div class="seg ui-card upload-head">
             <div class="upload-top">
               <div class="stat-grid upload-statbar" id="uploadStats" role="status" aria-live="polite">
                 <span class="up-dot" id="upDot" aria-hidden="true"></span>
@@ -2105,7 +2115,7 @@
                 <span class="um-label">立即上传全部</span>
               </button>
             </div>
-            <div class="card card-flush upload-fails" id="uploadFailuresBox" hidden>
+            <div class="card card-flush ui-card upload-fails" id="uploadFailuresBox" hidden>
               <div class="upload-fails-summary">
                 <span class="up-fails-title">失败 <span class="pill danger" id="upFailCount">0</span> 项</span>
                 <span class="muted up-fails-first" id="upFailFirst"></span>
@@ -2133,7 +2143,7 @@
               <button class="btn btn-sm" onclick="retryErrorBar(this.dataset.retry)">重试</button>
             </div>
           </div>
-          <div class="seg upload-tasks">
+          <div class="seg ui-card upload-tasks">
             <div class="table-wrap" id="taskWrap" hidden>
               <table class="table upload-task-table" id="taskTable">
                 <thead>
@@ -2151,7 +2161,7 @@
               <div class="empty-desc">有配对后，上传任务会显示在这里。</div>
             </div>
           </div>
-          <div class="seg mapping-brief" id="mappingBrief">
+          <div class="seg ui-card mapping-brief" id="mappingBrief">
             <div class="mapping-brief-main">
               <div class="mapping-brief-title">配对管理</div>
               <div class="muted" id="mappingBriefText">正在加载配对…</div>
@@ -2223,14 +2233,14 @@
       <section id="tab-link" class="pane" hidden>
         <div class="tab-stack">
             <div class="page-head"><p class="page-desc">管理配对与 STRM 生成。删本地 STRM 是否连带清理网盘，在「设置」里控制。</p></div>
-          <div class="seg seg-flat strm-pairs">
+          <div class="seg seg-flat ui-card strm-pairs">
             <div id="strmList"></div>
             <div class="empty-state empty-no-data" id="strmEmpty" hidden>
               <div class="empty-title">还没有配对</div>
               <div class="empty-desc">点「添加配对」→ 选 115 目录 → 选输出目录 → 点「生成 STRM（全量）」。</div>
             </div>
           </div>
-          <div class="seg strm-head">
+          <div class="seg ui-card strm-head">
             <div class="strm-overview" id="strmOverview" aria-label="同步概览">
               <div class="so-cell so-time">
                 <div class="so-label">上次同步</div>
@@ -2265,7 +2275,7 @@
               <p class="seg-note strm-actions-note">STRM（播放文件，.strm）只在本地生成播放链接，媒体文件仍留在 115 网盘。<span id="strmHelp"></span></p>
             </div>
           <div id="strmJobArea">
-            <div class="card card-flush" id="strmJobCard" hidden>
+            <div class="card card-flush ui-card" id="strmJobCard" hidden>
               <div class="card-header">
                 <span class="pill info" id="strmJobState">任务</span>
                 <span class="strm-job-text grow" id="strmJobText">等待任务…</span>
@@ -2429,7 +2439,7 @@
               <button class="btn" id="appSaveBtn" onclick="withBusy(this,()=>saveNotifyCfg())">保存通知</button>
             </div>
           </div>
-          <div class="settings-group" id="advUploadExt">
+          <div class="settings-group ui-card" id="advUploadExt">
             <header>上传</header>
             <div class="setting-row">
               <div class="setting-main">
@@ -2541,7 +2551,7 @@
               </div>
             </div>
           </div>
-          <div class="settings-group adv-card strm-card" id="strmGenGroup">
+          <div class="settings-group ui-card adv-card strm-card" id="strmGenGroup">
             <header>STRM</header>
             <div class="setting-row">
               <div class="setting-main">

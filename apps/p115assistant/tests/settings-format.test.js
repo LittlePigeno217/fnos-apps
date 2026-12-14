@@ -44,8 +44,8 @@ function cssBlockAt(src, selector) {
 }
 
 const settingsSection = sliceBetween(html, '<section id="tab-settings"', "</section>");
-const GROUP_START = '<div class="settings-group" id="advUploadExt">';
-const GROUP_END = '<div class="settings-group adv-card strm-card" id="strmGenGroup">';
+const GROUP_START = '<div class="settings-group ui-card" id="advUploadExt">';
+const GROUP_END = 'id="strmGenGroup"';
 const uploadGroup = sliceBetween(settingsSection, GROUP_START, GROUP_END);
 const rowsBlock = sliceBetween(uploadGroup, "<header>上传</header>", '<div class="setting-row save-row">');
 const rows = rowsBlock.split('<div class="setting-row">').slice(1);
@@ -58,7 +58,7 @@ test("Q1 上传组用标准 settings-group 容器，与其它组同类", () => {
     "卡内不得再有上传专用包裹层");
   const opens = settingsSection.match(/<div class="settings-group[^"]*"[^>]*>/g) || [];
   assert.equal(opens.length, 6, "设置页共 6 张分组卡（新增「关于」组：版本与更新入口）");
-  assert.ok(opens.includes(GROUP_START), "上传卡 class 与普通组一致，只有 settings-group");
+  assert.ok(opens.some(o=>o.includes('id="advUploadExt"')), "上传卡 class 与普通组一致（settings-group + ui-card）");
 });
 
 test("Q2 6 个配置项全部 label + control 两列，标签列共用等宽规则", () => {
@@ -123,5 +123,5 @@ test("Q6 无上传专用样式残留，高级设置卡样式保留", () => {
   assert.equal(html.indexOf("#advUploadExt"), -1, "不存在 #advUploadExt 专属选择器");
   assert.doesNotMatch(html, /\.adv-(flat|frow|flabel|fctl|check|note|factions)\b/, "上传专用类已删净");
   assert.match(html, /\.adv-card > \.setting-row\.save-row/, "高级设置卡保存行样式仍保留");
-  assert.match(html, /<div class="settings-group adv-card strm-card" id="strmGenGroup">/, "STRM 生成组在设置页");
+  assert.match(html, /<div class="settings-group ui-card adv-card strm-card" id="strmGenGroup">/, "STRM 生成组在设置页");
 });
