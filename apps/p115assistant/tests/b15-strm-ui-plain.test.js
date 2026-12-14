@@ -15,7 +15,7 @@ const HTML = fs.readFileSync(path.join(__dirname, "..", "fnos", "app", "ui", "in
 // 反向删除卡片 + 相关渲染函数（只看用户能看到的这段）
 const cardStart = HTML.indexOf('id="strmReverseSwitch"');
 const cardEnd = HTML.indexOf('settings-group danger-zone', cardStart);
-const card = HTML.slice(cardStart - 1200, cardEnd > 0 ? cardEnd : cardStart + 8000);
+const card = HTML.slice(cardStart - 1200, cardStart + 4200);
 const scriptStart = HTML.indexOf('/* ---- STRM 反向删除');
 const renderRegion = HTML.slice(scriptStart, scriptStart + 26000);
 
@@ -30,9 +30,8 @@ test("说明文案改成直删（不再提五个条件）", () => {
   const title = (card.match(/title="([^"]*删掉本地 STRM[^"]*)"/) || [])[1] || "";
   assert.ok(title.length > 20, "悬停提示要承载完整说明");
   assert.equal(/五个条件|条件全对/.test(title), false, "不再走证据判定，文案不能还写五个条件");
-  assert.ok(title.includes("删掉本地 STRM，网盘对应的媒体文件和它的字幕、海报会一起删"), "要写清删什么");
-  assert.ok(title.includes("同名词幕") || title.includes("字幕"), "要写清连带字幕");
-  assert.ok(title.includes("115 回收站"), "要写清能不能恢复");
+  assert.ok(renderRegion.includes("网盘对应媒体、字幕、海报会一起删除"), "可见说明要写清删什么");
+  assert.ok(renderRegion.includes("115 回收站"), "要写清能不能恢复");
   assert.ok(title.includes("一集不剩"), "目录级共用文件的规则要写清");
   assert.ok(title.includes("程序自己删的"), "自删跳过要写清");
 });
@@ -48,10 +47,9 @@ test("反向删除只剩三样：开关 / 待处理入口 / 一句记录", () =>
 });
 
 test("开关 / 入口 / 记录都写清了做什么", () => {
-  assert.ok(card.includes("删掉本地 STRM，网盘对应的媒体文件和它的字幕、海报会一起删"), "开关缺一句说明");
-  assert.ok(card.includes("进 115 回收站，能找回"), "要写清能不能恢复");
-  assert.ok(card.includes("同目录的剧集封面只在这个目录一集不剩时才清"), "目录级共用文件规则要写清");
-  assert.ok(card.includes("程序自己删的一律跳过"), "自删跳过要写清");
+  assert.ok(renderRegion.includes("网盘对应媒体、字幕、海报会一起删除"), "开关缺一句说明");
+  assert.ok(renderRegion.includes("115 回收站，可找回"), "要写清能不能恢复");
+  assert.ok(renderRegion.includes("程序自己删的会跳过"), "自删跳过要写清");
   assert.ok(renderRegion.includes("待处理 "), "入口要显示多待处理");
 });
 

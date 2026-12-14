@@ -1357,6 +1357,7 @@
   /* 反向删除：标题+状态+开关一行 / 待处理入口 / 上次处理小字 */
   .strm-reverse-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .strm-reverse-title { font-size: 13px; font-weight: 600; }
+  .strm-reverse-desc { font-size: 12px; line-height: 1.55; margin-top: var(--sp-1); }
   .strm-reverse-head .switch { margin-left: auto; }
   .strm-pending-line { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; margin-top: var(--sp-3); }
   .strm-last-run { font-size: 12px; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2668,15 +2669,16 @@
           <div class="settings-group ui-card danger-zone">
             <header>删除与清理</header>
             <div class="strm-guard">
-            <div class="strm-reverse-head" title="删掉本地 STRM，网盘对应的媒体文件和它的字幕、海报会一起删（进 115 回收站，能找回）。同目录的剧集封面只在这个目录一集不剩时才清；程序自己删的一律跳过。">
+            <div class="strm-reverse-head" title="删掉本地 STRM，网盘对应的媒体文件和它的字幕、海报会一起删（进 115 回收站，能找回）；同目录的剧集封面只在这个目录一集不剩时才清；程序自己删的会跳过。">
               <span class="strm-reverse-title">反向删除</span>
               <span class="pill" id="strmReverseBadge">已关闭</span>
               <span class="grow"></span>
-              <label class="switch" title="删掉本地 STRM，网盘对应的媒体文件和它的字幕、海报会一起删（进 115 回收站，能找回）。同目录的剧集封面只在这个目录一集不剩时才清；程序自己删的一律跳过。 开关：开 = 删了本地就删网盘">
+              <label class="switch" title="开：删本地 STRM 时同时删网盘对应文件（进 115 回收站，可找回）；关：只记日志不动网盘">
                 <input type="checkbox" id="strmReverseSwitch" onchange="onStrmReverseToggle()">
                 <span class="track"></span>
               </label>
             </div>
+            <div class="muted strm-reverse-desc" id="strmReverseDesc">关闭：删本地 STRM 不会动网盘文件。</div>
             <div class="strm-pending-line">
               <button class="btn btn-sm" id="strmPendingBtn" onclick="openStrmPending()" disabled>暂无待处理</button>
             </div>
@@ -6591,7 +6593,7 @@ function renderStrmReverseBadge(on){
   const b = el("strmReverseBadge");
   if (!b) return;
   const enabled = on === true || on === "true";
-  b.textContent = enabled ? "已启用" : "未启用";
+  b.textContent = enabled ? "已开启" : "已关闭";
   b.className = "pill" + (enabled ? " bad" : "");
   b.title = enabled
     ? "反向删除已启用：删本地 STRM 会连带处理网盘（115 回收站能找回）"
@@ -6654,9 +6656,14 @@ function renderStrmPendingBadge(d){
   // 标题旁的状态词：开=会真删，只提醒=只记日志，关=不动
   const badge = el("strmReverseBadge");
   if (badge){
-    badge.textContent = enabled && autoOn ? "已开启 · 删了本地就删网盘"
-      : (enabled ? "已开启 · 只记日志" : "已关闭");
+    badge.textContent = enabled && autoOn ? "已开启" : (enabled ? "仅记录" : "已关闭");
     badge.className = "pill" + (enabled && autoOn ? " bad" : "");
+  }
+  const desc = el("strmReverseDesc");
+  if (desc){
+    desc.textContent = enabled && autoOn
+      ? "开启：删本地 STRM 时，网盘对应媒体、字幕、海报会一起删除（进 115 回收站，可找回）；程序自己删的会跳过。"
+      : (enabled ? "仅记录：只记下要删的清单，不自动动网盘。" : "关闭：删本地 STRM 不会动网盘文件。");
   }
   const btn = el("strmPendingBtn");
   if (!btn) return;

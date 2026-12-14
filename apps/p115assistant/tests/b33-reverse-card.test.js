@@ -163,7 +163,7 @@ test("紧凑版：有 N 项主色突出，0 项灰化不可点", async () => {
   assert.equal(el("strmPendingBtn").textContent, "待处理 3 项");
   assert.match(el("strmPendingBtn").className, /\bprimary\b/, "有 N 项要用主色");
   assert.equal(el("strmPendingBtn").disabled, false);
-  assert.match(el("strmReverseBadge").textContent, /已开启 · 删了本地就删网盘/);
+  assert.match(el("strmReverseBadge").textContent, /已开启/);
 
   api.renderStrmDeleteStatus({ enabled: true, auto_delete: { enabled: true }, confirm_queue: { items: [] }, rebuild_pending: [], auto_delete_runs: { runs: [] } });
   assert.equal(el("strmPendingBtn").textContent, "暂无待处理");
