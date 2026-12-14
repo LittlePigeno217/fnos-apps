@@ -11662,8 +11662,6 @@ class Server {
   }
 
   async logsBundle() {
-    // 已停用：用户决定不再提供导出包，问题统一走仓库反馈。
-    return error("日志打包已停用（问题请提到仓库）");
     try {
       const fs2 = fs;
       const exportsDir = path.join(this.store.dir, "exports");
