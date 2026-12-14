@@ -130,3 +130,10 @@ test('P1 体验四项：失败徽标 / 网盘按钮文字 / 设置吸顶 / 签�
   assert.match(page('signin'), /id="signinSavedAt"/, "签到有行内回执");
   assert.match(html, /已保存 " \+ String\(d\.getHours\(\)\)/, "保存后写入时间");
 });
+
+test('LOG-TZ 服务器时间标注与 UTC 对照', () => {
+  const rec = page('records');
+  assert.match(rec, /log-title-sub">· 服务器时间（\+08:00）/, "标题标注服务器时区");
+  assert.doesNotMatch(rec, /· 本地时间/, "不再写含糊的「本地时间」");
+  assert.match(html, /<b>UTC<\/b>' \+ escapeHtml\(String\(rec\.ts\)\)/, "展开详情带 UTC 对照");
+});

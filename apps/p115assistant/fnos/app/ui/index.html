@@ -2679,7 +2679,7 @@
           <p class="page-desc">最近运行记录；按级别、来源、时间筛选。</p>
           <div class="log-toolbar-main" id="recordsToolbar">
             <span class="log-title">运行日志</span>
-            <span class="muted log-title-sub">· 本地时间</span>
+            <span class="muted log-title-sub">· 服务器时间（+08:00）</span>
             <span class="muted" id="logLoadedNote"></span>
             <span class="grow"></span>
             <button class="btn btn-sm" id="warnPlusBtn" aria-pressed="false" onclick="toggleWarnPlus()">仅警告及以上</button>
@@ -7955,6 +7955,7 @@ function recordLineHtml(rec, variant, opts){
       (meta.code ? ' · reason_code <code>' + escapeHtml(meta.code) + '</code>' : '') + '</span>' +
       '<span class="ls-detail-row"><b>原文</b>' + escapeHtml(String(rec.x || "")) +
         '<button class="link-btn ls-copy" type="button" onclick="copyLogDetail(this)">复制原文</button></span>' +
+      (rec.ts ? '<span class="ls-detail-row"><b>UTC</b>' + escapeHtml(String(rec.ts)) + '</span>' : '') +
       '</span>';
     return `<span class="ls-time">${escapeHtml(time)}</span>` +
       `<span class="ls-level ls-area-level${o.showLevel === false ? " ls-cell-empty" : ""}">${escapeHtml({INFO:"信息",WARN:"警告",ERROR:"错误",DEBUG:"调试"}[lv.toUpperCase()] || lv.toUpperCase())}</span>` +
