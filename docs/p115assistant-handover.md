@@ -91,12 +91,12 @@ strmSync（手动 / 配置变更 2s / 上传后 5s 防抖）
 
 | 模块 | 文件 | 作用 | 数据文件 | 关键约束 |
 | --- | --- | --- | --- | --- |
-| **重传事务** | `server/retransfer-journal.js`（208 行） | 记录「正在重传」，供重启对账；状态 `begin/deleting/uploading/uploaded/committed/committed_pending/done/failed/aborted` | `retransfer_journal.json` | 只写自有 JSON，不碰台账、不参与删除判定；终态保留 24h；原子写 |
-| **上传增量** | `server/upload-incremental.js`（251 行） | 脏集合（断点续跑）+ 目录状态（未变目录跳过逐文件 stat） | `upload_dirty.json`、`upload_dir_state.json` | 目录 mtime 不变但内容可能变 → 默认 6 小时强制深扫 |
-| **待重建标记** | `server/rebuild-pending.js`（184 行） | 「放弃并重建」后标记该路径，允许重建但禁止自动删 | `strm_rebuild_pending.json` | TTL 24h；重建成功自动清；重传提交后也清 |
-| **STRM 目录状态** | `server/strm-dir-state.js`（168 行） | 云端目录 `uet` + 子项数 + 子项指纹，决定是否下钻 | `strm_dir_state.json` | `uet` 说没变但指纹变了 → 按变了处理（抓改名）；默认 24h 兜底深扫，可配 `strm_deep_scan_minutes` |
-| **自动删除记录** | `server/auto-delete-runs.js`（167 行） | 每轮自动删除的计数与待确认原因，状态接口直接读 | `auto_delete_runs.ndjson` | 只保留最近 500 轮；写盘失败不影响删除主流程 |
-| **签到账本** | `server/checkin-ledger.js`（188 行） | 签到记录独立落盘，替代从 history 反推 | `checkin_ledger.ndjson` | 启动时从旧 records 迁移一次；支持压实与裁剪 |
+| **重传事务** | `server/retransfer-journal.js` | 记录「正在重传」，供重启对账；状态 `begin/deleting/uploading/uploaded/committed/committed_pending/done/failed/aborted` | `retransfer_journal.json` | 只写自有 JSON，不碰台账、不参与删除判定；终态保留 24h；原子写 |
+| **上传增量** | `server/upload-incremental.js` | 脏集合（断点续跑）+ 目录状态（未变目录跳过逐文件 stat） | `upload_dirty.json`、`upload_dir_state.json` | 目录 mtime 不变但内容可能变 → 默认 6 小时强制深扫 |
+| **待重建标记** | `server/rebuild-pending.js` | 「放弃并重建」后标记该路径，允许重建但禁止自动删 | `strm_rebuild_pending.json` | TTL 24h；重建成功自动清；重传提交后也清 |
+| **STRM 目录状态** | `server/strm-dir-state.js` | 云端目录 `uet` + 子项数 + 子项指纹，决定是否下钻 | `strm_dir_state.json` | `uet` 说没变但指纹变了 → 按变了处理（抓改名）；默认 24h 兜底深扫，可配 `strm_deep_scan_minutes` |
+| **自动删除记录** | `server/auto-delete-runs.js` | 每轮自动删除的计数与待确认原因，状态接口直接读 | `auto_delete_runs.ndjson` | 只保留最近 500 轮；写盘失败不影响删除主流程 |
+| **签到账本** | `server/checkin-ledger.js` | 签到记录独立落盘，替代从 history 反推 | `checkin_ledger.ndjson` | 启动时从旧 records 迁移一次；支持压实与裁剪 |
 
 ### 4.1 六个模块怎么串起来
 
@@ -120,6 +120,22 @@ strmSync（手动 / 配置变更 2s / 上传后 5s 防抖）
 
 **默认值是 `false`**（`server.js` 的 `store.js` 默认配置）。升级后不会自动打开，需要用户在设置里显式开启，并同时打开「反向删除」与「重传记录」。
 
+
+### 4.7 2.0.4–2.0.7 关键改动（接手必读）
+
+| 主题 | 改了什么 | 代码/数据落点 |
+| --- | --- | --- |
+| **上传身份写入纠偏** | 只落 17 位 pickcode；24 位十六进制留空，由「同名 + 同大小」从让位判定的目录列表回填 | `_pickcodeForLedger`、`_reconcileRecordIdentity` |
+| **全量后强制身份对齐** | 全量生成结束以 `strm_records` 为准回写上传台账，只改 pickcode；虚高条目 6078 → 5974 | `_alignLedgerIdentities` |
+| **影子账本口径** | 本地存在性改用 `strm_records` 绝对路径集合判定，不再自行拼路径；「本地缺」129 → 20 → 0 | `shadow.js` 的 `existingStrmBases` |
+| **全量阻塞修复** | 签名密钥/secret 缓存、对账改整树 readdir（替代 3067 次 stat）、路径排序改码点、异步分批；单次停顿 109s → <500ms | `store.js` 缓存、`_runStrmMapping` |
+| **日志三批改造** | 跳过留痕 + reason_code、探测 catch 转 `probes` 计数；日志页概览/筛选/任务分组/展开详情、「复制原文」、时间标注「服务器时间(+08:00)」+ UTC 对照 | `server.js`、`ui/index.html` |
+| **手机端与体验** | 查重按钮分层、STRM 回退降级为文字链、日志概览防误触、术语统一（STRM=播放文件 .strm）、危险弹窗三段式、上传失败徽标、设置组头吸顶/保存吸底、签到行内回执、语义色与单位统一 | `ui/index.html` |
+| **数据清理** | 清 297 条 24 位身份、121 条云端已不存在记录、10 条不在映射记录；26 组 47 份无引用副本进回收站；`strm_records` 去重 5969 → 3067（旧 mapping 记录） | 数据文件（已备份，回滚文件在 `manual-backup/`） |
+| **主账口径** | `strm_records` 为主账（全部媒体，含云端原有）；上传台账保持「上传历史」语义；统计按唯一云端路径计数 | `shadow_report` |
+| **进度口径** | 按钮改「全量生成」；进度只算媒体，显示「目录 D/T · 媒体 N」 | `strm_dirs_total.json`、`renderStrmJob` |
+| **日志打包（已移除）** | 曾实现「打包日志下载」，后按要求**彻底删除**（接口/路由/脱敏实现/前端/测试全清）；问题统一走仓库反馈 | — |
+
 ---
 
 ## 5. 配置项速查
@@ -132,11 +148,8 @@ strmSync（手动 / 配置变更 2s / 上传后 5s 防抖）
 | `strm_auto_delete` | 自动删除 | 五证据自动删总开关 |
 | `strm_deep_scan_minutes` | （界面暂无中文名） | 深扫兜底周期，默认 1440 分钟 |
 | `strm_incremental` | 增量生成 | STRM 增量 |
-| `strm_delete_intent_record` | 删除前记录事务 | 关闭态也记删除意图 |
 | `upload_conflict_policy` | 身份冲突处理方式 | ask / adopt / reupload |
 | `upload_delete_source` | 上传后删除源文件 | 与输出目录不得重叠 |
-
-**已知小问题**：`strm_deep_scan_minutes` 在 `CONFIG_LABELS` 里没有中文名，日志里会直接显示键名。改一行即可，但要注意同步前端文案。
 
 ---
 
@@ -165,15 +178,14 @@ strmSync（手动 / 配置变更 2s / 上传后 5s 防抖）
 | 云端删了，`.strm` 又回来 | 删除意图台账里有没有该路径 | 意图丢失或路径不一致（相对/绝对） |
 | 上传不触发 | `upload_dirty` 与目录状态 | 目录 mtime 未变且未到深扫周期 |
 | STRM 不更新 | `strm_dir_state` 的 `lastFullAt` | 云端 `uet` 未变但内容变了（改名），等深扫或手动全量 |
-| 状态接口超时 | 是否正在全量同步 | 同步是同步递归遍历，会占事件循环（已知债务） |
+| 状态接口超时 | 是否正在全量同步/上传/反删轮询 | 全量侧已修（readdir + 缓存）；上传/反删轮询仍是同步递归（见 §8） |
 | 签到重复 | `checkin_ledger` 是否含今日记录 | 账本被删或迁移失败 |
 
 ---
 
 ## 8. 已知债务（按优先级）
 
-1. **同步/反向删除的目录遍历是同步递归**，网络盘上会长时间占住事件循环，接口可能超时。设计见 `docs/archive/2026-12/listener-redesign.md`（历史出处）。
-2. **`strm_deep_scan_minutes` 缺中文名**（见 §5）。
+1. **目录遍历（部分修）**：全量同步侧已消除（整树 readdir + 密钥缓存 + 异步分批，单次停顿 <500ms）；**剩余**：上传源轮询（30s）与反向删除轮询（10s）仍是同步递归。设计见 `docs/archive/2026-12/listener-redesign.md`（历史出处）。
 3. **两份待办文档打架**（`open-defects` 与 `audit-open-items`），合并前以 `audit-open-items.md` 为准。
 4. **`docs/archive/2026-12/` 下 55 篇旧文档**大量停留在 1.6.x（2026-12-14 从 `generated/` 归档），查阅时先看本文与 `docs/architecture.md`。
 

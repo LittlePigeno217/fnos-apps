@@ -366,7 +366,7 @@ fnOS 应用中心
   └─ node main.js --socket <app.sock> --data <data目录> --log <app.log>
        ├─ HTTP 服务（Unix socket，前端 www/index.html 静态资源）
        ├─ 路由表：server/main.js 顶部 ACTION 映射（约 60–110 行）
-       ├─ Server 实例：server/server.js（单类，10532 行）
+       ├─ Server 实例：server/server.js（单类，12086 行）
        └─ 60s 调度：main.js 的 setInterval → Server.schedulerTick()（签到）
 ```
 
@@ -385,7 +385,7 @@ fnOS 应用中心
 | 链 | 触发 | 入口函数 | 产出 |
 | --- | --- | --- | --- |
 | 上传 | FileWatcher 30s 轮询 / 事件 / 手动 | `UploadWorker.submit` → 扫描 → `client.uploadFile` | 云端文件、`upload_records`、可选 `.strm` |
-| STRM 生成 | 手动 / 配置变更 2s / 上传后 5s 防抖 | `strmSync` → `_runStrmMapping` | `.strm` 文件、`strm_records` |
+| STRM 生成 | 手动 / 配置变更 / 上传后触发（防抖秒数以代码常量为准） | `strmSync` → `_runStrmMapping` | `.strm` 文件、`strm_records` |
 | 反向删除 | `fs.watch` 事件（300ms 防抖）/ 10s 轮询 | `_tick` → `_processTombstone` → `_deleteTrackedEntry` | 云端进回收站、删除意图状态、`auto_delete_runs` |
 | 签到 | `schedulerTick` 每 60s | `checkinNow` | `checkin_ledger.ndjson`、历史、通知 |
 
@@ -441,8 +441,8 @@ fnOS 应用中心
 
 | 机制 | 位置 | 规则 |
 | --- | --- | --- |
-| 五证据自动删 | `_autoDeleteVerdict` | 同映射 + 同云目录 + 同名唯一 + 大小完全一致 + pickcode 未被其它记录占用；缺一转待确认 |
-| 四种一律不自动删 | `_deleteTrackedEntry` | `retransfer_busy`、`identity_stale`、`once_task`、`rebuild_guard` |
+| 旧五证据判定（**已移除**） | 原 `_autoDeleteVerdict` | 该函数已无调用点，2026-12-14 已删除；当前删除路径不经过证据判定，开关打开即直删 |
+| 唯一拦阻 | `_deleteTrackedEntry` | **只剩「正在重传」（`retransfer_busy`）一条**；`identity_stale` / `once_task` / `rebuild_guard` 判定已移除 |
 | 自动删除总开关 | `_autoDeleteEffective` | 默认 **false**；需同时满足：反向删除开 + 事务记录开 + 至少一个启用配对 |
 | 清理三道阀 | `_runStrmMapping` | 绝对数 10 / 比例 2% / 连续三轮变异系数 |
 | 熔断 | `_breakerActive` | 同根 30s 内失效超过 50 条 → 全批转人工 |
@@ -451,13 +451,13 @@ fnOS 应用中心
 
 ### 8.7 并发与已知债务
 
-**现状**：没有统一调度器。各任务用 `setInterval`/`setTimeout` 各自触发，靠 `_strmBusy`、`_dupBusy`、`_uploadWorker.active()` 做点对点互斥。
+**现状**：没有统一调度器。各任务用 `setInterval`/`setTimeout` 各自触发；STRM 生成已改为**串行队列**（不再用 `_strmBusy` 拒绝并发提交），并有 5 秒心跳 `_strmHeartbeat` 上报进度；查重与上传仍分别用 `_dupBusy`、`_uploadWorker.active()` 做互斥。
 
 **已知债务**：
 
-1. 目录遍历是**同步递归**（`readdirSync` + `statSync`），网络盘上单次 stat 数百毫秒，遍历期间事件循环被占住，状态接口可能超时。方案见 `docs/archive/2026-12/listener-redesign.md`（历史出处）。
+1. 目录遍历（**部分修**）：STRM 全量同步侧已消除同步阻塞（整树 readdir 替代逐文件 stat + 签名密钥缓存 + 异步分批，单次停顿 109s → <500ms）；**剩余**：上传源轮询（30s）与反向删除轮询（10s）仍是同步递归。历史方案见 `docs/archive/2026-12/listener-redesign.md`（历史出处）。
 2. 反向删除轮询 10s、上传源轮询 30s，都是全量遍历，缺少增量与降频。
-3. `strm_deep_scan_minutes` 未登记中文名（`CONFIG_LABELS` 缺项），日志显示键名。
+3. `strm_deep_scan_minutes` 是**内部配置键**：不在 `CONFIG_LABELS`、界面不暴露，仅代码读取；不要按用户可配项写文档。
 
 ### 8.8 可观测性
 

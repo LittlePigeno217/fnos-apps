@@ -2579,40 +2579,11 @@ class StrmDeleteWatcher {
    *    "unresolved" 坐标解析不出（配对缺失 / 缺 cloud_dir / 不在配对源内）—— 保留账本
    *    抛错          调用失败（网络/接口异常）—— 由 _drainTombstones 记 failed
    *  本方法**不清理任何本地记录**：P0-1 要求调用方先写台账再清理。 */
-  /** B4：自动删除前的五条证据。全中才允许自动删，差一条返回原因。 */
-  _autoDeleteVerdict(entry, items, ctx) {
-    const missing = [];
-    // ① 同一配对
-    if (!ctx.mapping || String(ctx.mapping.id || "") !== String(ctx.mappingId || "")) missing.push("配对不一致");
-    // ② 同一网盘目录（记录坐标必须等于这次解析出来的目录）
-    const norm = (v) => String(v || "").replace(/\\/g, "/").replace(/\/+$/, "");
-    const recDir = norm(entry.cloud_dir);
-    const curDir = norm(ctx.cloudDir);
-    if (!recDir || recDir !== curDir) missing.push("云目录不一致");
-    // ③ 目录内唯一同名
-    const name = String(entry.name || "");
-    const sameName = items.filter(
-      (raw) => raw && typeof raw === "object" && !U115Client._isDirectory(raw) && U115Client._itemName(raw) === name
-    );
-    if (!name) missing.push("记录没有文件名");
-    else if (sameName.length !== 1) missing.push(sameName.length === 0 ? "网盘没有同名文件" : "同名文件不唯一");
-    // ④ 大小完全一致
-    const recSize = parseInt(entry.size, 10);
-    const cloudSize = sameName.length === 1
-      ? parseInt(sameName[0].size != null ? sameName[0].size : sameName[0].s, 10)
-      : NaN;
-    if (!(recSize > 0) || cloudSize !== recSize) missing.push("大小不一致");
-    // ⑤ 身份未被其它记录占用
-    if (this._server._pickcodeClaimedByOther(entry.pickcode, ctx.filePath)) missing.push("身份被其它记录占用");
-    if (missing.length) return { ok: false, reason: missing.join("、") };
-    return { ok: true, target: sameName[0] };
-  }
-
   async _deleteTrackedEntry(filePath, entry, config, options) {
     const allowNameFallback = !!(options && options.allowNameFallback === true);
     const mappingId = String(entry.mapping_id || "");
     // 唯一保留的拦阻：这条正在重传（旧文件刚改名、新文件还没落）。
-    // 其余判定（五条证据、保护期、一次性任务）全部去掉：开关打开就直删。
+    // 其余判定（旧的五证据判定、保护期、一次性任务）全部去掉：开关打开就直删。
     if (this._server._retransferBusyPaths().has(filePath)) {
       this._server._skipTrace("REVERSE", "反向删除", filePath, "S_RETRANSFER_BUSY", "该文件正在重传，稍后重试");
       this._server.recordLog(
