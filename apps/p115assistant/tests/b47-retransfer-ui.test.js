@@ -22,7 +22,7 @@ test("UI：STRM 页有重传记录卡，已完成折叠，且没有重试按钮"
   assert.ok(sec.includes('id="retransferCard"'), "有重传记录卡");
   assert.ok(sec.includes('id="retransferList"'), "有默认列表");
   assert.ok(sec.includes('id="retransferDoneWrap"'), "已完成折叠区");
-  assert.match(sec, /<details class="retransfer-done"/, "已完成用 details 折叠");
+  assert.match(sec, /<details class="fold retransfer-done"/, "已完成用 details 折叠");
   assert.equal(/retransfer[\s\S]{0,200}重试/.test(sec), false, "台账里不提供重试按钮");
   assert.match(HTML, /function loadRetransfer\(/);
   assert.match(HTML, /b\.dataset\.tab === "link"[\s\S]{0,160}loadRetransfer\(\)/, "进入 STRM 页要刷新");

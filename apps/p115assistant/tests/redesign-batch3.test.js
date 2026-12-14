@@ -405,7 +405,7 @@ test('账本孤儿提示只在正数显示，可展开三条完整转义样本�
   const box=h.els.dupOrphanLedger, note=h.els.dupOrphanLedgerNote, list=h.els.dupOrphanLedgerSamples;
   assert.equal(box.hidden,false);
   assert.equal(note.textContent,'另有 9 条记录对应的文件已不存在（可能已删除），不参与查重');
-  assert.match(html,/<details class="dup-orphans" id="dupOrphanLedger" hidden>\s*<summary>[^\n]+查看<\/span><\/summary>\s*<ul[^>]*id="dupOrphanLedgerSamples"/);
+  assert.match(html,/<details class="fold dup-orphans" id="dupOrphanLedger" hidden>\s*<summary>[^\n]+查看<\/span><\/summary>\s*<ul[^>]*id="dupOrphanLedgerSamples"/);
   assert.match(html,/\.dup-orphans-samples \{ position: absolute;/);
   assert.match(list.innerHTML, /title="\/tmp\/fixture\/&quot;&lt;film>\.strm"/);
   assert.doesNotMatch(list.innerHTML, /<film>|\/tmp\/d\.strm/);

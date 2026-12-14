@@ -1769,6 +1769,15 @@
   .strm-advanced > summary::before { content: "▸ "; }
   .strm-advanced[open] > summary::before { content: "▾ "; }
   .strm-advanced[open] > summary { margin-bottom: var(--sp-2); }
+
+  /* ---------- 统一折叠组件 .fold ---------- */
+  .fold { border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); overflow: hidden; }
+  .fold > summary { list-style: none; cursor: pointer; padding: 10px 0.875rem; font-size: 13px; color: var(--muted); user-select: none; }
+  .fold > summary::-webkit-details-marker { display: none; }
+  .fold > summary::before { content: "▸"; display: inline-block; width: 14px; transition: transform .15s ease; }
+  .fold[open] > summary::before { transform: rotate(90deg); }
+  .fold[open] > summary { border-bottom: 1px solid var(--border); color: var(--ink); }
+  .fold .fold-body { padding: 10px 0.875rem; }
 </style>
 </head>
 <body>
@@ -2287,7 +2296,7 @@
               </div>
             </div>
           </div>
-          <details class="strm-advanced" id="strmAdvanced">
+          <details class="fold strm-advanced" id="strmAdvanced">
             <summary>进阶（状态表对比、重传记录）</summary>
           <div class="seg ui-card projection-card" id="projectionCard">
             <div class="card-header">
@@ -2319,7 +2328,7 @@
               <div class="empty-title">还没有重传记录</div>
               <div class="empty-desc">文件被重传覆盖时，这里会显示进行中和失败的记录。</div>
             </div>
-            <details class="retransfer-done" id="retransferDoneWrap" hidden>
+            <details class="fold retransfer-done" id="retransferDoneWrap" hidden>
               <summary>已完成的记录 <span id="retransferDoneCount">0</span> 条</summary>
               <div class="retransfer-list" id="retransferDoneList"></div>
             </details>
@@ -2713,6 +2722,7 @@
           @media (max-width:768px){ #lv2Root .lv2-row { grid-template-columns:62px 46px minmax(0,1fr); } #lv2Root .lv2-src { display:none; } }
           @media (max-width:520px){ #lv2Root .lv2-search { margin-left:0; width:100%; } #lv2Root .lv2-body { height:calc(100vh - 340px); } }
         </style>
+        <div class="page-head"><p class="page-desc">查看运行日志；按级别、来源、关键词筛选。</p></div>
         <div id="lv2Root">
           <div class="lv2-toolbar">
             <div class="lv2-seg" id="lv2Level" role="group" aria-label="级别">
@@ -2767,7 +2777,7 @@
           
           <div class="log-filter-chips">
             
-            <details class="log-more">
+            <details class="fold log-more">
               <summary>更多筛选</summary>
               <label class="log-chip">
                 <span class="muted">级别</span>
@@ -2832,8 +2842,8 @@
             <span class="grow"></span>
             <button class="btn primary" id="dupScanBtn" onclick="withBusy(this,()=>runDupScan())">开始扫描</button>
             <button class="btn" id="dupGlobalBtn" disabled onclick="openDupGlobalDialog()">批量处理</button>
-            <details class="page-more" id="dupMore">
-              <summary class="btn">维护</summary>
+            <details class="fold" id="dupMore">
+              <summary>维护</summary>
               <div class="page-more-items">
                 <button class="btn btn-sm" id="dupClearHistoryBtn" onclick="clearDupHistory()">清理查重历史</button>
               </div>
@@ -2843,7 +2853,7 @@
               <button class="btn btn-sm" onclick="retryErrorBar(this.dataset.retry)">重试</button>
             </div>
           </div>
-          <details class="dup-orphans" id="dupOrphanLedger" hidden>
+          <details class="fold dup-orphans" id="dupOrphanLedger" hidden>
             <summary><span id="dupOrphanLedgerNote"></span> <span class="dup-orphans-toggle">查看</span></summary>
             <ul class="dup-orphans-samples" id="dupOrphanLedgerSamples"></ul>
             <div class="dup-orphans-actions">
@@ -2851,7 +2861,7 @@
               <span class="muted" id="dupOrphanPruneResult"></span>
             </div>
           </details>
-          <details class="dup-orphans" id="dupSuppress" hidden ontoggle="onDupSuppressToggle(this)">
+          <details class="fold dup-orphans" id="dupSuppress" hidden ontoggle="onDupSuppressToggle(this)">
             <summary><span id="dupSuppressNote">抑制清单</span> <span class="dup-orphans-toggle">查看</span></summary>
             <p class="muted" id="dupSuppressIntro" style="margin:6px 0 0 0;font-size:12px">这里是被删除过的 STRM 记录：有它在，同步时不会再把这些文件生成回来，也不会再出现在查重提示里。移除记录不会删除网盘文件。</p>
             <div class="field-row" id="dupSuppressTools" style="margin-top:6px;gap:8px;align-items:center">
