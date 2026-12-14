@@ -268,7 +268,7 @@ class TrimHandler {
       return this._serveUI();
     }
     if (pathname.startsWith("/logs-bundle/")) {
-      return this._serveBundleFile(pathname.slice("/logs-bundle/".length), res);
+      return this._serveBundleFile(pathname.slice("/logs-bundle/".length));
     }
     let actionName;
     // 匿名 302 跳转兼容路径：应用自身 /redirect 与插件同源格式
@@ -512,8 +512,9 @@ class TrimHandler {
   // 托管前端页面：微应用在 fnOS 网关的根路径就是 /app/p115assistant，
   // 网关把页面请求原样转发到本 socket；这里直接返回自包含的 ui/index.html。
   // 也支持 ui 目录下的静态资源（qrcode.js 等），路径做白名单/防穿越处理。
-  _serveBundleFile(name, res) {
+  _serveBundleFile(name) {
     return new Promise((resolve) => {
+      const res = this.res;
       const safe = String(name || "").replace(/[^A-Za-z0-9._-]/g, "");
       const dir = path.join(this.server.api.store.dir, "exports");
       const fp = path.resolve(dir, safe);
@@ -530,14 +531,13 @@ class TrimHandler {
           resolve();
           return;
         }
-        this.resWriteFile ? this.resWriteFile(res, fp, "application/zip") : (() => {
-          res.writeHead(200, {
-            "Content-Type": "application/zip",
-            "Content-Length": st.size,
-            "Content-Disposition": `attachment; filename="p115-logs-${safe}"`,
-          });
-          fs.createReadStream(fp).pipe(res);
-        })();
+        res.writeHead(200, {
+          "Content-Type": "application/zip",
+          "Content-Length": st.size,
+          "Content-Disposition": `attachment; filename="p115-logs-${safe}"`,
+          Connection: "close",
+        });
+        fs.createReadStream(fp).pipe(res);
       } catch {
         this._respond(404, _error("文件不存在或已过期"));
       }
