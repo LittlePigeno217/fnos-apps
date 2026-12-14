@@ -2259,6 +2259,7 @@
               </button>
               <button class="btn" id="strmGenerateBtn" onclick="withBusy(this,()=>runStrmSync())">生成 STRM（全量）</button>
               <button class="btn" id="strmOnceBtn" onclick="toggleOnceCard('strmOnceCard')">临时生成一次</button>
+              <button class="btn" id="strmRefreshBtn" onclick="refreshStrmPage()">刷新</button>
               <p class="seg-note strm-actions-note">STRM（播放文件，.strm）只在本地生成播放链接，媒体文件仍留在 115 网盘。<span id="strmHelp"></span></p>
             </div>
           <div id="strmJobArea">
@@ -2272,7 +2273,9 @@
                 <div class="progress"><div class="progress-fill" id="strmJobBar"></div></div>
               </div>
             </div>
-            <div class="pane" id="strmOnceCard" hidden style="padding:var(--sp-4) 16px">
+            <div id="strmResult" hidden></div>
+          </div>
+            <div class="seg ui-card" id="strmOnceCard" hidden style="padding:var(--sp-4) 16px; margin-top:var(--sp-3)">
               <p class="seg-note" style="margin-bottom:var(--sp-3)">临时生成：把 115 目录里的片子一次生成到输出目录，不保存成配对。</p>
               <div class="field-row" style="align-items:center">
                 <span class="muted" style="width:84px;flex:none">115 目录</span>
@@ -2291,8 +2294,6 @@
               </div>
             </div>
           </div>
-            <div id="strmResult" hidden></div>
-          </div>
           <details class="strm-advanced" id="strmAdvanced">
             <summary>进阶（状态表对比、重传记录）</summary>
           <div class="seg ui-card projection-card" id="projectionCard">
@@ -2309,7 +2310,7 @@
               <span>最近比对 <span id="projectionLast">—</span></span>
               <span class="grow"></span>
               <button class="btn btn-sm primary" id="projectionSwitchBtn" disabled onclick="switchProjection()">切换到新状态表</button>
-              <button class="link-btn" id="projectionRollbackBtn" hidden onclick="rollbackProjection()">回退到老状态表</button>
+              <button class="btn btn-sm btn-danger" id="projectionRollbackBtn" hidden onclick="rollbackProjection()">回退到老状态表</button>
             </div>
             <div class="muted" id="projectionHint"></div>
           </div>
@@ -2342,7 +2343,7 @@
             <header>运行</header>
             <div class="setting-row">
             <div class="setting-main">
-            <div class="setting-label">主题</div>
+            <div class="setting-label">主题 <span class="pill neutral" style="font-size:10px;margin-left:6px">即时生效，无需保存</span></div>
             <div class="setting-desc">亮色 / 暗色 / 跟随系统。选择只记在本机浏览器，刷新与重启都保持；选「跟随系统」时随操作系统的明暗自动切换。</div>
             </div>
             <div class="setting-control">
@@ -2374,12 +2375,12 @@
                 <input class="input mono" type="text" id="relayPortInput" placeholder="3667" style="width:96px" onchange="markDirty('settings')">
               </div>
             </div>
-          </div>
             <div class="setting-row save-row">
               <span class="grow"></span>
               <span class="muted" id="runCfgStatus"></span>
-              <button class="btn primary" id="runSaveBtn" onclick="withBusy(this,()=>saveRunCfg())">保存设置</button>
+              <button class="btn" id="runSaveBtn" onclick="withBusy(this,()=>saveRunCfg())">保存运行</button>
             </div>
+          </div>
           <div class="settings-group ui-card">
             <header>通知</header>
             <div class="setting-row">
@@ -2400,7 +2401,7 @@
                 <div class="setting-desc">机器人地址，已配置就留空不改</div>
               </div>
               <div class="setting-control" style="flex:0 1 260px;min-width:0">
-                <input class="input" type="password" id="feishuWebhook" placeholder="已配置请留空" style="width:100%" autofocus onchange="markDirty('notify')">
+                <input class="input" type="password" id="feishuWebhook" placeholder="已配置请留空" style="width:100%" onchange="markDirty('notify')">
               </div>
             </div>
             <div class="setting-row">
@@ -2423,7 +2424,7 @@
               <span class="grow"></span>
               <span class="muted" id="appCfgStatus"></span>
               <button class="btn" id="testNotifyBtn" onclick="testNotify()">发送测试通知</button>
-              <button class="btn primary" id="appSaveBtn" onclick="withBusy(this,()=>saveNotifyCfg())">保存设置</button>
+              <button class="btn primary" id="appSaveBtn" onclick="withBusy(this,()=>saveNotifyCfg())">保存通知</button>
             </div>
           </div>
           <div class="settings-group" id="advUploadExt">
@@ -2503,7 +2504,7 @@
               <span class="muted" id="advExtResult"></span>
               <button class="btn" onclick="restoreDefaultExtensions()">恢复默认</button>
               <span class="muted" id="uploadCfgStatus"></span>
-              <button class="btn primary" id="uploadSaveBtn" onclick="withBusy(this,()=>saveUploadCfg())">保存设置</button>
+              <button class="btn primary" id="uploadSaveBtn" onclick="withBusy(this,()=>saveUploadCfg())">保存上传</button>
             </div>
             <details class="mapping-manager" id="mappingManager">
               <summary>
@@ -2606,7 +2607,7 @@
             <div class="setting-row save-row">
               <span class="grow"></span>
               <span class="muted" id="strmCfgStatus"></span>
-              <button class="btn primary" id="strmSaveBtn" onclick="withBusy(this,()=>saveStrmCfg())">保存设置</button>
+              <button class="btn primary" id="strmSaveBtn" onclick="withBusy(this,()=>saveStrmCfg())">保存 STRM</button>
             </div>
             
             <div class="dialog-backdrop" id="strmPendingDialog" hidden>
@@ -2625,7 +2626,7 @@
               </div>
                         
           </div>
-          <div class="settings-group danger-zone">
+          <div class="settings-group ui-card danger-zone">
             <header>删除与清理</header>
             <div class="strm-guard">
             <div class="strm-reverse-head" title="删掉本地 STRM，网盘对应的媒体文件和它的字幕、海报会一起删（进 115 回收站，能找回）。同目录的剧集封面只在这个目录一集不剩时才清；程序自己删的一律跳过。">
@@ -6774,6 +6775,7 @@ async function saveRunCfg(opts){
     return { ok:true };
   }
   showErrorBar("settings", "保存失败：" + friendlyError(r), "settings");
+  { var st = el("runCfgStatus"); if (st) { st.textContent = "保存失败：" + friendlyError(r); st.style.color = "var(--danger, #e5484d)"; } }
   return { ok:false, reason:"保存失败：" + friendlyError(r) };
 }
 
@@ -6794,6 +6796,7 @@ async function saveNotifyCfg(opts){
     return { ok:true };
   }
   showErrorBar("settings", "保存失败：" + friendlyError(r), "settings");
+  { var st = el("appCfgStatus"); if (st) { st.textContent = "保存失败：" + friendlyError(r); st.style.color = "var(--danger, #e5484d)"; } }
   return { ok:false, reason:"保存失败：" + friendlyError(r) };
 }
 
@@ -7518,6 +7521,13 @@ function bindStrmBaseEdit(){
   if (!input || input.dataset.bound) return;
   input.dataset.bound = "1";
   input.addEventListener("change", () => { markDirty("strm"); }); // 手动保存模式：只标记，由「保存设置」提交
+}
+async function refreshStrmPage(){
+  try { if (typeof loadStrmMappings === "function") await loadStrmMappings(); } catch (e) {}
+  try { if (typeof loadProjectionCompare === "function") await loadProjectionCompare(); } catch (e) {}
+  try { if (typeof loadRetransfer === "function") await loadRetransfer(); } catch (e) {}
+  try { if (typeof refreshStrmStatus === "function") await refreshStrmStatus(); } catch (e) {}
+  showToast("已刷新", true);
 }
 async function loadStrmMappings(){
   const r = await call("strm_mappings");
@@ -8519,6 +8529,7 @@ async function switchProjection(){
   await loadProjectionCompare();
 }
 async function rollbackProjection(){
+  if (!await confirmAction({ title: "回退到老状态表", desc: "回退只影响数据核对方式，不改动任何文件；回退后如再切换需重新观察零差异天数。", okText: "回退" })) return;
   const r = await call("strm_state_rollback", "POST", {});
   showToast(r && r.message ? r.message : "已回退", !!(r && r.success));
   await loadProjectionCompare();

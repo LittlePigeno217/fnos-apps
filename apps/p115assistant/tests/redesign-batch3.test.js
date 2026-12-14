@@ -44,7 +44,7 @@ function sliceBetween(src, a, b) {
 
 test("S1 设置页危险项均为描边 danger，且含输入确认短语", () => {
   const settings = sliceBetween(html, 'id="tab-settings"', "</section>");
-  assert.ok(settings.includes("settings-group danger-zone"), "危险区应独立成卡");
+  assert.ok(settings.includes("danger-zone"), "危险区应独立成卡");
   // C：清空日志已从设置页移到日志页；设置页危险区只留开关类操作
   assert.doesNotMatch(settings, /clearLogs\(|clearLogsBtn/, "设置页不再有清空日志入口");
   assert.doesNotMatch(settings, /runDupPurge\(/, "设置页不直接处理查重回收");

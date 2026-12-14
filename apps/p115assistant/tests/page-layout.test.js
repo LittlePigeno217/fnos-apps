@@ -49,11 +49,11 @@ test('PL4 上传配对引导只在摘要，任务空态不重复', () => {
 });
 test('PL5 分组归位：STRM 只放生成相关，反向删除在「删除与清理」组', () => {
   const h = page('settings');
-  const strm = h.slice(h.indexOf('id="strmGenGroup"'), h.indexOf('class="settings-group danger-zone"'));
+  const strm = h.slice(h.indexOf('id="strmGenGroup"'), h.indexOf('danger-zone"', h.indexOf('id="tab-settings"')));
   assert.match(strm, /<header>STRM<\/header>[\s\S]*id="strmBaseUrl"/);
   assert.match(strm, /id="upGenStrm"/, "生成/删源跟着 STRM 组");
   assert.doesNotMatch(strm, /strmReverseSwitch/, "反向删除不再混在 STRM 组");
-  const danger = h.slice(h.indexOf('class="settings-group danger-zone"'));
+  const danger = h.slice(h.indexOf('danger-zone"', h.indexOf('id="tab-settings"')));
   assert.match(danger, /<header>删除与清理<\/header>/);
   assert.match(danger, /id="strmReverseSwitch"[\s\S]*id="strmPendingBtn"[\s\S]*id="strmLastRun"/);
   assert.match(danger, /id="cleanupAfterHotfix"/);
