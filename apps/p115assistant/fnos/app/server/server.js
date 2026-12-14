@@ -3111,6 +3111,9 @@ class Server {
       const { MediaMissingQueue } = require("./media-missing");
       this._mediaMissingQueue = new MediaMissingQueue(this);
       this._mediaMissingQueue.start();
+      const { EmbyWatch } = require("./emby-watch");
+      this._embyWatch = new EmbyWatch(this);
+      this._embyWatch.start();
     } catch (err) {
       this._mediaMissingQueue = null;
     }
@@ -5419,6 +5422,11 @@ class Server {
     const id = String((payload || {}).id || "");
     if (!id) return error("缺少清单 id");
     return this._mediaMissingQueue.cancel(id) ? ok(undefined, "已从清单撤销") : error("清单项不存在");
+  }
+
+  embyWatchStatus() {
+    if (!this._embyWatch) return error("Emby 监测未初始化");
+    return ok(this._embyWatch.status());
   }
 
   watcherStatus() {

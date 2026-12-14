@@ -1,7 +1,7 @@
 {
   "version": "2.0.7",
-  "commit": "c73060d",
-  "generated_at": "2026-12-14T13:40:45Z",
+  "commit": "e50e227",
+  "generated_at": "2026-12-14T14:07:03Z",
   "files": {
     "server/auto-delete-runs.js": {
       "sha256": "a28f823e79a19e7793ce21db3b7274518db46e86129cbcb9f6d02d90d73cadbf",
@@ -23,6 +23,10 @@
       "sha256": "1f8055298a80776127580f4495ac5d9b27a523e585cce1b2794a85068105d96a",
       "size": 9885
     },
+    "server/emby-watch.js": {
+      "sha256": "34aaf691cac9d4421150b5fc4c5f418c2017692618cb8bbf59c1881ed1053f55",
+      "size": 5756
+    },
     "server/hotfix.js": {
       "sha256": "1bcf7ab544f96a01f9b111cdabda25fb37bc19a0fc1a98f683a9dd7f2fbc1b40",
       "size": 14939
@@ -40,12 +44,12 @@
       "size": 11464
     },
     "server/main.js": {
-      "sha256": "168e9498bb40647f54e1f893e95027748d6bf7808d0aa475054ec052aace325b",
-      "size": 35462
+      "sha256": "7b617fc4c09832a917d018d9893a8150a8418737adc03e1d27ae516fca4f173c",
+      "size": 35515
     },
     "server/media-missing.js": {
-      "sha256": "a0c685a7e886d0ec134a1e6fe5e3444097620bd113237a7a22b6a2a92f86f1d0",
-      "size": 7329
+      "sha256": "b20b4e1036bc9071543296ea1598701966dfe1d4ef874f404175e24d036a5fd8",
+      "size": 8607
     },
     "server/notify.js": {
       "sha256": "c259b045ad4766f4b5ef565d01502a5ac87fa9b55bf1e47f5f7a9e209af32e30",
@@ -76,16 +80,16 @@
       "size": 7898
     },
     "server/server.js": {
-      "sha256": "0baf4e15d83293c8df4d6e36b9c858bf48339bff0636af6341fe8ad771da26b6",
-      "size": 585771
+      "sha256": "07ec4b2ced068471c6358531920e75aedf609a9da71596e94b986809c644ceee",
+      "size": 586035
     },
     "server/shadow.js": {
       "sha256": "72c3597a30dfef0c8db993c80afecbfb9578be564182e5b6275639c50675cba9",
       "size": 31367
     },
     "server/store.js": {
-      "sha256": "1898a6f0ba798a6541368b1f25dfe8da5ba35d4d27f047af3f619b8a4a739403",
-      "size": 25297
+      "sha256": "239d9a447927744e37b1acd52b427492e9c46f86c2f5da973dcb17be464535d6",
+      "size": 25313
     },
     "server/strm-dir-state.js": {
       "sha256": "b250b0a2e711eb5447e417c287819679142fc3befb0b33ffb096e2fd07641c1a",

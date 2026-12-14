@@ -163,6 +163,30 @@ class MediaMissingQueue {
   _visibleItems() {
     return this.items.filter((it) => (it.state === "pending" ? (Number(it.missing_checks) || 0) >= CONFIRM_ROUNDS : true));
   }
+  /** Emby 快照对比确认「从库里消失」的条目 → 投喂进本清单（已过 3 轮确认；等 24h，只报不删）。 */
+  ingestEmby(entries) {
+    for (const e of entries || []) {
+      const key = "emby:" + String(e.id);
+      if (this.items.find((x) => x.id === key && x.state === "pending")) continue;
+      this.items.push({
+        id: key, state: "pending", source: "emby", emby_id: String(e.id),
+        mapping_id: "", strm_path: e.path || "", media_path: e.path || "",
+        media_seen_at: nowIso(), first_missing_at: nowIso(), last_check_at: nowIso(),
+        missing_checks: CONFIRM_ROUNDS, due_at: new Date(Date.now() + this.graceHours() * 3600 * 1000).toISOString(),
+        grace_hours: this.graceHours(), reason: "emby_item_removed", attempts: 0,
+        history: [{ at: nowIso(), event: "detected", detail: "Emby 快照对比：连续 3 轮未出现" }],
+      });
+    }
+    this._saveAll();
+  }
+  reviveEmby(ids) {
+    for (const id of ids || []) {
+      const key = "emby:" + String(id);
+      const it = this.items.find((x) => x.id === key && x.state === "pending");
+      if (it) { it.state = "cancelled"; it.history.push({ at: nowIso(), event: "revived", detail: "条目重新出现在 Emby 库中" }); }
+    }
+    this._saveAll();
+  }
   list() { return this._visibleItems(); }
   cancel(id) {
     const it = this.items.find((x) => x.id === String(id));

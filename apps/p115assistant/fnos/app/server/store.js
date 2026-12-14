@@ -94,7 +94,7 @@ const DEFAULT_CONFIG = {
 };
 
 const ENCRYPTION_SALT = "p115liteassistant_v1";
-const ENCRYPTED_FIELDS = ["cookie", "tokens", "fnos_password", "feishu_webhook"];
+const ENCRYPTED_FIELDS = ["cookie", "tokens", "fnos_password", "feishu_webhook", "emby_api_key"];
 const REDIRECT_SECRET_KEY = "p115liteassistant_redirect_secret";
 const CONFIG_KEY = "p115assistant_config";
 const HISTORY_KEY = "p115assistant_history";
