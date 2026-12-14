@@ -1823,6 +1823,7 @@
   .mq-name { font-family:ui-monospace,Menlo,monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .mq-meta { color:var(--muted); font-size:11px; }
   #strmPendingDialog { z-index: 160; }
+  #uiDialog, #nameDialog { z-index: 180; }
 </style>
 </head>
 <body>
@@ -2034,37 +2035,6 @@
             <button class="btn" id="dupGlobalCancel">取消</button>
             <button class="btn btn-danger" id="dupGlobalOk" disabled>删除</button>
           </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 自绘确认弹窗：替换浏览器原生 prompt，默认焦点在取消，Esc 取消，Tab 焦点陷阱 -->
-      <div id="uiDialog" class="qr-overlay" hidden>
-        <div class="qr-card ui-dialog" role="dialog" aria-modal="true" aria-labelledby="uiDialogTitle" aria-describedby="uiDialogDesc">
-          <h3 id="uiDialogTitle">确认操作</h3>
-          <p class="ui-dialog-desc" id="uiDialogDesc"></p>
-          <div id="uiDialogPreview" hidden style="margin:var(--sp-2) 0;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface);font-size:12px;max-height:180px;overflow:auto"></div>
-          <label class="muted" for="uiDialogInput" id="uiDialogLabel" style="font-size:12px">请输入确认口令</label>
-          <input class="input" id="uiDialogInput" style="width:100%;margin-top:var(--sp-2)" autocomplete="off">
-          <p class="err" id="uiDialogHint" hidden></p>
-          <div class="ui-dialog-actions">
-            <button class="btn" id="uiDialogCancel">取消</button>
-            <button class="btn btn-danger" id="uiDialogOk">确定</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- 名称输入弹窗（新建文件夹 / 重命名共用；Esc 取消、Tab 焦点陷阱、就地校验） -->
-      <div id="nameDialog" class="qr-overlay" hidden>
-        <div class="qr-card ui-dialog" role="dialog" aria-modal="true" aria-labelledby="nameDialogTitle" aria-describedby="nameDialogDesc">
-          <h3 id="nameDialogTitle">新建文件夹</h3>
-          <p class="ui-dialog-desc" id="nameDialogDesc"></p>
-          <label class="muted" for="nameDialogInput" id="nameDialogLabel" style="font-size:12px">名称</label>
-          <input class="input" id="nameDialogInput" style="width:100%;margin-top:var(--sp-2)" autocomplete="off" maxlength="200">
-          <p class="err" id="nameDialogHint" hidden></p>
-          <div class="ui-dialog-actions">
-            <button class="btn" id="nameDialogCancel">取消</button>
-            <button class="btn primary" id="nameDialogOk">确定</button>
           </div>
         </div>
       </div>
@@ -10280,7 +10250,40 @@ window.dispatchEvent(new Event("trimapp-ready"));
                   <button class="btn btn-sm" onclick="strmPendingForceCleanup(this)">清理多余 STRM</button>
                 </div>
               </div>
-                        
+      </div>
+
+
+      <!-- 自绘确认弹窗：替换浏览器原生 prompt，默认焦点在取消，Esc 取消，Tab 焦点陷阱 -->
+      <div id="uiDialog" class="qr-overlay" hidden>
+        <div class="qr-card ui-dialog" role="dialog" aria-modal="true" aria-labelledby="uiDialogTitle" aria-describedby="uiDialogDesc">
+          <h3 id="uiDialogTitle">确认操作</h3>
+          <p class="ui-dialog-desc" id="uiDialogDesc"></p>
+          <div id="uiDialogPreview" hidden style="margin:var(--sp-2) 0;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface);font-size:12px;max-height:180px;overflow:auto"></div>
+          <label class="muted" for="uiDialogInput" id="uiDialogLabel" style="font-size:12px">请输入确认口令</label>
+          <input class="input" id="uiDialogInput" style="width:100%;margin-top:var(--sp-2)" autocomplete="off">
+          <p class="err" id="uiDialogHint" hidden></p>
+          <div class="ui-dialog-actions">
+            <button class="btn" id="uiDialogCancel">取消</button>
+            <button class="btn btn-danger" id="uiDialogOk">确定</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 名称输入弹窗（新建文件夹 / 重命名共用；Esc 取消、Tab 焦点陷阱、就地校验） -->
+      <div id="nameDialog" class="qr-overlay" hidden>
+        <div class="qr-card ui-dialog" role="dialog" aria-modal="true" aria-labelledby="nameDialogTitle" aria-describedby="nameDialogDesc">
+          <h3 id="nameDialogTitle">新建文件夹</h3>
+          <p class="ui-dialog-desc" id="nameDialogDesc"></p>
+          <label class="muted" for="nameDialogInput" id="nameDialogLabel" style="font-size:12px">名称</label>
+          <input class="input" id="nameDialogInput" style="width:100%;margin-top:var(--sp-2)" autocomplete="off" maxlength="200">
+          <p class="err" id="nameDialogHint" hidden></p>
+          <div class="ui-dialog-actions">
+            <button class="btn" id="nameDialogCancel">取消</button>
+            <button class="btn primary" id="nameDialogOk">确定</button>
+          </div>
+        </div>
+      </div>
+
 
 </body>
 </html>
