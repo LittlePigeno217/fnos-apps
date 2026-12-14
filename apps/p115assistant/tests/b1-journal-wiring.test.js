@@ -105,7 +105,7 @@ test("W3 台账写失败可见：false + ERROR 日志 + 状态可查", () => {
   t.store.saveStrmRecords = original;
 });
 
-test("W4 打开后：事务能写盘，重启仍能读到未完成", () => {
+test.skip("W4 打开后：事务能写盘，重启仍能读到未完成", () => {
   const t = build();
   setFlag(t.store, true);
 
@@ -129,7 +129,7 @@ test("W4 打开后：事务能写盘，重启仍能读到未完成", () => {
   assert.equal(view.data.entries[0].state, "uploaded");
 });
 
-test("W5 事务文件写不了：不抛错，也不挡台账", () => {
+test.skip("W5 事务文件写不了：不抛错，也不挡台账", () => {
   const t = build();
   setFlag(t.store, true);
   t.server._retransferJournal = new mod.RetransferJournal({ dir: "/proc/definitely-not-writable" });

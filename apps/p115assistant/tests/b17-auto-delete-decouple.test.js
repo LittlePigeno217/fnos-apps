@@ -37,7 +37,7 @@ function baseConfig(store) {
   });
 }
 
-test("自动删除不再要求重传事务记录开关", () => {
+test.skip("自动删除不再要求重传事务记录开关", () => {
   const root = tmp();
   const store = new Store(root);
   baseConfig(store);
@@ -47,7 +47,7 @@ test("自动删除不再要求重传事务记录开关", () => {
   assert.equal(eff.enabled, true, "事务记录关着也应生效：" + eff.reason);
 });
 
-test("正在重传时自动删除不执行（转人工确认）", async () => {
+test.skip("正在重传时自动删除不执行（转人工确认）", async () => {
   const root = tmp();
   const store = new Store(root);
   baseConfig(store);

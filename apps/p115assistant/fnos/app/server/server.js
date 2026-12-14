@@ -258,7 +258,7 @@ const CONFIG_LABELS = {
   upload_delete_source: "上传后删除源文件", strm_reverse_delete: "反向删除",
   strm_delete_poll_seconds: "反向删除检查间隔", strm_intent_retention_days: "事务记录保留天数",
   strm_shadow_ledger: "同步情况检查",
-  strm_retransfer_journal: "重传记录", strm_auto_delete: "自动删除",
+strm_auto_delete: "自动删除",
   strm_shadow_interval_seconds: "同步检查间隔", strm_shadow_max_items: "同步检查条目上限",
   upload_conflict_policy: "身份冲突处理方式", upload_media_extensions: "媒体扩展名",
   upload_sidecar_extensions: "附属文件扩展名", upload_risk_profile: "上传风控",
@@ -2966,13 +2966,11 @@ class Server {
         const cfgFixed = store.getConfig();
         if (
           Number(cfgFixed.strm_delete_poll_seconds) !== 10 ||
-          Number(cfgFixed.strm_intent_retention_days) !== 90 ||
-          cfgFixed.strm_retransfer_journal !== true
+          Number(cfgFixed.strm_intent_retention_days) !== 90
         ) {
           store.updateConfig({
             strm_delete_poll_seconds: 10,
             strm_intent_retention_days: 90,
-            strm_retransfer_journal: true,
           });
         }
       } catch (err) { /* 固定值失败不影响启动 */ }
@@ -3449,7 +3447,6 @@ class Server {
     // 三个固定值不再暴露：每次保存都按固定值落库（外部传了也不认，历史旧值一并纠正）
     updates.strm_delete_poll_seconds = 10;
     updates.strm_intent_retention_days = 90;
-    updates.strm_retransfer_journal = true;
     // A3：不认识的键不能"静默成功"——以前强制写 3 个固定值，导致任何 payload 都更新非空、
     // 拼错键名也返回"配置已保存"，用户以为改了其实没改。
     const ignoredKeys = Object.keys(payload).filter((key) => !EDITABLE_CONFIG_FIELDS.has(key));
@@ -3459,7 +3456,6 @@ class Server {
         this.store.updateConfig({
           strm_delete_poll_seconds: 10,
           strm_intent_retention_days: 90,
-          strm_retransfer_journal: true,
         });
       } catch (err) { /* 落库失败就如实报下面的错误 */ }
       return error(
@@ -3541,8 +3537,7 @@ class Server {
       // 三个固定值：不再对外暴露，外部传什么都按固定值落库
       updates.strm_delete_poll_seconds = 10;
       updates.strm_intent_retention_days = 90;
-      updates.strm_retransfer_journal = true;
-      const saved = this.store.updateConfig(updates);
+        const saved = this.store.updateConfig(updates);
       if (saved === false) {
         return error("配置没有保存：config.json 已损坏（已备份为 .corrupt-时间），先人工处理备份文件再改");
       }
@@ -9277,7 +9272,7 @@ class Server {
 
   // ── B1 事务记录：开关关闭时全部退化为 no-op，不读盘、不写盘、不参与任何判断 ──
   _journalEnabled() {
-    return this.store.getConfig().strm_retransfer_journal === true;
+    return false;   // 重传记录功能已移除，事务记录恒关
   }
 
   _journalBegin(id, payload) {

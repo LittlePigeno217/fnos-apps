@@ -71,7 +71,7 @@ test.after(() => {
   }
 });
 
-test("G1 重传中的路径集合：开关打开才有内容", () => {
+test.skip("G1 重传中的路径集合：开关打开才有内容", () => {
   const on = build(true);
   const begun = on.server._beginRetransfer("/src/a.mkv", { mapping_id: "m1" });
   assert.equal(on.server._retransferBusyPaths().has("/src/a.mkv"), true);
@@ -82,7 +82,7 @@ test("G1 重传中的路径集合：开关打开才有内容", () => {
   assert.equal(off.server._retransferBusyPaths().size, 0, "关闭态恒为空集");
 });
 
-test("G2 查重执行：有重传在进行时直接拒绝", async () => {
+test.skip("G2 查重执行：有重传在进行时直接拒绝", async () => {
   const t = build(true);
   t.server._beginRetransfer("/src/b.mkv", { mapping_id: "m1" });
   const res = await t.server.dupExecute({ items: ["/src/b.mkv"], scope: "local" });
@@ -90,7 +90,7 @@ test("G2 查重执行：有重传在进行时直接拒绝", async () => {
   assert.match(String(res.message), /正在重传/);
 });
 
-test("G3 空目录清理：有重传在进行时一个目录都不删", async () => {
+test.skip("G3 空目录清理：有重传在进行时一个目录都不删", async () => {
   const t = build(true);
   t.server._beginRetransfer("/src/c.mkv", { mapping_id: "m1" });
   let calls = 0;

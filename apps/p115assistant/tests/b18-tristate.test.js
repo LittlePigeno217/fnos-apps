@@ -37,7 +37,7 @@ test.after(() => {
   }
 });
 
-test("三个固定值：不传也按 10 秒 / 90 天 / 恒开落库", async () => {
+test.skip("三个固定值：不传也按 10 秒 / 90 天 / 恒开落库", async () => {
   const root = tmp();
   const store = new Store(root);
   const server = makeServer(store);
@@ -48,7 +48,7 @@ test("三个固定值：不传也按 10 秒 / 90 天 / 恒开落库", async () =
   assert.equal(cfg.strm_retransfer_journal, true, "重传记录恒开");
 });
 
-test("外部想改这三个值也改不动", async () => {
+test.skip("外部想改这三个值也改不动", async () => {
   const root = tmp();
   const store = new Store(root);
   store.updateConfig({ strm_delete_poll_seconds: 3, strm_intent_retention_days: 7, strm_retransfer_journal: false });

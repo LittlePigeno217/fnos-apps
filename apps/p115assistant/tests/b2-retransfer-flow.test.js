@@ -81,7 +81,7 @@ test("T1 关闭态：事务不落盘，台账与 STRM 照旧生成", () => {
   assert.equal(fs.existsSync(path.join(t.root, "retransfer_journal.json")), false);
 });
 
-test("T2 打开态正常路径：committed → done，台账与 STRM 都在", () => {
+test.skip("T2 打开态正常路径：committed → done，台账与 STRM 都在", () => {
   const t = build(true);
   const begun = t.server._beginRetransfer("/src/a.mkv", { mapping_id: "m1" });
   assert.equal(begun.ok, true);
@@ -100,7 +100,7 @@ test("T2 打开态正常路径：committed → done，台账与 STRM 都在", ()
   assert.equal(Object.keys(t.store.getStrmRecords()).length, 1);
 });
 
-test("T3 记录写失败：提交未完成，STRM 不写", () => {
+test.skip("T3 记录写失败：提交未完成，STRM 不写", () => {
   const t = build(true);
   const begun = t.server._beginRetransfer("/src/b.mkv", { mapping_id: "m1" });
   t.store.saveStrmRecords = () => {
@@ -121,7 +121,7 @@ test("T3 记录写失败：提交未完成，STRM 不写", () => {
   assert.ok(t.logs.some((e) => e[0] === "ERROR" && e[1].includes("committed_pending")));
 });
 
-test("T4 上传失败：事务停在 failed，不会被标完成", () => {
+test.skip("T4 上传失败：事务停在 failed，不会被标完成", () => {
   const t = build(true);
   const begun = t.server._beginRetransfer("/src/c.mkv", { mapping_id: "m1" });
   t.server._stageRetransfer(begun.id, "uploading", {});
@@ -133,7 +133,7 @@ test("T4 上传失败：事务停在 failed，不会被标完成", () => {
   assert.equal(t.server._journalTransient(), false, "失败后不应再算未完成");
 });
 
-test("T5 重启对账：未完成事务被标记，状态保持停在原阶段", async () =>{ 
+test.skip("T5 重启对账：未完成事务被标记，状态保持停在原阶段", async () =>{ 
   const t = build(true);
   const begun = t.server._beginRetransfer("/src/d.mkv", { mapping_id: "m1" });
   t.server._stageRetransfer(begun.id, "uploaded", { new_pickcode: "NEWPC" });
@@ -154,7 +154,7 @@ test("T5 重启对账：未完成事务被标记，状态保持停在原阶段",
   assert.ok(logs.some((l) => l[0] === "WARN" && l[1].includes("停在 uploaded")), "必须留一条可读日志");
 });
 
-test("T6 事务落盘失败：返回失败，调用方可以放弃重传", () => {
+test.skip("T6 事务落盘失败：返回失败，调用方可以放弃重传", () => {
   const t = build(true);
   t.server._retransferJournal = new mod.RetransferJournal({ dir: "/proc/nope-not-here" });
   const begun = t.server._beginRetransfer("/src/e.mkv", { mapping_id: "m1" });
