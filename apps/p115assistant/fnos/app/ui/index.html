@@ -1797,6 +1797,13 @@
   .table-common th { text-align: left; font-weight: 600; color: var(--muted); padding: var(--sp-2) var(--sp-2); border-bottom: 1px solid var(--border); white-space: nowrap; }
   .table-common td { padding: var(--sp-2) var(--sp-2); border-bottom: 1px solid var(--border); vertical-align: middle; }
   .table-common tr:last-child td { border-bottom: 0; }
+
+          /* 自动滚动开关：对齐 Momo（40x22 药丸，knob 16，开=accent，关=surface3） */
+          #lv2Root .lv2-switch-wrap { display:inline-flex; align-items:center; gap:8px; font-size:11px; color:var(--muted); }
+          #lv2Root .lv2-switch { position:relative; display:inline-flex; align-items:center; height:22px; width:40px; padding:0; border-radius:999px; border:1px solid rgba(127,127,127,.15); background:var(--surface-3); cursor:pointer; transition:background-color .2s ease, border-color .2s ease; }
+          #lv2Root .lv2-switch.is-on { border-color:var(--accent); background:var(--accent); }
+          #lv2Root .lv2-knob { position:absolute; left:3px; width:16px; height:16px; border-radius:999px; background:white; box-shadow:0 1px 2px rgba(0,0,0,.2); transition:transform .2s ease; }
+          #lv2Root .lv2-switch.is-on .lv2-knob { transform:translateX(18px); }
 </style>
 </head>
 <body>
@@ -2759,7 +2766,9 @@
           <div class="lv2-card">
             <div class="lv2-head">
               <span>显示 <b id="lv2Shown">0</b> 条 / 缓冲 <b id="lv2Total">0</b> 条 <span id="lv2Badge" class="lv2-badge">LIVE</span></span>
-              <label style="display:inline-flex;align-items:center;gap:6px"><span>自动滚动</span><input type="checkbox" id="lv2Auto" checked></label>
+              <span class="lv2-switch-wrap"><span>自动滚动</span>
+                <button type="button" role="switch" aria-checked="true" aria-label="自动滚动" id="lv2Auto" class="lv2-switch is-on" onclick="lv2ToggleAuto()"><span class="lv2-knob"></span></button>
+              </span>
             </div>
             <div class="lv2-body" id="lv2Body" aria-live="polite" aria-relevant="additions"><div class="lv2-skeleton"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
           </div>
@@ -9985,6 +9994,7 @@ window.dispatchEvent(new Event("trimapp-ready"));
       return true;
     });
   }
+  function syncAutoSwitch(){ var b=byId("lv2Auto"); if(!b) return; b.classList.toggle("is-on", !!auto); b.setAttribute("aria-checked", auto ? "true" : "false"); }
   function render(){
     var body = byId("lv2Body"); if(!body) return;
     if (loading && !items.length){
@@ -10045,8 +10055,8 @@ window.dispatchEvent(new Event("trimapp-ready"));
     byId("lv2Source").onclick=function(ev){ var b=ev.target.closest("button"); if(!b) return; source=b.getAttribute("data-v"); setSeg("lv2Source",source); render(); };
     var searchTimer=null;
     byId("lv2Search").oninput=function(){ var v=this.value; clearTimeout(searchTimer); searchTimer=setTimeout(function(){ q=v; render(); }, 150); };
-    byId("lv2Auto").onchange=function(){ auto=this.checked; if(auto){ render(); var b=byId("lv2Body"); if(b) b.scrollTop=b.scrollHeight; } };
-    byId("lv2Body").onscroll=function(){ var el=this; var atBottom=el.scrollHeight-el.scrollTop-el.clientHeight<32; auto=atBottom; byId("lv2Auto").checked=atBottom; };
+    window.lv2ToggleAuto=function(){ auto=!auto; syncAutoSwitch(); if(auto){ render(); var b=byId("lv2Body"); if(b) b.scrollTop=b.scrollHeight; } };
+    byId("lv2Body").onscroll=function(){ var el=this; var atBottom=el.scrollHeight-el.scrollTop-el.clientHeight<32; auto=atBottom; syncAutoSwitch(); };
     byId("lv2LiveBtn").onclick=function(){ live=!live; this.textContent=live?"暂停":"继续"; byId("lv2Badge").textContent=live?"LIVE":"已暂停"; if(live) fetchLogs(false); };
     byId("lv2ExportBtn").onclick=function(){
       var text=filtered().map(function(e){ return new Date(e.time).toISOString()+" ["+e.level.toUpperCase()+"] ["+e.source+"] "+e.message; }).join("\n");
