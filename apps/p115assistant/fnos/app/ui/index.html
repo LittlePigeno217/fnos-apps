@@ -5698,6 +5698,7 @@ async function boot(){
   updateStatusCapsule();
   bindLiveValidation();
   setInterval(updateStatusCapsule, 8000);
+  startWatchPolling();   // 监听状态全站统一轮询（上传页与设置页共用同一份数据）
   initLogFollow();
   pollLog();
   /* 设置页不再折叠说明：所有描述直接显示 */
@@ -5739,7 +5740,7 @@ document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{
   if (b.dataset.tab === "dup"){ loadDupPage(); loadDupQueue(); }
   else { stopDupQueuePoll(); stopDupCloudPolls(); closeDupGroupDialog(false); }
   if (b.dataset.tab === "upload"){ loadMappings(); loadExtensions(); startWatchPolling(); uploadStatus(); }
-  if (b.dataset.tab === "settings"){ loadMappings(); loadExtensions(); loadStrmMappings(); startStrmDeletePoll(); }
+  if (b.dataset.tab === "settings"){ loadMappings(); loadExtensions(); loadStrmMappings(); startStrmDeletePoll(); startWatchPolling(); }
   if (b.dataset.tab === "link"){ loadStrmMappings(); startStrmDeletePoll(); void resumeStrmJob(); void loadRetransfer(); void loadProjectionCompare(); }
   if (b.dataset.tab === "signin"){ refreshSigninRange(); refreshSigninStatus(); }
   // T7：autofocus 只对初始可见元素生效；切到含文本输入的面板时聚焦首个主输入
