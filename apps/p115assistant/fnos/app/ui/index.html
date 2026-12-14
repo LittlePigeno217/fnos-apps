@@ -1352,7 +1352,6 @@
 
   /* STRM 危险区：反向删除状态与「等你决定」常驻卡首，不进任何折叠。
      折叠里只留低频高代价的设置项（播放地址 / 代理端口 / 反向删除开关）。 */
-  .strm-guard { padding: var(--sp-3) var(--pad-x); border-bottom: 1px solid var(--border); }
   /* 反向删除卡只留三样：开关 / 待处理入口 / 上次处理一句 */
   /* 反向删除：标题+状态+开关一行 / 待处理入口 / 上次处理小字 */
   .strm-reverse-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -2668,21 +2667,24 @@
           </div>
           <div class="settings-group ui-card danger-zone">
             <header>删除与清理</header>
-            <div class="strm-guard">
-            <div class="strm-reverse-head" title="删掉本地 STRM，网盘对应的媒体文件和它的字幕、海报会一起删（进 115 回收站，能找回）；同目录的剧集封面只在这个目录一集不剩时才清；程序自己删的会跳过。">
-              <span class="strm-reverse-title">反向删除</span>
-              <span class="pill" id="strmReverseBadge">已关闭</span>
-              <span class="grow"></span>
-              <label class="switch" title="开：删本地 STRM 时同时删网盘对应文件（进 115 回收站，可找回）；关：只记日志不动网盘">
-                <input type="checkbox" id="strmReverseSwitch" onchange="onStrmReverseToggle()">
-                <span class="track"></span>
-              </label>
-            </div>
-            <div class="muted strm-reverse-desc" id="strmReverseDesc">关闭：删本地 STRM 不会动网盘文件。</div>
-            <div class="strm-pending-line">
-              <button class="btn btn-sm" id="strmPendingBtn" onclick="openStrmPending()" disabled>暂无待处理</button>
-            </div>
-            <div class="muted strm-last-run" id="strmLastRun" title="上次处理：暂无记录">上次处理：暂无记录</div>
+            <div class="setting-row strm-guard" id="strmReverseRow">
+              <div class="setting-main">
+                <div class="strm-reverse-head" title="删掉本地 STRM，网盘对应的媒体文件和它的字幕、海报会一起删（进 115 回收站，能找回）；同目录的剧集封面只在这个目录一集不剩时才清；程序自己删的会跳过。">
+                  <span class="strm-reverse-title">反向删除</span>
+                  <span class="pill" id="strmReverseBadge">已关闭</span>
+                </div>
+                <div class="muted strm-reverse-desc" id="strmReverseDesc">关闭：删本地 STRM 不会动网盘文件。</div>
+                <div class="strm-pending-line">
+                  <button class="btn btn-sm" id="strmPendingBtn" onclick="openStrmPending()" disabled>暂无待处理</button>
+                </div>
+                <div class="muted strm-last-run" id="strmLastRun" title="上次处理：暂无记录">上次处理：暂无记录</div>
+              </div>
+              <div class="setting-control">
+                <label class="switch" title="开：删本地 STRM 时同时删网盘对应文件（进 115 回收站，可找回）；关：只记日志不动网盘">
+                  <input type="checkbox" id="strmReverseSwitch" onchange="onStrmReverseToggle()">
+                  <span class="track"></span>
+                </label>
+              </div>
             </div>
 
             

@@ -55,7 +55,7 @@ test('PL5 分组归位：STRM 只放生成相关，反向删除在「删除与�
   assert.doesNotMatch(strm, /strmReverseSwitch/, "反向删除不再混在 STRM 组");
   const danger = h.slice(h.indexOf('danger-zone"', h.indexOf('id="tab-settings"')));
   assert.match(danger, /<header>删除与清理<\/header>/);
-  assert.match(danger, /id="strmReverseSwitch"[\s\S]*id="strmPendingBtn"[\s\S]*id="strmLastRun"/);
+  assert.match(danger, /id="strmPendingBtn"[\s\S]*id="strmLastRun"[\s\S]*id="strmReverseSwitch"/);
   assert.match(danger, /id="cleanupAfterHotfix"/);
   assert.doesNotMatch(danger, /clearLogsBtn/, "清空日志已移到日志页");
 });

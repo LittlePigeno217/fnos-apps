@@ -148,13 +148,14 @@ test("开关：开=直接删（两开关一起写），关=都关掉", async () 
 });
 
 
-test("紧凑版：标题+状态+开关同一行，说明收进悬停提示", () => {
-  const head = HTML.slice(HTML.indexOf('class="strm-reverse-head"'), HTML.indexOf('id="strmPendingBtn"'));
-  assert.match(head, /strm-reverse-title/, "要有标题");
-  assert.match(head, /id="strmReverseBadge"/, "标题旁要有状态词");
-  assert.match(head, /id="strmReverseSwitch"/, "开关在同一行");
-  assert.match(head, /title="[^"]*删掉本地 STRM/, "完整说明放悬停提示");
-  assert.equal(/setting-desc/.test(head), false, "这一块不再有常驻的说明大段");
+test("标准设置行：标题+状态在左，开关在右控件列，说明常驻可见", () => {
+  const row = HTML.slice(HTML.indexOf('id="strmReverseRow"'), HTML.indexOf('id="strmReverseRow"') + 3000);
+  assert.match(row, /class="setting-main"/, "使用标准设置行两列结构");
+  assert.match(row, /strm-reverse-title/, "要有标题");
+  assert.match(row, /id="strmReverseBadge"/, "标题旁要有状态词");
+  assert.match(row, /class="setting-control"[\s\S]*id="strmReverseSwitch"/, "开关在右侧控件列");
+  assert.match(row, /id="strmReverseDesc"/, "风险说明常驻可见");
+  assert.match(row, /title="[^"]*删掉本地 STRM/, "完整规则仍在悬停提示");
 });
 
 test("紧凑版：有 N 项主色突出，0 项灰化不可点", async () => {
