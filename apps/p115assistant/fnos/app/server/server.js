@@ -249,6 +249,9 @@ const PUBLIC_CONFIG_FIELDS = new Set([
   "checkin_notify",
   "feishu_enabled",
   "feishu_webhook",
+  "emby_url",
+  "emby_poll_minutes",
+  "emby_api_key",
 ]);
 
 // 日志里显示中文名，避免把配置键直接甩给用户（见 generated/log-technical-names.md）。
