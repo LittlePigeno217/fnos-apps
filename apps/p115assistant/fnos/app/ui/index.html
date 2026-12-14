@@ -9915,13 +9915,13 @@ window.dispatchEvent(new Event("trimapp-ready"));
   var items = [], lastId = 0, live = true, level = "all", source = "all", q = "";
   var auto = true, timer = null, loading = false;
   function byId(id){ return document.getElementById(id); }
-  function lvColor(l){ return l==="debug" ? "opacity:.6" : l==="warn" ? "color:#d9a300" : l==="error" ? "color:#e5484d" : "color:#4c8dff"; }
+  function lvColor(l){ l=String(l||"").toLowerCase(); return l==="debug" ? "opacity:.6" : l==="warn" ? "color:#d9a300" : l==="error" ? "color:#e5484d" : "color:#4c8dff"; }
   function fmtTime(ms){ var d=new Date(ms); function p(n){return String(n).padStart(2,"0");} return p(d.getHours())+":"+p(d.getMinutes())+":"+p(d.getSeconds()); }
   function esc(s){ return (window.escapeHtml ? window.escapeHtml(String(s==null?"":s)) : String(s==null?"":s).replace(/[&<>]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;"}[c];})); }
   function filtered(){
     var n = q.trim().toLowerCase();
     return items.filter(function(e){
-      if (level!=="all" && e.level!==level) return false;
+      if (level!=="all" && String(e.level).toLowerCase()!==level) return false;
       if (source!=="all" && e.source!==source) return false;
       if (n && e.message.toLowerCase().indexOf(n)<0) return false;
       return true;
