@@ -3,7 +3,7 @@
 > 路径约定：源码根 `apps/p115assistant/fnos/app/`；部署 `/vol1/@appcenter/p115assistant/`；数据 `/vol1/@appdata/p115assistant/`；脚本根 `scripts/`。
 > 本文 `server/…`、`ui/…` 均相对源码根；`www/…` 为部署后路径。
 >
-> 适用版本：2.0.3。改动播放相关代码/配置前必读。
+> 适用版本：以 `apps/p115assistant/VERSION` 为准。改动播放相关代码/配置前必读。
 > 上一版停在 1.4.6（2026-10-08），本版补 2.0.x 的增量生成、302 缓存与验签细节。
 
 ---
@@ -54,7 +54,7 @@ http://<base>:<relay_port>/api/v1/plugin/P115LiteAssistant/redirect?pickcode=<pi
 
 ### 2.1 两条容易踩的性质
 
-1. **base 是生成时写死的**：改 `strm_base_url` 只影响之后新生成的文件；存量 `.strm` 不会自动更新。2.0.3 的增量同步进一步强化了这一点——目录 `uet` 没变的整支跳过，连"重写一遍"的机会都没有。
+1. **base 是生成时写死的**：改 `strm_base_url` 只影响之后新生成的文件；存量 `.strm` 不会自动更新。当前增量同步进一步强化了这一点——目录 `uet` 没变的整支跳过，连"重写一遍"的机会都没有。
 2. **sign 与 base 无关**：批量修正存量 `.strm` 里的 base/host 不会破坏验签，pickcode/expires/sign 原样保留即可。
 
 ### 2.2 内容"仍可用"的判定（`_strmContentFresh`）
@@ -65,7 +65,7 @@ http://<base>:<relay_port>/api/v1/plugin/P115LiteAssistant/redirect?pickcode=<pi
 
 ---
 
-## 3. 302 端点行为（2.0.3）
+## 3. 302 端点行为
 
 | 环节 | 实现 | 说明 |
 | --- | --- | --- |
@@ -81,7 +81,7 @@ http://<base>:<relay_port>/api/v1/plugin/P115LiteAssistant/redirect?pickcode=<pi
 
 ---
 
-## 4. 生成与更新机制（2.0.3）
+## 4. 生成与更新机制
 
 ```
 strmSync
@@ -110,7 +110,7 @@ strmSync
 | `strm_play_mode` | `redirect`（默认） | **生效**：302 直链 |
 | `strm_play_mode` | `stream` | **预留，未生效**：全仓无读取点；`/stream` 路由只能靠手工 URL 访问；界面无选项 |
 
-`stream` 模式的历史：1.4.1 引入本地流代理（3668 https），1.4.6 整体回退；2.0.3 代码里仍保留 `/stream` 路由与 `streamProxy` 实现，但**没有任何生成路径会写入 stream 地址**。`HTTPS_STREAM_PORT = 3668` 只是保留常量，端口不监听。
+`stream` 模式的历史：1.4.1 引入本地流代理（3668 https），1.4.6 整体回退；当前代码里仍保留 `/stream` 路由与 `streamProxy` 实现，但**没有任何生成路径会写入 stream 地址**。`HTTPS_STREAM_PORT = 3668` 只是保留常量，端口不监听。
 
 **不要根据 `strm_play_mode` 判断线上播放行为**——判断依据是 `.strm` 文件里实际写的 URL。
 
@@ -129,7 +129,7 @@ strmSync
 3. 期间触发了一次全量重生成，存量 2276 个文件按错误 base 全部重写。
 4. 复核只检查了配置值，**没抽查存量文件前缀**，污染未及时发现。
 
-### 教训（2.0.3 仍适用，且更严重）
+### 教训（当前仍适用，且更严重）
 
 - 改 `strm_base_url` = 一次潜在的全量改写；**增量模式下更隐蔽**——只有"变化"的文件会被重写，存量错误 base 可能长期潜伏。
 - 验证脚本必须自带失败兜底（`trap` 还原），不能依赖人工收尾。

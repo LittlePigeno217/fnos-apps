@@ -9,9 +9,9 @@
 > （fnos-apps）**，原 FnOS-APP 内容已并入，旧版归档 `Projects/archive/fnos-apps-20260920-184738/`
 > （只读）。正文中「FnOS-APP」「并存」「只读参考源」表述按历史背景理解；结构/引擎/发布流程设计
 > 部分仍为当前有效规范。开发/打包须同时符合 `docs/fnnas-app-requirements.md`（官方要求归纳，
-> 冲突时以官方为准）。当前功能版本：p115assistant 2.0.3、checkin 2.1.6（单一事实源=apps/<slug>/VERSION）。
+> 冲突时以官方为准）。当前功能版本以 `apps/<slug>/VERSION` 为准（单一事实源）。
 >
-> **修订说明（2026-12-10，补 p115assistant 运行时架构）**：新增 §8，记录 p115assistant 2.0.3 的
+> **修订说明（2026-12-10，补 p115assistant 运行时架构）**：新增 §8，记录 p115assistant 的
 > 进程结构、四条任务链、2.0.x 六个新模块（重传事务 / 上传增量 / 待重建标记 / STRM 目录状态 /
 > 自动删除记录 / 签到账本）与数据文件地图。此前本文只描述仓库结构与发布引擎，运行时架构散落在
 > `generated/` 的历史文档里。同时补充 `docs/path-convention.md`（路径写法约定）与
@@ -28,8 +28,8 @@
    各应用仅保留 meta/配置差异（单一事实源），不再每应用一份重复的 update/build 脚本。
 
 存量应用：
-- `p115assistant`（115网盘助手，功能版本 2.0.3）
-- `checkin`（自用签到，功能版本 2.1.6）
+- `p115assistant`（115网盘助手，功能版本以 `VERSION` 为准）
+- `checkin`（自用签到，功能版本以 `VERSION` 为准）
 
 ## 1. 顶层目录树
 
@@ -70,9 +70,9 @@ fnos-apps/
 │   ├── fnnas-app-requirements.md    # fnOS 官方开发要求归纳（冲突时以官方为准）
 │   ├── p115assistant-strm-play-chain.md    # STRM 播放链权威说明
 │   ├── p115assistant-strm-remote-guide.md  # 外网自建反代播放指引
-│   ├── p115assistant-handover.md  # p115assistant 交接文档（2.0.3）
+│   ├── p115assistant-handover.md  # p115assistant 交接文档（版本以 `VERSION` 为准）
 │   ├── path-convention.md       # 源码/部署/数据/脚本路径写法约定
-│   ├── audit-open-items.md      # 未修问题清单（当前待办）
+│   ├── open-items.md            # 未修问题清单（当前待办）
 │   └── archive/                 # 历史归档（只作留存，不按它核对现状）
 │       ├── migration-baseline.md        # 迁移基线快照（迁移已完成，数字失效）
 │       ├── checkin-center-redesign.md   # 签到中心重构方案（主体已落地）
@@ -352,7 +352,7 @@ git add -A && git commit
 
 ---
 
-## 8. p115assistant 运行时架构（2.0.3）
+## 8. p115assistant 运行时架构
 
 > 路径约定：源码根 `apps/p115assistant/fnos/app/`；部署 `/vol1/@appcenter/p115assistant/`；数据 `/vol1/@appdata/p115assistant/`；脚本根 `scripts/`。
 > 本文 `server/…`、`ui/…` 均相对源码根；`www/…` 为部署后路径。
