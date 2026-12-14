@@ -2016,7 +2016,7 @@
         <div class="qr-card ui-dialog" role="dialog" aria-modal="true" aria-labelledby="uiDialogTitle" aria-describedby="uiDialogDesc">
           <h3 id="uiDialogTitle">确认操作</h3>
           <p class="ui-dialog-desc" id="uiDialogDesc"></p>
-          <div id="uiDialogPreview" hidden style="margin:6px 0 8px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface);font-size:12px;max-height:180px;overflow:auto"></div>
+          <div id="uiDialogPreview" hidden style="margin:var(--sp-2) 0;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface);font-size:12px;max-height:180px;overflow:auto"></div>
           <label class="muted" for="uiDialogInput" id="uiDialogLabel" style="font-size:12px">请输入确认口令</label>
           <input class="input" id="uiDialogInput" style="width:100%;margin-top:var(--sp-2)" autocomplete="off">
           <p class="err" id="uiDialogHint" hidden></p>
@@ -2364,7 +2364,7 @@
             <header>运行</header>
             <div class="setting-row">
             <div class="setting-main">
-            <div class="setting-label">主题 <span class="pill neutral" style="font-size:10px;margin-left:6px">即时生效，无需保存</span></div>
+            <div class="setting-label">主题 <span class="pill neutral" style="font-size:10px;margin-left:var(--sp-2)">即时生效，无需保存</span></div>
             <div class="setting-desc">亮色 / 暗色 / 跟随系统；跟随系统时随系统自动切换。</div>
             </div>
             <div class="setting-control">
@@ -2767,7 +2767,6 @@
         </div>
         <div class="tab-stack records-stack">
           <div class="log-head page-head">
-          <p class="page-desc">最近运行记录；按级别、来源、时间筛选。</p>
           <div class="log-toolbar-main" id="recordsToolbar">
             <span class="log-title">运行日志</span>
             <span class="muted log-title-sub">· 服务器时间（+08:00）</span>
@@ -2882,14 +2881,14 @@
           </details>
           <details class="fold dup-orphans" id="dupSuppress" hidden ontoggle="onDupSuppressToggle(this)">
             <summary><span id="dupSuppressNote">抑制清单</span> <span class="dup-orphans-toggle">查看</span></summary>
-            <p class="muted" id="dupSuppressIntro" style="margin:6px 0 0 0;font-size:12px">这里是被删除过的 STRM 记录：有它在，同步时不会再把这些文件生成回来，也不会再出现在查重提示里。移除记录不会删除网盘文件。</p>
+            <p class="muted" id="dupSuppressIntro" style="margin:var(--sp-2) 0 0 0;font-size:12px">这里是被删除过的 STRM 记录：有它在，同步时不会再把这些文件生成回来，也不会再出现在查重提示里。移除记录不会删除网盘文件。</p>
             <div class="field-row" id="dupSuppressTools" style="margin-top:var(--sp-2);gap:var(--sp-2);align-items:center">
               <input class="input" id="dupSuppressSearch" type="search" placeholder="按路径筛选…" oninput="renderDupSuppressList()" style="flex:1 1 220px;min-width:0">
               <span class="muted" id="dupSuppressCount" style="font-size:12px"></span>
               <span class="grow"></span>
               <button class="btn btn-sm btn-danger" id="dupSuppressClearBtn" type="button" onclick="clearDupSuppress()" disabled>清空</button>
             </div>
-            <ul id="dupSuppressList" style="margin:6px 0 0 0;padding:0;list-style:none"></ul>
+            <ul id="dupSuppressList" style="margin:var(--sp-2) 0 0 0;padding:0;list-style:none"></ul>
           </details>
           <div class="seg ui-card seg-flat dup-list">
             <div class="dup-body" id="dupGroups">
