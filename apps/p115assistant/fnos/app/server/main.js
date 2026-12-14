@@ -780,7 +780,7 @@ async function main(argv) {
     }
     console.log(`302 播放中转端口已切换：0.0.0.0:${p}`);
   };
-  console.log("后端已就绪");
+  /* 启动完成统一由 [系统] 已启动 一条汇总（含端口/监听状态），不再单独打「后端已就绪」 */
   // 日志降噪：启动只留一条汇总（端口 + 监听/自动检查状态），其余启动细节走进程日志。
   try {
     const addr = redirectServer && redirectServer.address ? redirectServer.address() : null;

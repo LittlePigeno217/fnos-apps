@@ -496,7 +496,14 @@ class FileWatcher {
 
   async _tick() {
     if (!this._started) return;
-    if (this._server._riskLimited()) { console.log("[FileWatcher] 风控冷却中，跳过本轮扫描"); return; }
+    if (this._server._riskLimited()) {
+      if (!this._riskSkipLogged) {
+        this._riskSkipLogged = true;
+        console.log("[FileWatcher] 风控冷却中，暂停扫描（冷却结束后自动恢复）");
+      }
+      return;
+    }
+    this._riskSkipLogged = false;
     const config = this._server.store.getConfig();
     const mappings = (config.upload_mappings || []).filter(m => m.enabled !== false);
     for (const mapping of mappings) {
@@ -2012,6 +2019,12 @@ class StrmDeleteWatcher {
     if (!total) return;
     let effective = false;
     try { effective = this._server._autoDeleteEffective().enabled === true; } catch { /* 读不到按关闭记 */ }
+    try {
+      this._server.recordLog(
+        `[STRM] 反向删除本轮：删除 ${acc.deleted}、待确认 ${acc.pending}、网盘已无 ${acc.absent}、解析失败 ${acc.unresolved}、失败 ${acc.failed}（自动删除${effective ? "开" : "关"}）`,
+        acc.failed > 0 ? "WARN" : "INFO", "STRM"
+      );
+    } catch { /* 忽略 */ }
     const run = autoDeleteRuns.makeRun(Object.assign({}, acc, { tsMs: Date.now(), auto_delete: effective }));
     const res = autoDeleteRuns.append(this._server.store.dir, run);
     if (!res.written) console.warn("[STRM] 自动处理记录写入失败：" + (res.reason || ""));
@@ -3531,7 +3544,21 @@ class Server {
       );
       this._client = null;
       this._clientSignature = null;
-      this.recordLog(`[设置] 已保存 → ${Object.keys(updates).map(configLabel).join("、")}`, "INFO", "CONFIG");
+      const maskKeys = new Set(["cookie", "tokens", "fnos_password", "fnos_username", "feishu_webhook"]);
+      const maskVal = (k, v) => {
+        if (maskKeys.has(k)) return v === "" || v == null ? "(空)" : "***";
+        const t = typeof v === "object" && v !== null ? JSON.stringify(v) : String(v);
+        return t.length > 60 ? t.slice(0, 57) + "..." : t;
+      };
+      const diffs = Object.keys(updates)
+        .filter((k) => String(before[k] === undefined ? "" : JSON.stringify(before[k])) !== String(after[k] === undefined ? "" : JSON.stringify(after[k])))
+        .slice(0, 12)
+        .map((k) => `${configLabel(k)}: ${maskVal(k, before[k])} → ${maskVal(k, after[k])}`);
+      this.recordLog(
+        `[设置] 已保存 ${Object.keys(updates).length} 项` +
+          (diffs.length ? "；变更：" + diffs.join("；") : "（值未变化）"),
+        "INFO", "CONFIG"
+      );
       if (linkChanged) {
         clearTimeout(this._strmSyncTimer);
         this._strmSyncTimer = setTimeout(() => {
@@ -3604,12 +3631,14 @@ class Server {
       if (!content) {
         return error("115 未返回二维码内容");
       }
+      this.recordLog("已生成 115 扫码登录二维码（等待手机确认）", "INFO", "LINK");
       return ok({
         content,
         client_type: (result.data || {}).client_type || clientType,
       });
     } catch (err) {
       console.error(`获取二维码失败：${err.message}`);
+      this.recordLog("获取 115 二维码失败：" + err.message, "WARN", "LINK");
       return error(`获取二维码失败：${err.message}`);
     }
   }
@@ -3623,6 +3652,13 @@ class Server {
       }
       const data = result.data || {};
       if (data.status === 2) {
+        if (!this._loginAnnounced) {
+          this._loginAnnounced = true;
+          this.recordLog(
+            "115 登录成功（扫码确认，客户端类型 " + String(client.clientType || clientType || "未知") + "）",
+            "INFO", "LINK"
+          );
+        }
         const config = this.store.getConfig();
         config.tokens = client.exportTokens();
         config.login_client_type = client.clientType;
@@ -3633,9 +3669,14 @@ class Server {
       }
       return ok(data);
     } catch (err) {
-      // 扫码浮层每 3s 轮询会频繁命中这里（超时/网络抖动属预期中间态），
-      // 按 debug 级别记录，避免无意义的 error 刷屏；真实故障仍可从 app.log 排查。
-      console.debug(`检查登录状态失败：${err.message}`);
+      // 扫码浮层每 3s 轮询会频繁命中这里（超时/网络抖动属预期中间态）；
+      // 同一错误只记一次 WARN，避免刷屏，同时不再「静默」。
+      const msg = String(err && err.message || "");
+      if (this._loginErrLogged !== msg) {
+        this._loginErrLogged = msg;
+        this.recordLog("115 登录状态检查失败：" + msg, "WARN", "LINK");
+      }
+      console.debug(`检查登录状态失败：${msg}`);
       return error("检查登录状态失败");
     }
   }
@@ -3650,6 +3691,8 @@ class Server {
       this._client = null;
       this._clientSignature = null;
       this._invalidateBrowseCache();
+      this._loginAnnounced = false;
+      this.recordLog("已退出 115 登录（本地凭据已清空）", "INFO", "LINK");
       return ok(undefined, "已退出登录");
     } catch (err) {
       console.error(`退出登录失败：${err.message}`);
@@ -5782,6 +5825,7 @@ class Server {
         ? `因风控冷却中止（本轮未完成）：${counts}`
         : (this._uploadWorker.cancelled() ? `已按请求停止：${counts}` : counts);
       console.log(`配对 ${mapping.name} 扫描${abortedByRisk ? "中止" : "完成"}：${summary}`);
+      this.recordLog(`[上传] 配对「${mapping.name}」本轮：${summary}`, abortedByRisk ? "WARN" : "INFO", "UPLOAD");
       this._appendHistory({
         ts: Date.now(),
         type: "upload",
@@ -7856,7 +7900,8 @@ class Server {
             touchedDirs.add(path.dirname(fullPath));
             counts.removed += 1;
             if (report) report({ phase: "finalize", removed: 1 });
-            console.log(`[STRM] 删除失效 STRM：${relPart}`);
+            this._cleanupSamples = this._cleanupSamples || [];
+            if (this._cleanupSamples.length < 3) this._cleanupSamples.push(relPart);
           } catch (err) {
             this._clearSelfDelete(fullPath);
             counts.errors += 1;
@@ -7864,6 +7909,14 @@ class Server {
             console.warn(`[STRM] 删除失败 ${relPart}：${err.message}`);
           }
         }
+      }
+      if (this._cleanupSamples && this._cleanupSamples.length) {
+        this.recordLog(
+          `[STRM] 失效清理：本轮删除 ${counts.removed} 个` +
+            (this._cleanupSamples.length ? `（样本：${this._cleanupSamples.join("、")}）` : ""),
+          "INFO", "STRM"
+        );
+        this._cleanupSamples = null;
       }
       if (Boolean(options && options.forceCleanup) && (verifiedGone || verifySkipped)) {
         this.recordLog(
@@ -10680,13 +10733,17 @@ class Server {
     const mode = String(data.mode || "").trim() || undefined;
     try {
       const url = await this._getClient().getDownloadUrl(pickcode, userAgent, mode);
-      if (!url) return error("取链失败，115 未返回下载地址");
+      if (!url) {
+        this.recordLog("302 取链失败：115 未返回下载地址（pickcode=" + String(pickcode || "").slice(0, 4) + "***）", "WARN", "LINK");
+        return error("取链失败，115 未返回下载地址");
+      }
       const expires = this._redirectSignExpires(); // TTL（v2）
       const sign = this.buildRedirectSignature(pickcode, expires);
       const redirectUrl = `/app/${this._appName || "p115assistant"}/redirect?pickcode=${encodeURIComponent(pickcode)}&expires=${expires}&sign=${sign}`;
       return ok({ url, pickcode, redirect_url: redirectUrl });
     } catch (err) {
       console.error(`取链失败：${err.message}`);
+      this.recordLog("302 取链失败：" + err.message, "WARN", "LINK");
       return error(`取链失败：${err.message}`);
     }
   }
