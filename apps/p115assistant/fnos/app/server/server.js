@@ -315,6 +315,9 @@ const EDITABLE_CONFIG_FIELDS = new Set([
   "strm_play_mode",
   "strm_base_url",
   "relay_port",
+  "emby_url",
+  "emby_poll_minutes",
+  "emby_api_key",
 ]);
 
 // ── STRM 反向删除（本地 .strm 已删 → 网盘媒体进 115 回收站）硬限制 ──
