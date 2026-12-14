@@ -12,7 +12,7 @@ const { Server } = require("../fnos/app/server/server");
 const SRC = fs.readFileSync(path.join(__dirname, "..", "fnos", "app", "server", "server.js"), "utf8");
 
 test("A 类：删除判定链的 reason_code 都已接入", () => {
-  for (const code of ["S_STATE_UNREADABLE", "S_SUPPRESS_UNREADABLE", "S_TOMBSTONE_UNREADABLE", "S_INTENT_UNREADABLE", "S_LEDGER_LOOKUP", "S_CLOUD_DELETED_CHECK", "S_SETTLED_HANDLE", "S_TOMBSTONE_SUPPRESS"]) {
+  for (const code of [ "S_SUPPRESS_UNREADABLE", "S_TOMBSTONE_UNREADABLE", "S_INTENT_UNREADABLE", "S_LEDGER_LOOKUP", "S_CLOUD_DELETED_CHECK", "S_SETTLED_HANDLE", "S_TOMBSTONE_SUPPRESS"]) {
     assert.ok(SRC.includes(code), "缺少 " + code);
   }
   assert.ok(SRC.includes('"REVERSE","删除判定"'), "删除判定链归到 REVERSE 类");

@@ -25,7 +25,6 @@ const { Notifier } = require("./notify");
 const { Store } = require("./store");
 const { UploadDirty, UploadDirState } = require("./upload-incremental");
 const { StrmDirState, fingerprintOf } = require("./strm-dir-state");
-const { ProjectionState } = require("./projection-state");
 const { runShadow, formatReportLine } = require("./shadow");
 // P0-4：删除意图台账（只读记录，绝不调用 115）。关闭态删除也留证据，
 // 供重建判定一票否决「删了又回来」；同时承担 P0-1「先记账后清理」的落盘顺序。
@@ -3053,7 +3052,6 @@ class Server {
     // P1 上传增量：脏集合（断点续跑）+ 目录状态（未变目录跳过逐文件 stat）
     // P2：STRM 网盘目录状态（uet 收敛 + 指纹交叉校验 + 深扫兜底）
     // 反向删除重设计第一期：新投影状态表（只双写 + 对比，不参与任何判定）
-    this._projectionState = new ProjectionState({ dataDir: store.dir });
     this._strmDirState = new StrmDirState({
       dataDir: store.dir,
       // 深扫兜底周期可配（分钟）：uet 未变的目录也会在这个周期后强制下钻一次
@@ -4507,103 +4505,12 @@ class Server {
   }
 
   /** 第一期：把状态同步写进新表。任何异常都吞掉 —— 新表只做观测，不能影响老逻辑。 */
-  _dualWriteProjection(filePath, state, patch) {
-    try { this._projectionState.set(filePath, state, patch); } catch (err) { /* 双写失败只丢观测数据 */ }
-  }
+  /* 投影状态功能已移除：保留同名空操作，避免旧调用点崩溃 */
+  _dualWriteProjection() {}
+  _legacyProjectionState() { return null; }
+  _seedProjectionFromLegacy() { return 0; }
+  _projectionCompareRun() { return { at: Date.now(), checked: 0, diffs: [], legacy: 0, total: 0 }; }
 
-  /** 旧数据侧推导出的状态（对比用，只读）：删除意图 > 墓碑 > 抑制清单 > 待重建 > 文件在不在。 */
-  _legacyProjectionState(filePath) {
-    const key = String(filePath || "");
-    if (!key) return null;
-    try { if (this._intents().blocking(key)) return "deleted"; } catch (err) {}
-    try {
-      const tb = this._strmDeleteWatcher.tombstoneFor(key);
-      if (tb) {
-        if (tb.state === "failed") return "failed";
-        if (tb.armed === false) return "held";
-        return "missing";
-      }
-    } catch (err) {}
-    try { if (this._dupSuppressCheck(key)) return "held"; } catch (err) {}
-    try { if (this._isRebuildPending(key)) return "held"; } catch (err) {}
-    return null;
-  }
-
-  /** 第一期对比面板：逐条比较「旧数据推出的状态」与「新状态表」，返回差异清单。 */
-  /** 第一期：把老数据里已有的条目一次性回填进新表，否则对比面板一开始全是「新表没有」的噪声。 */
-  _seedProjectionFromLegacy() {
-    try {
-      if (this._projectionState.backfilledAt()) return 0;
-      let n = 0;
-      const paths = new Set();
-      try { for (const x of this._intents().list()) paths.add(String(x && x.path || "")); } catch (err) { /* 忽略 */ }
-      try { for (const p of Object.keys(this._strmDeleteWatcher.tombstonesSnapshot())) paths.add(p); } catch (err) { /* 忽略 */ }
-      try { for (const e of this._dupSuppressRead().entries || []) paths.add(String(e.path || "")); } catch (err) { /* 忽略 */ }
-      try { for (const e of this._rebuildPendingList()) paths.add(String(e.path || "")); } catch (err) { /* 忽略 */ }
-      for (const p of paths) {
-        if (!p) continue;
-        const state = this._legacyProjectionState(p);
-        if (!state) continue;
-        if (this._projectionState.set(p, state, { reason: "首轮回填自老数据" })) n += 1;
-      }
-      this._projectionState.markBackfilled(Date.now());
-      this._projectionState.flush();
-      if (n > 0) this.recordLog(`投影状态表首轮回填：${n} 条（来自老数据）`, "INFO", "STRM");
-      return n;
-    } catch (err) {
-      return 0;
-    }
-  }
-
-  _projectionCompareRun() {
-    this._seedProjectionFromLegacy();
-      const paths = new Set();
-      try { for (const p of this._intents().list().map((x) => x.path)) paths.add(p); } catch (err) {}
-      try { for (const p of Object.keys(this._strmDeleteWatcher.tombstonesSnapshot())) paths.add(p); } catch (err) {}
-      try { for (const e of this._projectionState.list()) paths.add(e.path); } catch (err) {}
-
-      const diffs = [];
-      for (const p of paths) {
-        const legacy = this._legacyProjectionState(p);
-        const next = this._projectionState.get(p);
-        const nextState = next ? next.state : null;
-        // 两边都没状态、或一边是 live 一边没记录（没记录表示老数据不关心），都不算差异
-        if (legacy === nextState) continue;
-        if (legacy === null && (nextState === "live" || nextState === null)) continue;
-        if (nextState === null && legacy === null) continue;
-        if (nextState === null && legacy === "held" && !paths.has(p)) continue;
-        diffs.push({
-          path: p,
-          legacy: legacy || "(无)",
-          next: nextState || "(无)",
-          legacy_reason: legacy ? "" : "老数据没有这条状态",
-          next_reason: next ? String(next.reason || "") : "",
-        });
-      }
-      this._projectionState.noteDiffCount(diffs.length);
-      this._projectionState.noteCompared(Date.now());
-      const stats = this._projectionState.stats();
-      const since = Number(stats.zero_diff_since) || 0;
-      const lastAt = Number(stats.last_compared_at) || 0;
-      const comparedRecently = Boolean(lastAt) && Date.now() - lastAt <= 24 * 3600 * 1000;
-      return {
-        checked: paths.size,
-        diff_count: diffs.length,
-        diffs: diffs.slice(0, 200),
-        zero_diff_since: since,
-        zero_diff_days: since ? Math.floor((Date.now() - since) / (24 * 3600 * 1000)) : 0,
-        last_compared_at: lastAt,
-        compared_recently: comparedRecently,
-        // 门槛：最近 24 小时比对过 + 连续 7 天零差异 + 样本 ≥100 条
-        ready_to_switch: comparedRecently && Boolean(since)
-          && paths.size >= 100
-          && Date.now() - since >= 7 * 24 * 3600 * 1000,
-        table: stats,
-        switched: this.store.getConfig().strm_projection_authoritative === true,
-      };
-  }
-
-  /** 更新意图结果（deleted/absent/unresolved/failed），先落盘后返回。 */
   _markDeleteIntent(filePath, state, extra) {
     try {
       const ok = this._intents().mark(String(filePath || ""), state, extra || {});
@@ -4737,16 +4644,6 @@ class Server {
     // J2：切换后用新状态表判定；回退后继续用老表（墓碑 + 意图台账）
     let switched = false;
     try { switched = this.store.getConfig().strm_projection_authoritative === true; } catch { switched = false; }
-    if (switched) {
-      try {
-        const st = this._projectionState.get(key);
-        if (st && String(st.state) === "held") return true;
-      } catch { this._skipTrace?.("REVERSE","删除判定","","S_STATE_UNREADABLE","新状态表不可读，退回老表判定"); /* 新表不可读：退回老表判定 */ }
-      try {
-        if (this._dupSuppressCheck(key)) return true;
-      } catch { this._skipTrace?.("REVERSE","删除判定","","S_SUPPRESS_UNREADABLE","抑制清单不可读，本次不拦"); /* 抑制清单不可读：不拦 */ }
-      return false;
-    }
     try {
       if (this._strmDeleteWatcher.tombstoneFor(key)) return true;
     } catch { this._skipTrace?.("REVERSE","删除判定","","S_TOMBSTONE_UNREADABLE","墓碑不可读，继续看意图台账"); /* 墓碑不可读：继续看意图台账 */ }
