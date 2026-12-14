@@ -2461,6 +2461,7 @@ class StrmDeleteWatcher {
           if (!tombstone.confirmed_at) this._noteAutoDelete("deleted", String(tombstone.path || key), "auto", "");
           summary.deleted += 1;
           if (pickcode) this._deletedThisTick.add(pickcode);
+          try { this._server._scheduleEmptyDirPrune(String(tombstone.path || key)); } catch (err) { /* 清空目录失败不影响主流程 */ }
         } else if (result === "absent") {
           summary.absent += 1;
           summary.skipped += 1;
@@ -5417,6 +5418,25 @@ class Server {
       console.error(`停止文件监听失败：${err.message}`);
       return error(`停止文件监听失败：${err.message}`);
     }
+  }
+
+  _scheduleEmptyDirPrune(strmPath) {
+    const cfg = this.store.getConfig() || {};
+    const roots = (cfg.strm_mappings || []).filter((m) => m && m.target_dir).map((m) => m.target_dir);
+    const pth = require("node:path");
+    const root = roots.find((r) => { try { const rel = pth.relative(r, strmPath); return rel && !rel.startsWith("..") && !pth.isAbsolute(rel); } catch { return false; } });
+    if (!root) return;
+    const forbidden = [
+      this.store.dir, pth.join(this.store.dir, ".."),
+      ...roots,
+      ...(cfg.upload_mappings || []).map((m) => m && m.source).filter(Boolean),
+    ];
+    const { pruneEmptyDirs } = require("./empty-dir-prune");
+    pruneEmptyDirs(strmPath, {
+      root, forbidden,
+      logger: (lvl, msg) => this.recordLog(msg, lvl === "WARN" ? "WARN" : "INFO", "STRM"),
+      ledger: (dir) => { try { fs.appendFileSync(pth.join(this.store.dir, "strm_pruned_dirs.ndjson"), JSON.stringify({ at: new Date().toISOString(), dir, by: strmPath }) + "\n"); } catch { /* 台账写失败忽略 */ } },
+    }).catch(() => {});
   }
 
   strmDeleteQueue() {
