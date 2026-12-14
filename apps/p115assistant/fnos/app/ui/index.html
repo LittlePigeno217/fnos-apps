@@ -274,7 +274,7 @@
     position: relative; display: flex; align-items: center; gap: 10px; width: 100%;
     padding: 0 10px 0 11px; height: 38px; border: 0; border-radius: var(--radius-sm);
     background: transparent; color: var(--ink); font: inherit; font-size: 13px;
-    text-align: left; cursor: pointer; transition: background .12s ease, color .12s ease;
+    text-align: left; cursor: pointer; transition: background .15s ease, color .15s ease;
   }
   .nav button::before {
     content: ""; position: absolute; left: 0; top: 50%; transform: translateY(-50%);
@@ -464,7 +464,7 @@
     height: 36px; padding: 0 var(--sp-3); border-radius: var(--radius-xs);
     border: 1px solid var(--border); background: var(--card); color: var(--ink);
     font: inherit; font-size: 14px; font-weight: 500; line-height: 1; cursor: pointer;
-    white-space: nowrap; transition: background .12s ease, border-color .12s ease, color .12s ease;
+    white-space: nowrap; transition: background .15s ease, border-color .15s ease, color .15s ease;
   }
   .btn svg { width: 15px; height: 15px; flex: none; }
   .btn:hover { background: var(--surface); border-color: var(--border-hover); }
@@ -1842,6 +1842,16 @@
   .dialog-foot { padding:0.75rem 20px 0.875rem !important; }
   .ui-dialog { padding:20px; animation:momoFadeUp .35s ease both; }
   .ui-dialog-actions { padding-top:0.875rem; }
+
+  /* P2：正文 ink/80、数据 tabular-nums、全站细滚动条、状态点 pulse-soft */
+  .content { color: color-mix(in srgb, var(--ink) 80%, transparent); }
+  .tabular, .up-metric b, .so-value, #driveTable .num, .table-common .num, .upload-task-table .num { font-variant-numeric: tabular-nums; }
+  .scrollbar-thin, .content, .table-wrap, .dup-body { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+  .scrollbar-thin::-webkit-scrollbar, .content::-webkit-scrollbar, .table-wrap::-webkit-scrollbar, .dup-body::-webkit-scrollbar { width:7px; height:7px; }
+  .scrollbar-thin::-webkit-scrollbar-thumb, .content::-webkit-scrollbar-thumb, .table-wrap::-webkit-scrollbar-thumb, .dup-body::-webkit-scrollbar-thumb { background:color-mix(in srgb, var(--muted) 35%, transparent); border-radius:999px; }
+  .scrollbar-thin::-webkit-scrollbar-thumb:hover, .content::-webkit-scrollbar-thumb:hover, .table-wrap::-webkit-scrollbar-thumb:hover { background:color-mix(in srgb, var(--muted) 55%, transparent); }
+  @keyframes pulseSoft { 0%,100% { opacity:1; } 50% { opacity:.45; } }
+  .dup-queue-row .dup-queue-dot { animation: pulseSoft 2s ease-in-out infinite; }
 </style>
 </head>
 <body>
