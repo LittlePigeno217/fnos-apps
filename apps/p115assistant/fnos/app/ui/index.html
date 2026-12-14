@@ -2687,6 +2687,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 3v6h-6"/></svg>
               刷新
             </button>
+            <button class="btn btn-sm" id="logsBundleBtn" onclick="withBusy(this,()=>exportLogsBundle())" title="打包关键日志与状态文件，已脱敏">打包日志下载</button>
             <button class="btn btn-sm btn-danger" id="clearLogsBtn" onclick="withBusy(this,()=>clearLogs())">清空日志</button>
           </div>
           <div class="log-overview" id="logOverview">
@@ -2744,6 +2745,7 @@
           </div>
           </div>
           <div class="log-list-wrap">
+            <p class="seg-note" id="logsBundleHint" hidden>已脱敏，30 分钟内有效；包内含文件路径，可能暴露媒体库目录结构，仅发给信任的人。</p>
             <div class="records-timeline" id="recordsTimeline"></div>
           </div>
           <div id="logSkeleton" aria-hidden="true">
@@ -8608,6 +8610,23 @@ async function toggleCleanupAfterHotfix(cb){
   renderCleanupSwitch(cfgSnapshot);
 }
 
+async function exportLogsBundle(){
+  const hint = el("logsBundleHint");
+  try {
+    const r = await call("logs_bundle", "POST", {});
+    if (!r || !r.success) { showToast((r && r.message) || "打包失败", false); return; }
+    const d = r.data || {};
+    if (hint) hint.hidden = false;
+    const url = String(d.url || "");
+    if (!url) { showToast("打包完成，但下载地址缺失", false); return; }
+    const a = document.createElement("a");
+    a.href = url; a.download = "";
+    document.body.appendChild(a); a.click(); a.remove();
+    showToast("已生成脱敏日志包（30 分钟内有效）", true);
+  } catch (e) {
+    showToast("打包失败：" + (e && e.message ? e.message : "请稍后重试"), false);
+  }
+}
 async function clearLogs(){
   // 一次确认即可（不再打口令），但影响面要写清：有多少条、不可恢复。
   let logCount = 0;

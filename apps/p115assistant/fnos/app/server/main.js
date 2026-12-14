@@ -90,6 +90,7 @@ const ACTIONS = new Map([
   ["retransfer_journal", ["GET", "retransferJournal"]],
   ["shadow_report", ["GET", "shadowReport"]],
   ["shadow_rebuild", ["POST", "shadowRebuild"]],
+  ["logs_bundle", ["POST", "logsBundle"]],
   ["strm_reverse_retry", ["POST", "strmReverseRetry"]],
   ["strm_delete_resolve", ["POST", "strmDeleteResolve"]],
   ["task_cancel", ["POST", "taskCancel"]],
@@ -265,6 +266,9 @@ class TrimHandler {
         this._uiRelPath = "index.html";
       }
       return this._serveUI();
+    }
+    if (pathname.startsWith("/logs-bundle/")) {
+      return this._serveBundleFile(pathname.slice("/logs-bundle/".length), res);
     }
     let actionName;
     // 匿名 302 跳转兼容路径：应用自身 /redirect 与插件同源格式
@@ -508,6 +512,39 @@ class TrimHandler {
   // 托管前端页面：微应用在 fnOS 网关的根路径就是 /app/p115assistant，
   // 网关把页面请求原样转发到本 socket；这里直接返回自包含的 ui/index.html。
   // 也支持 ui 目录下的静态资源（qrcode.js 等），路径做白名单/防穿越处理。
+  _serveBundleFile(name, res) {
+    return new Promise((resolve) => {
+      const safe = String(name || "").replace(/[^A-Za-z0-9._-]/g, "");
+      const dir = path.join(this.server.api.store.dir, "exports");
+      const fp = path.resolve(dir, safe);
+      if (!safe.endsWith(".zip") || fp !== path.resolve(dir, safe) || !fp.startsWith(dir + path.sep)) {
+        this._respond(404, _error("文件不存在或已过期"));
+        resolve();
+        return;
+      }
+      try {
+        const st = fs.statSync(fp);
+        if (Date.now() - st.mtimeMs > 30 * 60 * 1000) {
+          try { fs.rmSync(fp, { force: true }); } catch { /* 忽略 */ }
+          this._respond(410, _error("文件已过期，请重新生成"));
+          resolve();
+          return;
+        }
+        this.resWriteFile ? this.resWriteFile(res, fp, "application/zip") : (() => {
+          res.writeHead(200, {
+            "Content-Type": "application/zip",
+            "Content-Length": st.size,
+            "Content-Disposition": `attachment; filename="p115-logs-${safe}"`,
+          });
+          fs.createReadStream(fp).pipe(res);
+        })();
+      } catch {
+        this._respond(404, _error("文件不存在或已过期"));
+      }
+      resolve();
+    });
+  }
+
   _serveUI() {
     return new Promise((resolve) => {
       const rel = this._uiRelPath;

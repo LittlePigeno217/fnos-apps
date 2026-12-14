@@ -11621,6 +11621,155 @@ class Server {
   //   event ：仅传给新 sink；缺省时新记录为 SYSTEM_CONSOLE + legacy:true（设计 §2.3，不做关键词猜测）。
   // 旧 UI 字段 t/l/y/x 结构不变：l 仍为旧可识别级别；y 在缺省 source 时沿用 _inferType 兜底，
   // 保证旧日志页 8 个分类筛选不退化（设计 §8「旧 UI 不变」）。
+  // ── 日志打包（白名单 + 脱敏 + 打包后扫描校验） ──
+  _bundleRedact(text) {
+    let out = String(text == null ? "" : text);
+    out = out.replace(/pickcode=([A-Za-z0-9]{10,})/gi, "pickcode=***");
+    out = out.replace(/\b[0-9a-fA-F]{24}\b/g, "***");
+    out = out.replace(/sign=[0-9a-fA-F]{32,}/gi, "sign=***");
+    out = out.replace(/(Cookie|Authorization):\s*[^\n]*/gi, "$1: ***");
+    out = out.replace(/Bearer\s+[A-Za-z0-9._-]+/g, "Bearer ***");
+    out = out.replace(/\b(UID|CID|KID)=([^&\s]+)/g, "$1=***");
+    out = out.replace(/https?:\/\/(?:open\.feishu\.cn|oapi\.dingtalk\.com)\/[^\s"']+/gi, "https://***");
+    out = out.replace(/\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b/g, "<LAN-IP>");
+    out = out.replace(/\/vol1\/\d{3,}\//g, "/vol1/<uid>/");
+    return out;
+  }
+
+  _bundleRedactConfig(config) {
+    const src = config && typeof config === "object" ? config : {};
+    const secretKeys = ["cookie", "tokens", "fnos_username", "fnos_password", "feishu_webhook"];
+    const out = {};
+    for (const [k, v] of Object.entries(src)) {
+      if (secretKeys.includes(k)) out[k] = "***REDACTED***";
+      else if (Array.isArray(v)) out[k] = v.map((x) => (x && typeof x === "object" ? this._bundleRedactConfig(x) : (typeof x === "string" ? this._bundleRedact(x) : x)));
+      else if (v && typeof v === "object") out[k] = this._bundleRedactConfig(v);
+      else if (typeof v === "string") out[k] = this._bundleRedact(v);
+      else out[k] = v;
+    }
+    return out;
+  }
+
+  _bundleForbiddenHits(text) {
+    const s = String(text || "");
+    const hits = [];
+    if (/pickcode=(?!\*\*\*)[A-Za-z0-9]{10,}/i.test(s)) hits.push("pickcode=");
+    if (/\b[0-9a-fA-F]{24}\b/.test(s)) hits.push("24hex");
+    if (/sign=(?!\*\*\*)[0-9a-fA-F]{32,}/i.test(s)) hits.push("sign=");
+    if (/\b(?:cookie|token|password)\s*[:=]\s*(?!\*\*\*)[^\s,;]+/i.test(s)) hits.push("secret-value");
+    if (/https?:\/\/(?:open\.feishu\.cn|oapi\.dingtalk\.com)/i.test(s)) hits.push("webhook");
+    return hits;
+  }
+
+  async logsBundle() {
+    try {
+      const fs2 = fs;
+      const exportsDir = path.join(this.store.dir, "exports");
+      fs2.mkdirSync(exportsDir, { recursive: true });
+      const now = Date.now();
+      for (const name of fs2.readdirSync(exportsDir)) {
+        const fp = path.join(exportsDir, name);
+        try {
+          const st = fs2.statSync(fp);
+          if (now - st.mtimeMs > 30 * 60 * 1000) fs2.rmSync(fp, { force: true });
+        } catch { /* 忽略 */ }
+      }
+      const token = require("node:crypto").randomBytes(12).toString("hex");
+      const stage = path.join(exportsDir, "stage-" + token);
+      fs2.mkdirSync(stage, { recursive: true });
+      const cfg = this._bundleRedactConfig(this.store.getConfig());
+      fs2.writeFileSync(path.join(stage, "config.redacted.json"), JSON.stringify(cfg, null, 2));
+      const media = (exts) => {
+        const set = new Set(String(exts || "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean));
+        try {
+          const up = this.store.getUploadRecords().toDict();
+          const counts = {};
+          for (const k of Object.keys(up)) {
+            const e = path.extname(k).toLowerCase();
+            if (set.has(e)) counts[e] = (counts[e] || 0) + 1;
+          }
+          return counts;
+        } catch { return {}; }
+      };
+      const env = [
+        "version=" + String(cfg.version || ""),
+        "build=" + String((this._buildLabel && this._buildLabel()) || ""),
+        "node=" + process.version,
+        "platform=" + process.platform + " " + process.arch,
+        "uptime_s=" + Math.round(process.uptime()),
+        "data_dir=" + "/vol1/<uid>/@appdata/p115assistant",
+        "media_counts=" + JSON.stringify(media(cfg.upload_media_extensions)),
+        "config_flags=" + JSON.stringify({
+          enabled: cfg.enabled, strm_incremental: cfg.strm_incremental,
+          strm_shadow_ledger: cfg.strm_shadow_ledger, checkin_enabled: cfg.checkin_enabled,
+          watch_enabled: cfg.watch_enabled,
+        }),
+        "event_loop=" + JSON.stringify(this._eventLoopStats ? this._eventLoopStats() : {}),
+      ].join("\n") + "\n";
+      fs2.writeFileSync(path.join(stage, "environment.txt"), env);
+      const allow = [
+        ["run-log.ndjson", 1 * 1024 * 1024],
+        ["records.ndjson", 2 * 1024 * 1024],
+        ["shadow_report.json", 256 * 1024],
+        ["strm_dir_state.json", 1 * 1024 * 1024],
+        ["upload_dir_state.json", 256 * 1024],
+        ["cloud_index_state.json", 2 * 1024 * 1024],
+        ["strm_delete_intents.json", 64 * 1024],
+        ["strm_delete_tombstones.json", 64 * 1024],
+        ["strm_delete_baseline.json", 64 * 1024],
+        ["p115assistant_history.json", 256 * 1024],
+      ];
+      const copied = [];
+      for (const [name, limit] of allow) {
+        const fp = path.join(this.store.dir, name);
+        try {
+          const st = fs2.statSync(fp);
+          if (!st.isFile()) continue;
+          let buf = fs2.readFileSync(fp);
+          if (buf.length > limit) buf = buf.subarray(buf.length - limit);
+          const text = this._bundleRedact(buf.toString("utf8"));
+          fs2.writeFileSync(path.join(stage, name + ".txt"), text);
+          copied.push(name);
+        } catch { /* 文件不存在就跳过 */ }
+      }
+      // app.log 只取尾部 5MB
+      try {
+        const logPath = path.join(this.store.dir, "app.log");
+        const st = fs2.statSync(logPath);
+        const start = Math.max(0, st.size - 5 * 1024 * 1024);
+        const fd = fs2.openSync(logPath, "r");
+        const len = st.size - start;
+        const buf = Buffer.alloc(len);
+        try { fs2.readSync(fd, buf, 0, len, start); } finally { fs2.closeSync(fd); }
+        fs2.writeFileSync(path.join(stage, "app.log.txt"), this._bundleRedact(buf.toString("utf8")));
+        copied.push("app.log");
+      } catch { /* 忽略 */ }
+      // 打包前扫描
+      const bad = [];
+      for (const name of fs2.readdirSync(stage)) {
+        const txt = fs2.readFileSync(path.join(stage, name), "utf8");
+        const hits = this._bundleForbiddenHits(txt);
+        if (hits.length) bad.push(name + ":" + hits.join("+"));
+      }
+      if (bad.length) {
+        fs2.rmSync(stage, { recursive: true, force: true });
+        return error("脱敏校验未通过，已中止：" + bad.slice(0, 3).join("；"));
+      }
+      fs2.writeFileSync(path.join(stage, "manifest.txt"),
+        "generated_at=" + new Date().toISOString() + "\ntimezone=+08:00\nfiles=" + copied.join(",") + "\nnote=路径可能暴露媒体库目录结构\n");
+      const zipName = token + ".zip";
+      const zipPath = path.join(exportsDir, zipName);
+      await new Promise((resolve, reject) => {
+        require("node:child_process").execFile("zip", ["-r", "-q", zipPath, "."], { cwd: stage }, (err) => (err ? reject(err) : resolve()));
+      });
+      fs2.rmSync(stage, { recursive: true, force: true });
+      const st = fs2.statSync(zipPath);
+      return ok({ token, url: "/logs-bundle/" + zipName, size: st.size, expires_at: new Date(Date.now() + 30 * 60 * 1000).toISOString() });
+    } catch (err) {
+      return error("打包日志失败：" + err.message);
+    }
+  }
+
   recordLog(text, level = "INFO", source = "", event = "", taskId = null) {
     const now = new Date();
     const pad = (n) => String(n).padStart(2, "0");
