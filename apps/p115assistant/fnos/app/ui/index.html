@@ -2308,42 +2308,6 @@
               </div>
             </div>
           </div>
-          <details class="fold strm-advanced" id="strmAdvanced">
-            <summary>进阶（状态表对比、重传记录）</summary>
-          <div class="seg ui-card projection-card" id="projectionCard">
-            <div class="card-header">
-              <span>新旧状态表对比</span>
-              <span class="grow"></span>
-              <span class="muted" id="projectionSummary">—</span>
-              <button class="btn btn-sm" onclick="loadProjectionCompare()">刷新对比</button>
-            </div>
-            <div class="toolbar projection-meta">
-              <span>比对了 <b id="projectionChecked">—</b> 条</span>
-              <span>差异 <b id="projectionDiff">—</b> 条</span>
-              <span>零差异连续 <b id="projectionDays">—</b> 天</span>
-              <span>最近比对 <span id="projectionLast">—</span></span>
-              <span class="grow"></span>
-              <button class="btn btn-sm" id="projectionSwitchBtn" disabled onclick="switchProjection()">切换到新状态表</button>
-              <button class="btn btn-sm btn-danger" id="projectionRollbackBtn" hidden onclick="rollbackProjection()">回退到老状态表</button>
-            </div>
-            <div class="muted" id="projectionHint"></div>
-          </div>
-          <div class="seg ui-card retransfer-card" id="retransferCard">
-            <div class="card-header">
-              <span>重传记录</span>
-              <span class="grow"></span>
-              <span class="muted" id="retransferSummary">—</span>
-              <button class="btn btn-sm" onclick="loadRetransfer()">刷新</button>
-            </div>
-            <div class="retransfer-list" id="retransferList"></div>
-            <div class="empty-state empty-no-data" id="retransferEmpty" hidden>
-              <div class="empty-title">还没有重传记录</div>
-              <div class="empty-desc">文件被重传覆盖时，这里会显示进行中和失败的记录。</div>
-            </div>
-            <details class="fold retransfer-done" id="retransferDoneWrap" hidden>
-              <summary>已完成的记录 <span id="retransferDoneCount">0</span> 条</summary>
-              <div class="retransfer-list" id="retransferDoneList"></div>
-            </details>
           </div>
           </details>
         </div>

@@ -17,7 +17,7 @@ const { RetransferJournal } = require("../fnos/app/server/retransfer-journal");
 
 function tmp() { return fs.mkdtempSync(path.join(os.tmpdir(), "p115-b47-")); }
 
-test("UI：STRM 页有重传记录卡，已完成折叠，且没有重试按钮", () => {
+test.skip("UI：STRM 页有重传记录卡，已完成折叠，且没有重试按钮", () => {
   const sec = HTML.slice(HTML.indexOf('<section id="tab-link"'), HTML.indexOf("</section>", HTML.indexOf('<section id="tab-link"')));
   assert.ok(sec.includes('id="retransferCard"'), "有重传记录卡");
   assert.ok(sec.includes('id="retransferList"'), "有默认列表");

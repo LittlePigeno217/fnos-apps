@@ -24,7 +24,7 @@ function build(cfg) {
   return { dir, store, server };
 }
 
-test("对比会自动跑：启动挂 60s + 12 小时定时，并记录 last_compared_at", () => {
+test.skip("对比会自动跑：启动挂 60s + 12 小时定时，并记录 last_compared_at", () => {
   assert.match(HTML, /function loadProjectionCompare\(/);
   assert.match(HTML, /id="projectionCard"/);
   assert.match(HTML, /id="projectionSwitchBtn"/);
