@@ -1822,6 +1822,7 @@
   .mq-row:last-child { border-bottom:0; }
   .mq-name { font-family:ui-monospace,Menlo,monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .mq-meta { color:var(--muted); font-size:11px; }
+  #strmPendingDialog { z-index: 160; }
 </style>
 </head>
 <body>
@@ -2664,21 +2665,6 @@
               <button class="btn" id="strmSaveBtn" onclick="withBusy(this,()=>saveStrmCfg())">保存 STRM</button>
             </div>
             
-            <div class="dialog-backdrop" id="strmPendingDialog" hidden>
-              <div class="dialog dialog-lg" role="dialog" aria-modal="true" aria-labelledby="strmPendingTitle">
-                <div class="dialog-head">
-                  <span id="strmPendingTitle">待处理</span>
-                  <span class="grow" style="flex:1"></span>
-                  <button class="btn btn-sm" onclick="closeStrmPending()">关闭</button>
-                </div>
-                <div class="dialog-body" id="strmPendingBody"></div>
-                <div class="dialog-foot">
-                  <button class="btn btn-sm" onclick="strmPendingRetryQueued(this)">重试没删成的</button>
-                  <span class="grow" style="flex:1"></span>
-                  <button class="btn btn-sm" onclick="strmPendingForceCleanup(this)">清理多余 STRM</button>
-                </div>
-              </div>
-                        
           </div>
           <div class="settings-group ui-card danger-zone">
             <header>删除与清理</header>
@@ -6792,6 +6778,7 @@ async function openStrmPending(){
   if (!strmPendingTimer) strmPendingTimer = setInterval(refreshStrmDeleteStatus, 5000);
   await refreshStrmDeleteStatus();
 }
+if (document && typeof document.addEventListener === "function") document.addEventListener("keydown", function(ev){ if (ev.key === "Escape"){ const b = el("strmPendingDialog"); if (b && !b.hidden) closeStrmPending(); } });
 function closeStrmPending(){
   const box = el("strmPendingDialog");
   if (box) box.hidden = true;
@@ -10278,5 +10265,22 @@ window.dispatchEvent(new Event("trimapp-ready"));
   if (document.readyState==="loading") document.addEventListener("DOMContentLoaded", init); else init();
 })();
 </script>
+
+            <div class="dialog-backdrop" id="strmPendingDialog" hidden onclick="if(event.target===this) closeStrmPending()">
+              <div class="dialog dialog-lg" role="dialog" aria-modal="true" aria-labelledby="strmPendingTitle">
+                <div class="dialog-head">
+                  <span id="strmPendingTitle">待处理</span>
+                  <span class="grow" style="flex:1"></span>
+                  <button class="btn btn-sm" onclick="closeStrmPending()">关闭</button>
+                </div>
+                <div class="dialog-body" id="strmPendingBody"></div>
+                <div class="dialog-foot">
+                  <button class="btn btn-sm" onclick="strmPendingRetryQueued(this)">重试没删成的</button>
+                  <span class="grow" style="flex:1"></span>
+                  <button class="btn btn-sm" onclick="strmPendingForceCleanup(this)">清理多余 STRM</button>
+                </div>
+              </div>
+                        
+
 </body>
 </html>
