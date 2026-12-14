@@ -455,7 +455,7 @@ fnOS 应用中心
 
 **已知债务**：
 
-1. 目录遍历是**同步递归**（`readdirSync` + `statSync`），网络盘上单次 stat 数百毫秒，遍历期间事件循环被占住，状态接口可能超时。方案见 `generated/listener-redesign.md`。
+1. 目录遍历是**同步递归**（`readdirSync` + `statSync`），网络盘上单次 stat 数百毫秒，遍历期间事件循环被占住，状态接口可能超时。方案见 `docs/archive/2026-12/listener-redesign.md`（历史出处）。
 2. 反向删除轮询 10s、上传源轮询 30s，都是全量遍历，缺少增量与降频。
 3. `strm_deep_scan_minutes` 未登记中文名（`CONFIG_LABELS` 缺项），日志显示键名。
 

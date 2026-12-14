@@ -1,6 +1,6 @@
 # 路径写法约定
 
-> 适用：`docs/`、`generated/` 下所有 p115assistant / fnos-apps 文档
+ > 适用：`docs/`（含 `docs/archive/`）下所有 p115assistant / fnos-apps 文档
 > 生效：2026-12-10 起新写的文档必须遵守；既有文档不逐篇回改，靠头部声明消歧（理由见 §4）
 
 ---
@@ -122,6 +122,6 @@ bash scripts/update.sh
 | --- | --- |
 | `docs/README.md` | 已加"路径约定"入口，指向本文 |
 | `docs/architecture.md` | 重写时按本文规范 |
-| `generated/115pan-handover.md` | 重写时按本文规范 |
-| 其余 54 篇 `generated/115pan-*.md` | 不逐篇改；归档时保留原样 |
+| `docs/archive/2026-12/` 下旧交接稿（历史出处） | 重写时按本文规范 |
+| 其余 55 篇归档文档 | 不逐篇改；归档保留原样 |
 | 本次三份设计稿（`retransfer-reverse-delete-design.md` 等） | 已用"源码/部署"混写，重排版时按本文统一 |

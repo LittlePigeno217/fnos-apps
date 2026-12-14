@@ -172,10 +172,10 @@ strmSync（手动 / 配置变更 2s / 上传后 5s 防抖）
 
 ## 8. 已知债务（按优先级）
 
-1. **同步/反向删除的目录遍历是同步递归**，网络盘上会长时间占住事件循环，接口可能超时。设计见 `generated/listener-redesign.md`。
+1. **同步/反向删除的目录遍历是同步递归**，网络盘上会长时间占住事件循环，接口可能超时。设计见 `docs/archive/2026-12/listener-redesign.md`（历史出处）。
 2. **`strm_deep_scan_minutes` 缺中文名**（见 §5）。
 3. **两份待办文档打架**（`open-defects` 与 `audit-open-items`），合并前以 `audit-open-items.md` 为准。
-4. **`generated/` 下 54 篇旧文档**大量停留在 1.6.x，查阅时先看本文与 `docs/architecture.md`。
+4. **`docs/archive/2026-12/` 下 55 篇旧文档**大量停留在 1.6.x（2026-12-14 从 `generated/` 归档），查阅时先看本文与 `docs/architecture.md`。
 
 ---
 

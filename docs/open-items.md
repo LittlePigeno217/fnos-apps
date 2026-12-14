@@ -5,7 +5,7 @@
 >
 > **合并来源**：
 > - `docs/archive/audit-open-items-20261208.md`（原 `docs/audit-open-items.md`，2026-12-08 复核）
-> - `generated/115pan-open-defects.md`（p115assistant 专用，停在 1.6.7）
+> - 原 `generated/115pan-open-defects.md`（p115assistant 专用，停在 1.6.7；**该文件未随仓库保留，仅作历史出处**）
 >
 > **复核版本**：以 `apps/<slug>/VERSION` 为准；复核日期 2026-12-10（当时复核基线见 git 历史）。
 > **状态口径**：`未修` / `部分修` / `开放`（测了但没结论）/ `已知不修`（设计如此）/ `已修`（标版本）。
@@ -23,24 +23,27 @@
 > - 因此**不为云端延迟立项**；若要复现 3 分钟，需在本地同步链路上打点（filesFound 每轮何时变），
 >   而不是继续测云端接口。测试目录已清理，无残留。
 
-### 1.1 P115-1 · 目录级删除的同步延迟（开放）
+### 1.1 P115-1 · 目录级删除的同步延迟（**已关闭**：云端实测 <1 秒，非云端延迟）
 
 - **现象**：网页端删**单个文件**，第一次同步即 `removed=1`；删**整个目录**，曾连续两轮 `filesFound` 不变，约 3 分钟后才更新。
-- **复核结论**：未定性。新增的 STRM 目录状态用云端 `uet` + 指纹收敛，理论上目录删除会改父目录 `uet`，但**没有针对该场景实测**。
+- **复核结论（2026-12-12）**：**已定性并关闭**。实测整目录删除后父目录条目 0.53s 消失、单文件 0.45–0.78s 可见，云端可见性 <1 秒；早期「约 3 分钟」来自本地链路（browse 缓存 90s、轮询周期、递归遍历），不是 115 接口。
 - **影响**：决定"删整个目录后本地 `.strm` 会不会残留"，也决定对用户的解释口径。
-- **下一步**：按 `generated/115pan-open-defects.md` §2 #14 的受控实验重跑一次（造 2 个文件 → 建只读映射 → 网页端删目录 → T1/T2/T3 连跑同步，看哪一轮第一次少了 3 项）。**结论出来前不要对外承诺"目录级立刻可见"**。
+- **后续**：不再为云端延迟立项。若要复现用户感知的 3 分钟，应在本地同步链路打点（每轮 filesFound 变化时间），而不是继续测云端接口。
+- **口径**：对外可以说「云端删除 1 秒内可见；本地 STRM 反映时间取决于轮询周期」。
 
 ### 1.2 P115-2 · 意图台账 pending 的有界化（部分修）
 
 - **现状**：1.6.12 已实现"过期 pending 转 `absent`"（`_expirePendingIntents`，条件：从未尝试、未 armed、超保留期、媒体已不在账本）。
 - **仍缺**：`_pruneInMemory()` 的淘汰规则仍只挑终态（`deleted/absent/unresolved/failed`）；"试过但失败"的 pending 仍可无界增长，`max_entries` 对它们无效。
-- **下一步**：按 `115pan-open-defects.md` §2 #18 的方案 B 扩展（给 pending 加软过期），或明确接受现状并写进文档。
+- **下一步**：按历史方案（原 `generated/115pan-open-defects.md` §2 #18，历史出处，文件未保留）扩展：给 pending 加软过期；或明确接受现状并写进文档。
 
-### 1.3 P115-3 · 同步/反向删除的同步递归遍历（未修）
+### 1.3 P115-3 · 同步/反向删除的同步递归遍历（**部分修**）
 
-- **现状**：上传源轮询 30s、反向删除轮询 10s、STRM 全量同步都用 `readdirSync` + `statSync` 递归遍历，网络盘上单次 stat 数百毫秒，期间事件循环被占住，状态接口可能超时。
-- **影响**：接口 30s 超时、同步耗时长（"其他未归类"约 1m45s）。
-- **下一步**：方案见 `generated/listener-redesign.md`（调度器 + 分片 + worker 隔离 + 降频）。这是唯一需要立项改造的项。
+- **现状**：
+  - **STRM 全量同步侧已修（2.0.7）**：302 签名密钥/secret 缓存、同步前对账改整树 readdir 集合（替代 3067 次 stat）、路径排序改码点比较；实测单次事件循环停顿从 **109 秒降到 <500ms**；
+  - **剩余未修**：上传源轮询（30s）与反向删除轮询（10s）仍用 `readdirSync` + `statSync` 递归遍历。
+- **影响**：剩余部分在网络盘上仍可能造成接口短时超时。
+- **下一步**：历史方案见 [`archive/2026-12/listener-redesign.md`](archive/2026-12/listener-redesign.md)（历史出处；调度器 + 分片 + worker 隔离 + 降频）。
 
 ---
 
@@ -90,8 +93,8 @@
 | 旧文档 | 处理 |
 | --- | --- |
 | `docs/audit-open-items.md` | 已归档为 `docs/archive/audit-open-items-20261208.md`，只作历史证据 |
-| `generated/115pan-open-defects.md` | 保留原文（编号 #1–#18 的来源），顶部已标注"已合并至 `docs/open-items.md`" |
-| `generated/115pan-config-recrypto.md`、`orphan-records-defect.md` | 已修项的方案出处，保留 |
+| 原 `generated/115pan-open-defects.md` | **历史出处，文件未随仓库保留**；编号 #1–#18 的来源，已合并至本文 |
+| [`archive/2026-12/115pan-config-recrypto.md`](archive/2026-12/115pan-config-recrypto.md)、[`archive/2026-12/115pan-orphan-records-defect.md`](archive/2026-12/115pan-orphan-records-defect.md) | 已修项的方案出处（历史出处） |
 
 ---
 

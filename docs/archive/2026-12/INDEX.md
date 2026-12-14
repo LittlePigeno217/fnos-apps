@@ -127,3 +127,18 @@
 | 文件 | 原用途 |
 | --- | --- |
 | `115pan-resume-after-p2.md` | 阶段 2 处置与续跑指令（给运维） |
+
+
+## 补归档（2026-12-14，7 篇）
+
+> 从 `generated/` 整批移入，原因：`generated/` 已清空，历史草稿统一归档；内容未改，仅作证据留存。
+
+| 文件 | 原用途 |
+| --- | --- |
+| `docs-audit.md` | 文档审计记录 |
+| `listener-redesign.md` | 监听/同步耗时拆分设计 |
+| `retransfer-reverse-delete-design.md` | 重传 × 反向删除设计 |
+| `retransfer-reverse-delete-impact-analysis.md` | 重传 × 反向删除影响分析 |
+| `retransfer-reverse-delete-plan.md` | 重传 × 反向删除实施方案 |
+| `reverse-delete-chain-and-config.md` | 反向删除链路与配置说明 |
+| `reverse-delete-redesign.md` | 反向删除改版设计 |
