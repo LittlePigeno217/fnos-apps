@@ -1,7 +1,7 @@
 {
   "version": "2.0.7",
-  "commit": "2828f5d",
-  "generated_at": "2026-12-14T14:07:03Z",
+  "commit": "2f9fdf1",
+  "generated_at": "2026-12-14T14:24:01Z",
   "files": {
     "server/auto-delete-runs.js": {
       "sha256": "a28f823e79a19e7793ce21db3b7274518db46e86129cbcb9f6d02d90d73cadbf",
@@ -24,8 +24,8 @@
       "size": 9885
     },
     "server/emby-watch.js": {
-      "sha256": "34aaf691cac9d4421150b5fc4c5f418c2017692618cb8bbf59c1881ed1053f55",
-      "size": 5756
+      "sha256": "e194dc6c2cc0daf05d49e34cb901cab9e15d50339c90db57120131f862b9b71e",
+      "size": 5766
     },
     "server/hotfix.js": {
       "sha256": "1bcf7ab544f96a01f9b111cdabda25fb37bc19a0fc1a98f683a9dd7f2fbc1b40",
@@ -44,8 +44,8 @@
       "size": 11464
     },
     "server/main.js": {
-      "sha256": "7b617fc4c09832a917d018d9893a8150a8418737adc03e1d27ae516fca4f173c",
-      "size": 35515
+      "sha256": "ecfaea59e7e3d66f4d115d31a21f216a1f6827ed1e1e1a93dea588115643de3e",
+      "size": 35564
     },
     "server/media-missing.js": {
       "sha256": "b20b4e1036bc9071543296ea1598701966dfe1d4ef874f404175e24d036a5fd8",
@@ -80,8 +80,8 @@
       "size": 7898
     },
     "server/server.js": {
-      "sha256": "07ec4b2ced068471c6358531920e75aedf609a9da71596e94b986809c644ceee",
-      "size": 586035
+      "sha256": "6e002ff3726180297fb0c2cd6214e51b738759c527bb7206e823e83d1f4cb618",
+      "size": 586963
     },
     "server/shadow.js": {
       "sha256": "72c3597a30dfef0c8db993c80afecbfb9578be564182e5b6275639c50675cba9",
@@ -104,8 +104,8 @@
       "size": 7923
     },
     "www/index.html": {
-      "sha256": "7cbcd9f12f93050f8584f45a886236d9bac6c0e1077460d5e695f19815766307",
-      "size": 477716
+      "sha256": "4cd3e1e2f570e79d2c848576958432d665d40f13442d0fd7e0c1bd60cc14c74e",
+      "size": 482250
     },
     "www/qrcode.js": {
       "sha256": "18ae399f81182bc9de916e9c77b195df20cc58d6f2d55a62b085a299f1bf1780",

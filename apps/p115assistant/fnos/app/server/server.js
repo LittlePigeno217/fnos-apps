@@ -3369,6 +3369,7 @@ class Server {
       const buildInfo = this._buildInfo();
       publicConfig.build_commit = buildInfo.commit;
       publicConfig.build_label = buildInfo.label || ("v" + (publicConfig.version || publicConfig.function_version || ""));
+      if (publicConfig.emby_api_key) { publicConfig.emby_configured = true; delete publicConfig.emby_api_key; }
       if (publicConfig.feishu_webhook) {
         publicConfig.feishu_webhook = mask(publicConfig.feishu_webhook);
       }
@@ -3582,7 +3583,7 @@ class Server {
       );
       this._client = null;
       this._clientSignature = null;
-      const maskKeys = new Set(["cookie", "tokens", "fnos_password", "fnos_username", "feishu_webhook"]);
+      const maskKeys = new Set(["cookie", "tokens", "fnos_password", "fnos_username", "feishu_webhook", "emby_api_key"]);
       const maskVal = (k, v) => {
         if (maskKeys.has(k)) return v === "" || v == null ? "(空)" : "***";
         const t = typeof v === "object" && v !== null ? JSON.stringify(v) : String(v);
@@ -5422,6 +5423,21 @@ class Server {
     const id = String((payload || {}).id || "");
     if (!id) return error("缺少清单 id");
     return this._mediaMissingQueue.cancel(id) ? ok(undefined, "已从清单撤销") : error("清单项不存在");
+  }
+
+  async embyTestConnection(payload) {
+    try {
+      const cfg = this.store.getConfig() || {};
+      const p = payload && typeof payload === "object" ? payload : {};
+      const url = String((p.emby_url || cfg.emby_url || "http://127.0.0.1:8096")).replace(/\/+$/, "");
+      const key = String(p.emby_api_key || cfg.emby_api_key || "");
+      if (!key) return error("请先填写 Emby API Key");
+      const { httpJson } = require("./emby-watch");
+      const info = await httpJson(url, key, "/System/Info");
+      return ok({ server: info.ServerName || "Emby", version: info.Version || "" }, "连接成功：" + (info.ServerName || "Emby") + (info.Version ? " " + info.Version : ""));
+    } catch (err) {
+      return error("连接失败：" + (err && err.message ? err.message : err));
+    }
   }
 
   embyWatchStatus() {

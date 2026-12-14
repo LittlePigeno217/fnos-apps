@@ -73,6 +73,7 @@ const ACTIONS = new Map([
   ["watcher_status", ["GET", "watcherStatus"]],
   ["strm_delete_queue", ["GET", "strmDeleteQueue"]],
   ["emby_watch_status", ["GET", "embyWatchStatus"]],
+  ["emby_test", ["POST", "embyTestConnection"]],
   ["strm_delete_queue_cancel", ["POST", "strmDeleteQueueCancel"]],
   ["strm_mappings", ["GET", "strmMappings"]],
   ["save_strm_mapping", ["POST", "saveStrmMapping"]],

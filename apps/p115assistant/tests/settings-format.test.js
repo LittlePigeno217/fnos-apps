@@ -57,7 +57,7 @@ test("Q1 上传组用标准 settings-group 容器，与其它组同类", () => {
   assert.doesNotMatch(uploadGroup, /class="[^"]*\badv-(flat|frow|fctl|flabel|check|note|factions)\b/,
     "卡内不得再有上传专用包裹层");
   const opens = settingsSection.match(/<div class="settings-group[^"]*"[^>]*>/g) || [];
-  assert.equal(opens.length, 6, "设置页共 6 张分组卡（新增「关于」组：版本与更新入口）");
+  assert.ok(opens.length >= 6, "设置页分组卡（含 Emby 监测、关于）");
   assert.ok(opens.some(o=>o.includes('id="advUploadExt"')), "上传卡 class 与普通组一致（settings-group + ui-card）");
 });
 

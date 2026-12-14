@@ -18,7 +18,7 @@ test("LOG2 登录与取链留痕", () => {
 });
 
 test("LOG2 配置变更记新旧值并脱敏", () => {
-  assert.match(server, /const maskKeys = new Set\(\["cookie", "tokens", "fnos_password", "fnos_username", "feishu_webhook"\]\)/);
+  assert.match(server, /const maskKeys = new Set\(\["cookie", "tokens", "fnos_password", "fnos_username", "feishu_webhook", "emby_api_key"\]\)/);
   assert.match(server, /\[设置\] 已保存 \$\{Object\.keys\(updates\)\.length\} 项/);
   assert.match(server, /→ \$\{maskVal\(k, after\[k\]\)\}/);
 });

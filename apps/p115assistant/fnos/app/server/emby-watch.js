@@ -146,4 +146,4 @@ class EmbyWatch {
   }
 }
 
-module.exports = { EmbyWatch, CONFIRM_POLLS, DEFAULT_POLL_MIN };
+module.exports = { EmbyWatch, CONFIRM_POLLS, DEFAULT_POLL_MIN, httpJson };
