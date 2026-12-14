@@ -2462,6 +2462,7 @@ class StrmDeleteWatcher {
           summary.deleted += 1;
           if (pickcode) this._deletedThisTick.add(pickcode);
           try { this._server._scheduleEmptyDirPrune(String(tombstone.path || key)); } catch (err) { /* 清空目录失败不影响主流程 */ }
+          try { this._server._noteReverseDeletedForIndex(tombstone); } catch (err) { /* 索引更新失败不影响主流程 */ }
         } else if (result === "absent") {
           summary.absent += 1;
           summary.skipped += 1;
@@ -5418,6 +5419,41 @@ class Server {
       console.error(`停止文件监听失败：${err.message}`);
       return error(`停止文件监听失败：${err.message}`);
     }
+  }
+
+  /** 反向删除成功后，立刻把刚删的媒体从云媒体索引（内存+落盘）摘掉，避免统计继续显示旧值。 */
+  _noteReverseDeletedForIndex(tombstone) {
+    const pickcode = String((tombstone && tombstone.pickcode) || "");
+    const cloudPath = String((tombstone && tombstone.cloud_path) || "");
+    if (!pickcode && !cloudPath) return;
+    const hit = (f) => (pickcode && f && f.pickcode === pickcode) || (cloudPath && f && f.path === cloudPath);
+    try {
+      if (this._cloudIndex && Array.isArray(this._cloudIndex.files)) {
+        const before = this._cloudIndex.files.length;
+        this._cloudIndex.files = this._cloudIndex.files.filter((f) => !hit(f));
+        if (this._cloudIndex.picks && pickcode) delete this._cloudIndex.picks[pickcode];
+        if (this._cloudIndex.paths && cloudPath) delete this._cloudIndex.paths[cloudPath];
+        this._cloudIndex.at = Date.now();
+        const removed = before - this._cloudIndex.files.length;
+        if (removed > 0) this.recordLog(`云媒体索引已就地更新：移除 ${removed} 条（${cloudPath || pickcode}）`, "DEBUG", "SYNC");
+      }
+    } catch (err) { /* 忽略 */ }
+    try {
+      const fs = require("node:fs");
+      const pth = require("node:path");
+      const file = pth.join(this.store._dir || this.store.dir || "", "cloud_index_state.json");
+      if (!fs.existsSync(file)) return;
+      const st = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (st && Array.isArray(st.files)) {
+        st.files = st.files.filter((f) => !hit(f));
+        if (st.picks && pickcode) delete st.picks[pickcode];
+        if (st.paths && cloudPath) delete st.paths[cloudPath];
+        st.at = Date.now();
+        const tmp = file + ".tmp";
+        fs.writeFileSync(tmp, JSON.stringify(st));
+        fs.renameSync(tmp, file);
+      }
+    } catch (err) { /* 落盘失败下一轮全量扫描会校正 */ }
   }
 
   _scheduleEmptyDirPrune(strmPath) {
