@@ -86,7 +86,7 @@ test("网盘索引有缓存：TTL 内不重扫，force 才刷新", async () => {
   assert.equal(calls, afterFirst, "TTL 内不能重扫");
   assert.equal(a, b, "返回同一个缓存对象");
   const c = await server._cloudMediaIndex(true);
-  assert.equal(calls, afterFirst, "force 只跳过 TTL，不重头扫（用断点缓存）");
+  assert.ok(calls > afterFirst, "force 丢弃旧快照、真正重扫");
   assert.equal(c.files.length, 2, "媒体文件都收进来");
   assert.equal(c.complete, true);
   fs.rmSync(dir, { recursive: true, force: true });

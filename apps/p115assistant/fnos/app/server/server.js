@@ -5115,8 +5115,9 @@ class Server {
     const rootKey = maps.map((m) => String(m.source_cid || "")).join(",");
     // 旧的「扫了 1 个目录就 complete」状态不可信：没有文件且目录数过少时重扫
     const bogus = state && state.complete === true && (Number(state.dirs) <= 1 || !Array.isArray(state.files) || state.files.length === 0);
-    // force 只跳过 TTL，不重头扫；只有状态缺失/根变化/伪造完成才重来
-    if (!state || state.root_key !== rootKey || bogus) {
+    const staleComplete = state && state.complete === true && ((now - Number(state.started_at || state.at || 0)) > ttlMs || force === true);
+    // 状态缺失 / 根变化 / 伪造完成 / 旧完成态过期 / 显式 force 重建 → 丢弃旧状态重头扫
+    if (!state || state.root_key !== rootKey || bogus || staleComplete) {
       state = {
         root_key: rootKey,
         started_at: now,
@@ -5422,6 +5423,19 @@ class Server {
   }
 
   /** 反向删除成功后，立刻把刚删的媒体从云媒体索引（内存+落盘）摘掉，避免统计继续显示旧值。 */
+  /** 强制全量重建云媒体索引：丢弃旧状态、分批跑完（最多 40 批）。 */
+  async cloudIndexRebuildAll() {
+    try { this._cloudIndex = null; } catch { /* 忽略 */ }
+    let last = null;
+    for (let i = 0; i < 40; i += 1) {
+      last = await this._cloudMediaIndex(i === 0);
+      if (last && last.complete) break;
+    }
+    const files = last && Array.isArray(last.files) ? last.files.length : 0;
+    this.recordLog(`云媒体索引已全量重建：${files} 个媒体`, "INFO", "SYNC");
+    return ok({ files, complete: !!(last && last.complete), at: last && last.at });
+  }
+
   _noteReverseDeletedForIndex(tombstone) {
     const pickcode = String((tombstone && tombstone.pickcode) || "");
     const cloudPath = String((tombstone && tombstone.cloud_path) || "");
@@ -6748,8 +6762,17 @@ class Server {
         return error("反向删除未开启，请先打开开关");
       }
       const promoted = this._promoteLedgerIntentsToTombstones(paths);
+      const beforeTb = new Map();
+      for (const p of paths) { try { const tb = this._strmDeleteWatcher.tombstoneFor(p); if (tb) beforeTb.set(p, tb); } catch { /* 忽略 */ } }
       const summary = await this._strmDeleteWatcher.retryPending(paths);
       summary.promoted = promoted;
+      if (summary.deleted > 0) {
+        for (const [p, tb] of beforeTb) {
+          let still = null;
+          try { still = this._strmDeleteWatcher.tombstoneFor(p); } catch { /* 忽略 */ }
+          if (!still) { try { this._noteReverseDeletedForIndex(tb); } catch { /* 忽略 */ } }
+        }
+      }
       return ok(summary, `处理完成：删除 ${summary.deleted}，跳过 ${summary.skipped}，失败 ${summary.failed}`);
     } catch (err) {
       return error(`处理待处理删除失败：${err.message}`);

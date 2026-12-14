@@ -1,7 +1,7 @@
 {
   "version": "2.0.7",
-  "commit": "1d2a2c2",
-  "generated_at": "2026-12-14T15:01:43Z",
+  "commit": "6abdd5f",
+  "generated_at": "2026-12-14T15:16:32Z",
   "files": {
     "server/auto-delete-runs.js": {
       "sha256": "a28f823e79a19e7793ce21db3b7274518db46e86129cbcb9f6d02d90d73cadbf",
@@ -48,8 +48,8 @@
       "size": 11464
     },
     "server/main.js": {
-      "sha256": "ecfaea59e7e3d66f4d115d31a21f216a1f6827ed1e1e1a93dea588115643de3e",
-      "size": 35564
+      "sha256": "7c2b9e845fa5844ec7b43b4689160fa3cf524cb88510c5b577ac85a4f3887b8c",
+      "size": 35624
     },
     "server/media-missing.js": {
       "sha256": "b20b4e1036bc9071543296ea1598701966dfe1d4ef874f404175e24d036a5fd8",
@@ -84,8 +84,8 @@
       "size": 7898
     },
     "server/server.js": {
-      "sha256": "6d8a2bd06380aeaee3733da2a9d6ae84290ef37d1f9905f5fbf098e4bc493382",
-      "size": 590305
+      "sha256": "ba2f1b164fa26935440c61cb8cfde504b857f3267f2fee5269160b7f2ccc234c",
+      "size": 591576
     },
     "server/shadow.js": {
       "sha256": "72c3597a30dfef0c8db993c80afecbfb9578be564182e5b6275639c50675cba9",
