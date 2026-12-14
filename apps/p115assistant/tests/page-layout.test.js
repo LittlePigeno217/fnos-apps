@@ -44,8 +44,8 @@ test('PL3 网盘单行路径与单一上级，类型独立，取链在表格外�
 });
 test('PL4 上传配对引导只在摘要，任务空态不重复', () => {
   const h = page('upload');
-  assert.equal((h.match(/gotoSettingsUpload\(\)/g) || []).length, 1);
-  assert.doesNotMatch(h.slice(h.indexOf('id="taskEmpty"'),h.indexOf('id="mappingBrief"')), /设置|gotoSettingsUpload/);
+  assert.equal((h.match(/gotoSettingsUpload\(\)/g) || []).length, 0, "配对管理已回到上传页，不再需要跳设置页");
+  assert.match(h, /id="mappingManager"/, "上传页直接管理配对");
 });
 test('PL5 分组归位：STRM 只放生成相关，反向删除在「删除与清理」组', () => {
   const h = page('settings');

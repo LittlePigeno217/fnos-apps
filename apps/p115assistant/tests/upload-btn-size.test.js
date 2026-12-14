@@ -54,7 +54,7 @@ function declarations(block) {
 const style = sliceBetween(html, "<style>", "</style>");
 const uploadSection = sliceBetween(html, '<section id="tab-upload"', "</section>");
 const settingsSection = sliceBetween(html, '<section id="tab-settings"', "</section>");
-const toolbar = sliceBetween(settingsSection, '<div class="toolbar mapping-toolbar">', "</div>");
+const toolbar = sliceBetween(html, 'id="mappingManager"', '</button>');
 const buttonTags = toolbar.match(/<button\b[^>]*>/g) || [];
 function buttonTagById(id) {
   const line = uploadSection.split("\n").find((l) => l.includes("<button") && l.includes('id="' + id + '"'));

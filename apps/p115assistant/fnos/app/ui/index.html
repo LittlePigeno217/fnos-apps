@@ -2191,12 +2191,41 @@
               <div class="empty-desc">有配对后，上传任务会显示在这里。</div>
             </div>
           </div>
-          <div class="seg ui-card mapping-brief" id="mappingBrief">
-            <div class="mapping-brief-main">
-              <div class="mapping-brief-title">配对管理</div>
-              <div class="muted" id="mappingBriefText">正在加载配对…</div>
+          <div class="seg ui-card" id="uploadMappingsCard">
+              <div class="mapping-manager" id="mappingManager">
+                <div class="mapping-manager-body">
+                  <div class="table-wrap" id="mappingWrap" hidden>
+                    <table class="table upload-map-table" id="mappingTable">
+                      <thead>
+                        <tr>
+                          <th class="col-name">名称</th>
+                          <th class="col-target">目标</th>
+                          <th class="col-status">状态</th>
+                          <th class="ops">操作</th>
+                        </tr>
+                      </thead>
+                      <tbody id="mappingList"></tbody>
+                    </table>
+                  </div>
+                  <div class="empty-state empty-no-data" id="uploadEmpty" hidden>
+                    <div class="empty-title">还没有配对</div>
+                    <div class="empty-desc">点下方「添加配对」，选好「本地目录 → 115 目录」，放进来的文件会自动上传。</div>
+                  </div>
+                  <div class="toolbar mapping-toolbar">
+                    <span class="grow"></span>
+                    <button class="btn btn-sm" onclick="addMappingCard()">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+                      添加配对
+                    </button>
+                  </div>
+                </div>
+              </div>
+            <div class="setting-row save-row" id="mappingSaveRow">
+              <span class="grow"></span>
+              <span class="muted" id="mappingCfgStatus"></span>
+              <button class="btn btn-sm" id="mappingDiscardBtn" hidden onclick="discardMappingChanges()">放弃改动</button>
+              <button class="btn" id="mappingSaveBtn" onclick="withBusy(this,()=>saveMappingDraftOnly())">保存配对</button>
             </div>
-            <button class="btn btn-sm" id="mappingJump" onclick="gotoSettingsUpload()">去设置页管理配对</button>
           </div>
         </div>
       </section>
@@ -2541,40 +2570,11 @@
             </select>
             </div>
             </div>
-            <div class="mapping-manager" id="mappingManager">
-              <div class="mapping-manager-body">
-                <div class="table-wrap" id="mappingWrap" hidden>
-                  <table class="table upload-map-table" id="mappingTable">
-                    <thead>
-                      <tr>
-                        <th class="col-name">名称</th>
-                        <th class="col-target">目标</th>
-                        <th class="col-status">状态</th>
-                        <th class="ops">操作</th>
-                      </tr>
-                    </thead>
-                    <tbody id="mappingList"></tbody>
-                  </table>
-                </div>
-                <div class="empty-state empty-no-data" id="uploadEmpty" hidden>
-                  <div class="empty-title">还没有配对</div>
-                  <div class="empty-desc">点下方「添加配对」，选好「本地目录 → 115 目录」，放进来的文件会自动上传。</div>
-                </div>
-                <div class="toolbar mapping-toolbar">
-                  <span class="grow"></span>
-                  <button class="btn btn-sm" onclick="addMappingCard()">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
-                    添加配对
-                  </button>
-                </div>
-              </div>
-            </div>
             <div class="setting-row save-row">
               <span class="grow"></span>
               <span class="muted" id="advExtResult"></span>
               <button class="btn" onclick="restoreDefaultExtensions()">恢复默认</button>
               <span class="muted" id="uploadCfgStatus"></span>
-              <button class="btn btn-sm" id="mappingDiscardBtn" hidden onclick="discardMappingChanges()">放弃配对改动</button>
               <button class="btn" id="uploadSaveBtn" onclick="withBusy(this,()=>saveUploadCfg())">保存上传</button>
             </div>
           </div>
@@ -6326,7 +6326,7 @@ async function loadMappings(){
 /* 配对草稿：新增/改名/启停/换目录只改内存，点「保存上传」才落库 */
 function markMappingDraft(m){
   if (m) m._saved = false;
-  markDirty("upload");
+  markDirty("mappings");
   refreshMappingStatusCells();
   var db = el("mappingDiscardBtn"); if (db) db.hidden = false;
 }
@@ -6341,7 +6341,7 @@ function rollbackMappingDraft(){
 }
 function discardMappingChanges(){
   rollbackMappingDraft();
-  clearDirty("upload", true);
+  clearDirty("mappings", true);
   var db = el("mappingDiscardBtn"); if (db) db.hidden = true;
   showToast("已放弃配对改动", true);
 }
@@ -6386,10 +6386,10 @@ async function loadExtensions(){
 /* 手动保存模式：控件 onchange 只标记，各页设置区底部「保存设置」统一提交 */
 
 // 组内保存与「保存全部更改」并存；settings=运行组，notify=通知组（两组的字段不再混存）
-const SAVE_BTN = { upload:"uploadSaveBtn", signin:"signinSaveBtn", strm:"strmSaveBtn", settings:"runSaveBtn", notify:"appSaveBtn" };
-const SAVE_STATUS = { upload:"uploadCfgStatus", signin:"signinCfgStatus", strm:"strmCfgStatus", settings:"runCfgStatus", notify:"appCfgStatus" };
-const AREA_NAME = { settings:"运行", notify:"通知", upload:"上传", strm:"STRM", signin:"签到" };
-const SAVE_LABEL = { settings:"保存运行", notify:"保存通知", upload:"保存上传", strm:"保存 STRM", signin:"保存" };
+const SAVE_BTN = { upload:"uploadSaveBtn", signin:"signinSaveBtn", strm:"strmSaveBtn", settings:"runSaveBtn", notify:"appSaveBtn" , mappings:"mappingSaveBtn" };
+const SAVE_STATUS = { upload:"uploadCfgStatus", signin:"signinCfgStatus", strm:"strmCfgStatus", settings:"runCfgStatus", notify:"appCfgStatus", mappings:"mappingCfgStatus" };
+const AREA_NAME = { settings:"运行", notify:"通知", upload:"上传", strm:"STRM", signin:"签到", mappings:"配对" };
+const SAVE_LABEL = { settings:"保存运行", notify:"保存通知", upload:"保存上传", strm:"保存 STRM", signin:"保存", mappings:"保存配对" };
 const DIRTY = new Set();
 const SAVE_FN = {
   settings:()=>saveRunCfg({ silent:true }),
@@ -6397,6 +6397,7 @@ const SAVE_FN = {
   upload:()=>saveUploadCfg({ silent:true }),
   strm:()=>saveStrmCfg({ silent:true }),
   signin:()=>saveSigninCfg({ silent:true }),
+  mappings:()=>saveMappingDraftOnly({ silent:true }),
 };
 function updateDirtySummary(){
   const n = DIRTY.size, btn = el("saveAllBtn"), hint = el("settingsDirtyHint");
@@ -6430,7 +6431,7 @@ function clearDirty(area, silent){
 let saveAllBusy = false;
 async function saveAllCfg(){
   if (saveAllBusy) return;
-  const areas = ["settings","notify","upload","strm","signin"].filter(a=>DIRTY.has(a));
+  const areas = ["settings","notify","upload","strm","signin","mappings"].filter(a=>DIRTY.has(a));
   if (!areas.length){ showToast("没有需要保存的更改", true); return; }
   saveAllBusy = true;
   const btn = el("saveAllBtn");
@@ -6479,27 +6480,6 @@ async function uploadDeleteSourceOverlap(){
   return null;
 }
 async function saveUploadCfg(opts){
-  // 配对草稿先落库；失败回滚 UI 到上次保存的配对（其它上传设置不提交）
-  try {
-    const hasDraft = _deletedMappingIds.length > 0 || mappingCards.some((m) => m && (m._saved === false || !m.id));
-    if (hasDraft) {
-      const cr = await commitMappingDraft();
-      if (!cr.ok) {
-        rollbackMappingDraft();
-        showErrorBar("upload", cr.reason, "upload");
-        const st = el("uploadCfgStatus"); if (st) { st.textContent = cr.reason; st.style.color = "var(--danger)"; }
-        return { ok:false, reason:cr.reason };
-      }
-      await loadMappings();
-      refreshWatchStatus();
-      var db = el("mappingDiscardBtn"); if (db) db.hidden = true;
-    }
-  } catch (err) {
-    rollbackMappingDraft();
-    const msg = "保存配对失败：" + (err && err.message ? err.message : err);
-    showErrorBar("upload", msg, "upload");
-    return { ok:false, reason:msg };
-  }
   const e1 = validateField(el("mediaExtensions")), e2 = validateField(el("sidecarExtensions"));
   if (e1 || e2){ const msg = "请先修正表单：" + (e1 || e2); showErrorBar("upload", msg, "upload"); return { ok:false, reason:msg }; }
   const updates = {
@@ -7145,6 +7125,28 @@ function refreshMappingStatusCells(){
   }
 }
 
+async function saveMappingDraftOnly(opts){
+  try {
+    const cr = await commitMappingDraft();
+    if (!cr.ok){
+      rollbackMappingDraft();
+      showErrorBar("upload", cr.reason, "upload");
+      const st = el("mappingCfgStatus"); if (st){ st.textContent = cr.reason; st.style.color = "var(--danger)"; }
+      return { ok:false, reason: cr.reason };
+    }
+    await loadMappings();
+    refreshWatchStatus();
+    var db = el("mappingDiscardBtn"); if (db) db.hidden = true;
+    clearDirty("mappings", opts && opts.silent);
+    hideErrorBar("upload");
+    return { ok:true };
+  } catch (err) {
+    rollbackMappingDraft();
+    const msg = "保存配对失败：" + (err && err.message ? err.message : err);
+    showErrorBar("upload", msg, "upload");
+    return { ok:false, reason: msg };
+  }
+}
 async function saveMappingCard(m){
   if (m) markMappingDraft(m);
   return saveUploadCfg({ silent: true });
@@ -7157,7 +7159,7 @@ async function addMappingCard(){
   const m = { id: "", name: "新配对 " + (mappingCards.length + 1), source: "", target_cid: "0", target_path: "/", enabled: true, _saved: false };
   mappingCards.push(m);
   renderMappingCards();
-  markDirty("upload");
+  markDirty("mappings");
   var db0 = el("mappingDiscardBtn"); if (db0) db0.hidden = false;
   const views = el("mappingList").querySelectorAll('tr.upload-map-row [data-role="name-view"]');
   const last = views[views.length - 1];
