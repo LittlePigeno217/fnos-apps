@@ -1791,6 +1791,12 @@
 
   /* ---------- 第二批：统一页高（避免切换页面高度跳动；日志页仍内部滚动） ---------- */
   .tab-stack { min-height: calc(100vh - 140px); }
+
+  /* ---------- 表格公共样式：网盘 / 签到共用 ---------- */
+  .table-common { width: 100%; border-collapse: collapse; font-size: var(--fs-12); }
+  .table-common th { text-align: left; font-weight: 600; color: var(--muted); padding: var(--sp-2) var(--sp-2); border-bottom: 1px solid var(--border); white-space: nowrap; }
+  .table-common td { padding: var(--sp-2) var(--sp-2); border-bottom: 1px solid var(--border); vertical-align: middle; }
+  .table-common tr:last-child td { border-bottom: 0; }
 </style>
 </head>
 <body>
@@ -2064,7 +2070,7 @@
           <div class="seg ui-card drive-list">
             <div class="skeleton skeleton-block" id="driveSkeleton" hidden></div>
             <div class="table-wrap">
-              <table id="driveTable" class="table" hidden>
+              <table id="driveTable" class="table table-common" hidden>
                 <thead><tr><th class="name-col">名称</th><th class="col-size num">大小</th><th class="col-mtime">修改时间</th><th class="ops"></th></tr></thead>
                 <tbody></tbody>
               </table>
@@ -2219,7 +2225,7 @@
               <span class="muted">最近 5 条</span>
             </div>
             <div class="table-wrap">
-              <table class="table" id="signinHistTable">
+              <table class="table table-common" id="signinHistTable">
                 <thead><tr><th class="col-when">时间</th><th>详情</th><th class="col-result">结果</th></tr></thead>
                 <tbody id="signinHistBody"></tbody>
               </table>
@@ -2858,7 +2864,7 @@
             <details class="fold" id="dupMore">
               <summary>维护</summary>
               <div class="page-more-items">
-                <button class="btn btn-sm" id="dupClearHistoryBtn" onclick="clearDupHistory()">清理查重历史</button>
+                <button class="btn btn-sm" id="dupClearHistoryBtn" onclick="clearDupHistory()">清空查重历史</button>
               </div>
             </details>
             <div class="ui-errorbar" id="dupErrorBar" role="alert" hidden>
@@ -5480,7 +5486,7 @@ function showNotice(msg, title, okText){
   });
 }
 /* 一次确认、不要求打字；用于「可恢复或影响面小」的动作。 */
-/* 清理查重历史：只清扫描结果与审计，不动抑制清单与上传台账 */
+/* 清空查重历史：只清扫描结果与审计，不动抑制清单与上传台账 */
 async function clearDupHistory(){
   const btn = el("dupClearHistoryBtn");
   if (btn) btn.disabled = true;
@@ -5490,7 +5496,7 @@ async function clearDupHistory(){
   const d = (p && p.success && p.data) ? p.data : null;
   if (!d){ showToast((p && p.message) || "读取查重历史失败", false); return; }
   const ok = await confirmAction({
-    title: "清理查重历史",
+    title: "清空查重历史",
     desc: "将清空：查重结果 " + (d.groups || 0) + " 组、" + (d.files || 0) + " 个文件；审计 " + (d.audit || 0) + " 条。\n" +
       "不会动抑制清单（" + (d.suppress || 0) + " 条）和上传台账；删除记录也不会被清。\n" +
       "审计记录清空后不可恢复。",
@@ -7810,7 +7816,7 @@ function renderStrmJob(job, queue){
       const name = job.mappingName ? ` ${job.mappingName}` : "";
       const dt = Number(job.dirsTotal) || 0;
       const dirTxt = dt > 0 ? `${job.dirsScanned || 0}/${dt}` : `${job.dirsScanned || 0}`;
-      label = `全量生成中：目录 ${dirTxt}，媒体 ${job.filesFound || 0} 个（${mp}${name}）`;
+      label = `生成 STRM（全量）中：目录 ${dirTxt}，媒体 ${job.filesFound || 0} 个（${mp}${name}）`;
       pct = ((idx - 1) + 0.1) / total * 100;
     }
   } else if (job){

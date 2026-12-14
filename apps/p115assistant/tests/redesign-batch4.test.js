@@ -78,9 +78,9 @@ const page = {
 
 test("T1 四页均使用新组件类，且无旧样式残留", () => {
   const need = {
-    drive: ['class="table"', "empty-state", "skeleton", "card card-flush"],
+    drive: ['table-common', "empty-state", "skeleton", "card card-flush"],
     upload: ["stat-grid", 'class="table"', "pill", "empty-state", "card card-flush"],
-    signin: ["signin-meta", 'class="table"', "pill", "empty-state", "card card-flush"],
+    signin: ["signin-meta", "table-common", "pill", "empty-state", "card card-flush"],
     link: ["strmOverview", "pill", "empty-state", "card card-flush", "progress"],
   };
   // 旧样式残留：类名带边界，empty-state 不会被 class="empty 误判。
