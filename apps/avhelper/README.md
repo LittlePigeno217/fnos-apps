@@ -3,11 +3,14 @@
 在 fnOS 上管理影片站点（M-Team / Rousi）、BT 来源与 qBittorrent 下载器，按规则筛选影片并归档。
 后端 **Python / FastAPI**，前端 **Vue3**，通过 fnOS 统一网关以 Unix Socket 挂载（`/app/avhelper`）。
 
+> 本项目仅供个人学习、研究与自用维护，使用前请阅读
+> [`../../docs/DISCLAIMER.md`](../../docs/DISCLAIMER.md)（免责声明与个人研究说明）。
+
 ## 版本体系（双版本）
 
 | 版本 | 位置 | 当前值 | 说明 |
 |---|---|---|---|
-| FPK 版本 | `fnos/manifest` `version` | `1.0.1` | 安装包版本，**不随功能热更递增** |
+| FPK 版本 | `fnos/manifest` `version` | `1.0.3` | 安装包版本，**不随功能热更递增** |
 | 功能版本 | `apps/avhelper/VERSION`（同步到 `server/version.py`） | `0.1.0` | 每次功能热更递增，前端左下角显示 |
 
 > 运行时源码字面量：`server/version.py` 的 `VERSION = "0.1.0"` 与 `ui/index.html` 的
@@ -29,13 +32,19 @@
 热更安全约束：清单仅从 GitHub raw 主源拉取（不走镜像，防止清单被劫持）；文件路径白名单仅
 `server/` 与 `www/`；禁止 `..`、绝对路径；每文件 sha256 必须匹配，任一失败整体回滚。
 
+### GitHub 令牌（可选能力，当前未启用）
+
+代码中已预留 GitHub 令牌设置入口，用于**未来可选**的私人仓库热更（如私有分发渠道）。
+当前项目仍以**公开仓库 + 热更**模式运行，**未启用私人仓库热更**，日常使用不需要填写任何令牌。
+若将来启用该能力，令牌仅保存在本地加密配置中，不会随热更上传或写入日志。
+
 ## 目录与运行
 
 ```
 apps/avhelper/
 ├── VERSION                     # 功能版本单一事实源
 ├── fnos/
-│   ├── manifest                # FPK 版本 1.0.1，install_dep_apps=python312
+│   ├── manifest                # FPK 版本 1.0.3，install_dep_apps=python312
 │   ├── health.json             # 健康检查 path=/api/health
 │   ├── cmd/                    # 生命周期脚本（main/install/upgrade/...）
 │   ├── config/                 # privilege(root) / resource(api-scope)
