@@ -28,6 +28,12 @@ python3 scripts/gen_runtime_manifest.py --app <slug> --check  # 校验
 改完代码先跑该应用目录下的测试文件：`scripts/apps/<slug>/*.test.js`（当前 p115assistant 5 个、
 checkin 4 个，共 9 个应用级测试），再进发布流程。
 
+## 行为准则
+
+- 贡献者同样受 [`docs/DISCLAIMER.md`](docs/DISCLAIMER.md) 约束。
+- 不得提交侵权、违规、规避付费、批量滥用或违反第三方服务条款的内容。
+- 发现违规内容可按 issue 反馈，核实后 24 小时内处理。
+
 ## 提交纪律
 
 - 不得提交：`dist/`、`app.tgz`、`*.fpk`、`*.env`、`Backups/`、`backups/`。
