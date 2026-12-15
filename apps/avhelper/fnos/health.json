@@ -1,0 +1,9 @@
+{
+    "type": "http",
+    "path": "/api/health",
+    "expect_status": [200, 301, 302, 401, 403],
+    "startup_timeout_seconds": 60,
+    "post_install_warmup_seconds": 0,
+    "skip_arch": [],
+    "note": "健康检查接口免鉴权，直接返回服务与版本信息"
+}

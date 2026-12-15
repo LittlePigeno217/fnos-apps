@@ -63,7 +63,15 @@ EOF
         #   热更检查永远提示「有更新」，无法收敛。故此处保持源码原样打包。
 
         # 运行时语法自检（部署前发现低级错误）
-        if command -v node >/dev/null 2>&1; then
+        # Python 后端应用（如 avhelper）：用 py_compile 检查 server/*.py；
+        # Node 后端应用沿用原 node --check，互不影响。
+        if compgen -G "${work_dir}/server/*.py" >/dev/null 2>&1; then
+            if command -v python3 >/dev/null 2>&1; then
+                PYTHONDONTWRITEBYTECODE=1 python3 -m py_compile "${work_dir}"/server/*.py \
+                    || { echo "[${slug}] ERROR: Python 语法检查失败" >&2; exit 1; }
+                echo "[${slug}] Python 语法自检通过"
+            fi
+        elif command -v node >/dev/null 2>&1; then
             for f in "${work_dir}"/server/*.js; do
                 node --check "$f" >/dev/null 2>&1 || { echo "[${slug}] ERROR: 语法检查失败: $f" >&2; exit 1; }
             done

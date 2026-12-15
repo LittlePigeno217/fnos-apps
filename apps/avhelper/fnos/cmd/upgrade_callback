@@ -1,0 +1,86 @@
+#!/bin/sh
+# AVHelper 影片助手 升级回调：新版本应用文件写入后执行。
+#
+# 策略：
+#   1. 读取随包部署的版本 env（config/bootstrap/avhelper-version.env，构建注入）。
+#   2. 数据自查（只读）：升级永不触碰用户配置与凭据；缺失即告警不阻断。
+#   3. 幂等准备 venv 并安装依赖（失败仅告警；start 阶段会再兜底）。
+#   4. 记录版本、清理旧 pid/socket；全程写 info.log。
+set -u
+
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
+
+APP_DIR="${TRIM_APPDEST:-/vol1/@appcenter/avhelper}"
+VAR_DIR="${TRIM_PKGVAR:-/vol1/@appdata/avhelper}"
+LOG_FILE="${VAR_DIR}/info.log"
+VERSION_ENV="${APP_DIR}/config/bootstrap/avhelper-version.env"
+VENV_DIR="$VAR_DIR/venv"
+REQ_FILE="$APP_DIR/server/requirements.txt"
+PIP_INDEX="${AVHELPER_PIP_INDEX:-https://pypi.tuna.tsinghua.edu.cn/simple}"
+
+mkdir -p "$VAR_DIR"
+
+log_msg() {
+  msg="$(date '+%Y-%m-%d %H:%M:%S') - [upgrade_callback] $1"
+  echo "$msg"
+  echo "$msg" >> "${LOG_FILE}" 2>/dev/null || true
+}
+
+log_msg "=== upgrade_callback start ==="
+log_msg "TRIM_APPDEST=${APP_DIR}"
+log_msg "TRIM_PKGVAR=${VAR_DIR}"
+
+TARGET_VERSION=""
+if [ -f "${VERSION_ENV}" ]; then
+  # shellcheck disable=SC1090
+  . "${VERSION_ENV}"
+  TARGET_VERSION="${AVHELPER_VERSION:-}"
+fi
+[ -n "${TARGET_VERSION}" ] || TARGET_VERSION="unknown"
+log_msg "avhelper target version: ${TARGET_VERSION}"
+
+if [ -f "${VAR_DIR}/config.json" ]; then
+  log_msg "config.json 存在（$(wc -c < "${VAR_DIR}/config.json" 2>/dev/null || echo 0) bytes）"
+else
+  log_msg "config.json 不存在（全新安装属正常，首次启动生成默认配置）"
+fi
+
+# 依赖准备（幂等）：venv 缺失则创建并 pip 安装
+if [ -f "$REQ_FILE" ]; then
+  PY=""
+  if command -v python3 >/dev/null 2>&1; then
+    PY="python3"
+  else
+    for cand in \
+      "$APP_DIR/.runtime/python312/bin/python3" \
+      /vol*/@appcenter/python312/bin/python3 \
+      /opt/python312/bin/python3; do
+      if [ -x "$cand" ]; then
+        PY="$cand"
+        break
+      fi
+    done
+  fi
+  if [ -n "$PY" ]; then
+    if [ ! -x "$VENV_DIR/bin/python" ]; then
+      log_msg "创建 venv：$VENV_DIR"
+      "$PY" -m venv "$VENV_DIR" 2>>"$LOG_FILE" || log_msg "WARNING: 创建 venv 失败"
+    fi
+    if [ -x "$VENV_DIR/bin/python" ]; then
+      log_msg "安装依赖：$REQ_FILE"
+      "$VENV_DIR/bin/python" -m pip install --disable-pip-version-check -q \
+        -i "$PIP_INDEX" -r "$REQ_FILE" 2>>"$LOG_FILE" \
+        || log_msg "WARNING: pip 安装失败（仅告警，start 阶段回退系统 python）"
+    fi
+  else
+    log_msg "WARNING: 未找到 python3（依赖 python312），跳过依赖安装"
+  fi
+fi
+
+echo "${TARGET_VERSION}" > "${VAR_DIR}/avhelper_version" 2>/dev/null || true
+rm -f "${VAR_DIR}/avhelper.pid" 2>/dev/null || true
+rm -f "${APP_DIR}/app.sock" 2>/dev/null || true
+log_msg "版本已记录，旧 pid/socket 已清理"
+
+log_msg "=== upgrade_callback end (target=${TARGET_VERSION}) ==="
+exit 0

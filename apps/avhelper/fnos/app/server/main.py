@@ -1,0 +1,512 @@
+"""AVHelper 后端入口（FastAPI，Unix Socket 由 cmd/main 以 uvicorn --uds 启动）。
+
+职责：
+- 统一网关把 /app/avhelper 前缀透传进来，中间件先剥掉；无前缀的本地直连兼容。
+- 身份：x-trim-userid 非空视为网关已认证；否则允许 Authorization: Bearer
+  <data/auth_token>（首次启动生成），其余 401。
+- 写请求（POST/PUT/PATCH/DELETE）校验 Origin/Referer 与 Host 同源；无来源头
+  （本地 socket 直连）放行，由身份头把关；跨站 403。
+- 统一响应：成功 {ok:true,data}，失败 {ok:false,error:{code,message}}。
+- 静态托管 app/ui（部署后 www/）下的页面与资源，带目录穿越防护。
+- 服务本身不监听 TCP，只接受 uvicorn --uds 传入的 Unix Socket。
+
+安全边界：凭据只在加密后落盘，对外只回布尔标志；下载器密码只用于登录请求，
+绝不回传、不写日志。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hmac
+import json
+import os
+import platform
+import secrets
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import httpx
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+import config_store
+import hotfix
+import ptsearch
+import qbclient
+import scraper
+from version import VERSION
+
+APP_NAME = "avhelper"
+APP_PREFIX = "/app/avhelper"
+AUTH_HEADER = "x-trim-userid"
+DOWNLOADER_TIMEOUT = 8.0
+WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+MIME_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".mjs": "application/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".svg": "image/svg+xml",
+    ".webp": "image/webp",
+    ".ico": "image/x-icon",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+    ".txt": "text/plain; charset=utf-8",
+}
+
+
+# ── 响应封装 ──────────────────────────────────────────────────────────────
+
+def ok(data=None, status: int = 200) -> JSONResponse:
+    return JSONResponse(
+        {"ok": True, "data": {} if data is None else data},
+        status_code=status,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def err(status: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse(
+        {"ok": False, "error": {"code": code, "message": message}},
+        status_code=status,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+# ── 路径 ──────────────────────────────────────────────────────────────────
+
+def strip_app_prefix(path: str) -> str:
+    """剥掉网关前缀 /app/avhelper，只剥一层且要求后接 / 或结尾。"""
+    raw = str(path or "/")
+    if raw == APP_PREFIX:
+        return "/"
+    if raw.startswith(APP_PREFIX + "/"):
+        return raw[len(APP_PREFIX):] or "/"
+    return raw
+
+
+def resolve_ui_dir() -> Path:
+    """部署后是 ../www，源码树里是 ../ui。"""
+    base = Path(__file__).resolve().parent.parent
+    for candidate in (base / "www", base / "ui"):
+        if candidate.is_dir():
+            return candidate
+    return base / "www"
+
+
+def resolve_static_file(ui_dir: Path, path: str) -> Path | None:
+    """把请求路径映射到 ui 目录内的文件；越界或非法返回 None。"""
+    if "\x00" in path or "\\" in path:
+        return None
+    try:
+        rel = path.lstrip("/") or "index.html"
+        base = ui_dir.resolve()
+        target = (base / rel).resolve()
+    except (OSError, ValueError):
+        return None
+    if target != base and base not in target.parents:
+        return None
+    return target
+
+
+# ── 中间件：前缀剥离 + 鉴权 + 同源写校验 ──────────────────────────────────
+
+class GatewayMiddleware:
+    """纯 ASGI 中间件：先剥前缀，再校验写请求同源。"""
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "/")
+        stripped = strip_app_prefix(path)
+        if stripped != path:
+            scope = dict(scope)
+            scope["path"] = stripped
+            raw = scope.get("raw_path")
+            if raw:
+                scope["raw_path"] = stripped.encode("latin-1")
+
+        if scope["method"].upper() in WRITE_METHODS and not same_origin_ok(scope):
+            response = err(403, "cross_site_forbidden", "跨站请求被拒绝")
+            await response(scope, receive, send)
+            return
+
+        await self.app(scope, receive, send)
+
+
+def _header(scope: Scope, name: bytes) -> str:
+    for key, value in scope.get("headers", []):
+        if key.lower() == name:
+            return value.decode("latin-1")
+    return ""
+
+
+def _hostname(value: str) -> str:
+    """取 URL 的 hostname（忽略端口/协议）。"""
+    value = value.strip()
+    if not value:
+        return ""
+    try:
+        parsed = urlsplit(value if "//" in value else "//" + value)
+        return (parsed.hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def same_origin_ok(scope: Scope) -> bool:
+    """写请求同源校验：Origin（缺失回退 Referer）与 Host 主机名一致。
+
+    无 Origin/Referer 的本地 socket 客户端放行（身份头另有关卡）。
+    """
+    origin = _header(scope, b"origin")
+    referer = _header(scope, b"referer")
+    host = _header(scope, b"host")
+    source = origin or referer
+    if not source:
+        return True
+    src_host = _hostname(source)
+    dst_host = _hostname(host)
+    if not src_host or not dst_host:
+        return False
+    return src_host == dst_host
+
+
+# ── 应用工厂 ──────────────────────────────────────────────────────────────
+
+def _load_auth_token(data_dir: Path) -> str:
+    """确保 data/auth_token 存在（0600），返回 token。"""
+    token_file = data_dir / "auth_token"
+    try:
+        existing = token_file.read_text(encoding="utf-8").strip()
+        if existing:
+            return existing
+    except OSError:
+        pass
+    token = secrets.token_hex(32)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    fd = os.open(token_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(token + "\n")
+    try:
+        os.chmod(token_file, 0o600)
+    except OSError:
+        pass
+    return token
+
+
+def _authorized(request: Request, token: str) -> bool:
+    userid = request.headers.get(AUTH_HEADER, "").strip()
+    if userid:
+        return True
+    auth = request.headers.get("authorization", "").strip()
+    if not auth.lower().startswith("bearer "):
+        return False
+    provided = auth[7:].strip()
+    if not token or not provided:
+        return False
+    return hmac.compare_digest(provided, token)
+
+
+def _downloader_base(host: str, port) -> str:
+    text = str(host or "").strip().rstrip("/")
+    if not text:
+        return ""
+    if text.lower().startswith(("http://", "https://")):
+        try:
+            parsed = urlsplit(text)
+            if parsed.port is None and port:
+                return f"{parsed.scheme}://{parsed.netloc}:{port}"
+            return f"{parsed.scheme}://{parsed.netloc}"
+        except ValueError:
+            return ""
+    return f"http://{text}{':' + str(port) if port else ''}"
+
+
+async def _test_downloader(overrides: dict, config: dict) -> dict:
+    dl = config.get("downloader") or {}
+    host = overrides.get("host", dl.get("host", ""))
+    port = overrides.get("port", dl.get("port", 8080))
+    username = overrides.get("username", dl.get("username", ""))
+    password = overrides.get("password") or config_store.downloader_password(config)
+    base = _downloader_base(host, port)
+    if not base:
+        raise config_store.ConfigValidationError("请先填写下载器地址（host）")
+    try:
+        async with httpx.AsyncClient(timeout=DOWNLOADER_TIMEOUT) as client:
+            resp = await client.post(
+                f"{base}/api/v2/auth/login",
+                data={"username": str(username or ""), "password": str(password or "")},
+            )
+    except httpx.HTTPError:
+        return {"reachable": False, "loginOk": False, "statusCode": 0, "message": "无法连接下载器（网络错误或超时）"}
+    text = (resp.text or "").strip()
+    login_ok = resp.status_code == 200 and text.lower().rstrip(".") == "ok"
+    return {
+        "reachable": True,
+        "loginOk": login_ok,
+        "statusCode": resp.status_code,
+        "message": "连接成功，登录通过"
+        if login_ok
+        else ("下载器拒绝了请求（可能是 IP 封禁或 WebUI 未开启）" if resp.status_code == 403 else "已连通，但登录失败（账号或密码不正确）"),
+    }
+
+
+def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathLike | None = None) -> FastAPI:
+    data_path = Path(
+        data_dir
+        or os.environ.get("AVHELPER_DATA_DIR")
+        or os.environ.get("TRIM_PKGVAR")
+        or "/tmp/avhelper_data"
+    )
+    data_path.mkdir(parents=True, exist_ok=True)
+    ui_path = Path(ui_dir) if ui_dir else resolve_ui_dir()
+    app_dir = Path(__file__).resolve().parent.parent
+    store = config_store.ConfigStore(str(data_path))
+    store.load()  # 启动即触发缺失/损坏自愈
+    auth_token = _load_auth_token(data_path)
+
+    app = FastAPI(title="AVHelper", docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(GatewayMiddleware)
+
+    @app.exception_handler(config_store.ConfigValidationError)
+    async def _on_validation(_request: Request, exc: config_store.ConfigValidationError):
+        return err(400, "invalid_config", str(exc))
+
+    @app.exception_handler(hotfix.HotfixError)
+    async def _on_hotfix(_request: Request, exc: hotfix.HotfixError):
+        return err(502, "hotfix_failed", str(exc))
+
+    @app.middleware("http")
+    async def _auth_gate(request: Request, call_next):
+        # 本中间件比 GatewayMiddleware 更外层，路径可能仍带网关前缀
+        path = strip_app_prefix(request.url.path).rstrip("/") or "/"
+        if path == "/api/health":
+            return await call_next(request)
+        if path.startswith("/api/") and not _authorized(request, auth_token):
+            return err(401, "unauthorized", "未登录：请从 fnOS 桌面打开应用，或提供有效令牌")
+        return await call_next(request)
+
+    @app.get("/api/health")
+    async def health():
+        return ok(
+            {
+                "service": APP_NAME,
+                "version": VERSION,
+                "node": None,
+                "python": platform.python_version(),
+            }
+        )
+
+    @app.get("/api/config")
+    async def get_config():
+        return ok(config_store.public_config(store.load()))
+
+    @app.put("/api/config")
+    async def put_config(request: Request):
+        try:
+            patch = await request.json()
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return err(400, "bad_request", "请求体不是合法 JSON")
+        if not isinstance(patch, dict):
+            return err(400, "invalid_config", "请求体必须是 JSON 对象")
+        saved = store.update(patch)
+        return ok(config_store.public_config(saved))
+
+    @app.post("/api/config/test-downloader")
+    async def test_downloader(request: Request):
+        try:
+            body = await request.json()
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return err(400, "bad_request", "请求体不是合法 JSON")
+        if not isinstance(body, dict):
+            return err(400, "invalid_config", "请求体必须是 JSON 对象")
+        picked = {k: body[k] for k in ("host", "port", "username", "password") if k in body}
+        if "port" in picked:
+            port = picked["port"]
+            if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+                return err(400, "invalid_config", "端口必须是 1~65535 的整数")
+        result = await _test_downloader(picked, store.load())
+        return ok(result)
+
+    @app.get("/api/update/check")
+    async def update_check():
+        return ok(hotfix.check_hotfix(str(app_dir), str(data_path)))
+
+    @app.post("/api/update/apply")
+    async def update_apply(request: Request):
+        creds = None
+        raw = await request.body()
+        if raw.strip():
+            try:
+                body = json.loads(raw)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                return err(400, "bad_request", "请求体不是合法 JSON")
+            if isinstance(body, dict):
+                creds = {"username": body.get("username", ""), "password": body.get("password", "")}
+        return ok(hotfix.apply_hotfix(str(app_dir), str(data_path), creds))
+
+    # ── 业务：PT 搜索 / 推送下载 / 任务列表 / 刮削归档 ────────────────────
+
+    def _qb_client(config: dict):
+        """按配置构造 qB 客户端；未启用或缺 host 返回 None。密码只在构造时使用。"""
+        dl = config.get("downloader") if isinstance(config.get("downloader"), dict) else {}
+        host = str(dl.get("host") or "").strip()
+        if not host or not dl.get("enabled"):
+            return None
+        port = dl.get("port", 8080)
+        return qbclient.QBClient(
+            f"http://{host}:{port}",
+            username=str(dl.get("username") or ""),
+            password=config_store.downloader_password(config),
+        )
+
+    def _close_quietly(client) -> None:
+        close = getattr(client, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:  # noqa: BLE001 - 关闭失败不影响响应
+                pass
+
+    async def _read_json(request: Request):
+        try:
+            body = await request.json()
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return None
+        return body if isinstance(body, dict) else None
+
+    @app.post("/api/search")
+    async def api_search(request: Request):
+        body = await _read_json(request)
+        if body is None:
+            return err(400, "bad_request", "请求体不是合法 JSON 对象")
+        keyword = body.get("keyword")
+        if not isinstance(keyword, str) or not keyword.strip():
+            return err(400, "bad_request", "keyword 不能为空")
+        page = body.get("page", 0)
+        if isinstance(page, bool) or not isinstance(page, int) or not 0 <= page <= 10000:
+            return err(400, "bad_request", "page 必须是 0~10000 的整数")
+        items, messages = await asyncio.to_thread(ptsearch.search, store.load(), keyword.strip(), page)
+        return ok({"items": items, "messages": messages})
+
+    @app.post("/api/download/push")
+    async def api_download_push(request: Request):
+        body = await _read_json(request)
+        if body is None:
+            return err(400, "bad_request", "请求体不是合法 JSON 对象")
+        site_id = body.get("siteId")
+        torrent_id = body.get("torrentId")
+        if not isinstance(site_id, str) or not site_id.strip():
+            return err(400, "bad_request", "siteId 不能为空")
+        if not isinstance(torrent_id, str) or not torrent_id.strip():
+            return err(400, "bad_request", "torrentId 不能为空")
+        title = body.get("title") if isinstance(body.get("title"), str) else ""
+        download_url = body.get("downloadUrl") if isinstance(body.get("downloadUrl"), str) else ""
+        save_path = body.get("savePath") if isinstance(body.get("savePath"), str) else ""
+        category = body.get("category") if isinstance(body.get("category"), str) else ""
+
+        config = store.load()
+        url = download_url.strip()
+        if not url:
+            url, dl_err = await asyncio.to_thread(
+                ptsearch.download_url, config, site_id.strip(), torrent_id.strip()
+            )
+            if dl_err or not url:
+                return err(502, "download_url_failed", dl_err or "获取下载地址失败")
+
+        client = _qb_client(config)
+        if client is None:
+            return err(400, "downloader_disabled", "未启用下载器或未填写下载器地址")
+
+        try:
+            login_ok, login_msg = await asyncio.to_thread(client.login)
+            if not login_ok:
+                return err(502, "downloader_login_failed", login_msg)
+            added, add_msg, torrent_hash = await asyncio.to_thread(
+                client.add_url,
+                url,
+                save_path=save_path or None,
+                category=category or None,
+            )
+            if not added:
+                return err(502, "download_push_failed", add_msg)
+            return ok({"hash": torrent_hash, "message": add_msg, "title": title})
+        finally:
+            _close_quietly(client)
+
+    @app.get("/api/download/tasks")
+    async def api_download_tasks():
+        client = _qb_client(store.load())
+        if client is None:
+            return ok({"tasks": []})
+        try:
+            login_ok, login_msg = await asyncio.to_thread(client.login)
+            if not login_ok:
+                return err(502, "downloader_tasks_failed", login_msg)
+            tasks = await asyncio.to_thread(client.tasks)
+            return ok({"tasks": tasks})
+        finally:
+            _close_quietly(client)
+
+    @app.post("/api/scrape/run")
+    async def api_scrape_run(request: Request):
+        body = await _read_json(request)
+        if body is None:
+            return err(400, "bad_request", "请求体不是合法 JSON 对象")
+        code = body.get("code") if isinstance(body.get("code"), str) else ""
+        title = body.get("title") if isinstance(body.get("title"), str) else ""
+        source_path = body.get("sourcePath") if isinstance(body.get("sourcePath"), str) else ""
+
+        code = code.strip()
+        if not code and title.strip():
+            code = (await asyncio.to_thread(scraper.recognize_code, title)).strip()
+        if not code:
+            return err(400, "bad_request", "无法识别番号")
+
+        meta = await asyncio.to_thread(scraper.fetch_metadata_multi, code, store.load())
+        if not isinstance(meta, dict) or meta.get("error"):
+            return ok({"code": code, "metadata": meta, "archived": None})
+
+        archived = None
+        if source_path.strip():
+            archived = await asyncio.to_thread(
+                scraper.archive, store.load(), code, meta, source_path=source_path.strip()
+            )
+        return ok({"code": code, "metadata": meta, "archived": archived})
+
+    @app.api_route("/{full_path:path}", methods=["GET", "HEAD"])
+    async def static(full_path: str):
+        target = resolve_static_file(ui_path, "/" + full_path if full_path else "/")
+        if target is None:
+            return err(403, "forbidden", "禁止访问")
+        if not target.is_file():
+            return err(404, "not_found", "资源不存在")
+        media_type = MIME_TYPES.get(target.suffix.lower(), "application/octet-stream")
+        headers = {"Cache-Control": "no-store"}
+        if target.name == "index.html":
+            headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'"
+        return FileResponse(target, media_type=media_type, headers=headers)
+
+    @app.api_route("/{full_path:path}", methods=["POST", "PUT", "PATCH", "DELETE"])
+    async def method_not_allowed(full_path: str):
+        return err(405, "method_not_allowed", "方法不允许")
+
+    return app
+
+
+def __getattr__(name: str):
+    """uvicorn 以 `main:app` 取属性；延迟创建，导入模块本身不产生任何磁盘副作用。"""
+    if name == "app":
+        return create_app()
+    raise AttributeError(name)

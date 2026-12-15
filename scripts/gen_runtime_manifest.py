@@ -13,9 +13,23 @@
 输出：apps/<slug>/runtime-manifest.json
 
 规范约定（与 server/hotfix.js 的 rawRel 映射保持同源，本脚本内含双向校验）：
-  - 清单 rel 使用「安装相对路径」：server/*.js、www/*
+  - 清单 rel 使用「安装相对路径」：server/*、www/*
   - 仓库路径 = apps/<slug>/fnos/app/{server|ui}/*，由 rawRel 反向推导
   - 自动发现：server/*.js（排除 package.json）+ app/ui/*（全部），新增运行时文件无需改脚本
+
+可选发现策略：apps/<slug>/runtime-files.json
+  - 存在则该应用按策略递归发现文件；不存在则完全走上面的旧逻辑（行为不变）。
+  - 结构：{"server": {...}, "ui": {...}}，每个块支持：
+      recursive  bool    是否递归子目录（默认 false = 只看顶层，与旧逻辑一致）
+      include    [glob]  命中即收录；为空/缺省表示全部收录
+      exclude    [glob]  命中即排除；优先于 include
+  - 匹配规则（可预测、无隐式行为）：每个 glob 同时匹配「文件名」和「相对扫描根的
+    posix 路径」（如 assets/index-abc.js）；大小写敏感。
+  - 目录剪枝：exclude 中形如 "dir/*" 的 glob，去掉尾部 "/*" 后若命中目录名或目录相对
+    路径，则该目录整棵跳过（例："__pycache__/*" 剪掉 __pycache__ 目录）。
+  - 某一块缺省时，该块回落旧逻辑。
+  - 子目录会映射到安装路径的子目录：app/ui/assets/x.js → www/assets/x.js，
+    app/server/a/b.py → server/a/b.py（与 hotfix.js rawRel 反向一致）。
 
 应用私有常量全部由 slug 推导：
   ROOT          = apps/<slug>/fnos
@@ -26,6 +40,7 @@
 """
 import argparse
 import datetime
+import fnmatch
 import subprocess
 import hashlib
 import json
@@ -39,6 +54,11 @@ RUNTIME_ROOTS = [
     ("app/server", "server", {"package.json"}),
     ("app/ui", "www", set()),
 ]
+
+POLICY_FILE = "runtime-files.json"
+
+# 策略文件中的块名（与安装前缀 server/www 不同，单独映射）
+POLICY_KEYS = {"app/server": "server", "app/ui": "ui"}
 
 
 def slug_to_env(slug: str) -> str:
@@ -78,6 +98,8 @@ def sync_source_literals(version, slug, version_env):
             re.compile(r'id="appVersion">v[0-9.]*</span>'),
             f'id="appVersion">v{version}</span>',
         ),
+        # Python 后端应用（如 avhelper）：VERSION = "x.y.z"；文件不存在则跳过，不影响旧应用
+        ("app/server/version.py", re.compile(r'VERSION = "[0-9.]*"'), f'VERSION = "{version}"'),
     ]
     for rel, rule, repl in targets:
         fp = os.path.join(root, rel)
@@ -121,6 +143,81 @@ def discover_files(root):
     return found
 
 
+def load_policy(slug):
+    """读取可选的 apps/<slug>/runtime-files.json；不存在/为空返回 None（走旧逻辑）。"""
+    fp = os.path.join(REPO_ROOT, "apps", slug, POLICY_FILE)
+    if not os.path.isfile(fp):
+        return None
+    with open(fp, encoding="utf-8") as f:
+        policy = json.load(f)
+    return policy if isinstance(policy, dict) and policy else None
+
+
+def _glob_hits(pattern, name, rel):
+    """glob 同时匹配文件名与相对扫描根的 posix 路径（大小写敏感）。"""
+    return fnmatch.fnmatchcase(name, pattern) or fnmatch.fnmatchcase(rel, pattern)
+
+
+def _dir_pruned(dir_name, dir_rel, exclude):
+    """exclude 中 "dir/*" 形式在去掉尾部 "/*" 后命中目录名或目录相对路径时，剪掉整棵子树。"""
+    for pattern in exclude:
+        if pattern.endswith("/*"):
+            prefix = pattern[:-2]
+            if fnmatch.fnmatchcase(dir_name, prefix) or fnmatch.fnmatchcase(dir_rel, prefix):
+                return True
+    return False
+
+
+def discover_with_policy(root, block):
+    """按单个策略块递归发现文件，返回相对 app/server|app/ui 的 posix 相对路径列表。"""
+    recursive = bool(block.get("recursive", False))
+    include = list(block.get("include") or [])
+    exclude = list(block.get("exclude") or [])
+
+    def keep(name, rel):
+        if any(_glob_hits(p, name, rel) for p in exclude):
+            return False
+        return not include or any(_glob_hits(p, name, rel) for p in include)
+
+    found = []
+    if recursive:
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames.sort()
+            rel_dir = os.path.relpath(dirpath, root).replace(os.sep, "/")
+            rel_dir = "" if rel_dir == "." else rel_dir
+            dirnames[:] = [
+                d for d in dirnames
+                if not _dir_pruned(d, f"{rel_dir}/{d}" if rel_dir else d, exclude)
+            ]
+            for name in sorted(filenames):
+                rel = f"{rel_dir}/{name}" if rel_dir else name
+                if keep(name, rel):
+                    found.append(rel)
+    else:
+        for name in sorted(os.listdir(root)):
+            p = os.path.join(root, name)
+            if os.path.isfile(p) and keep(name, name):
+                found.append(name)
+    return found
+
+
+def discover_files_with_policy(root, policy):
+    """策略发现：按 RUNTIME_ROOTS 顺序，各块独立，缺省块回落旧逻辑。返回仓库相对路径。"""
+    found = []
+    for sub, _, legacy_exclude in RUNTIME_ROOTS:
+        base = os.path.join(root, sub)
+        block = policy.get(POLICY_KEYS[sub])
+        if isinstance(block, dict):
+            rels = discover_with_policy(base, block)
+        else:
+            rels = [
+                name for name in sorted(os.listdir(base))
+                if name not in legacy_exclude and os.path.isfile(os.path.join(base, name))
+            ]
+        found.extend(f"{sub}/{rel}" for rel in rels)
+    return found
+
+
 def git_commit_sha():
     """当前提交短号（构建时自动取，取不到就写 unknown）。"""
     try:
@@ -139,9 +236,11 @@ def git_commit_sha():
 
 def build_manifest(version, slug):
     root = app_paths(slug)["ROOT"]
+    policy = load_policy(slug)
+    repo_files = discover_files_with_policy(root, policy) if policy else discover_files(root)
     files = {}
     missing = []
-    for repo_rel in discover_files(root):
+    for repo_rel in repo_files:
         install_rel = repo_to_install(repo_rel)
         if install_rel is None:
             missing.append(repo_rel)

@@ -1,0 +1,15 @@
+{
+    ".url": {
+        "avhelper.main":
+        {
+            "title": "AVHelper 影片助手",
+            "icon": "images/icon_{0}.png",
+            "type": "iframe",
+            "protocol": "",
+            "gatewayPrefix": "/app/avhelper",
+            "gatewaySocket": "app.sock",
+            "url": "/app/avhelper",
+            "allUsers": true
+        }
+    }
+}
