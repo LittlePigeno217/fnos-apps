@@ -1,7 +1,7 @@
 {
-  "version": "2.0.7",
-  "commit": "0fd2529",
-  "generated_at": "2026-12-14T17:41:47Z",
+  "version": "2.1.0",
+  "commit": "e714846",
+  "generated_at": "2026-12-15T17:04:31Z",
   "files": {
     "server/auto-delete-runs.js": {
       "sha256": "a28f823e79a19e7793ce21db3b7274518db46e86129cbcb9f6d02d90d73cadbf",
@@ -44,8 +44,8 @@
       "size": 11464
     },
     "server/main.js": {
-      "sha256": "94da25bb4cf2d9d22eeed66bbca1ed9f5425692ca2d43137557cad3e65eb9a26",
-      "size": 35346
+      "sha256": "42be5f37d8f49515700870ba8206c4b2aefe4de43c6dd3cd2357397c4530b062",
+      "size": 36499
     },
     "server/notify.js": {
       "sha256": "c259b045ad4766f4b5ef565d01502a5ac87fa9b55bf1e47f5f7a9e209af32e30",
@@ -60,7 +60,7 @@
       "size": 5907
     },
     "server/record-model.js": {
-      "sha256": "52e5b4d776569fe99f0ab0189bca6d883e47f5a3908c464464a593ebbb889fc2",
+      "sha256": "b9ab5241b858af5d4ba72f591a1b74c86a10f342bea94965c28d29c76c951525",
       "size": 25054
     },
     "server/records.js": {
@@ -72,16 +72,16 @@
       "size": 7898
     },
     "server/server.js": {
-      "sha256": "01cd9eb77c4d4017a58d642f652aa8db383204097d9aff1e779e211b70e7350f",
-      "size": 584047
+      "sha256": "7f6b49525571a1b13457984e8a541d7d5782acfc2d120a1372351b68fabdc5f4",
+      "size": 595681
     },
     "server/shadow.js": {
-      "sha256": "72c3597a30dfef0c8db993c80afecbfb9578be564182e5b6275639c50675cba9",
-      "size": 31367
+      "sha256": "fa409c8f42167fb33ab0de4ec1c12f9f39898674fc358473e392d05dacca32d6",
+      "size": 32191
     },
     "server/store.js": {
-      "sha256": "9e50567b36c60a9cd8ccf425789dd5d5bbf4a0a859d6102a5e73df5c663441f4",
-      "size": 25204
+      "sha256": "a8900c1b4d2f42e778d9f405910a634b31b4210f6dab86394f8094ebd029291e",
+      "size": 25423
     },
     "server/strm-dir-state.js": {
       "sha256": "b250b0a2e711eb5447e417c287819679142fc3befb0b33ffb096e2fd07641c1a",
@@ -96,8 +96,8 @@
       "size": 7923
     },
     "www/index.html": {
-      "sha256": "8621a78d147700f02c24070854af53ec7f3cb702e708ddbebf8a6d8f52fc5d27",
-      "size": 477549
+      "sha256": "5d578c56af642fa039bc45b7498c4ca9b4007bf1ff90931c26fe198a2c51e14a",
+      "size": 498463
     },
     "www/qrcode.js": {
       "sha256": "18ae399f81182bc9de916e9c77b195df20cc58d6f2d55a62b085a299f1bf1780",

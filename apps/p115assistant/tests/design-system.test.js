@@ -63,8 +63,8 @@ test("DS4 危险按钮只有一种描边样式，实心红不存在", () => {
 test("DS5 术语统一", () => {
   assert.doesNotMatch(cleanMarkup, /清理查重历史/, "查重历史应叫「清空查重历史」");
   assert.doesNotMatch(cleanMarkup, /对指定目录生成一次/, "应统一为「临时生成一次」");
-  assert.doesNotMatch(cleanMarkup, /(?<!STRM（)全量生成/, "应统一为「生成 STRM（全量）」");
-  assert.ok(cleanMarkup.includes("生成 STRM（全量）"), "按钮应有「生成 STRM（全量）」");
+  assert.doesNotMatch(cleanMarkup, /(?<!STRM（)全部生成/, "应统一为「生成 STRM（全部）」");
+  assert.ok(cleanMarkup.includes("生成 STRM（全部）"), "按钮应有「生成 STRM（全部）」");
 });
 
 test("DS6 页头：每个页签恰好一行 page-desc", () => {

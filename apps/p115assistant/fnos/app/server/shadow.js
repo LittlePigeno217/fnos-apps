@@ -683,18 +683,24 @@ function aggregate(items, stats, meta) {
 }
 
 function formatReportLine(report) {
-  if (!report) return "文件同步情况检查完成：暂无报告";
+  if (!report) return "文件同步检查完成：暂无报告";
   const s = report.by_state || {};
   const weak = Number(report.weak_anchor && report.weak_anchor.count) || 0;
   const extra = [];
   if (Number(s.DELETE_INTENT) > 0) extra.push(`删除待处理 ${s.DELETE_INTENT} 个`);
   if (Number(s.DELETE_FAILED) > 0) extra.push(`删除失败 ${s.DELETE_FAILED} 个`);
   if (Number(s.UNRESOLVED) > 0) extra.push(`未能判断 ${s.UNRESOLVED} 个`);
+  // 网盘清单未完整扫完时，CLOUD_ONLY/SYNCED 用的是旧口径推断（非网盘实况），
+  // 数量可能偏大/偏小，必须显式标注，避免把过渡态当成准确结果（见 shadow.js cloud_ready）。
+  const pendingNote = report.cloud_ready === false
+    ? "（网盘清单正在核对中，仅供参考，完成后自动更正）"
+    : "";
   return (
-    `文件同步情况检查完成：共 ${report.items_total} 个文件，` +
+    `文件同步检查完成（本地记录）：共 ${report.items_total} 个文件，` +
     `网盘和本地都有 ${s.SYNCED || 0} 个，网盘有但本地缺 ${s.CLOUD_ONLY || 0} 个` +
+    pendingNote +
     (extra.length ? "；" + extra.join("，") : "") +
-    (weak > 0 ? `；其中 ${weak} 个文件没能准确对上，建议留意` : "")
+    (weak > 0 ? `；其中 ${weak} 个文件没能准确对上` : "")
   );
 }
 
@@ -736,11 +742,17 @@ function runShadow(options) {
     maxItems,
     now,
     parseCoords: opts.parseCoords,
+    // P0-3：server.js 已按网盘实况构造好这三项，必须透传，否则 cloud 恒为 null、实况核实从不生效
+    mediaExtensions: opts.mediaExtensions,
+    strmRoots: opts.strmRoots,
+    cloudIndex: opts.cloudIndex,
   });
 
   const report = aggregate(derived.items, derived.stats, { now });
   report.duration_ms = Date.now() - startedAt;
   report.data_dir_ok = Boolean(dataDir);
+  // 网盘实况索引是否完整扫完：false 时 by_state 是旧口径推断，日志文案会标注"仅供参考"。
+  report.cloud_ready = Boolean(opts.cloudIndex && opts.cloudIndex.ready === true);
 
   if (opts.write !== false && dataDir) {
     try {

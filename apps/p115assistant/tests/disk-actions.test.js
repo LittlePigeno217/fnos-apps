@@ -137,7 +137,10 @@ test("D9 目录删除弹窗的文件预览（数据来自 disk_list，失败即�
   assert.match(html, /const LIMIT = 15;/);
   assert.match(html, /还有 ' \+ \(items\.length - shown\.length\) \+ ' 项未显示/);
   assert.match(html, /共 ' \+ items\.length \+ ' 项/);
-  assert.match(html, /个子目录 · 合计 <b>' \+ fmtSize\(bytes\)/);
+  // 有子目录时只报「直属文件」大小（后端目录项 size 恒为 0，不能写成「合计」）
+  assert.match(html, /直属文件 ' \+ fmtSize\(bytes\) \+ '（不含子目录）/);
+  assert.match(html, /共 ' \+ fmtSize\(bytes\)/);
+  assert.doesNotMatch(html, /合计 <b>' \+ fmtSize\(bytes\)/, "不能再用「合计」暗示含子目录总量");
   assert.match(html, /含 ' \+ dirs\.length \+ ' 个子目录，删除会一并删除/);
 
   // 加载失败：明确提示 + 禁止删除

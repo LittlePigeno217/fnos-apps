@@ -22,7 +22,7 @@ const DEFAULT_CONFIG = {
   enabled: false,
   records_sink_enabled: false,
   dup_enabled: true,
-  version: "2.0.7",
+  version: "2.1.0",
   rate_limit_profile: "balanced",
   cookie: "",
   tokens: {},
@@ -491,7 +491,9 @@ class Store {
   }
 
   saveUploadRecords(records) {
-    this._writeJson("p115assistant_upload_records", records.toDict());
+    // _writeJson 在坏文件保护时返回 false（P1-10）：调用方必须据此决定
+    // 是否继续后续动作（例如上传成功后删源），否则会出现「源已删但账本没落盘」。
+    return this._writeJson("p115assistant_upload_records", records.toDict());
   }
 
   // ---- 上传身份冲突 ----

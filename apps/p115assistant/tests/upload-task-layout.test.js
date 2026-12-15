@@ -207,8 +207,8 @@ test("T7 成功反馈走 toast，不推挤布局", () => {
   const toast = cssBlockAt(html, ".toast {");
   assert.match(toast, /position:\s*fixed/, "toast 浮层不占文档流");
   assert.match(html, /showToast\("已保存",\s*true\)/);
-  assert.match(fnSourceFor(html, "retryUploadFailure"), /showToast\("已重新加入上传队列",\s*true\)/);
-  assert.match(fnSourceFor(html, "retryAllFailures"), /showToast\("已重新加入上传队列",\s*true\)/);
+  assert.match(fnSourceFor(html, "retryUploadFailure"), /showToast\("已重新加入上传列表",\s*true\)/);
+  assert.match(fnSourceFor(html, "retryAllFailures"), /showToast\("已重新加入上传列表",\s*true\)/);
   assert.match(fnSourceFor(html, "sweep"), /showToast\(/);
   for (const name of ["saveMappingCard", "retryUploadFailure", "retryAllFailures"]) {
     assert.doesNotMatch(fnSourceFor(html, name), /\balert\(/, name + " 不得用阻塞式 alert");

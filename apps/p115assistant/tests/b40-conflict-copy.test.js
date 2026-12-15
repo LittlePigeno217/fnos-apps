@@ -15,7 +15,7 @@ const HTML = fs.readFileSync(path.join(__dirname, "..", "fnos", "app", "ui", "in
 test("身份冲突说明：可同开 + 重传中跳过，不再写互斥", () => {
   assert.equal(/不能和「反向删除」同时打开/.test(HTML), false, "互斥说法必须消失");
   assert.equal(/可能误删刚重传的文件/.test(HTML), false, "旧的误删解释必须消失");
-  assert.match(HTML, /可以和「反向删除」同时打开：正在重传的文件会被跳过，等传完再处理/);
+  assert.match(HTML, /可以和「联动删网盘」同时打开：正在重传的文件会被跳过，等传完再处理/);
 });
 
 test("全页不再出现互斥句式（名词外的关系描述也查）", () => {

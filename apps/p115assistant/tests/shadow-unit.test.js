@@ -42,6 +42,8 @@ test("日志文案：中文大白话，不出现内部术语", () => {
     by_state: { SYNCED: 6, CLOUD_ONLY: 3, DELETE_INTENT: 1, DELETE_FAILED: 0, UNRESOLVED: 0 },
     weak_anchor: { count: 2, ratio: 0.2 },
   });
+  assert.match(text, /本地记录/);
+  assert.doesNotMatch(text, /与网盘媒体数不是一回事/);
   assert.match(text, /共 10 个文件/);
   assert.match(text, /网盘和本地都有 6 个/);
   assert.match(text, /网盘有但本地缺 3 个/);
@@ -58,6 +60,34 @@ test("日志文案：中文大白话，不出现内部术语", () => {
   });
   assert.equal(clean.includes("建议留意"), false);
   assert.equal(clean.includes("其中"), false);
+});
+
+test("日志文案：网盘清单核对中时标注数量仅供参考", () => {
+  const pending = formatReportLine({
+    items_total: 3049,
+    by_state: { SYNCED: 3002, CLOUD_ONLY: 47 },
+    weak_anchor: { count: 0, ratio: 0 },
+    cloud_ready: false,
+  });
+  assert.match(pending, /网盘有但本地缺 47 个/);
+  assert.match(pending, /网盘清单正在核对中/);
+  assert.match(pending, /仅供参考/);
+  assert.match(pending, /自动更正/);
+
+  const ready = formatReportLine({
+    items_total: 3001,
+    by_state: { SYNCED: 3001, CLOUD_ONLY: 0 },
+    weak_anchor: { count: 0, ratio: 0 },
+    cloud_ready: true,
+  });
+  assert.doesNotMatch(ready, /核对中|仅供参考/);
+
+  // 兼容旧调用方：未传该字段时不标注，保持原行为
+  const legacy = formatReportLine({
+    items_total: 4,
+    by_state: { SYNCED: 4, CLOUD_ONLY: 0 },
+  });
+  assert.doesNotMatch(legacy, /核对中|仅供参考/);
 });
 
 test("itemId：无 pickcode 时退到 source（cloud_path 规范化）", () => {

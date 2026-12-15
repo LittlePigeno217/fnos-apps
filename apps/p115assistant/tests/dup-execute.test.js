@@ -310,7 +310,7 @@ test("E11 清账静默失败返回部分失败，保留抑制和审计且不触�
     const result = res.data.rejected[0];
     assert.equal(result.path,p); assert.equal(result.ok,false); assert.equal(result.local,"deleted");
     assert.equal(result.ledger,"failed"); assert.equal(result.cloud,"skipped");
-    assert.match(result.reason,/文件已删，账本未删.*未触发网盘删除/);
+    assert.match(result.reason,/文件已删，记录未删.*未触发网盘删除/);
     assert.throws(()=>fs.statSync(p),{code:"ENOENT"});
     assert.deepEqual(store.getStrmRecords(),before);
     assert.equal(server._projectionBlocked(p),true);
@@ -625,7 +625,7 @@ test("拒绝原因分三条：同步中、上传中、历史记录各不相同�
   server._dupSuppressAdd(p, "g1",{  cloudDelete: "skipped", coords: null });
   const c = await server.dupExecute({ items: [{ path: p, groupKey: "" }] });
   assert.match(c.data.results[0].reason, /历史删除记录/);
-  assert.match(c.data.results[0].reason, /抑制清单/, "要指到用户能操作的入口");
+  assert.match(c.data.results[0].reason, /排除清单/, "要指到用户能操作的入口");
 
   // 拦截行为不变：三次都被拒，文件始终在
   for (const r of [a, b, c]) assert.equal(r.data.results[0].ok, false);
@@ -764,7 +764,7 @@ test("S3 scope=cloud + 全局反向删除关闭 → 被拒且零变更", async (
   const before = files.map((f) => fs.existsSync(f));
   const r = await server.dupExecute({ scope: "cloud", items: [{ path: files[0], groupKey: gk }, { path: files[1], groupKey: gk }] });
   assert.equal(r.success, false);
-  assert.match(r.message, /当前未开启反向删除/);
+  assert.match(r.message, /当前未开启联动删网盘/);
   assert.deepEqual(files.map((f) => fs.existsSync(f)), before);
 });
 

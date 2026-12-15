@@ -141,14 +141,14 @@ test("S4 删除不存在的条目：明确报错且文件不变", () => {
 
   const r = server.dupSuppressRemove({ path: path.join(dir, "out", "nope.strm") });
   assert.equal(r.success, false);
-  assert.match(r.message, /未找到该抑制条目/);
+  assert.match(r.message, /未找到该排除条目/);
   assert.equal(fs.readFileSync(suppressPath(dir), "utf8"), before);
 
   // 重复删除同一条：第二次也必须是明确失败，不能静默成功
   assert.equal(server.dupSuppressRemove({ path: keep }).success, true);
   const again = server.dupSuppressRemove({ path: keep });
   assert.equal(again.success, false);
-  assert.match(again.message, /未找到该抑制条目/);
+  assert.match(again.message, /未找到该排除条目/);
 });
 
 test("S5 非法入参（含路径穿越）一律拒绝，且清单不变", () => {

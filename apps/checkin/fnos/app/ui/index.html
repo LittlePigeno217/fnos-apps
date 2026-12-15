@@ -5,73 +5,72 @@
 <title>签到工具</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
-  /* ===== 行云设计语言令牌（jc-*）：绿色强调 + 蓝紫品牌渐变，明暗自适应 ===== */
+  /* ===== Momo 设计令牌：深色优先、蓝色强调、无装饰渐变；浅色经 prefers-color-scheme 覆盖 ===== */
   :root {
-    color-scheme: light;
-    --font-ui: system-ui, -apple-system, "Segoe UI", "PingFang SC", "HarmonyOS Sans SC",
-               "Source Han Sans SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
-    --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+    color-scheme: dark;
+    --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --font-mono: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
     /* 页面底 */
-    --bg: #F4F6FB;
-    --bg-grad: linear-gradient(160deg, #F4F6FB 0%, #EEF1F8 55%, #EAEEF7 100%);
-    --card: #FFFFFF;
-    --sidebar: #FBFCFE;
-    --ink: #1E2637;
-    --muted: #6B7280;
-    --muted-2: #8A94A6;
-    --border: #E5EAF0;
-    --border-soft: rgba(148,163,184,.22);
-    --hover: rgba(37,99,235,.05);
-    /* 品牌：蓝紫渐变（logo / 主按钮 / 主要强调） */
-    --brand-a: #2563eb; --brand-b: #4f46e5;
-    --brand-grad: linear-gradient(135deg, #2563eb, #4f46e5);
-    --hero-num-grad: var(--brand-grad); /* 大数字渐变：亮色沿用品牌渐变，暗色用更亮变体（见下） */
-    --brand-soft: rgba(79,70,229,.10);
-    /* 强调：行云绿（hover / 光晕 / 状态） */
-    --accent: #22c55e;
-    --accent-strong: #16a34a;
-    --accent-soft: rgba(34,197,94,.12);
-    --accent-glow: rgba(34,197,94,.28);
-    --ok: #16a34a;   --ok-glow: rgba(34,197,94,.18);  --ok-border: rgba(34,197,94,.42);
-    --warn: #B7791F;  --warn-bg: #FBF1DC;
-    --err: #DC2626;
-    --danger: #EF4444;              /* 危险操作（删除类）主色 */
-    --danger-soft: rgba(239,68,68,.14);
-    --err-bg: rgba(220,38,38,.1);
-    --shadow: 0 1px 2px rgba(16,26,36,.05), 0 10px 28px rgba(16,26,36,.07);
-    --shadow-card: 0 1px 2px rgba(16,26,36,.04), 0 8px 24px rgba(30,40,80,.06);
-    --radius: 14px;
-    --jc-radius: 12px;
-    --focus: 0 0 0 3px rgba(34,197,94,.24);
+    --bg: #0B0B0B;
+    --bg-grad: var(--bg);                 /* 纯色底：不做装饰性渐变 */
+    --card: #1C1C1C;
+    --sidebar: #161616;
+    --ink: #E6E6E6;
+    --muted: #A6A6A6;
+    --muted-2: #808080;
+    --border: rgba(255,255,255,.12);
+    --border-soft: rgba(255,255,255,.08);
+    --hover: rgba(255,255,255,.06);
+    /* 品牌：Momo 蓝（logo / 主按钮 / 主要强调） */
+    --brand-a: #1677FF; --brand-b: #4096FF;
+    --brand-grad: var(--accent);          /* 纯色蓝，去渐变 */
+    --hero-num-grad: var(--ink);          /* 大数字纯色 */
+    --brand-soft: rgba(22,119,255,.12);
+    /* 强调：Momo 蓝（hover / 光晕 / 状态） */
+    --accent: #1677FF;
+    --accent-strong: #4096FF;
+    --accent-soft: rgba(22,119,255,.12);
+    --accent-glow: rgba(22,119,255,.20);
+    --ok: #49AA19;   --ok-glow: rgba(73,170,25,.18);  --ok-border: rgba(73,170,25,.42);
+    --warn: #FAAD14;  --warn-bg: rgba(250,173,20,.12);
+    --err: #FF4D4F;
+    --danger: #FF4D4F;              /* 危险操作（删除类）主色 */
+    --danger-soft: rgba(255,77,79,.14);
+    --err-bg: rgba(255,77,79,.12);
+    --shadow: 0 1px 2px rgba(0,0,0,.35);
+    --shadow-card: 0 1px 2px rgba(0,0,0,.35);
+    --radius: 12px;
+    --jc-radius: 8px;
+    --focus: 0 0 0 3px rgba(22,119,255,.35);
   }
-  @media (prefers-color-scheme: dark) {
+  @media (prefers-color-scheme: light) {
     :root {
-      color-scheme: dark;
-      /* 行云启动器深色渐变 */
-      --bg: #0b1023;
-      --bg-grad: linear-gradient(160deg, #0b1023 0%, #0e1223 55%, #131a33 100%);
-      --card: rgba(26,30,47,0.85);
-      --sidebar: rgba(17,21,38,0.72);
-      --ink: #E5EAF3; --muted: #94a3b8; --muted-2: #64748b;
-      --border: rgba(51,65,85,0.7);
-      --border-soft: rgba(51,65,85,0.5);
-      --hover: rgba(148,163,184,.08);
-      --brand-a: #3b82f6; --brand-b: #6366f1;
-      --brand-grad: linear-gradient(135deg, #2563eb, #4f46e5);
-      --hero-num-grad: linear-gradient(135deg, #818cf8, #6366f1); /* F7-7 暗色大数字用更亮变体，保证深底对比度 */
-      --brand-soft: rgba(99,102,241,.16);
-      --accent: #22c55e; --accent-strong: #4ade80;
-      --accent-soft: rgba(34,197,94,.16);
-      --accent-glow: rgba(34,197,94,.35);
-      --ok: #22c55e; --ok-glow: rgba(34,197,94,.22); --ok-border: rgba(34,197,94,.45);
-      --warn: #E3AE4A; --warn-bg: rgba(227,174,74,.12);
-      --err: #F26C63;
-      --danger: #F26C63;
-      --danger-soft: rgba(242,108,99,.16);
-      --err-bg: rgba(242,108,99,.12);
-      --shadow: 0 1px 2px rgba(0,0,0,.28), 0 12px 32px rgba(0,0,0,.42);
-      --shadow-card: 0 24px 60px rgba(0,0,0,.45);
-      --focus: 0 0 0 3px rgba(34,197,94,.35);
+      color-scheme: light;
+      /* 浅色覆盖（Momo 浅色） */
+      --bg: #F2F2F2;
+      --bg-grad: var(--bg);
+      --card: #FFFFFF;
+      --sidebar: #FAFAFA;
+      --ink: #1F1F1F; --muted: #595959; --muted-2: #8C8C8C;
+      --border: rgba(40,40,40,.15);
+      --border-soft: rgba(40,40,40,.08);
+      --hover: rgba(40,40,40,.05);
+      --brand-a: #1677FF; --brand-b: #4096FF;
+      --brand-grad: var(--accent);
+      --hero-num-grad: var(--ink);
+      --brand-soft: rgba(22,119,255,.10);
+      --accent: #1677FF; --accent-strong: #1677FF;
+      --accent-soft: rgba(22,119,255,.10);
+      --accent-glow: rgba(22,119,255,.20);
+      --ok: #52C41A; --ok-glow: rgba(82,196,26,.16); --ok-border: rgba(82,196,26,.42);
+      --warn: #D48806; --warn-bg: rgba(212,136,6,.10);
+      --err: #FF4D4F;
+      --danger: #FF4D4F;
+      --danger-soft: rgba(255,77,79,.10);
+      --err-bg: rgba(255,77,79,.08);
+      --shadow: 0 1px 2px rgba(0,0,0,.06);
+      --shadow-card: 0 1px 2px rgba(0,0,0,.06);
+      --focus: 0 0 0 3px rgba(22,119,255,.35);
     }
   }
   * { box-sizing: border-box; }
@@ -157,7 +156,7 @@
   .brand-mark { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center;
                 flex: none; color: #fff; font-weight: 800; font-size: 14px; letter-spacing: .5px;
                 background: var(--brand-grad);
-                box-shadow: 0 6px 18px rgba(79,70,229,.38); }
+                box-shadow: 0 1px 2px rgba(0,0,0,.3); }
   .brand-name { font-weight: 700; font-size: 14.5px; letter-spacing: .2px; }
   .nav { display: flex; flex-direction: column; gap: 2px; flex: 1; }
   .nav button { position: relative; display: flex; align-items: center; gap: 10px; width: 100%;
@@ -210,9 +209,9 @@
   .btn:active { transform: translateY(1px); }
   .btn:disabled { opacity: .45; cursor: not-allowed; transform: none; box-shadow: none; }
   .btn.primary { background: var(--brand-grad); border-color: transparent; color: #fff; font-weight: 600;
-                 box-shadow: 0 6px 16px rgba(79,70,229,.28); }
+                 box-shadow: var(--shadow); }
   .btn.primary:hover { filter: brightness(1.06); color: #fff; transform: translateY(-1px);
-                       box-shadow: 0 8px 22px rgba(79,70,229,.36); }
+                       box-shadow: var(--shadow); }
   .btn.btn-mini { padding: 3px 8px; font-size: 12px; gap: 4px; }
   /* 危险操作（清理历史等删除类）：默认中性，hover 才显红，避免误触且与工具栏协调 */
   .btn.btn-danger:hover{  border-color: var(--danger); color: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
@@ -259,11 +258,11 @@
   .site-tag { width: 36px; height: 36px; flex: none; border-radius: 10px; display: grid; place-items: center;
               font-weight: 800; font-size: 13px; color: #fff; }
   .site-tag.t1 { background: var(--brand-grad); }
-  .site-tag.t2 { background: linear-gradient(135deg,#F5A623,#C77C0A); }
-  .site-tag.t3 { background: linear-gradient(135deg,#20B08A,#0C7A5F); }
-  .site-tag.t4 { background: linear-gradient(135deg,#7B4FE0,#4A2B9E); }
-  .site-tag.t5 { background: linear-gradient(135deg,#AB47BC,#6A1B9A); }
-  .site-tag.t6 { background: linear-gradient(135deg,#00ACC1,#00695C); }
+  .site-tag.t2 { background: #D48806; }
+  .site-tag.t3 { background: #49AA19; }
+  .site-tag.t4 { background: #4096FF; }
+  .site-tag.t5 { background: #9254DE; }
+  .site-tag.t6 { background: #13A8A8; }
   .site-name { font-weight: 700; font-size: 14.5px; }
   .site-desc { font-size: 11.5px; color: var(--muted); }
 
@@ -272,7 +271,7 @@
   .acct-card { display: flex; flex-direction: column; gap: 6px; min-width: 0;
                background: var(--card); border: 1px solid var(--border); border-radius: var(--jc-radius);
                padding: 10px 12px; transition: border-color .15s ease, box-shadow .15s ease; }
-  .acct-card:hover { border-color: var(--accent); box-shadow: 0 6px 18px rgba(30,40,80,.08); }
+  .acct-card:hover { border-color: var(--accent); box-shadow: var(--shadow); }
   /* 全局账号列表：跨站点每行三卡（自适应降列），站点来源用卡上小标签区分 */
   .acct-section-head { display: flex; align-items: baseline; gap: 8px; margin: 4px 2px 10px; flex-wrap: wrap; }
   .acct-section-head .t { font-weight: 700; font-size: 14.5px; }
@@ -287,11 +286,11 @@
               transition: color .14s ease, border-color .14s ease, background .14s ease, box-shadow .14s ease; }
   .acct-tab:hover { color: var(--ink); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
   .acct-tab.active { background: var(--brand-grad); border-color: transparent; color: #fff; font-weight: 600;
-                     box-shadow: 0 6px 16px rgba(79,70,229,.28); }
+                     box-shadow: var(--shadow); }
   .acct-tab.active:hover { color: #fff; }
   .acct-tab .acct-tab-c { font-size: 11.5px; font-variant-numeric: tabular-nums;
                           padding: 1px 8px; border-radius: 999px; background: var(--brand-soft); color: var(--muted); }
-  .acct-tab.active .acct-tab-c { background: rgba(255,255,255,.22); color: #fff; }
+  .acct-tab.active .acct-tab-c { background: rgba(255,255,255,.20); color: #fff; }
   .acct-group-empty { display:flex; flex-direction:column; align-items:center; gap:8px;
                       padding:36px 16px 34px; text-align:center; border:1px dashed var(--border);
                       border-radius:var(--jc-radius); background:rgba(127,127,127,.03); }
@@ -302,13 +301,13 @@
   .acct-card-top .nm { flex: none; max-width: 76px; font-size: 10px; color: var(--muted); font-weight: 600;
                        overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* 1.6.2 迁至 1.9.2：副标题账号标识 */
-  .acct-card-title a.nm-link { color: var(--accent, #2563eb); text-decoration: none; }
+  .acct-card-title a.nm-link { color: var(--accent, #1677FF); text-decoration: none; }
   .acct-card-title a.nm-link:hover { text-decoration: underline; }
   /* 1.7.2：认证方式标签 */
   .auth-tag { display: inline-flex; align-items: center; gap: 2px; margin-left: 6px; padding: 0 6px;
-              border-radius: 10px; font-size: 9.5px; line-height: 1.4; color: #9aa7b8;
-              background: rgba(128, 138, 158, .12); white-space: nowrap; vertical-align: middle; }
-  .auth-tag.warn { color: #e5484d; background: rgba(229, 72, 77, .10); }
+              border-radius: 10px; font-size: 9.5px; line-height: 1.4; color: var(--muted);
+              background: var(--border-soft); white-space: nowrap; vertical-align: middle; }
+  .auth-tag.warn { color: var(--danger); background: var(--danger-soft); }
   /* 2.0.3：表单分组样式 */
   .np-grp { border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px 4px; margin-bottom: 10px; }
   .np-grp-h { font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 6px; letter-spacing: .02em;
@@ -316,13 +315,13 @@
   /* 2.0.7：引导式步骤序号徽标（第一步/第二步/第三步）+ 分组说明文案 */
   .np-step { flex: none; display: inline-flex; align-items: center; justify-content: center;
     width: 18px; height: 18px; border-radius: 50%; font-size: 11px; font-weight: 700;
-    color: #fff; background: var(--accent, #2563eb); }
+    color: #fff; background: var(--accent, #1677FF); }
   .np-grp-sub { font-size: 11.5px; line-height: 1.5; color: var(--muted); margin: -2px 0 8px; }
   .np-auth-tabs { display: flex; gap: 6px; margin-bottom: 8px; }
   .np-auth-tab { flex: 1; padding: 6px 4px; font-size: 12px; border: 1px solid var(--border); border-radius: 8px;
                  background: var(--bg); color: var(--ink); cursor: pointer; transition: all .12s ease; }
   .np-auth-tab:hover { background: var(--hover); }
-  .np-auth-tab.active { border-color: var(--accent, #2563eb); color: var(--accent, #2563eb); background: rgba(37,99,235,.08); font-weight: 600; }
+  .np-auth-tab.active { border-color: var(--accent); color: var(--accent-strong); background: var(--accent-soft); font-weight: 600; }
   .np-auth-hint { font-size: 12px; color: var(--muted); padding: 8px 2px; }
   .np-auth-panel[hidden] { display: none; }
   .acct-card-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -333,10 +332,10 @@
   /* 账号数值主视觉（1.8.8 重新设计，1.9.2 压缩字号）：主值适度大小（17px）+ 标签行右端「今日收益」小徽标，
      字号阶梯明确（标签 10 / 主值 17 / 徽标 9.5）、间距统一、对齐一致；收益完整不截断（单位/千分位/标签齐全）。 */
   .acct-hero { display: flex; align-items: center; gap: 8px; padding: 8px 11px; border-radius: 10px;
-               background: linear-gradient(135deg, rgba(37,99,235,.08), rgba(79,70,229,.10));
-               border: 1px solid var(--brand-soft); font-variant-numeric: tabular-nums; }
+               background: var(--brand-soft);
+               border: 1px solid var(--border-soft); font-variant-numeric: tabular-nums; }
   .acct-hero .hero-ico { width: 22px; height: 22px; flex: none; border-radius: 7px; display: grid; place-items: center;
-                         background: var(--brand-grad); color: #fff; box-shadow: 0 3px 10px rgba(79,70,229,.28); }
+                         background: var(--brand-grad); color: #fff; box-shadow: var(--shadow); }
   .acct-hero .hero-ico svg { width: 12px; height: 12px; }
   .acct-hero .hero-main { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; line-height: 1.2; }
   .acct-hero .hero-lb-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
@@ -443,6 +442,11 @@
     .topbar .page-title{  white-space: normal; }
     .topbar .chip{  width: 100%; justify-content: flex-start; white-space: normal; }
     .topbar .chip #appChipText{  white-space: normal; }
+  }
+  /* 触屏：导航与主要按钮放大到 44px 触控目标；细指针保持紧凑 */
+  @media (pointer: coarse) {
+    .nav button { min-height: 44px; box-sizing: border-box; }
+    .btn { min-height: 44px; box-sizing: border-box; }
   }
 </style>
 </head>

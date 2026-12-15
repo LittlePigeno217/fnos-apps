@@ -63,7 +63,7 @@ test("UI：查重页有清理按钮，弹窗写清影响与不可恢复，且不
   const sec = HTML.slice(HTML.indexOf('<section id="tab-dup"'), HTML.indexOf("</section>", HTML.indexOf('<section id="tab-dup"')));
   assert.match(sec, /id="dupClearHistoryBtn"/);
   assert.match(HTML, /function clearDupHistory\(/);
-  assert.match(HTML, /不会动抑制清单（" \+ \(d\.suppress \|\| 0\) \+ " 条）和上传台账/);
+  assert.match(HTML, /不会动排除清单（" \+ \(d\.suppress \|\| 0\) \+ " 条）和上传记录/);
   assert.match(HTML, /审计记录清空后不可恢复/);
   assert.match(HTML, /call\("dup_clear_history", "POST", \{\}\)/);
   const fn = HTML.slice(HTML.indexOf("async function clearDupHistory"), HTML.indexOf("function confirmAction"));

@@ -330,6 +330,8 @@
     font-size: 12.5px; font-weight: 600; color: var(--ink);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
+  /* 右上角登录客户端徽标：紧凑、可收缩，配色走 .badge.neutral 的 token */
+  .acct-ct { flex: none; max-width: 88px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .acct-menu {
     position: absolute; right: 0; top: 42px; z-index: 60; width: 232px;
     background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
@@ -509,16 +511,19 @@
   .switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
   .switch .track {
     width: 40px; height: 22px; border-radius: 999px; background: var(--track);
-    transition: background .2s ease; display: block; position: relative;
+    border: 1px solid rgba(127, 127, 127, .15);
+    transition: background .2s ease, border-color .2s ease; display: block; position: relative;
   }
+  /* border-box 下 1px 边框吃掉内宽，球 inset 取 2px 视觉上仍是 3px；位移 18 让开态左右留白各 3px */
   .switch .track::after {
-    content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px;
+    content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
     border-radius: 50%; background: white; box-shadow: var(--shadow);
     transition: transform .2s ease;
   }
-  .switch input:checked + .track { background: var(--accent); }
-  .switch input:checked + .track::after { transform: translateX(21px); }
+  .switch input:checked + .track { background: var(--accent); border-color: var(--accent); }
+  .switch input:checked + .track::after { transform: translateX(18px); }
   .switch input:focus-visible + .track { box-shadow: var(--focus); }
+  .switch input:disabled + .track { opacity: .4; cursor: not-allowed; }
   /* 亮色：轨道是深色半透明，球改用卡片白，否则 --ink 会把球画成深色圆点 */
   html[data-theme="light"] .switch .track::after { background: white; }
 
@@ -617,8 +622,9 @@
   /* 长路径 / pickcode 允许在任意位置断行 */
   span.mono { overflow-wrap: anywhere; }
   /* ===== 第四批：进度条 / 失败清单 / 签到历史 / 取链结果 ===== */
-  .progress { height: 6px; border-radius: 999px; background: var(--border); overflow: hidden; }
-  .progress-fill { height: 100%; width: 0%; background: var(--accent); border-radius: inherit; transition: width .3s ease; }
+  /* Momo §5 ProgressBar：轨道 surface3、h-1.5(6px)、圆角，填充语义色，过渡 500ms */
+  .progress { height: 6px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+  .progress-fill { height: 100%; width: 0%; background: var(--accent); border-radius: inherit; transition: width 500ms ease; }
   .strm-job-text { min-width: 0; font-weight: 400; color: var(--muted); overflow-wrap: anywhere; }
   .signin-head { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; margin-bottom: var(--sp-3); }
   .signin-hint { flex: 1 1 auto; min-width: 0; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1145,7 +1151,13 @@
   /* ---------- 遮罩与弹窗 ---------- */
   .qr-overlay {
     position: fixed; inset: 0; z-index: 100; display: grid; place-items: center;
-    padding: 20px; background: var(--overlay); backdrop-filter: blur(3px);
+    padding: 20px; background: var(--overlay);
+    -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
+  }
+  /* 移动 WebView：backdrop-filter 在部分内核会导致整层不渲染（连背景一起消失），
+     降级为纯色蒙层，保证日志/查重/设置等所有确认弹窗在手机端可见 */
+  @media (max-width: 768px) {
+    .qr-overlay { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(0, 0, 0, .72); }
   }
   .qr-card {
     position: relative; width: 100%; max-width: 440px; background: var(--card);
@@ -1315,7 +1327,36 @@
 
   /* STRM：状态与主操作并进同一张卡（同一视线），结果行与说明同卡收尾 */
   .strm-pairs { min-width: 0; }
-  .strm-pairs .strm-path { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.strm-pairs-actions { margin: 0; padding: var(--sp-2) var(--pad-x); border-top: 1px solid var(--border); }
+  /* STRM 配对卡目录行：标签/按钮/路径挤在同一行，窄屏路径自动换行、完整显示 */
+  #strmList .pane > .field-row:has([data-role="src-show"]),
+  #strmList .pane > .field-row:has([data-role="tgt-show"]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center !important;
+    gap: var(--sp-2);
+  }
+  #strmList .pane > .field-row:has([data-role="src-show"]) > :first-child,
+  #strmList .pane > .field-row:has([data-role="tgt-show"]) > :first-child {
+    width: 62px !important;
+    flex: none;
+  }
+  #strmList .pane > .field-row:has([data-role="src-show"]) > [data-role],
+  #strmList .pane > .field-row:has([data-role="tgt-show"]) > [data-role] {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .strm-pairs .strm-path {
+    display: block;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+    word-break: break-all;
+    line-height: 1.5;
+    font-size: var(--fs-12);
+    color: var(--ink);
+  }
   #strmOverview { gap: var(--sp-2) var(--sp-3); font-variant-numeric: tabular-nums; }
 
   /* STRM 概览四格：桌面一排；手机压成一行 + 可展开明细 */
@@ -1414,8 +1455,9 @@
   /* 4. Switch：沿用 .switch 结构与配色，只补大号与行布局 */
   .switch-row { display: flex; align-items: center; gap: var(--sp-3); }
   .switch-lg .track { width: 48px; height: 28px; }
-  .switch-lg .track::after { width: 24px; height: 24px; }
-  .switch-lg input:checked + .track::after { transform: translateX(20px); }
+  /* 48×28 含 1px 边框，内区 46×26；球 24 外缘左 3/上 2，开态位移 18 → 左右留白各 3px、上下各 2px，均对称 */
+  .switch-lg .track::after { width: 24px; height: 24px; top: 1px; left: 2px; }
+  .switch-lg input:checked + .track::after { transform: translateX(18px); }
 
   /* 5. Badge / Tag：沿用 .pill/.chip，补齐语义变体与尺寸 */
   .pill-sm, .chip-sm { height: 18px; padding: 0 6px; font-size: var(--fs-11); }
@@ -1665,12 +1707,27 @@
     /* 第四批：<768 表格降列（修改时间 / 失败时间 / 签到详情） */
     #driveTable .col-mtime, #upFailTable .col-time { display: none; }
     #signinHistTable .col-detail { display: none; }
-    /* 方案 A：状态条只留进行中/风险；配对表降为 名称/状态 */
+    /* 方案 A：状态条只留进行中/风险 */
     .upload-statbar { gap: 6px; padding: 8px 10px; }
     #upMetricPending, #upSepPending, .upload-statbar .up-watch { display: none; }
-    .upload-map-table .col-target { display: none; }
-    .upload-map-table .col-name { width: 52%; }
-    .upload-map-table .col-status { width: 48%; }
+    /* 配对表窄屏改卡片式：名称一行、目录另起一行通栏显示，状态/操作分行排布 */
+    .upload-map-table, .upload-map-table tbody { display: block; width: 100%; }
+    .upload-map-table thead { display: none; }
+    .upload-map-table tr.upload-map-row {
+      display: grid; width: 100%;
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-areas: "name status" "target target" "ops ops";
+      gap: var(--sp-2); padding: var(--sp-3) var(--pad-x);
+      border-bottom: 1px solid var(--border);
+    }
+    .upload-map-table tr.upload-map-row td { height: auto; padding: 0; border: 0; }
+    .upload-map-table .col-name { grid-area: name; width: auto; min-width: 0; }
+    .upload-map-table .col-status { grid-area: status; width: auto; min-width: 0; justify-self: end; display: flex; align-items: center; }
+    .upload-map-table .col-target { grid-area: target; display: block; width: 100%; }
+    .upload-map-table .col-target::before { content: "上传目录"; display: block; margin-bottom: 3px; font-size: 11px; color: var(--muted); }
+    .upload-map-table .col-target .cell-ellipsis { font-size: 12px; white-space: normal; overflow: visible; text-overflow: clip; word-break: break-all; }
+    .upload-map-table .ops { grid-area: ops; width: auto; min-width: 0; justify-self: end; }
+    .upload-map-table .ops .ops-btns { justify-content: flex-end; }
     /* 任务导向：窄屏只留 仪表带+主操作 / 失败摘要 / 任务表（名称+状态） */
     .upload-top { gap: var(--sp-2); }
     .upload-main-btn { min-width: 108px; }
@@ -1753,6 +1810,20 @@
       min-width: 44px; min-height: 44px;
       padding: 0 10px;
     }
+    /* STRM 页审计：概览明细按钮与配对卡控件放大触控区到 44px，视觉样式不变 */
+    .so-toggle {
+      display: inline-flex; align-items: center;
+      min-height: 44px;
+    }
+    #strmList .field-row .btn,
+    #strmList .field-row input[data-field="name"] {
+      min-height: 44px;
+      box-sizing: border-box;
+    }
+    /* 网盘页工具按钮与账号按钮：触屏下放大到 44px 触控目标 */
+    .seg-nav > .btn { min-height: 44px; box-sizing: border-box; }
+    .seg-nav .toolbar .btn { min-height: 44px; box-sizing: border-box; }
+    .acct-btn { min-height: 44px; box-sizing: border-box; }
   }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
@@ -1806,11 +1877,12 @@
   .table-common td { padding: var(--sp-2) var(--sp-2); border-bottom: 1px solid var(--border); vertical-align: middle; }
   .table-common tr:last-child td { border-bottom: 0; }
 
-          /* 自动滚动开关：对齐 Momo（40x22 药丸，knob 16，开=accent，关=surface3） */
+          /* 自动滚动开关：与标准 .switch 同一视觉 token（40x22 药丸，knob 16，开=accent，关=surface3 + line/15 边框） */
           #lv2Root .lv2-switch-wrap { display:inline-flex; align-items:center; gap:8px; font-size:11px; color:var(--muted); }
           #lv2Root .lv2-switch { position:relative; display:inline-flex; align-items:center; height:22px; width:40px; padding:0; border-radius:999px; border:1px solid rgba(127,127,127,.15); background:var(--surface-3); cursor:pointer; transition:background-color .2s ease, border-color .2s ease; }
           #lv2Root .lv2-switch.is-on { border-color:var(--accent); background:var(--accent); }
-          #lv2Root .lv2-knob { position:absolute; left:3px; width:16px; height:16px; border-radius:999px; background:white; box-shadow:0 1px 2px rgba(0,0,0,.2); transition:transform .2s ease; }
+          #lv2Root .lv2-switch:disabled { opacity:.4; cursor:not-allowed; }
+          #lv2Root .lv2-knob { position:absolute; left:2px; width:16px; height:16px; border-radius:999px; background:white; box-shadow:var(--shadow); transition:transform .2s ease; }
           #lv2Root .lv2-switch.is-on .lv2-knob { transform:translateX(18px); }
 
   .acct-ct { margin-left:6px; padding:1px 6px; border-radius:999px; border:1px solid var(--border); font-size:10px; line-height:1.6; color:var(--muted); white-space:nowrap; cursor:help; }
@@ -1827,7 +1899,8 @@
   .mapping-manager .table tr:last-child td { border-bottom: 0; }
 
   #strmPendingDialog { z-index: 160; }
-  #uiDialog, #nameDialog { z-index: 180; }
+  /* 确认弹窗必须高于 toast(200)，避免操作反馈盖住确认框 */
+  #uiDialog, #nameDialog { z-index: 300; }
 
   /* SearchInput：36px + surface2 底 + 左侧放大镜 + 有值清除（对齐 Momo） */
   .search-input { position:relative; display:flex; align-items:center; min-width:0; }
@@ -1852,6 +1925,248 @@
   .scrollbar-thin::-webkit-scrollbar-thumb:hover, .content::-webkit-scrollbar-thumb:hover, .table-wrap::-webkit-scrollbar-thumb:hover { background:color-mix(in srgb, var(--muted) 55%, transparent); }
   @keyframes pulseSoft { 0%,100% { opacity:1; } 50% { opacity:.45; } }
   .dup-queue-row .dup-queue-dot { animation: pulseSoft 2s ease-in-out infinite; }
+
+  /* ============================================================================
+     STRM 页整页重排（Momo 三段式覆盖层）
+     仅视觉重排，DOM 结构与 JS 不动：
+       ① 页标题区 → ② 同步概览卡 → ③ 配对管理卡 → ④ 操作卡
+     ============================================================================ */
+  /* ① 页标题区：说明独占一行（主标题由全局外壳统一提供） */
+  #tab-link .page-head { flex-direction: column; align-items: flex-start; gap: 4px; }
+
+  /* 拆掉 .strm-head 的外壳，让概览 / 操作 / 任务 / 临时生成成为 .tab-stack 的直接项 */
+  #tab-link .strm-head { display: contents; }
+
+  /* 视觉顺序：概览 → 配对 → 操作 → 任务 → 临时生成 */
+  #tab-link .strm-overview,
+  #tab-link #strmOverviewEmpty { order: 1; }
+  #tab-link .strm-pairs { order: 2; }
+  #tab-link .strm-actions { order: 3; }
+  #tab-link #strmJobArea { order: 4; }
+  #tab-link #strmOnceCard { order: 5; }
+
+  /* ② 同步概览独立成卡（含空态） */
+  #tab-link .strm-overview,
+  #tab-link #strmOverviewEmpty:not([hidden]) {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: var(--density-pad) var(--pad-x);
+  }
+  #tab-link #strmOverviewEmpty:not([hidden]) { margin: 0; }
+
+  /* ③ 配对管理卡：卡头（文字 + 右上按钮）+ 下方配对子卡列表 */
+  #tab-link .tab-stack > .strm-pairs,
+  .app:has(.content > #tab-link:not([hidden])) #tab-link .seg.strm-pairs {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    row-gap: var(--sp-3);
+    flex: 0 0 auto;
+    min-height: 0;
+    overflow: visible;
+  }
+  #tab-link .strm-pairs::before {
+    content: "配对管理";
+    grid-column: 1;
+    grid-row: 1;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  #tab-link .strm-pairs-actions {
+    grid-column: 2;
+    grid-row: 1;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+  }
+  #tab-link #strmList { grid-column: 1 / -1; grid-row: 2; min-width: 0; }
+  #tab-link #strmEmpty { grid-column: 1 / -1; grid-row: 3; }
+  #tab-link #strmList > .pane {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+
+  /* ④ 操作区独立成卡：主按钮 accent 蓝底白字，次级按钮保留默认外观 */
+  #tab-link .strm-actions {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: var(--density-pad) var(--pad-x);
+  }
+  #tab-link #strmGenerateBtn {
+    background: var(--accent-deep);
+    border-color: var(--accent-deep);
+    color: var(--on-accent);
+    font-weight: 600;
+  }
+  #tab-link #strmGenerateBtn:hover {
+    background: var(--accent-strong);
+    border-color: var(--accent-strong);
+  }
+  #tab-link .strm-actions-note { flex-basis: 100%; margin-top: 4px; }
+  /* ⑤ 手机端：按需求隐藏 STRM 说明段（含配对数徽标） */
+  @media (max-width: 768px) {
+    #tab-link .strm-actions-note { display: none; }
+  }
+  /* 触屏下 Strm 页主操作与配对按钮放大到 44px 触控目标 */
+  @media (pointer: coarse) {
+    #tab-link #strmGenerateBtn,
+    #tab-link #strmOnceBtn,
+    #tab-link #strmRefreshBtn,
+    #tab-link #strmAddBtn { min-height: 44px; }
+  }
+
+  /* ============================================================================
+     六页差异化排版覆盖层（Momo 规范）
+     撤销上一版"全站统一三段式模板"：观感仍是 Momo（同 token、同组件外观），
+     但每页按自身核心任务各用一套版式，互不套用。
+     仅做视觉重排：DOM / 文案 / id / class / aria / JS 全部不动；
+     选择器一律带 #tab-XXX 提特异性，页间互不干扰。
+     保留：上方 Strm 页覆盖层（定稿标杆）、日志页既有终端流结构。
+     ============================================================================ */
+
+  /* ---------------------------------------------------------------------------
+     ① 网盘 #tab-drive —— 文件浏览器：路径条常驻，文件表占满主视野
+     版式：页头说明 → sticky 路径工具条 → 文件表格 → 取链结果
+     --------------------------------------------------------------------------- */
+  #tab-drive > .tab-stack > .seg-nav {
+    order: 1;
+    /* 长列表滚动时路径始终可见：贴住内容区顶部 */
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--card);
+    border-bottom-color: var(--border-strong);
+  }
+  /* 文件表为主体：高度由既有弹性链分配，表格卡自身管滚动，这里不加强制内距 */
+  #tab-drive > .tab-stack > .drive-list {
+    order: 2;
+  }
+  /* 取链结果出现在列表之后，符合"取链后看结果" */
+  #tab-drive > .tab-stack > #driveLinkSlot {
+    order: 3;
+  }
+
+  /* ---------------------------------------------------------------------------
+     ② 上传 #tab-upload —— 任务监控看板：状态数字醒目 → 任务表 → 配对辅助
+     --------------------------------------------------------------------------- */
+  #tab-upload > .tab-stack > .upload-head {
+    order: 1;
+    padding: var(--density-pad) var(--pad-x);
+  }
+  /* 状态数字：等宽 + 加粗 + 放大，一眼可读（tabular-nums 由全局规则提供） */
+  #tab-upload .upload-head .up-metric b {
+    font-family: var(--font-mono);
+    font-size: 18px;
+    font-weight: 700;
+  }
+  #tab-upload .upload-head .up-dot {
+    width: 9px;
+    height: 9px;
+  }
+  #tab-upload .upload-head .up-dot.on {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 16%, transparent);
+  }
+  /* 失败区：danger 描边 + 极低底色，保持"描边危险"语义，不做实心红 */
+  #tab-upload .upload-head .upload-fails {
+    border-color: var(--danger-edge-soft);
+    background: color-mix(in srgb, var(--danger) 5%, var(--card));
+  }
+  #tab-upload .upload-head .upload-fails .up-fails-title {
+    color: var(--err);
+  }
+  #tab-upload > .tab-stack > .upload-tasks {
+    order: 2;
+  }
+  /* 配对是辅助入口：视觉弱化（次要文字色），放最下方；自带标题，不加伪元素卡头 */
+  #tab-upload > .tab-stack > .mapping-brief {
+    order: 3;
+  }
+  #tab-upload > .tab-stack > .mapping-brief .mapping-brief-title {
+    font-weight: 500;
+    color: var(--muted);
+  }
+
+  /* ---------------------------------------------------------------------------
+     ③ 签到 #tab-signin —— 单动作卡：今日状态 + 立即签到是主角，历史次要
+     --------------------------------------------------------------------------- */
+  #tab-signin > .tab-stack > .signin-status {
+    order: 1;
+    padding: var(--sp-4) var(--pad-x);
+  }
+  #tab-signin .signin-status .signin-status-title {
+    font-size: var(--fs-16);
+  }
+  #tab-signin .signin-status #signinNowBtn {
+    min-width: 116px;
+    font-weight: 600;
+  }
+  #tab-signin .signin-status .signin-meta {
+    color: var(--muted);
+    font-size: 12px;
+  }
+  /* 历史记录表次要，放下方；card-flush 自管表格，不加强制内距 */
+  #tab-signin > .tab-stack > .signin-hist {
+    order: 2;
+  }
+
+  /* ---------------------------------------------------------------------------
+     ④ 日志 #tab-records —— 终端日志流
+     Momo 规范中日志页已有专门设计（列宽/字号/颜色、桌面 row 布局、列表 flex:1），
+     本页已对齐，保持其自身的终端流结构，不做 order 重排、不改列宽与配色。
+     --------------------------------------------------------------------------- */
+
+  /* ---------------------------------------------------------------------------
+     ⑤ 查重 #tab-dup —— 扫描工作台：主操作并排 → 结果列表 → 折叠维护/队列
+     --------------------------------------------------------------------------- */
+  #tab-dup > .tab-stack > .dup-head {
+    order: 1;
+  }
+  /* 扫描 / 批量处理是主操作：并排醒目；「维护」折叠保持弱化 */
+  #tab-dup .dup-head .btn.primary,
+  #tab-dup .dup-head #dupGlobalBtn {
+    min-width: 104px;
+    font-weight: 600;
+  }
+  #tab-dup > .tab-stack > .dup-list {
+    order: 2;
+  }
+  #tab-dup > .tab-stack > .dup-orphans,
+  #tab-dup > .tab-stack > #dupSuppress,
+  #tab-dup > .tab-stack > .dup-recent,
+  #tab-dup > .tab-stack > #dupAuditBox {
+    order: 3;
+  }
+
+  /* ---------------------------------------------------------------------------
+     ⑥ 设置 #tab-settings —— 分组表单：多组卡片纵向排列，危险区警示，保存栏置底
+     --------------------------------------------------------------------------- */
+  #tab-settings > .tab-stack > .settings-group {
+    order: 1;
+  }
+  /* 保存条已由全局规则 position:fixed 悬浮置底（比 sticky 更可靠、且留出了底部安全区），
+     这里只固定其视觉顺序，不再改成 sticky 以免破坏既有的居中悬浮布局。 */
+  #tab-settings > .tab-stack > #settingsSaveBar {
+    order: 2;
+  }
+
+  /* ---------------------------------------------------------------------------
+     触屏主按钮 44px（无障碍底线，非版式模板）
+     --------------------------------------------------------------------------- */
+  @media (pointer: coarse) {
+    #tab-drive #mkdirBtn,
+    #tab-upload #uploadMainBtn,
+    #tab-signin #signinNowBtn,
+    #tab-dup #dupScanBtn,
+    #tab-settings #saveAllBtn { min-height: 44px; }
+  }
 </style>
 </head>
 <body>
@@ -1904,6 +2219,7 @@
         <button class="acct-btn" id="acctBtn" onclick="toggleAcctMenu(event)" aria-haspopup="true" aria-expanded="false" title="账号">
           <span class="acct-avatar" id="acctAvatar">?</span>
           <span class="acct-label" id="acctLabel" title="未登录">未登录</span>
+          <span class="badge neutral acct-ct" id="acctCtBadge" hidden title="登录所用客户端"></span>
         </button>
         <div class="acct-menu" id="acctMenu" hidden>
           <div class="acct-head">
@@ -2019,8 +2335,8 @@
           <div class="dup-dialog-list" id="dupBatchRows"></div>
           <div class="dup-batch-scope">
             <label><input type="radio" name="dupBatchScope" value="local" onchange="dupBatchScopeChanged()"> 仅删本地（网盘文件保留）</label>
-            <label id="dupBatchCloudLabel"><input type="radio" name="dupBatchScope" value="cloud" onchange="dupBatchScopeChanged()"> 本地和网盘都删（走反向删除）</label>
-            <p class="muted" id="dupBatchCloudNote" hidden style="font-size:12px">当前未开启反向删除，无法连带删除网盘</p>
+            <label id="dupBatchCloudLabel"><input type="radio" name="dupBatchScope" value="cloud" onchange="dupBatchScopeChanged()"> 本地和网盘都删（联动删网盘）</label>
+            <p class="muted" id="dupBatchCloudNote" hidden style="font-size:12px">当前未开启联动删网盘，无法连带删除网盘</p>
           </div>
           <label class="muted" for="dupBatchPhrase" style="font-size:12px">请输入「确认删除」以继续</label>
           <input class="input" id="dupBatchPhrase" style="width:100%;margin-top:var(--sp-2)" autocomplete="off" oninput="dupBatchValidate()">
@@ -2053,8 +2369,8 @@
           <div class="dup-global-foot">
           <div class="dup-batch-scope">
             <label><input type="radio" name="dupGlobalScope" value="local" onchange="dupGlobalScopeChanged()"> 仅删本地（网盘文件保留）</label>
-            <label id="dupGlobalCloudLabel"><input type="radio" name="dupGlobalScope" value="cloud" onchange="dupGlobalScopeChanged()"> 本地和网盘都删（走反向删除）</label>
-            <p class="muted" id="dupGlobalCloudNote" hidden style="font-size:12px">当前未开启反向删除，无法连带删除网盘</p>
+            <label id="dupGlobalCloudLabel"><input type="radio" name="dupGlobalScope" value="cloud" onchange="dupGlobalScopeChanged()"> 本地和网盘都删（联动删网盘）</label>
+            <p class="muted" id="dupGlobalCloudNote" hidden style="font-size:12px">当前未开启联动删网盘，无法连带删除网盘</p>
           </div>
           <label class="muted" for="dupGlobalPhrase" style="font-size:12px">请输入「确认删除」以继续</label>
           <input class="input" id="dupGlobalPhrase" style="width:100%;margin-top:var(--sp-2)" autocomplete="off" oninput="dupGlobalValidate()">
@@ -2167,7 +2483,7 @@
                 </div>
                 <div class="empty-state empty-no-match" id="upFailEmpty" hidden>
                   <div class="empty-title">还没有失败记录</div>
-                  <div class="empty-desc">当前上传队列没有失败的条目。</div>
+                  <div class="empty-desc">当前上传列表没有失败的条目。</div>
                 </div>
               </div>
             </div>
@@ -2271,7 +2587,13 @@
             <div id="strmList"></div>
             <div class="empty-state empty-no-data" id="strmEmpty" hidden>
               <div class="empty-title">还没有配对</div>
-              <div class="empty-desc">点「添加配对」→ 选 115 目录 → 选输出目录 → 点「生成 STRM（全量）」。</div>
+              <div class="empty-desc">点「添加配对」→ 选 115 目录 → 选输出目录 → 点「生成 STRM（全部）」。</div>
+            </div>
+            <div class="toolbar strm-pairs-actions">
+              <button class="btn primary" id="strmAddBtn" onclick="addStrmCard()">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                添加配对
+              </button>
             </div>
           </div>
           <div class="seg ui-card strm-head">
@@ -2297,13 +2619,9 @@
               </div>
               <button class="so-toggle" id="strmStatsToggle" type="button" aria-expanded="false" aria-controls="strmOverview" onclick="toggleStrmOverview()">明细</button>
             </div>
-            <p class="strm-overview-empty" id="strmOverviewEmpty" hidden>还没有同步记录，点「生成 STRM（全量）」开始</p>
+            <p class="strm-overview-empty" id="strmOverviewEmpty" hidden>还没有同步记录，点「生成 STRM（全部）」开始</p>
             <div class="toolbar strm-actions">
-              <button class="btn primary" id="strmAddBtn" onclick="addStrmCard()">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-                添加配对
-              </button>
-              <button class="btn" id="strmGenerateBtn" onclick="withBusy(this,()=>runStrmSync())">生成 STRM（全量）</button>
+              <button class="btn" id="strmGenerateBtn" onclick="withBusy(this,()=>runStrmSync())">生成 STRM（全部）</button>
               <button class="btn" id="strmOnceBtn" onclick="toggleOnceCard('strmOnceCard')">临时生成一次</button>
               <button class="btn" id="strmRefreshBtn" onclick="refreshStrmPage()">刷新</button>
               <p class="seg-note strm-actions-note">STRM（播放文件，.strm）只在本地生成播放链接，媒体文件仍留在 115 网盘。<span id="strmHelp"></span></p>
@@ -2482,7 +2800,7 @@
                 <div class="setting-desc">哪些后缀的文件会上传并生成 STRM，用英文逗号分隔</div>
               </div>
               <div class="setting-control" style="flex:0 1 260px;min-width:0">
-                <input class="input mono" type="text" id="mediaExtensions" placeholder=".mp4,.mkv,.ts,.iso,…" autofocus onchange="markDirty('upload')" style="width:100%">
+                <input class="input mono" type="text" id="mediaExtensions" placeholder=".mp4,.mkv,.ts,.iso,…" onchange="markDirty('upload')" style="width:100%">
               </div>
             </div>
             <div class="setting-row">
@@ -2491,13 +2809,13 @@
                 <div class="setting-desc">配合「附属文件」开关生效：这些后缀会一起上传、一起生成 STRM</div>
               </div>
               <div class="setting-control" style="flex:0 1 260px;min-width:0">
-                <input class="input mono" type="text" id="sidecarExtensions" placeholder=".nfo,.jpg,.jpeg,.png,.srt,.ass,…" autofocus onchange="markDirty('upload')" style="width:100%">
+                <input class="input mono" type="text" id="sidecarExtensions" placeholder=".nfo,.jpg,.jpeg,.png,.srt,.ass,…" onchange="markDirty('upload')" style="width:100%">
               </div>
             </div>
             <div class="setting-row">
             <div class="setting-main">
             <div class="setting-label">身份冲突</div>
-            <div class="setting-desc">可以和「反向删除」同时打开：正在重传的文件会被跳过，等传完再处理</div>
+            <div class="setting-desc">可以和「联动删网盘」同时打开：正在重传的文件会被跳过，等传完再处理</div>
             </div>
             <div class="setting-control">
             <select id="upConflict" onchange="markDirty('upload')">
@@ -2552,7 +2870,7 @@
                 <div class="setting-desc">STRM 里用的地址，不填会自动检测。只需填地址，端口沿用「播放代理端口」</div>
               </div>
               <div class="setting-control" style="flex:0 1 320px;min-width:0;flex-wrap:wrap">
-                <input class="input mono" type="text" id="strmBaseUrl" placeholder="留空自动检测" title="留空自动检测；公网播放填外网可访问地址，如 https://nas.example.com" autofocus onchange="markDirty('strm')" style="width:100%">
+                <input class="input mono" type="text" id="strmBaseUrl" placeholder="留空自动检测" title="留空自动检测；公网播放填外网可访问地址，如 https://nas.example.com" onchange="markDirty('strm')" style="width:100%">
                 <div class="muted" id="strmRelayHint" style="font-size:12px"></div>
                 <div class="muted" id="strmOutboundHint" style="font-size:12px"></div>
               </div>
@@ -2583,11 +2901,11 @@
             </div>
             <div class="setting-row">
               <div class="setting-main">
-                <div class="setting-label">增量生成</div>
+                <div class="setting-label">只生成新增</div>
                 <div class="setting-desc">开启：只处理新增和改过的并清理多余 STRM；关闭：只补齐缺失，不清理。</div>
               </div>
               <div class="setting-control">
-                <label class="switch" title="增量生成">
+                <label class="switch" title="只生成新增">
                   <input type="checkbox" id="strmIncremental" onchange="markDirty('strm')">
                   <span class="track"></span>
                 </label>
@@ -2621,7 +2939,7 @@
             <div class="setting-row strm-guard" id="strmReverseRow">
               <div class="setting-main">
                 <div class="strm-reverse-head" title="删掉本地 STRM，网盘对应的媒体文件和它的字幕、海报会一起删（进 115 回收站，能找回）；同目录的剧集封面只在这个目录一集不剩时才清；程序自己删的会跳过。">
-                  <span class="strm-reverse-title">反向删除</span>
+                  <span class="strm-reverse-title">联动删网盘</span>
                   <span class="pill" id="strmReverseBadge">已关闭</span>
                 </div>
                 <div class="muted strm-reverse-desc" id="strmReverseDesc">关闭：删本地 STRM 不会动网盘文件。</div>
@@ -2658,7 +2976,7 @@
             <div class="setting-row">
               <div class="setting-main">
                 <div class="setting-label">版本</div>
-                <div class="setting-desc"><span id="appVersion">v2.0.7</span></div>
+                <div class="setting-desc"><span id="appVersion">v2.1.0</span></div>
               </div>
               <div class="setting-control">
                 <button class="btn btn-sm" id="hotfixMiniBtn" onclick="hotfixMiniClick()" title="检查并应用功能更新（免 fpk）">检查功能更新</button>
@@ -2687,10 +3005,12 @@
           #lv2Root .lv2-seg button { background:transparent; border:0; padding:4px 10px; font-size:12px; color:inherit; cursor:pointer; }
           #lv2Root .lv2-seg button.on { background:var(--accent,#4c8dff); color:#fff; }
           #lv2Root .lv2-search { margin-left:auto; width:260px; max-width:100%; padding:5px 10px; border:1px solid var(--line,#333); border-radius:8px; background:transparent; color:inherit; font-size:12px; }
+          /* 按需求移除日志页搜索栏；保留 DOM 以兼容现有 JS 引用 */
+          #lv2Root .search-input { display: none !important; }
           #lv2Root .lv2-card { overflow:hidden; }
           #lv2Root .lv2-head { display:flex; justify-content:space-between; align-items:center; gap:var(--sp-2); padding:10px 16px; border-bottom:1px solid var(--border); font-size:11px; color:var(--muted); }
           #lv2Root .lv2-badge { display:inline-block; padding:1px 6px; border-radius:6px; font-size:10px; border:1px solid currentColor; }
-          #lv2Root .lv2-body { height:calc(100vh - 300px); min-height:360px; overflow-y:auto; padding:8px 0.75rem; background:color-mix(in srgb, var(--bg,#111) 60%, transparent); scrollbar-width:thin; scrollbar-color:var(--line,#444) transparent; }
+          #lv2Root .lv2-body { height:calc(100vh - 390px); min-height:300px; overflow-y:auto; padding:8px 0.75rem; background:color-mix(in srgb, var(--bg,#111) 60%, transparent); scrollbar-width:thin; scrollbar-color:var(--line,#444) transparent; }
           #lv2Root .lv2-body::-webkit-scrollbar { width:7px; height:7px; }
           #lv2Root .lv2-body::-webkit-scrollbar-thumb { background:color-mix(in srgb, var(--line,#444) 40%, transparent); border-radius:999px; }
           #lv2Root .lv2-body::-webkit-scrollbar-thumb:hover { background:color-mix(in srgb, var(--line,#444) 65%, transparent); }
@@ -2703,7 +3023,7 @@
           #lv2Root .lv2-lv.lv-warn { color:#d9a300; border-color:rgba(217,163,0,.28); background:rgba(217,163,0,.12); }
           #lv2Root .lv2-lv.lv-error { color:#e5484d; border-color:rgba(229,72,77,.28); background:rgba(229,72,77,.12); }
           #lv2Root .lv2-src { font-size:10px; color:var(--muted,#9a9a9a); opacity:.5; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-          #lv2Root .lv2-msg { font-family:ui-monospace,Menlo,Consolas,"Liberation Mono",monospace; color:color-mix(in srgb, var(--ink,#e6e6e6) 80%, transparent); white-space:pre-wrap; word-break:break-word; }
+          #lv2Root .lv2-msg { font-family:var(--font-ui); font-size:12.5px; letter-spacing:.3px; line-height:1.7; color:color-mix(in srgb, var(--ink,#e6e6e6) 80%, transparent); white-space:pre-wrap; word-break:break-word; }
           #lv2Root .lv2-empty { padding:34px 0.75rem; text-align:center; font-size:12px; color:var(--muted,#9a9a9a); }
           #lv2Root .lv2-empty .ico { font-size:22px; opacity:.6; display:block; margin-bottom:8px; }
           #lv2Root .lv2-empty .sub { font-size:11px; opacity:.7; margin-top:4px; }
@@ -2711,28 +3031,48 @@
           #lv2Root .lv2-skeleton i { display:block; height:14px; border-radius:4px; background:linear-gradient(90deg, rgba(127,127,127,.10) 0%, rgba(127,127,127,.22) 50%, rgba(127,127,127,.10) 100%); background-size:200% 100%; animation:lv2Shimmer 1.4s ease infinite; }
           @keyframes lv2Shimmer { 0% { background-position:200% 0; } 100% { background-position:-200% 0; } }
           #lv2Root .lv2-foot { display:flex; justify-content:space-between; gap:var(--sp-2); padding:var(--sp-2) var(--sp-4) 0; font-size:11px; color:var(--muted,#9a9a9a); opacity:.75; flex-wrap:wrap; }
-          @media (max-width:768px){ #lv2Root .lv2-row { grid-template-columns:62px 46px minmax(0,1fr); } #lv2Root .lv2-src { display:none; } }
+          @media (max-width:768px){ #lv2Root .lv2-row { grid-template-columns:58px 44px 42px minmax(0,1fr); gap:var(--sp-1); } }
+          /* 日志页重设计：概览 + 运行/操作维度 + 来源徽标（Momo） */
+          #lv2Root .lv2-overview { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:var(--sp-2); margin-bottom:var(--sp-2); }
+          #lv2Root .lv2-ov { display:flex; flex-direction:column; gap:2px; min-width:0; padding:var(--sp-3); background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); }
+          #lv2Root .lv2-ov-num { font-size:20px; font-weight:600; line-height:1.2; font-variant-numeric:tabular-nums; color:var(--ink); }
+          #lv2Root .lv2-ov-label { font-size:11px; color:var(--muted); }
+          #lv2Root .lv2-ov.is-run .lv2-ov-num { color:var(--accent,#4c8dff); }
+          #lv2Root .lv2-ov.is-op .lv2-ov-num { color:#26a269; }
+          #lv2Root .lv2-ov.is-warn .lv2-ov-num { color:#d9a300; }
+          #lv2Root .lv2-kind-dot { display:inline-block; width:6px; height:6px; border-radius:50%; margin-right:5px; vertical-align:middle; background:var(--accent,#4c8dff); }
+          #lv2Root .lv2-kind-dot.op { background:#26a269; }
           @media (max-width:520px){
+            #lv2Root .lv2-overview { grid-template-columns:repeat(2,minmax(0,1fr)); }
             #lv2Root .lv2-toolbar { gap:var(--sp-1); }
             #lv2Root .lv2-search { order:-1; margin-left:0; width:100%; }
             #lv2Root .lv2-seg { max-width:100%; overflow-x:auto; }
             #lv2Root .lv2-seg button { padding:3px 6px; font-size:11px; }
-            #lv2Root .lv2-body { height:calc(100vh - 470px); min-height:240px; }
+            #lv2Root .lv2-body { height:calc(100vh - 590px); min-height:200px; }
           }
         </style>
-        <div class="page-head"><p class="page-desc">查看运行日志；按级别、来源、关键词筛选。</p></div>
+        <div class="page-head"><p class="page-desc">查看应用全部运行过程与操作记录；按运行/操作、级别、来源筛选。</p></div>
         <div id="lv2Root">
           <div class="lv2-toolbar">
+            <div class="lv2-seg" id="lv2Kind" role="group" aria-label="运行或操作">
+              <button data-v="all" class="on">全部</button><button data-v="run">运行</button><button data-v="op">操作</button>
+            </div>
             <div class="lv2-seg" id="lv2Level" role="group" aria-label="级别">
               <button data-v="all" class="on">全部</button><button data-v="info">INFO</button><button data-v="warn">WARN</button><button data-v="error">ERROR</button><button data-v="debug">DEBUG</button>
             </div>
             <div class="lv2-seg" id="lv2Source" role="group" aria-label="来源">
-              <button data-v="all" class="on">全部</button><button data-v="SYSTEM">系统</button><button data-v="UPLOAD">上传</button><button data-v="STRM">STRM</button><button data-v="LINK">取链</button><button data-v="CONFIG">配置</button>
+              <button data-v="all" class="on">全部</button><button data-v="SYSTEM">系统</button><button data-v="UPLOAD">上传</button><button data-v="STRM">STRM</button><button data-v="SYNC">同步</button><button data-v="WATCH">监听</button><button data-v="LINK">取链</button><button data-v="CHECKIN">签到</button><button data-v="DUP">查重</button><button data-v="RISK">风控</button><button data-v="CONFIG">配置</button>
             </div>
             <span class="search-input" style="width:260px;max-width:100%"><svg class="search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input class="lv2-search" id="lv2Search" type="search" placeholder="搜索消息…"><button type="button" class="search-clear" hidden aria-label="清除搜索">×</button></span>
             <button class="btn btn-sm" id="lv2LiveBtn">暂停</button>
             <button class="btn btn-sm" id="lv2ExportBtn">导出</button>
             <button class="btn btn-sm btn-danger" id="lv2ClearBtn">清空</button>
+          </div>
+          <div class="lv2-overview" aria-label="日志概览">
+            <div class="lv2-ov" title="日志记录中的真实总条数"><span class="lv2-ov-num" id="lv2OvTotal">0</span><span class="lv2-ov-label">全部日志</span></div>
+            <div class="lv2-ov is-run" title="按当前已加载的日志统计"><span class="lv2-ov-num" id="lv2OvRun">0</span><span class="lv2-ov-label">自动运行（已加载）</span></div>
+            <div class="lv2-ov is-op" title="按当前已加载的日志统计"><span class="lv2-ov-num" id="lv2OvOp">0</span><span class="lv2-ov-label">手动操作（已加载）</span></div>
+            <div class="lv2-ov is-warn" title="按当前已加载的日志统计"><span class="lv2-ov-num" id="lv2OvWarn">0</span><span class="lv2-ov-label">警告 / 错误（已加载）</span></div>
           </div>
           <p class="seg-note" id="lv2Degraded" hidden style="color:#e5a00d">历史日志迁移未完成，当前仅显示新日志。</p>
           <div class="lv2-card ui-card">
@@ -2744,7 +3084,7 @@
             </div>
             <div class="lv2-body" id="lv2Body" aria-live="polite" aria-relevant="additions"><div class="lv2-skeleton"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
           </div>
-          <div class="lv2-foot"><span>显示最近 1500 条 · 每 2 秒拉取增量</span><span>写入 logs/app.log · 5MB 轮转 · 最多三份（.1/.2）</span></div>
+          <div class="lv2-foot"><span>覆盖上传 / STRM / 同步 / 监听 / 签到 / 查重 / 配置等运行与操作 · 「全部日志」为记录总数，缓冲最多 1500 条</span><span>每 2 秒拉取新内容 · 写入 logs/app.log</span></div>
         </div>
         <div class="tab-stack records-stack">
           <div class="log-head page-head">
@@ -2861,7 +3201,7 @@
             </div>
           </details>
           <details class="fold dup-orphans" id="dupSuppress" hidden ontoggle="onDupSuppressToggle(this)">
-            <summary><span id="dupSuppressNote">抑制清单</span> <span class="dup-orphans-toggle">查看</span></summary>
+            <summary><span id="dupSuppressNote">排除清单</span> <span class="dup-orphans-toggle">查看</span></summary>
             <p class="muted" id="dupSuppressIntro" style="margin:var(--sp-2) 0 0 0;font-size:12px">这里是被删除过的 STRM 记录：有它在，同步时不会再把这些文件生成回来，也不会再出现在查重提示里。移除记录不会删除网盘文件。</p>
             <div class="field-row" id="dupSuppressTools" style="margin-top:var(--sp-2);gap:var(--sp-2);align-items:center">
               <span class="search-input" style="flex:1 1 220px;min-width:0"><svg class="search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="dupSuppressSearch" type="search" placeholder="按路径筛选…" oninput="renderDupSuppressList()"><button type="button" class="search-clear" hidden aria-label="清除搜索">×</button></span>
@@ -2879,7 +3219,7 @@
           <div class="dup-recent" id="dupRecent" aria-live="polite"></div>
           <div class="seg seg-flat" id="dupAuditBox" hidden>
             <div class="dup-actions">
-              <b>处理队列</b><span class="muted" id="dupQueueMeta">每 2 秒自动刷新</span><span class="grow"></span>
+              <b>处理列表</b><span class="muted" id="dupQueueMeta">每 2 秒自动刷新</span><span class="grow"></span>
               <button class="btn btn-sm" onclick="loadDupQueue()">刷新</button>
             </div>
             <div id="dupQueueActive" class="dup-queue-active"></div>
@@ -5466,7 +5806,7 @@ function showNotice(msg, title, okText){
   });
 }
 /* 一次确认、不要求打字；用于「可恢复或影响面小」的动作。 */
-/* 清空查重历史：只清扫描结果与审计，不动抑制清单与上传台账 */
+/* 清空查重历史：只清扫描结果与审计，不动排除清单与上传记录 */
 async function clearDupHistory(){
   const btn = el("dupClearHistoryBtn");
   if (btn) btn.disabled = true;
@@ -5478,7 +5818,7 @@ async function clearDupHistory(){
   const ok = await confirmAction({
     title: "清空查重历史",
     desc: "将清空：查重结果 " + (d.groups || 0) + " 组、" + (d.files || 0) + " 个文件；审计 " + (d.audit || 0) + " 条。\n" +
-      "不会动抑制清单（" + (d.suppress || 0) + " 条）和上传台账；删除记录也不会被清。\n" +
+      "不会动排除清单（" + (d.suppress || 0) + " 条）和上传记录；删除记录也不会被清。\n" +
       "审计记录清空后不可恢复。",
     okText: "清理",
   });
@@ -5544,11 +5884,12 @@ function clientTypeHint(name, raw){
     "。不同客户端在取链、下载链接等能力上可能不同；若遇到取链失败或播放异常，可在「登录 / 切换账号」里换一种客户端重新扫码。";
 }
 function renderAccount(d){
-  const av=el("acctAvatar"), nm=el("acctName"), sub=el("acctSub"), lab=el("acctLabel"), btn=el("acctBtn"), ctEl=el("acctClientLine");
+  const av=el("acctAvatar"), nm=el("acctName"), sub=el("acctSub"), lab=el("acctLabel"), btn=el("acctBtn"), ctEl=el("acctClientLine"), ctBadge=el("acctCtBadge");
   if (!d || !d.authenticated){
     av.textContent="?"; nm.textContent="未登录"; nm.title="未登录";
     if (lab){ lab.textContent="未登录"; lab.title="未登录"; }
     if (ctEl){ ctEl.hidden=true; ctEl.textContent=""; }
+    if (ctBadge){ ctBadge.hidden=true; ctBadge.textContent=""; }
     if (btn) btn.title="账号 · 未登录";
     sub.textContent="115 网盘助手 · 点登录";
     return;
@@ -5562,15 +5903,20 @@ function renderAccount(d){
   const ctName = clientTypeName(rawCt);
   const hint = ctName ? clientTypeHint(ctName, rawCt) : "";
   if (lab){ lab.textContent=fullName; lab.title=fullName; }
+  const ctLineText = ctName ? "登录客户端：" + ctName : "";
   if (ctEl){
-    if (ctName){ ctEl.hidden=false; ctEl.textContent=ctName; ctEl.title=hint; }
+    if (ctName){ ctEl.hidden=false; ctEl.textContent=ctLineText; ctEl.title=hint; }
     else { ctEl.hidden=true; ctEl.textContent=""; }
   }
-  if (btn) btn.title="账号 · "+fullName;
+  // 右上角账号按钮徽标：直接可见当前登录客户端；无客户端信息时隐藏
+  if (ctBadge){
+    if (ctName){ ctBadge.hidden=false; ctBadge.textContent=ctName; ctBadge.title=hint; }
+    else { ctBadge.hidden=true; ctBadge.textContent=""; }
+  }
+  if (btn) btn.title="账号 · "+fullName+(ctName ? " · "+ctName : "");
   const mode = d.auth_mode==="open" ? "令牌登录" : d.auth_mode==="cookie" ? "扫码登录" : "已登录";
   sub.textContent = "115 网盘助手 · "+mode;
   sub.title = "";
-  if (ctEl){ if (ctName){ ctEl.hidden=false; ctEl.textContent="登录客户端：" + ctName; ctEl.title=hint; } else { ctEl.hidden=true; ctEl.textContent=""; } }
 }
 function acctLogin(){ closeAcct(); openQr(); }
 async function acctLogout(){
@@ -5600,6 +5946,15 @@ async function updateStatusCapsule(){
   const act = ud ? (Number(ud.active)||0) : 0, pend = ud ? (Number(ud.pending)||0) : 0;
   const cu=el("capUpload"); cu.textContent = (act+pend)>0 ? `⇧ 上传 ${act}${pend>0?`+${pend}`:""}` : ""; cu.hidden = (act+pend)===0; if((act+pend)>0) segs++;
   updateMainAction(act, pend);
+  // C1：停在上传页时，统计栏复用这同一份 upload_status 刷新；否则只有进页那一次 uploadStatus() 写过，
+  // 之后「进行中/待处理/风险」冻结旧值，和顶部胶囊实时值矛盾。
+  const upTab = el("tab-upload");
+  if (ud && upTab && !upTab.hidden){
+    bumpStat("upStatActive", act);
+    bumpStat("upStatPending", pend);
+    const upDot = el("upDot"); if (upDot) upDot.classList.toggle("on", act > 0);
+    void refreshUploadFailures({ onlyIfChanged: true });   // 数量没变就不重渲染表格，避免打断正在点「重试/忽略」的用户
+  }
   const rk = (ud && ud.risk) || (w && w.success && w.data && w.data.risk) || null;
   const cr=el("capRisk");
   if(rk && rk.limited){ const min=Math.ceil((rk.remaining_ms||0)/60000); cr.textContent=`🛡 风控暂停 ${min}分`; cr.hidden=false; segs++; }
@@ -5696,6 +6051,17 @@ async function boot(){
   });
 
   setInterval(pollLog, 4000);
+  // C4：签到/STRM 投影卡自身没有轮询，停在页上时后台完成签到或对比也不会更新。
+  // 只刷新「只读」数据，不重渲染配对卡片（避免覆盖未保存的编辑）。
+  function refreshPassiveTabData(){
+    if (document.hidden) return;
+    const si = el("tab-signin"), lk = el("tab-link");
+    if (si && !si.hidden) refreshSigninStatus();
+    if (lk && !lk.hidden) void loadProjectionCompare();
+  }
+  setInterval(refreshPassiveTabData, 60000);
+  document.addEventListener("visibilitychange", function(){ if (!document.hidden) refreshPassiveTabData(); });
+  window.addEventListener("focus", refreshPassiveTabData);
   // 页面隐藏时停止处理队列轮询；回到前台且仍在查重页时立即拉一次再恢复。
   document.addEventListener("visibilitychange", () => {
     if (document.hidden){ stopDupQueuePoll(); return; }
@@ -5729,10 +6095,7 @@ document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{
   if (b.dataset.tab === "settings"){ loadMappings(); loadExtensions(); loadStrmMappings(); startStrmDeletePoll(); startWatchPolling(); }
   if (b.dataset.tab === "link"){ loadStrmMappings(); startStrmDeletePoll(); void resumeStrmJob(); void loadRetransfer(); void loadProjectionCompare(); }
   if (b.dataset.tab === "signin"){ refreshSigninRange(); refreshSigninStatus(); }
-  // T7：autofocus 只对初始可见元素生效；切到含文本输入的面板时聚焦首个主输入
-  const paneEl = el("tab-"+b.dataset.tab);
-  const firstInput = paneEl ? paneEl.querySelector('input[type="text"], input[type="password"], input[type="search"]') : null;
-  if (firstInput && !firstInput.disabled) firstInput.focus({ preventScroll: true });
+  // 不再自动聚焦输入框：避免切到设置页时手机弹出输入法；用户手动点输入框才聚焦
 });
 
 /* ---- 日志页：纯运行日志流；进入页时拉一次并吸附底部 ---- */
@@ -6124,6 +6487,8 @@ async function loadDirPreview(dirId) {
   const items = r.data.items || [];
   const dirs = items.filter(function (i) { return i && i.is_dir; });
   const files = items.filter(function (i) { return i && !i.is_dir; });
+  // C3：后端目录项 size 恒为 0，bytes 只是本目录直属文件之和，子目录下的大小无法在纯前端拿到；
+  // 因此不写「合计」，避免把「直属文件大小」误当成整棵目录的总量。
   const bytes = files.reduce(function (sum, i) { return sum + (Number(i.size) || 0); }, 0);
   const LIMIT = 15;
   const shown = items.slice(0, LIMIT);
@@ -6134,8 +6499,11 @@ async function loadDirPreview(dirId) {
         escAttr(i.name || "") + '">' + esc(i.name || "") + '</span>' +
       '<span class="muted" style="flex:none">' + (i.is_dir ? "" : fmtSize(i.size)) + '</span></div>';
   }).join("");
+  const sizeText = dirs.length
+    ? '直属文件 ' + fmtSize(bytes) + '（不含子目录）'
+    : '共 ' + fmtSize(bytes);
   const summary = '<div style="margin-bottom:4px"><b>共 ' + items.length + ' 项</b>：' +
-    files.length + ' 个文件 · ' + dirs.length + ' 个子目录 · 合计 <b>' + fmtSize(bytes) + '</b></div>';
+    files.length + ' 个文件 · ' + dirs.length + ' 个子目录 · ' + sizeText + '</div>';
   const more = items.length > shown.length
     ? '<div class="muted" style="margin-top:4px">还有 ' + (items.length - shown.length) + ' 项未显示</div>'
     : "";
@@ -6489,7 +6857,7 @@ async function saveUploadCfg(opts){
   };
   // 重传覆盖 × 反向删除可同开；这里只提示一句现状
   if (updates.upload_conflict_policy === "reupload" && cfgSnapshot.strm_reverse_delete === true){
-    console.warn("[STRM] 重传覆盖与反向删除同时开启：两者可同开；反向删除会直接删网盘，程序自己删的会跳过");
+    console.warn("[STRM] 重传覆盖与联动删网盘同时开启：两者可同开；联动删网盘会直接删网盘，程序自己删的会跳过");
   }
   const r = await call("save_config", "POST", updates);
   if (r.success){ cfgSnapshot.upload_conflict_policy = updates.upload_conflict_policy; clearDirty("upload", opts && opts.silent); hideErrorBar("upload"); return { ok:true }; }
@@ -6571,8 +6939,8 @@ function renderStrmReverseBadge(on){
   b.textContent = enabled ? "已开启" : "已关闭";
   b.className = "pill" + (enabled ? " bad" : "");
   b.title = enabled
-    ? "反向删除已启用：删本地 STRM 会连带处理网盘（115 回收站能找回）"
-    : "反向删除已关闭：删本地 STRM 不动网盘";
+    ? "联动删网盘已启用：删本地 STRM 会连带处理网盘（115 回收站能找回）"
+    : "联动删网盘已关闭：删本地 STRM 不动网盘";
 }
 /* B4：自动删除开关的状态与触发条件说明（让人知道什么情况下它自己动手）。 */
 /* 删除记录保存是否出问题，必须能在这里看到（失败次数 + 最近错误）。 */
@@ -6593,8 +6961,8 @@ function renderLedgerWriteState(d){
   }
   if (jr){
     parts.push(jr.enabled === true
-      ? ("事务记录：" + (Number(jr.stats && jr.stats.open) || 0) + " 条未完成")
-      : "事务记录：关");
+      ? ("操作记录：" + (Number(jr.stats && jr.stats.open) || 0) + " 条未完成")
+      : "操作记录：关");
   }
   hint.textContent = parts.join(" · ");
   hint.style.color = failures > 0 ? "var(--danger,#e5534b)" : "";
@@ -6682,7 +7050,7 @@ async function onStrmReverseToggle(){
   const on = sw.checked === true;
   if (on){
     const ok = await confirmAction({
-      title: "开启反向删除",
+      title: "开启联动删网盘",
       desc: "开启后：删掉本地 STRM，会立刻删掉网盘对应的媒体文件及其字幕、海报（进 115 回收站，可找回）。\n" +
         "同目录的剧集封面只在这个目录一集不剩时才清；程序自己删的一律跳过。\n" +
         "误删只能去 115 回收站找回。确认开启？",
@@ -7206,10 +7574,11 @@ function updateUploadFailBadge(count){
   if (n) n.textContent = String(c);
   if (badge) badge.hidden = c <= 0;
 }
-async function refreshUploadFailures(){
+async function refreshUploadFailures(opts){
+  const onlyIfChanged = !!(opts && opts.onlyIfChanged);
   const box = el("uploadFailuresBox"); if(!box) return;
   const skTb = el("upFailList"), skTable = el("upFailTable"), skEmpty = el("upFailEmpty");
-  if (skTb && !skTb.children.length){
+  if (skTb && !skTb.children.length && !onlyIfChanged){
     if (skTable) skTable.hidden = false;
     if (skEmpty) skEmpty.hidden = true;
     skTb.innerHTML = '<tr><td colspan="4"><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line"></div></td></tr>';
@@ -7218,6 +7587,10 @@ async function refreshUploadFailures(){
   if(!r.success || !r.data) return;
   const items = Array.isArray(r.data.items) ? r.data.items.filter(it => it && typeof it === "object") : [];
   const count = (r.data.count != null) ? r.data.count : items.length;
+  // 后台轮询（onlyIfChanged）只同步数字；条数没变就不重建表格，别打断用户操作
+  if (onlyIfChanged && String(count) === String(el("upFailCount").textContent) &&
+      items.length === Number(box.dataset.failRows || -1)) return;
+  box.dataset.failRows = String(items.length);
   el("upFailCount").textContent = count;
   el("upFailCount").className = "pill " + (count > 0 ? "danger" : "neutral");
   const failStat=el("upStatFail"); if(failStat) failStat.textContent=String(count);
@@ -7265,7 +7638,7 @@ async function refreshUploadFailures(){
 async function retryUploadFailure(filePath) {
   _lastRetryPath = filePath;
   const r = await call("upload_failures_retry", "POST", { filePath: filePath });
-  if (r.success) { showToast("已重新加入上传队列", true); refreshUploadFailures(); uploadStatus(); hideErrorBar("upload"); return; }
+  if (r.success) { showToast("已重新加入上传列表", true); refreshUploadFailures(); uploadStatus(); hideErrorBar("upload"); return; }
   // 匹配不到配对时别让人卡住：说清原因，并指向同一行的「忽略」
   const msg = friendlyError(r, "重试失败");
   const hint = /不在任何配对/.test(msg) ? "可点该行「忽略」把它从清单移除。" : "";
@@ -7282,7 +7655,7 @@ async function retryAllFailures(){
   const r = await call("upload_failures");
   const items = (r.data && Array.isArray(r.data.items)) ? r.data.items.filter(it => it && typeof it === "object") : [];
   for (const it of items) await call("upload_failures_retry","POST",{filePath:it.path});
-  if(items.length) showToast("已重新加入上传队列", true);
+  if(items.length) showToast("已重新加入上传列表", true);
   refreshUploadFailures(); uploadStatus();
 }
 /* 唯一主操作：随上传状态切换「立即上传全部 / 取消任务」；同一位置、同一尺寸，不跳位 */
@@ -7316,7 +7689,7 @@ async function cancelTask(){
   if(!await confirmAction({
     title: "取消当前上传任务",
     desc: "当前正在上传的文件会尽快停止。\n" +
-      "已上传完成的文件不受影响，队列会保留。\n" +
+      "已上传完成的文件不受影响，列表会保留。\n" +
       "能恢复：重新扫描即可继续。",
     okText: "取消上传",
   })) return;
@@ -7333,8 +7706,11 @@ async function cancelTask(){
 // ---- 实时文件监听（只读展示）+ 风控状态 ----
 // 常驻化（1.2.9）：监听由上传配对驱动，前端不再提供开关，仅只读展示后端返回的运行态。
 let watchPollTimer = null;
+let watchStatusSeq = 0;   // 刷新序号：丢弃过期响应，避免旧快照覆盖刚保存的配对状态（见 watch-status-race.test.js）
 async function refreshWatchStatus(){
+  const seq = ++watchStatusSeq;
   const r=await call("watcher_status");
+  if(seq !== watchStatusSeq) return;   // 已有更新的请求发出，本次结果作废
   if(!r.success) return;
   const d=r.data||{};
   const w=d.watch||{};
@@ -7893,7 +8269,7 @@ function renderStrmJob(job, queue){
       const name = job.mappingName ? ` ${job.mappingName}` : "";
       const dt = Number(job.dirsTotal) || 0;
       const dirTxt = dt > 0 ? `${job.dirsScanned || 0}/${dt}` : `${job.dirsScanned || 0}`;
-      label = `生成 STRM（全量）中：目录 ${dirTxt}，媒体 ${job.filesFound || 0} 个（${mp}${name}）`;
+      label = `生成 STRM（全部）中：目录 ${dirTxt}，媒体 ${job.filesFound || 0} 个（${mp}${name}）`;
       pct = ((idx - 1) + 0.1) / total * 100;
     }
   } else if (job){
@@ -9355,7 +9731,7 @@ async function dupBatchExecute() {
   }
 }
 function dupBatchCodeText(code) {
-  var map = { invalid_path: "路径不合法", busy: "有任务在运行", blocked_history: "有历史删除记录", not_tracked: "不在查重目录", rejected: "被拦截", duplicate_item: "同一路径重复提交", not_regular_file: "不是普通文件", group_changed: "分组已变化，请重新扫描", file_changed: "文件状态已变化，请重新扫描", ledger_changed: "账本条目变化，请重新扫描" };
+  var map = { invalid_path: "路径不合法", busy: "有任务在运行", blocked_history: "有历史删除记录", not_tracked: "不在查重目录", rejected: "被拦截", duplicate_item: "同一路径重复提交", not_regular_file: "不是普通文件", group_changed: "分组已变化，请重新扫描", file_changed: "文件状态已变化，请重新扫描", ledger_changed: "记录条目变化，请重新扫描" };
   return map[String(code || "")] || "失败";
 }
 function bindDupBatchDialog() {
@@ -9547,7 +9923,7 @@ async function dismissDupOrphans() {
     title: "删除失效记录",
     desc: "将删除「本地播放文件已不存在」的失效记录（不影响云端文件）。\n" +
       "可恢复：重新同步后，仍存在的文件会重新生成记录。\n" +
-      "不会动：云端文件、抑制清单、上传台账。",
+      "不会动：云端文件、排除清单、上传记录。",
     okText: "删除",
   });
   if (!ok) return;
@@ -9574,9 +9950,9 @@ async function dismissDupOrphans() {
     if (btn) { btn.disabled = false; btn.textContent = "移除失效记录"; }
   }
 }
-/* ---- 抑制清单（查重删除留下的"禁止重建"记录）：折叠区懒加载 + 单条移除 ---- */
+/* ---- 排除清单（查重删除留下的"禁止重建"记录）：折叠区懒加载 + 单条移除 ---- */
 let dupSuppressItems = [];
-let dupSuppressTotal = 0;   // 抑制清单总条数（清空弹窗显示影响面）
+let dupSuppressTotal = 0;   // 排除清单总条数（清空弹窗显示影响面）
 let dupSuppressLoaded = false;
 function dupSuppressStateText(cloudDelete){
   const s = String(cloudDelete || "");
@@ -9597,7 +9973,7 @@ function renderDupSuppress(data){
   dupSuppressItems = items;
   dupSuppressTotal = total;
   box.hidden = false;
-  note.textContent = total > 0 ? "抑制清单（" + total + " 条）" : "抑制清单";
+  note.textContent = total > 0 ? "排除清单（" + total + " 条）" : "排除清单";
   const btn = el("dupSuppressClearBtn");
   if (btn) btn.disabled = items.length === 0;
   renderDupSuppressList();
@@ -9611,7 +9987,7 @@ function renderDupSuppressList(){
   const shown = q ? all.filter((it) => String((it && it.path) || "").toLowerCase().indexOf(q) >= 0) : all;
   if (count) count.textContent = q ? ("匹配 " + shown.length + " / " + all.length + " 条") : "";
   if (!all.length){
-    list.innerHTML = '<li class="muted" style="padding:var(--sp-1) 0">暂无抑制记录</li>';
+    list.innerHTML = '<li class="muted" style="padding:var(--sp-1) 0">暂无排除记录</li>';
     return;
   }
   if (!shown.length){
@@ -9634,15 +10010,15 @@ async function onDupSuppressToggle(node){
   if (!node || !node.open || dupSuppressLoaded) return;
   dupSuppressLoaded = true;
   const note = el("dupSuppressNote");
-  if (note) note.textContent = "抑制清单（加载中…）";
+  if (note) note.textContent = "排除清单（加载中…）";
   try {
     const r = await call("dup_suppress");
-    if (!r || !r.success) throw new Error(friendlyError(r, "读取抑制清单失败"));
+    if (!r || !r.success) throw new Error(friendlyError(r, "读取排除清单失败"));
     dupSuppressItems = Array.isArray(r.data && r.data.items) ? r.data.items : [];
     renderDupSuppress({ total: r.data && r.data.total, items: dupSuppressItems });
   } catch (e){
     dupSuppressLoaded = false;
-    if (note) note.textContent = "抑制清单";
+    if (note) note.textContent = "排除清单";
     const list = el("dupSuppressList");
     if (list) list.innerHTML = '<li class="err" style="padding:var(--sp-1) 0">读取失败：' + esc((e && e.message) || "网络错误") + '（收起后再展开可重试）</li>';
   }
@@ -9651,8 +10027,8 @@ async function clearDupSuppress(){
   if (!Array.isArray(dupSuppressItems) || dupSuppressItems.length === 0) return;
   const total = Number(dupSuppressTotal) || dupSuppressItems.length;
   const ok = await openPhraseDialog({
-    title: "清空抑制清单" + (total ? " · " + total + " 条" : ""),
-    desc: "将清空抑制清单" + (total ? "（当前 " + total + " 条）" : "") + "。\n" +
+    title: "清空排除清单" + (total ? " · " + total + " 条" : ""),
+    desc: "将清空排除清单" + (total ? "（当前 " + total + " 条）" : "") + "。\n" +
       "不会删除网盘文件，也不会还原任何已删内容。\n" +
       "不可恢复：清空后这些记录找不回来；相关文件可能在下次查重时重新出现并被提示删除。\n" +
       "请输入「清空」确认。",
@@ -9667,13 +10043,13 @@ async function clearDupSuppress(){
   dupSuppressTotal = 0;
   const search = el("dupSuppressSearch"); if (search) search.value = "";
   renderDupSuppress({ total: 0, items: [] });
-  showToast("已清空 " + ((r.data && r.data.cleared) || 0) + " 条抑制记录", true);
+  showToast("已清空 " + ((r.data && r.data.cleared) || 0) + " 条排除记录", true);
 }
 
 async function removeDupSuppressEntry(path, btn){
   if (!path) return;
   const ok = await openPhraseDialog({
-    title: "移除抑制记录",
+    title: "移除排除记录",
     desc: "移除后这条记录不再阻止重建：该文件可能在下次同步时被重新生成，下次查重会再次出现。\n不会删除网盘文件，也不会还原任何已删内容。\n操作不可撤销。",
     okText: "移除",
   });
@@ -9689,7 +10065,7 @@ async function removeDupSuppressEntry(path, btn){
     hideErrorBar("dup");
     dupSuppressItems = dupSuppressItems.filter(it => String((it && it.path) || "") !== path);
     renderDupSuppress({ total: dupSuppressItems.length, items: dupSuppressItems });
-    showToast("已移除 1 条抑制记录", true);
+    showToast("已移除 1 条排除记录", true);
   } catch (e){
     showErrorBar("dup", "移除失败：" + ((e && e.message) || "网络错误"), "dupSuppress");
   } finally {
@@ -9737,12 +10113,22 @@ async function dupFadeGroup(node){
 }
 async function loadDupPage(){
   if (dupActionBusy) return;
-  if (dupCurrentReport){ renderDupReport(dupCurrentReport); return; }
+  // B1：有缓存也照样请求一次 dup_report，覆盖别处（后台扫描/其他端）变化过的报告；
+  // 请求失败时保留旧报告，避免闪烁/空态。
   const id = ++dupLoadId;
   try {
     const r = await call("dup_report");
-    if (id === dupLoadId) renderDupReport(r?.success ? r.data : null);
-  } catch { if (id === dupLoadId) renderDupReport(null); }
+    if (id === dupLoadId) {
+      if (r?.success) renderDupReport(r.data);
+      else if (dupCurrentReport) renderDupReport(dupCurrentReport);
+      else renderDupReport(null);
+    }
+  } catch {
+    if (id === dupLoadId) {
+      if (dupCurrentReport) renderDupReport(dupCurrentReport);
+      else renderDupReport(null);
+    }
+  }
 }
 async function runDupScan(afterRestore = false){
   if (dupActionBusy && !afterRestore) return;
@@ -9821,7 +10207,7 @@ function renderDupQueue(data){
   if (meta) meta.textContent = !view ? "刷新失败" : (view.active ? "处理中 · 每 2 秒自动刷新" : "已完成 · 已停止自动刷新");
   if (note){
     note.hidden = !dupQueueError;
-    note.textContent = dupQueueError ? "队列刷新失败：" + dupQueueError + "（列表保留上次状态，不会误报完成）" : "";
+    note.textContent = dupQueueError ? "列表刷新失败：" + dupQueueError + "（列表保留上次状态，不会误报完成）" : "";
   }
 }
 async function loadDupQueue(){
@@ -10046,19 +10432,25 @@ window.dispatchEvent(new Event("trimapp-ready"));
 <script>
 /* ── 日志页 v2（对齐 Momo 日志页：分段筛选 + 卡片 + 4 列等宽 + 2s 增量） ── */
 (function(){
-  var items = [], lastId = 0, live = true, level = "all", source = "all", q = "";
+  var items = [], lastId = 0, live = true, level = "all", source = "all", q = "", kind = "all";
   var auto = true, timer = null, loading = false;
+  var serverTotal = 0;   // C2：后端 logs_list 的 total（日志账本真实条数），「全部日志」卡用它而不是本地缓冲长度
   function byId(id){ return document.getElementById(id); }
   var SRC_NAME = { SYSTEM:"系统", UPLOAD:"上传", STRM:"STRM", LINK:"取链", CONFIG:"配置", WATCH:"监听", CHECKIN:"签到", DUP:"查重", SYNC:"同步", RISK:"风控" };
   function srcName(s){ s=String(s||"SYSTEM").toUpperCase(); return SRC_NAME[s] || s; }
+  // 运行/操作二维分类：手动触发的来源算「操作」，其余后台/自动任务算「运行」。
+  var OP_SOURCES = { CONFIG:1, LINK:1, CHECKIN:1, DUP:1 };
+  function kindOf(s){ return OP_SOURCES[String(s||"").toUpperCase()] ? "op" : "run"; }
   function lvColor(l){ l=String(l||"").toLowerCase(); return l==="debug" ? "opacity:.6" : l==="warn" ? "color:#d9a300" : l==="error" ? "color:#e5484d" : "color:#4c8dff"; }
   function fmtTime(ms){ var d=new Date(ms); function p(n){return String(n).padStart(2,"0");} return p(d.getHours())+":"+p(d.getMinutes())+":"+p(d.getSeconds()); }
   function esc(s){ return (window.escapeHtml ? window.escapeHtml(String(s==null?"":s)) : String(s==null?"":s).replace(/[&<>]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;"}[c];})); }
   function filtered(){
     var n = q.trim().toLowerCase();
     return items.filter(function(e){
-      if (level!=="all" && String(e.level).toLowerCase()!==level) return false;
+      var lv=(e.level||"").toLowerCase(); if (level==="all") { if (lv==="debug") return false; }
+ else if (lv!==level) return false;
       if (source!=="all" && e.source!==source) return false;
+      if (kind!=="all" && kindOf(e.source)!==kind) return false;
       if (n && e.message.toLowerCase().indexOf(n)<0) return false;
       return true;
     });
@@ -10074,13 +10466,24 @@ window.dispatchEvent(new Event("trimapp-ready"));
     var list = filtered();
     byId("lv2Shown").textContent = list.length;
     byId("lv2Total").textContent = items.length;
+    // 概览：DEBUG 是调试日志，不进「全部」及各统计卡；仍可通过 DEBUG 按钮单独查看。
+    // 全部日志用后端 total；其余三卡按当前已加载的非 DEBUG 缓冲统计（口径见页脚）。
+    var baseItems = items.filter(function(e){ return String((e && e.level)||"").toLowerCase()!=="debug"; });
+    var cRun=0,cOp=0,cWarn=0;
+    for (var j=0;j<baseItems.length;j++){
+      var it=baseItems[j], lvx=String(it.level||"").toLowerCase();
+      if (kindOf(it.source)==="op") cOp++; else cRun++;
+      if (lvx==="warn"||lvx==="error") cWarn++;
+    }
+    var ov={ lv2OvTotal:Math.max(serverTotal, baseItems.length), lv2OvRun:cRun, lv2OvOp:cOp, lv2OvWarn:cWarn };
+    for (var ovk in ov){ var oel=byId(ovk); if(oel) oel.textContent=ov[ovk]; }
     if (!list.length){
       var filtering = (q||level!=="all"||source!=="all");
       body.innerHTML = '<div class="lv2-empty"><span class="ico">' + (filtering ? "🔍" : "🧾") + '</span>' +
         (filtering ? '没有匹配的日志' : '暂无日志') +
         '<div class="sub">' + (filtering ? '试试放宽级别、来源或关键词' : '运行后产生的日志会显示在这里') + '</div>' +
         (filtering ? '<button class="btn btn-sm" id="lv2Reset" style="margin-top:8px">清除筛选</button>' : '') + '</div>';
-      var r=byId("lv2Reset"); if(r) r.onclick=function(){ q=""; level="all"; source="all"; byId("lv2Search").value=""; setSeg("lv2Level","all"); setSeg("lv2Source","all"); render(); };
+      var r=byId("lv2Reset"); if(r) r.onclick=function(){ q=""; level="all"; source="all"; kind="all"; byId("lv2Search").value=""; setSeg("lv2Level","all"); setSeg("lv2Source","all"); setSeg("lv2Kind","all"); render(); };
       return;
     }
     var html = "";
@@ -10089,7 +10492,7 @@ window.dispatchEvent(new Event("trimapp-ready"));
       html += '<div class="lv2-row" data-id="'+e.id+'">'
         + '<span class="lv2-time">'+fmtTime(e.time)+'</span>'
         + '<span class="lv2-lv lv-'+esc(String(e.level||"info").toLowerCase())+'">'+esc(String(e.level||"INFO").toUpperCase())+'</span>'
-        + '<span class="lv2-src" title="'+esc(e.source||"SYSTEM")+'">'+esc(srcName(e.source))+'</span>'
+        + '<span class="lv2-src" title="'+esc(e.source||"SYSTEM")+'"><i class="lv2-kind-dot '+kindOf(e.source)+'"></i>'+esc(srcName(e.source))+'</span>'
         + '<span class="lv2-msg">'+esc(e.message) + (e.reason_code && String(e.message).indexOf("reason_code") < 0 ? '（reason_code=' + esc(e.reason_code) + '）' : '')+'</span>';
       html += '</div>';
     }
@@ -10104,6 +10507,7 @@ window.dispatchEvent(new Event("trimapp-ready"));
       loading=false;
       if(!r || !r.success || !r.data) return;
       var d=r.data;
+      if (typeof d.total==="number") serverTotal=d.total;
       if (d.degraded) byId("lv2Degraded").hidden=false;
       if (typeof d.latestId==="number" && d.latestId < lastId){ lastId=0; items=[]; return fetchLogs(true); }
       var list=d.items||[];
@@ -10120,6 +10524,7 @@ window.dispatchEvent(new Event("trimapp-ready"));
     if(!byId("lv2Root")) return;
     // 隐藏旧日志 DOM（保留旧脚本不报错）
     var old=document.querySelector("#tab-records > .records-stack"); if(old) old.style.display="none";
+    var kindBox=byId("lv2Kind"); if(kindBox) kindBox.onclick=function(ev){ var b=ev.target.closest("button"); if(!b) return; kind=b.getAttribute("data-v"); setSeg("lv2Kind",kind); render(); };
     byId("lv2Level").onclick=function(ev){ var b=ev.target.closest("button"); if(!b) return; level=b.getAttribute("data-v"); setSeg("lv2Level",level); render(); };
     byId("lv2Source").onclick=function(ev){ var b=ev.target.closest("button"); if(!b) return; source=b.getAttribute("data-v"); setSeg("lv2Source",source); render(); };
     var searchTimer=null;

@@ -6,6 +6,7 @@
 #
 # 输出结构（与 docs/architecture.md §4.1 一致）：
 #   apps/<slug>/fnos/{app/server,app/ui,cmd,config,ui,wizard} + manifest + ICON*.PNG(待补)
+#   app/ui/ 会生成 Momo 风起始模板（index.html + momo-tokens.css，源 scripts/templates/momo-ui/）
 #   apps/<slug>/VERSION（初始 0.0.1） + README.md + CHANGELOG.md
 #   scripts/apps/<slug>/meta.env（构建合约，唯一差异承载点）
 # 统一引擎 scripts/update.sh 直接可用，无需 per-app build/update/gen 脚本。
@@ -190,6 +191,18 @@ CATEGORY=media
 POST_INSTALL_NOTE="安装后在 fnOS 桌面打开 ${DISPLAY_NAME}。"
 # VERSION_ENV=${SLUG^^}_VERSION        # 可选：版本 env 变量名，默认 <SLUG>_VERSION
 EOF
+
+# 前端：从 Momo 风模板生成起始页面（app/ui 刚 mkdir，为空）
+# 设计 token 源：shared/ui/momo-tokens.css；脚手架副本：scripts/templates/momo-ui/
+MOMO_UI_TEMPLATE="$SCRIPT_DIR/templates/momo-ui"
+[ -d "$MOMO_UI_TEMPLATE" ] || error "缺少 Momo 风前端模板目录: $MOMO_UI_TEMPLATE"
+if [ -z "$(ls -A "$APP_DIR/fnos/app/ui")" ]; then
+    cp "$MOMO_UI_TEMPLATE/momo-tokens.css" "$APP_DIR/fnos/app/ui/momo-tokens.css"
+    cp "$MOMO_UI_TEMPLATE/index.html" "$APP_DIR/fnos/app/ui/index.html"
+    info "前端已生成 Momo 风起始模板（app/ui/index.html + momo-tokens.css）"
+else
+    info "app/ui 非空，跳过 Momo 风模板生成"
+fi
 
 info "应用已脚手架: apps/$SLUG/"
 info "构建合约已生成: scripts/apps/$SLUG/meta.env"

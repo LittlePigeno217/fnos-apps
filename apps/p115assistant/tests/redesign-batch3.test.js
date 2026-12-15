@@ -421,13 +421,13 @@ test('账本孤儿提示只在正数显示，可展开三条完整转义样本�
 test('清账部分失败：已删除成员仍从组中移除，失败原因留在反馈且没有重试按钮',async()=>{
   const path='/tmp/v2/A.strm';
   const h=harness({call:async name=>name==='get_config'?scan({strm_reverse_delete:true}):name==='dup_execute'
-    ? scan({results:[{path,ok:false,local:'deleted',ledger:'failed',cloud:'skipped',reason:'文件已删，账本未删'}]})
+    ? scan({results:[{path,ok:false,local:'deleted',ledger:'failed',cloud:'skipped',reason:'文件已删，记录未删'}]})
     : scan({items:[]})});
   h.renderDupReport(report([g()]));h.openDupGroupDialog('g1');
   await h.runDupSingleDelete(path,'g1');
   assert.equal(h.els.dupDetailDialog.hidden,true);
   assert.match(h.els.dupGroups.innerHTML,/没有发现重复/);
-  assert.match(h.els.dupRecent.innerHTML,/部分失败：文件已删，账本未删/);
+  assert.match(h.els.dupRecent.innerHTML,/部分失败：文件已删，记录未删/);
   assert.doesNotMatch(h.els.dupRecent.innerHTML,/runDupSingleDelete|>重试|未记录网盘位置/);
 });
 
@@ -470,7 +470,7 @@ test('Q-UI3 轮询失败保留等待状态与原因，绝不显示完成',async(
   fail=true;
   await h.clock.advance(2000);
   assert.equal(h.els.dupQueueActive.innerHTML,before,'失败后状态必须原样保留');
-  assert.match(h.els.dupQueueNote.textContent,/队列刷新失败/);
+  assert.match(h.els.dupQueueNote.textContent,/列表刷新失败/);
   assert.doesNotMatch(h.els.dupQueueActive.innerHTML,/完成/);
 });
 

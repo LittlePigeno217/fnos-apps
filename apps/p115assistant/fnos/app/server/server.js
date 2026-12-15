@@ -252,17 +252,17 @@ const PUBLIC_CONFIG_FIELDS = new Set([
 
 // 日志里显示中文名，避免把配置键直接甩给用户（见 generated/log-technical-names.md）。
 const CONFIG_LABELS = {
-  enabled: "总开关", records_sink_enabled: "事务记录", dup_enabled: "查重功能",
+  enabled: "总开关", records_sink_enabled: "操作记录", dup_enabled: "查重功能",
   rate_limit_profile: "限流策略", upload_mappings: "上传配对",
   upload_include_sidecars: "附属文件", upload_generate_strm: "上传后生成 STRM",
-  upload_delete_source: "上传后删除源文件", strm_reverse_delete: "反向删除",
-  strm_delete_poll_seconds: "反向删除检查间隔", strm_intent_retention_days: "事务记录保留天数",
+  upload_delete_source: "上传后删除源文件", strm_reverse_delete: "联动删网盘",
+  strm_delete_poll_seconds: "联动删网盘检查间隔", strm_intent_retention_days: "操作记录保留天数",
   strm_shadow_ledger: "同步情况检查",
 strm_auto_delete: "自动删除",
   strm_shadow_interval_seconds: "同步检查间隔", strm_shadow_max_items: "同步检查条目上限",
   upload_conflict_policy: "身份冲突处理方式", upload_media_extensions: "媒体扩展名",
   upload_sidecar_extensions: "附属文件扩展名", upload_risk_profile: "上传风控",
-  watch_enabled: "文件监听", strm_mappings: "STRM 配对", strm_incremental: "增量生成",
+  watch_enabled: "文件监听", strm_mappings: "STRM 配对", strm_incremental: "只生成新增",
   strm_copy_sidecar: "附带字幕与海报", strm_timing: "性能计时",
   cleanup_after_hotfix: "热更后自动清理备份",   strm_cleanup_sidecars: "清理附属文件", strm_play_mode: "播放方式", strm_base_url: "播放地址",
   relay_port: "中转端口", checkin_enabled: "自动签到", checkin_time_range: "签到时段",
@@ -313,6 +313,11 @@ const EDITABLE_CONFIG_FIELDS = new Set([
   "relay_port",
 ]);
 
+// 界面日志（logs/app.log / 日志页）的来源白名单：record-model 的 SOURCES 之外，
+// 额外放行 STRM（历史调用方显式声明，不参与 sink 归一）与 DUP（查重操作）。
+// 只用于界面展示层，sink 侧 STRM→SYNC 的归一逻辑不受影响。
+const UI_LOG_SOURCES = new Set([...recordModel.SOURCES, "STRM", "DUP"]);
+
 // ── STRM 反向删除（本地 .strm 已删 → 网盘媒体进 115 回收站）硬限制 ──
 // 单轮最多处理 200 个候选，避免一次性对网盘发起过多删除；轮询间隔 5-300 秒。
 const STRM_DELETE_MAX_PER_TICK = 200;
@@ -325,6 +330,10 @@ const STRM_DELETE_TOMBSTONE_MAX_ATTEMPTS = 5;
 const STRM_WATCH_DEBOUNCE_MS = 300;
 // .strm 内 expires 距现在超过 3 天视为内容仍新鲜，同步不重写（避免每日全量重写）。
 const STRM_FRESHNESS_MIN_SECONDS = 3 * 86400;
+// 影子账本：strm_shadow_interval_seconds=0（仅启动跑一次）时索引仍会断点续扫，
+// 未扫完就按 5s 短延迟继续推进，最多再推 20 轮（约 100s），避免索引永久卡在半截。
+const SHADOW_INDEX_CATCHUP_DELAY_MS = 5000;
+const SHADOW_INDEX_CATCHUP_MAX_ROUNDS = 20;
 
 const DUP_SCHEMA_VERSION = 2;
 // M1：编码/季集/分段标记常与数字连写（HDR10 / HEVC10 / DDP51 / SEASON-01），
@@ -402,7 +411,7 @@ const STRM_BREAKER_MAX_EVENTS = 50;
 // 会让先到的几十条在熔断触发前就被删掉。单文件删除仍约 300ms(防抖)+800ms(冷却)≈1.1s 执行，
 // 与既有「1~2 秒内自动删除」的承诺一致；10s 轮询继续作为漏事件的兜底。
 const STRM_WATCH_DRAIN_SETTLE_MS = 800;
-const BROWSE_CACHE_TTL_MS = 90 * 1000;   // 1.6.6：浏览缓存 TTL（原来无 TTL；上传/反向删除后界面长期旧列表）
+const BROWSE_CACHE_TTL_MS = 90 * 1000;   // 1.6.6：浏览缓存 TTL（原来无 TTL；上传/联动删网盘后界面长期旧列表）
 // 1.7.6：确认队列里「台账类」条目的网盘实况缓存（只读列目录，避免每次轮询都打 115）。
 const CONFIRM_CLOUD_TTL_MS = 60 * 1000;
 // ── 1.6.8 清理安全阀（对齐 MoviePilot p115strmhelper 的三道闸）────────────────
@@ -592,7 +601,7 @@ class FileWatcher {
           const absolutePath = path.join(source, relPath);
           try {
             if (!records.hasChanged(absolutePath, targetCid)) {
-              this._skipTrace?.("UPLOAD", "上传", absolutePath, "S_ALREADY_UPLOADED", "台账已有记录（大小/时间未变）");
+              this._skipTrace?.("UPLOAD", "上传", absolutePath, "S_ALREADY_UPLOADED", "记录里已有（大小/时间未变）");
               continue; // 已有记录：已上传过，跳过
             }
           } catch {
@@ -768,7 +777,11 @@ class StrmDeleteWatcher {
     this._intervalMs = STRM_DELETE_DEFAULT_SECONDS * 1000;
     this._snapshot = null;
     this._tombstones = null;
-    this._ticking = false;
+    // D1：执行器互斥。_tick（定时/事件 drain）与 retryPending（手动）共用
+    // _runAcc / _runSeen / _inflightPickcodes / _deletedThisTick 这批状态，
+    // 同一时刻只允许一个执行器持有；后来者不排队（定时轮静默跳过，手动入口回 busy）。
+    // 空串 = 空闲；"tick" / "manual" = 当前持有者。
+    this._execOwner = "";
     this._lastTickAt = 0;
     this._lastResult = "";
     this._inflightPickcodes = new Set();
@@ -851,7 +864,7 @@ class StrmDeleteWatcher {
       tmpPath = "";
     } catch (err) {
       if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { this._probe?.("tmp_cleanup"); /* 清理失败忽略 */ } }
-      console.warn(`[STRM] 反向删除基准保存失败：${err.message}`);
+      console.warn(`[STRM] 联动删网盘基准保存失败：${err.message}`);
     }
   }
 
@@ -919,11 +932,11 @@ class StrmDeleteWatcher {
     });
     if (droppedSnapshot || disarmed) {
       console.warn(
-        `[STRM] 反向删除基准已重置（${why}）：丢弃 ${droppedSnapshot} 条历史差异快照，` +
+        `[STRM] 联动删网盘基准已重置（${why}）：丢弃 ${droppedSnapshot} 条历史差异快照，` +
         `冻结 ${disarmed} 条历史删除意图（不执行，需手动确认）`
       );
     } else {
-      console.log(`[STRM] 反向删除基准已重置（${why}），无历史差异需要冻结`);
+      console.log(`[STRM] 联动删网盘基准已重置（${why}），无历史差异需要冻结`);
     }
     this._lastBaselineReset = {
       at: now,
@@ -988,7 +1001,7 @@ class StrmDeleteWatcher {
       tmpPath = "";
     } catch (err) {
       if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { this._probe?.("tmp_cleanup"); /* 清理失败忽略 */ } }
-      console.warn(`[STRM] 反向删除快照保存失败：${err.message}`);
+      console.warn(`[STRM] 联动删网盘快照保存失败：${err.message}`);
     } finally {
       if (tPerf) perfAdd("snapWriteMs", "snapWriteN", tPerf);
     }
@@ -1023,7 +1036,7 @@ class StrmDeleteWatcher {
       tmpPath = "";
     } catch (err) {
       if (tmpPath) { try { fs.unlinkSync(tmpPath); } catch { this._probe?.("tmp_cleanup"); /* 清理失败忽略 */ } }
-      console.warn(`[STRM] 反向删除的待删除记录保存失败：${err.message}`);
+      console.warn(`[STRM] 联动删网盘的待删除记录保存失败：${err.message}`);
     }
   }
 
@@ -1126,7 +1139,7 @@ class StrmDeleteWatcher {
           return this._pickEntry(record);
         }
       }
-    } catch { this._skipTrace?.("REVERSE","查台账","","S_LEDGER_LOOKUP","账本暂不可读，按未跟踪处理"); /* 账本暂不可读：当作未跟踪 */ }
+    } catch { this._skipTrace?.("REVERSE","查记录","","S_LEDGER_LOOKUP","记录暂不可读，按未跟踪处理"); /* 账本暂不可读：当作未跟踪 */ }
     return null;
   }
 
@@ -1348,12 +1361,12 @@ class StrmDeleteWatcher {
         `（阈值 ${STRM_BREAKER_MAX_EVENTS}）`;
       const frozen = this._freezeBatchForRoot(key, reason, at);
       console.warn(
-        `[STRM] 反向删除熔断：${key} 在 ${STRM_BREAKER_WINDOW_MS / 1000}s 内出现 ` +
+        `[STRM] 联动删网盘熔断：${key} 在 ${STRM_BREAKER_WINDOW_MS / 1000}s 内出现 ` +
         `${state.hits.length} 次疑似失效（阈值 ${STRM_BREAKER_MAX_EVENTS}），` +
         `已停止自动删除并冻结 ${frozen} 条等你决定`
       );
       this._server.recordLog(
-        `反向删除熔断：${path.basename(key)} 短时间内 ${state.hits.length} 个 .strm 失效，` +
+        `联动删网盘暂停：${path.basename(key)} 短时间内 ${state.hits.length} 个 .strm 失效，` +
         `已冻结 ${frozen} 条待人工确认（网盘未改动）`,
         "WARN", "STRM"
       );
@@ -1381,9 +1394,9 @@ class StrmDeleteWatcher {
     const now = Date.now();
     if (now - (this._rootGuardWarnAt.get(warnKey) || 0) >= STRM_ROOT_GUARD_LOG_MS) {
       this._rootGuardWarnAt.set(warnKey, now);
-      console.warn(`[STRM] 反向删除已拦截（${source}）：${reason} → 不删网盘，转人工确认`);
+      console.warn(`[STRM] 联动删网盘已拦截（${source}）：${reason} → 不删网盘，转人工确认`);
       this._server.recordLog(
-        `反向删除已拦截：${path.basename(filePath)}（${reason}）；网盘未改动，已放进「等你决定」列表`,
+        `联动删网盘已拦截：${path.basename(filePath)}（${reason}）；网盘未改动，已放进「等你决定」列表`,
         "WARN", "STRM"
       );
     }
@@ -1418,9 +1431,9 @@ class StrmDeleteWatcher {
     const last = this._rootGuardWarnAt.get(warnKey) || 0;
     if (now - last >= STRM_ROOT_GUARD_LOG_MS) {
       this._rootGuardWarnAt.set(warnKey, now);
-      console.warn(`[STRM] 反向删除已拦截（${source || "watch-guard"}）：${reason} → 不删网盘，转人工确认`);
+      console.warn(`[STRM] 联动删网盘已拦截（${source || "watch-guard"}）：${reason} → 不删网盘，转人工确认`);
       this._server.recordLog(
-        `反向删除已拦截：${path.basename(filePath)}（${reason}）；网盘未改动，已放进「等你决定」列表`,
+        `联动删网盘已拦截：${path.basename(filePath)}（${reason}）；网盘未改动，已放进「等你决定」列表`,
         "WARN", "STRM"
       );
     }
@@ -1531,7 +1544,7 @@ class StrmDeleteWatcher {
             this._unresolvedLogged.add(fullPath);
             // P0-5：扫描阶段的解析失败也进观测台账（每路径只记一次日志）。
             this._server._noteResolveFailure(
-              fullPath, "scan_no_coords", { detail: "无账本且内容缺 pickcode/file_name" }, "scan"
+              fullPath, "scan_no_coords", { detail: "无记录且内容缺 pickcode/file_name" }, "scan"
             );
           }
           continue;
@@ -1610,7 +1623,7 @@ class StrmDeleteWatcher {
       }
     }
     if (dirs.length >= STRM_WATCH_MAX_DIRS) {
-      console.warn(`[STRM] 反向删除：监听目录超过 ${STRM_WATCH_MAX_DIRS} 个，仅监听前 ${STRM_WATCH_MAX_DIRS} 个（其余靠轮询兜底）`);
+      console.warn(`[STRM] 联动删网盘：监听目录超过 ${STRM_WATCH_MAX_DIRS} 个，仅监听前 ${STRM_WATCH_MAX_DIRS} 个（其余靠轮询兜底）`);
     }
     return dirs.slice(0, STRM_WATCH_MAX_DIRS);
   }
@@ -1628,7 +1641,7 @@ class StrmDeleteWatcher {
     try {
       desired = new Set(this._listWatchDirs(roots));
     } catch (err) {
-      console.warn(`[STRM] 反向删除：枚举监听目录失败（保持现有监听）：${err.message}`);
+      console.warn(`[STRM] 联动删网盘：枚举监听目录失败（保持现有监听）：${err.message}`);
       return;
     }
     for (const [dir, info] of Array.from(this._watchTargets.entries())) {
@@ -1655,7 +1668,7 @@ class StrmDeleteWatcher {
       watcher.on("error", (err) => {
         info.ok = false;
         info.error = String((err && err.message) || err);
-        console.warn(`[STRM] 反向删除目录监听异常（已退回轮询）：${dir}：${info.error}`);
+        console.warn(`[STRM] 联动删网盘目录监听异常（已退回轮询）：${dir}：${info.error}`);
         try { watcher.close(); } catch { /* 忽略 */ }
         if (info.watcher === watcher) info.watcher = null;
       });
@@ -1666,7 +1679,7 @@ class StrmDeleteWatcher {
       // ENOSPC / 平台不支持 recursive / 目录暂不可读：退回轮询，不抛
       info.ok = false;
       info.error = String((err && err.message) || err);
-      console.warn(`[STRM] 反向删除目录监听不可用（已退回轮询）：${dir}：${info.error}`);
+      console.warn(`[STRM] 联动删网盘目录监听不可用（已退回轮询）：${dir}：${info.error}`);
     }
   }
 
@@ -1740,7 +1753,7 @@ class StrmDeleteWatcher {
       this._removeEntry(key);
       this._removeRecordByPath(key);
       this._server.recordLog(
-        "跳过反向删除（网盘文件是你在网盘页删的）：" + path.basename(key), "INFO", "STRM"
+        "跳过联动删网盘（网盘文件是你在网盘页删的）：" + path.basename(key), "INFO", "STRM"
       );
       return false;
     }
@@ -1768,13 +1781,13 @@ class StrmDeleteWatcher {
     if (config.strm_reverse_delete !== true) {
       if (recorded) {
         this._server.recordLog(
-          `已记录删除意图（反向删除开关关闭，网盘未改动）：${path.basename(key)}`, "INFO", "STRM"
+          `已记录删除标记（联动删网盘开关关闭，网盘未改动）：${path.basename(key)}`, "INFO", "STRM"
         );
       }
       return;
     }
     if (!recorded) {
-      console.warn(`[STRM] 反向删除：删除意图落盘失败，本次不改动网盘：${path.basename(key)}`);
+      console.warn(`[STRM] 联动删网盘：删除意图落盘失败，本次不改动网盘：${path.basename(key)}`);
       return;
     }
     // 「只提醒」档：只留意图与日志，不建墓碑、不动网盘
@@ -1818,7 +1831,7 @@ class StrmDeleteWatcher {
     if (previous) clearTimeout(previous);
     const timer = setTimeout(() => {
       this._rootDrainTimers.delete(key);
-      this._tick().catch((err) => console.warn(`[STRM] 反向删除事件处理异常：${err.message}`));
+      this._tick().catch((err) => console.warn(`[STRM] 联动删网盘事件处理异常：${err.message}`));
     }, STRM_WATCH_DRAIN_SETTLE_MS);
     if (typeof timer.unref === "function") timer.unref();
     this._rootDrainTimers.set(key, timer);
@@ -1907,15 +1920,15 @@ class StrmDeleteWatcher {
     this._intervalMs = this._intervalSeconds() * 1000;
     this._running = true;
     this._timer = setInterval(() => {
-      this._tick().catch((err) => console.warn(`[STRM] 反向删除轮询异常：${err.message}`));
+      this._tick().catch((err) => console.warn(`[STRM] 联动删网盘轮询异常：${err.message}`));
     }, this._intervalMs);
     this.syncWatchTargets();
     try{  this._server._warnMappingTargetOverlaps(); } catch (err){  /* 告警失败不影响启动 */ }
     setImmediate(() => {
-      this._tick().catch((err) => console.warn(`[STRM] 反向删除轮询异常：${err.message}`));
+      this._tick().catch((err) => console.warn(`[STRM] 联动删网盘轮询异常：${err.message}`));
     });
     console.log(
-      `[STRM] 反向删除已启动，检查间隔 ${this._intervalMs / 1000}s，目录监听 ${this._watchTargets.size} 个`
+      `[STRM] 联动删网盘已启动，检查间隔 ${this._intervalMs / 1000}s，目录监听 ${this._watchTargets.size} 个`
     );
   }
 
@@ -1931,7 +1944,7 @@ class StrmDeleteWatcher {
     for (const timer of this._selfUnlinks.values()) clearTimeout(timer);
     this._selfUnlinks.clear();
     this._selfCleaned.clear();   // 1.6.5：停止后不留豁免（重新开启即重建基准，旧登记一律作废）
-    console.log("[STRM] 反向删除已停止");
+    console.log("[STRM] 联动删网盘已停止");
   }
 
   status() {
@@ -2038,7 +2051,7 @@ class StrmDeleteWatcher {
     try { effective = this._server._autoDeleteEffective().enabled === true; } catch { /* 读不到按关闭记 */ }
     try {
       this._server.recordLog(
-        `[STRM] 反向删除本轮：删除 ${acc.deleted}、待确认 ${acc.pending}、网盘已无 ${acc.absent}、解析失败 ${acc.unresolved}、失败 ${acc.failed}（自动删除${effective ? "开" : "关"}）`,
+        `[STRM] 联动删网盘本轮：删除 ${acc.deleted}、待确认 ${acc.pending}、网盘已无 ${acc.absent}、解析失败 ${acc.unresolved}、失败 ${acc.failed}（自动删除${effective ? "开" : "关"}）`,
         acc.failed > 0 ? "WARN" : "INFO", "STRM"
       );
     } catch { /* 忽略 */ }
@@ -2056,11 +2069,32 @@ class StrmDeleteWatcher {
     }
   }
 
+  // ── 执行器互斥（D1）──
+
+  /** 尝试占用执行器。owner 为 "tick" / "manual"。成功返回 true。 */
+  _acquireExec(owner) {
+    if (this._execOwner) return false;
+    this._execOwner = String(owner || "");
+    return true;
+  }
+
+  /** 释放执行器。只释放自己持有的锁，避免误放别人的。 */
+  _releaseExec(owner) {
+    if (this._execOwner === String(owner || "")) this._execOwner = "";
+  }
+
+  /** 是否正有执行器在跑（供接口/测试判断忙闲）。 */
+  execBusy() {
+    return this._execOwner !== "";
+  }
+
   // ── 轮询（事件失败/停机兜底）──
 
   async _tick() {
-    if (!this._running || this._ticking) return;
-    this._ticking = true;
+    if (!this._running) return;
+    // D1：与 retryPending 互斥。定时轮撞上手动处理 → 本轮直接跳过，留给下一轮
+    // （墓碑/快照都不动，不会丢推断，也不会与手动执行的计数串扰）。
+    if (!this._acquireExec("tick")) return;
     this._deletedThisTick.clear();
     this._beginAutoDeleteRun("tick");
     // 本轮内的让出节流：快照比对同样是几千次文件检查
@@ -2113,7 +2147,7 @@ class StrmDeleteWatcher {
         try {
           await this._scanStrmRoot(rootInfo, recordsByPath, snapshot, diskPaths, scannedDirs);
         } catch (err) {
-          console.warn(`[STRM] 反向删除：扫描 ${rootInfo.dir} 失败（本轮不做删除推断）：${err.message}`);
+          console.warn(`[STRM] 联动删网盘：扫描 ${rootInfo.dir} 失败（本轮不做删除推断）：${err.message}`);
         }
       }
 
@@ -2191,7 +2225,7 @@ class StrmDeleteWatcher {
           delete snapshot[filePath];
           this._removeRecordByPath(filePath);
           this._server.recordLog(
-            "跳过反向删除（网盘文件是你在网盘页删的）：" + path.basename(filePath), "INFO", "STRM"
+            "跳过联动删网盘（网盘文件是你在网盘页删的）：" + path.basename(filePath), "INFO", "STRM"
           );
           continue;
         }
@@ -2253,16 +2287,21 @@ class StrmDeleteWatcher {
       } catch (err) { /* 观测失败不影响轮询 */ }
     } finally {
       this._flushAutoDeleteRun();
-      this._ticking = false;
+      this._releaseExec("tick");
     }
   }
 
   /** 用户显式确认执行。
    *  onlyPaths 有值 = 用户在待确认列表里指名确认（含 E2 扫描级），这才允许动网盘。
    *  onlyPaths 为空 = 「立即处理」按钮：只处理待执行/失败条目，**不**顺带把
-   *  扫描级待确认一起删掉（D13：E2 必须逐个/显式确认，不能被一个按钮扫走）。 */
+   *  扫描级待确认一起删掉（D13：E2 必须逐个/显式确认，不能被一个按钮扫走）。
+   *  D1：与 _tick 互斥；忙时直接返回 busy=true，由调用方提示「任务运行中」。 */
   async retryPending(onlyPaths) {
     let summary = { processed: 0, deleted: 0, skipped: 0, failed: 0, confirmed: 0 };
+    // 手动入口不排队：正在跑定时轮/另一路手动处理 → 明确回 busy，不碰共享状态。
+    if (!this._acquireExec("manual")) {
+      return Object.assign(summary, { busy: true, message: "联动删网盘任务运行中，请稍后重试" });
+    }
     this._beginAutoDeleteRun("manual");
     try {
       const config = this._server.store.getConfig();
@@ -2296,7 +2335,7 @@ class StrmDeleteWatcher {
       if (unfrozen > 0 || confirmed > 0) {
         this._saveTombstones();
         this._server.recordLog(
-          `手动处理：确认 ${confirmed} 条扫描级删除，解冻 ${unfrozen} 条历史意图`, "WARN", "STRM"
+          `手动处理：确认 ${confirmed} 条扫描级删除，解冻 ${unfrozen} 条历史标记`, "WARN", "STRM"
         );
       }
       // onlyPaths 模式下只处理被确认的条目：把其余 key 预填进 attempted，
@@ -2310,9 +2349,10 @@ class StrmDeleteWatcher {
       this._lastTickAt = Date.now();
       this._lastResult = `手动处理：删除 ${summary.deleted}，跳过 ${summary.skipped}，失败 ${summary.failed}`;
     } catch (err) {
-      console.warn(`[STRM] 反向删除手动处理异常：${err.message}`);
+      console.warn(`[STRM] 联动删网盘手动处理异常：${err.message}`);
     } finally {
       this._flushAutoDeleteRun();
+      this._releaseExec("manual");
     }
     return summary;
   }
@@ -2456,6 +2496,9 @@ class StrmDeleteWatcher {
           if (pickcode) this._deletedThisTick.add(pickcode);
           try { this._server._scheduleEmptyDirPrune(String(tombstone.path || key)); } catch (err) { /* 清空目录失败不影响主流程 */ }
           try { this._server._noteReverseDeletedForIndex(tombstone); } catch (err) { /* 索引更新失败不影响主流程 */ }
+          // B4：网盘实况与状态统计都变了，读缓存立即作废（下个轮询拿真实值）
+          try { this._server._confirmCloudCache.clear(); } catch { /* 忽略 */ }
+          try { this._server._strmDeleteStatusCache = null; } catch { /* 忽略 */ }
         } else if (result === "absent") {
           summary.absent += 1;
           summary.skipped += 1;
@@ -2535,7 +2578,7 @@ class StrmDeleteWatcher {
     });
     if (result === "deferred") {
       // 正在重传：跳过，不建待确认（下一轮还会再判）
-      this._server.recordLog("反向删除跳过（正在重传）：" + path.basename(filePath) + "，本次不删", "WARN", "STRM");
+      this._server.recordLog("联动删网盘跳过（正在重传）：" + path.basename(filePath) + "，本次不删", "WARN", "STRM");
       this._deleteTombstone(key);
       this._removeEntry(filePath);
       return "skipped";
@@ -2543,7 +2586,7 @@ class StrmDeleteWatcher {
     if (result === "identity_mismatch") {
       // 身份不一致（典型是重传覆盖换了文件）：跳过并记日志，不建待确认
       this._server.recordLog(
-        "反向删除跳过（身份不一致，可能被重传覆盖换过）：" + path.basename(filePath) + "，未删除网盘",
+        "联动删网盘跳过（身份不一致，可能被重传覆盖换过）：" + path.basename(filePath) + "，未删除网盘",
         "WARN", "STRM"
       );
       this._deleteTombstone(key);
@@ -2567,7 +2610,7 @@ class StrmDeleteWatcher {
       throw new Error("删除结果没能写入记录，保留待删除项等下次重试");
     }
     // 网盘删除拿到确定结果 → 把抑制清单的 pending 改成明确状态（只补记录，不改删除行为）
-    try { this._server._dupSuppressMarkCloud(filePath, outcomeState); } catch { this._skipTrace?.("REVERSE","墓碑处理","","S_TOMBSTONE_SUPPRESS","抑制清单回写失败，删除结果不受影响"); /* 回写失败不影响删除结果 */ }
+    try { this._server._dupSuppressMarkCloud(filePath, outcomeState); } catch { this._skipTrace?.("REVERSE","墓碑处理","","S_TOMBSTONE_SUPPRESS","排除清单回写失败，删除结果不受影响"); /* 回写失败不影响删除结果 */ }
     this._deleteTombstone(key);
     this._removeEntry(filePath);
     // unresolved：保留账本记录（坐标仍不可解析，删记录等于丢证据）。
@@ -2582,7 +2625,7 @@ class StrmDeleteWatcher {
     tombstone.last_error = String((err && err.message) || err).slice(0, 300);
     tombstone.last_attempt_at = Date.now();
     const filePath = String(tombstone.path || key);
-    console.warn(`[STRM] 反向删除失败（第 ${attempts} 次）${filePath}：${tombstone.last_error}`);
+    console.warn(`[STRM] 联动删网盘失败（第 ${attempts} 次）${filePath}：${tombstone.last_error}`);
     if (attempts >= STRM_DELETE_TOMBSTONE_MAX_ATTEMPTS && tombstone.state !== "failed") {
       tombstone.state = "failed";
       const detail = `已重试 ${attempts} 次仍未成功：${path.basename(filePath)}（${tombstone.last_error}）`;
@@ -2595,12 +2638,12 @@ class StrmDeleteWatcher {
       });
       try {
         this._server._appendHistory({
-          ts: Date.now(), type: "strm", title: "反向删除失败", detail, ok: false,
+          ts: Date.now(), type: "strm", title: "联动删网盘失败", detail, ok: false,
         });
       } catch (historyErr) {
-        console.warn(`[STRM] 反向删除失败历史写入失败：${historyErr.message}`);
+        console.warn(`[STRM] 联动删网盘失败历史写入失败：${historyErr.message}`);
       }
-      this._server.recordLog(`反向删除失败已达 ${attempts} 次，保留待手动重试：${path.basename(filePath)}`, "WARN", "STRM");
+      this._server.recordLog(`联动删网盘失败已达 ${attempts} 次，保留待手动重试：${path.basename(filePath)}`, "WARN", "STRM");
     }
   }
 
@@ -2617,9 +2660,9 @@ class StrmDeleteWatcher {
     // 唯一保留的拦阻：这条正在重传（旧文件刚改名、新文件还没落）。
     // 其余判定（旧的五证据判定、保护期、一次性任务）全部去掉：开关打开就直删。
     if (this._server._retransferBusyPaths().has(filePath)) {
-      this._server._skipTrace("REVERSE", "反向删除", filePath, "S_RETRANSFER_BUSY", "该文件正在重传，稍后重试");
+      this._server._skipTrace("REVERSE", "联动删网盘", filePath, "S_RETRANSFER_BUSY", "该文件正在重传，稍后重试");
       this._server.recordLog(
-        "反向删除跳过（正在重传）：" + filePath + "，本次不删，稍后重试", "WARN", "STRM"
+        "联动删网盘跳过（正在重传）：" + filePath + "，本次不删，稍后重试", "WARN", "STRM"
       );
       return "deferred";
     }
@@ -2641,23 +2684,23 @@ class StrmDeleteWatcher {
     } else if (recSourcePath && /^[0-9]+$/.test(recSourceCid)) {
       sourcePath = recSourcePath;
       sourceCid = recSourceCid;
-      console.log("[STRM] 反向删除：配对 " + mappingId + " 不存在，改用记录自带网盘坐标（" + recSourcePath + "）");
+      console.log("[STRM] 联动删网盘：配对 " + mappingId + " 不存在，改用记录自带网盘坐标（" + recSourcePath + "）");
     } else {
       // 旧格式的一次性记录（没有 source_path）或配对已删除：仍按原逻辑放弃处理。
       // P0-2：这是「不知道删哪个」，不是「网盘没有」→ unresolved（保留账本记录）。
-      console.warn("[STRM] 反向删除跳过 " + filePath + "：配对 " + (mappingId || "(空)") + " 不存在");
+      console.warn("[STRM] 联动删网盘跳过 " + filePath + "：配对 " + (mappingId || "(空)") + " 不存在");
       this._server._noteResolveFailure(filePath, "mapping_missing", entry, "delete");
       return "unresolved";
     }
     if (!String(entry.cloud_dir || "").trim()) {
       // 没有云目录坐标（无账本 + 内容解析失败/源根未知）：不敢猜根目录同名文件就是它。
-      console.warn(`[STRM] 反向删除跳过 ${filePath}：缺少 cloud_dir 坐标`);
+      console.warn(`[STRM] 联动删网盘跳过 ${filePath}：缺少 cloud_dir 坐标`);
       this._server._noteResolveFailure(filePath, "cloud_dir_missing", entry, "delete");
       return "unresolved";
     }
     const segments = relativeCloudSegments(sourcePath, entry.cloud_dir);
     if (segments === null) {
-      console.warn(`[STRM] 反向删除跳过 ${filePath}：云目录 ${entry.cloud_dir || "(空)"} 不在配对源内`);
+      console.warn(`[STRM] 联动删网盘跳过 ${filePath}：云目录 ${entry.cloud_dir || "(空)"} 不在配对源内`);
       this._server._noteResolveFailure(filePath, "outside_mapping_source", entry, "delete");
       return "unresolved";
     }
@@ -2710,7 +2753,7 @@ class StrmDeleteWatcher {
       if (sameName) {
         // 身份不一致（典型是「重传覆盖」换了文件）：跳过并记日志，不删、不转待确认
         this._server.recordLog(
-          "反向删除跳过（身份不一致，可能被重传覆盖换过）：" + path.basename(filePath) + "，未删除网盘",
+          "联动删网盘跳过（身份不一致，可能被重传覆盖换过）：" + path.basename(filePath) + "，未删除网盘",
           "WARN", "STRM"
         );
         return "identity_mismatch";
@@ -2743,7 +2786,7 @@ class StrmDeleteWatcher {
       dirs = cleaned && typeof cleaned === "object" ? cleaned.dirs : cleaned;
       sharedScrape = cleaned && typeof cleaned === "object" ? cleaned.shared : 0;
     } catch (err) {
-      console.warn(`[STRM] 反向删除：网盘媒体已删，目录清理失败 ${filePath}：${err.message}`);
+      console.warn(`[STRM] 联动删网盘：网盘媒体已删，目录清理失败 ${filePath}：${err.message}`);
     }
     const detail = `删除 1 个媒体 + ${sidecars} 个附属` +
       (sharedScrape ? ` + ${sharedScrape} 个目录共用刮削件` : "") +
@@ -2752,14 +2795,14 @@ class StrmDeleteWatcher {
       this._server._appendHistory({
         ts: Date.now(),
         type: "strm",
-        title: "反向删除",
+        title: "联动删网盘",
         detail,
         ok: true,
       });
     } catch (err) {
-      console.warn(`[STRM] 反向删除历史写入失败：${err.message}`);
+      console.warn(`[STRM] 联动删网盘历史写入失败：${err.message}`);
     }
-    this._server.recordLog(`反向删除：${detail}（${path.basename(filePath)}）`, "INFO", "STRM");
+    this._server.recordLog(`联动删网盘：${detail}（${path.basename(filePath)}）`, "INFO", "STRM");
     return "deleted";
   }
 
@@ -2843,7 +2886,7 @@ class StrmDeleteWatcher {
         if (String(rec.path || "") !== String(filePath || "")) continue;
         if (marked(rec)) return true;
       }
-    } catch (err) { this._skipTrace?.("REVERSE","判断云端删除","","S_CLOUD_DELETED_CHECK","读不到账本，按原流程判断"); /* 读不到账本按原流程 */ }
+    } catch (err) { this._skipTrace?.("REVERSE","判断云端删除","","S_CLOUD_DELETED_CHECK","读不到记录，按原流程判断"); /* 读不到账本按原流程 */ }
     return false;
   }
 
@@ -2859,16 +2902,27 @@ class StrmDeleteWatcher {
     try {
       const records = this._server._getStrmRecords();
       let changed = false;
+      // 路径漂移（相对/绝对、含 ..、尾部斜杠、分隔符差异）会让严格字符串比较匹配不上，
+      // 账本清不干净（P1-15）。统一用 resolve 归一化后比较，原严格相等保留作兜底。
+      let target = "";
+      try { target = filePath ? path.resolve(String(filePath)) : ""; } catch { target = ""; }
+      const samePath = (raw) => {
+        const text = String(raw || "");
+        if (!text) return false;
+        if (text === filePath) return true;
+        if (!target) return false;
+        try { return path.resolve(text) === target; } catch { return false; }
+      };
       for (const key of Object.keys(records)) {
         const record = records[key];
-        if (record && typeof record === "object" && String(record.path || "") === filePath) {
+        if (record && typeof record === "object" && samePath(record.path)) {
           delete records[key];
           changed = true;
         }
       }
       if (changed) this._server._saveStrmRecords(records);
     } catch (err) {
-      console.warn(`[STRM] 反向删除账本清理失败 ${filePath}：${err.message}`);
+      console.warn(`[STRM] 联动删网盘记录清理失败 ${filePath}：${err.message}`);
     }
   }
 }
@@ -2996,7 +3050,7 @@ class Server {
           store.updateConfig({ strm_auto_delete: false, strm_auto_delete_migrated: true });
           if (wasOn) {
             this.recordLog(
-              "旧配置已升级：自动删除改按新规则直接执行；不想让它删网盘，请把反向删除开关关掉",
+              "旧配置已升级：自动删除改按新规则直接执行；不想让它删网盘，请把联动删网盘开关关掉",
               "WARN", "STRM"
             );
           }
@@ -3103,7 +3157,7 @@ class Server {
     this._uploadStrmSyncTimer = null; // 「上传后生成 STRM」防抖定时器（上传空闲回调触发）
     this._uploadStrmRiskRetryTimer = null; // 冷却期兜底同步的「延后补跑」定时器（每轮冷却最多 1 次）
     this._strmRiskRetryUsed = false;       // 当前冷却周期是否已用掉那次延后补跑
-    this._strmDeleteWatcher = new StrmDeleteWatcher(this); // STRM 反向删除（本地 .strm 消失 → 网盘进回收站）
+    this._strmDeleteWatcher = new StrmDeleteWatcher(this); // STRM 联动删网盘（本地 .strm 消失 → 网盘进回收站）
     // P0-4：删除意图台账（关闭态也记录）。只读写自有 JSON，绝不调用 115。
     // 懒加载：首次用到才创建，避免纯读配置路径产生 IO。
     this._intentLedger = null;
@@ -3121,6 +3175,7 @@ class Server {
     this._shadowLastAt = 0;
     this._shadowFirstRunDone = false;
     this._shadowWasRunning = false;
+    this._shadowIndexCatchupRounds = 0;  // interval=0 时索引补扫已用轮数（P0-1，上限 20）
     this._redirectUrlCache = new Map();   // 匿名 302 取链 URL 缓存（pickcode|ua → {url, expireAt}）
     this._redirectInflight = new Map();   // 匿名 302 singleflight 并发去重（同 key 共享一次取链）
     this._redirectCacheMax = 2048;        // 缓存容量上限（超限裁剪最旧）
@@ -3421,7 +3476,7 @@ class Server {
     const policy = String(config.upload_conflict_policy || "ask");
     if (policy === "reupload" && config.strm_reverse_delete === true) {
       console.warn(
-        "[STRM] 「重传覆盖」与「反向删除」同时开启：两者可同开；反向删除会直接删网盘，" +
+        "[STRM] 「重传覆盖」与「联动删网盘」同时开启：两者可同开；联动删网盘会直接删网盘，" +
           "程序自己删的文件（上传删源、查重、同步清理、重传换身份）会跳过"
       );
     }
@@ -3490,10 +3545,10 @@ class Server {
       const raw = String(updates.strm_delete_poll_seconds === undefined ? "" : updates.strm_delete_poll_seconds).trim();
       let seconds = STRM_DELETE_DEFAULT_SECONDS;
       if (raw !== "") {
-        if (!/^\d+$/.test(raw)) return error("反向删除检查间隔必须为 5-300 秒");
+        if (!/^\d+$/.test(raw)) return error("联动删网盘检查间隔必须为 5-300 秒");
         seconds = parseInt(raw, 10);
         if (!Number.isFinite(seconds) || seconds < STRM_DELETE_MIN_SECONDS || seconds > STRM_DELETE_MAX_SECONDS) {
-          return error("反向删除检查间隔必须为 5-300 秒");
+          return error("联动删网盘检查间隔必须为 5-300 秒");
         }
       }
       updates.strm_delete_poll_seconds = seconds;
@@ -3541,6 +3596,10 @@ class Server {
       if (saved === false) {
         return error("配置没有保存：config.json 已损坏（已备份为 .corrupt-时间），先人工处理备份文件再改");
       }
+      // 操作日志：只记「已保存」这个动作，绝不记录任何配置键名或值（凭据一律不外泄）。
+      try {
+        this.recordLog("设置已保存（来源：接口）", "INFO", "CONFIG");
+      } catch { /* 日志失败不影响配置保存主流程 */ }
       const after = this.store.getConfig();
       this._syncWatcher();   // 常驻化：总开关（enabled）变更后对齐监听启停
       // STRM 反向删除：开关或检查间隔变更 → 立即启停/重设轮询定时器（关闭必须真正停止）。
@@ -3687,6 +3746,7 @@ class Server {
         if (client.cookie) config.cookie = client.cookie;
         this.store.saveConfig(config);
         this._invalidateBrowseCache();
+        this._cloudIndex = null;   // B4：换了账号，旧索引里的媒体/路径都不再可信
         this._checkinToday = null;
       }
       return ok(data);
@@ -3713,6 +3773,7 @@ class Server {
       this._client = null;
       this._clientSignature = null;
       this._invalidateBrowseCache();
+      this._cloudIndex = null;   // B4：退出登录后云媒体索引立即作废
       this._loginAnnounced = false;
       this.recordLog("已退出 115 登录（本地凭据已清空）", "INFO", "LINK");
       return ok(undefined, "已退出登录");
@@ -3923,7 +3984,7 @@ class Server {
           this._strmDeleteWatcher.updateSnapshotIdentity(String(rec.path || ""), {
             pickcode: rec.pickcode, cloud_path: rec.cloud_path, name: rec.name,
           });
-        } catch (err) { this._skipTrace?.("STRM","云端改名","","S_CLOUD_RENAME","快照更新失败，台账不受影响"); /* 快照更新失败不影响台账 */ }
+        } catch (err) { this._skipTrace?.("STRM","云端改名","","S_CLOUD_RENAME","快照更新失败，记录不受影响"); /* 快照更新失败不影响台账 */ }
       }
     }
 
@@ -4003,6 +4064,12 @@ class Server {
     if (stale > 0) {
       this.recordLog(`网盘页删除 ${ids.length} 项，已把 ${stale} 条记录标为「网盘已由你删除」`, "INFO", "STRM");
     }
+    // B2：云媒体索引要同步摘除（内存 + 落盘），否则 TTL 内统计和影子账本仍是旧数
+    for (const pickcode of pickcodes) {
+      try { this._noteReverseDeletedForIndex({ pickcode }); } catch { /* 索引更新失败不影响删除结果 */ }
+    }
+    // B4：确认队列的网盘实况缓存（60s）里这些 pickcode 的条目已失效
+    if (pickcodes.length) this._confirmCloudCache.clear();
     return ok(undefined, `已删除 ${ids.length} 项`);
   }
 
@@ -4162,6 +4229,8 @@ class Server {
       if (overlapError) return error(overlapError);
       this.store.updateConfig({ upload_mappings: mappings });
       this._syncWatcher();   // 常驻化：配对变更后立即对齐监听启停
+      // B3：改源目录/改名后，原源目录下的失败项已无归属，按新配对表清理
+      this._pruneOrphanUploadFailures(this.store.getConfig());
       return ok({ id: item.id }, "配对已保存");
     } catch (err) {
       console.error(`保存上传配对失败：${err.message}`);
@@ -4179,7 +4248,9 @@ class Server {
       );
       this.store.updateConfig({ upload_mappings: mappings });
       this._syncWatcher();   // 常驻化：删除后若已无可用配对则自动停监听
-      return ok(undefined, "配对已删除");
+      // B3：删配对后清理属于它的失败项，否则上传失败清单会一直挂着无归属条目
+      const pruned = this._pruneOrphanUploadFailures(this.store.getConfig());
+      return ok({ pruned }, pruned > 0 ? `配对已删除，并清理 ${pruned} 条失败记录` : "配对已删除");
     } catch (err) {
       console.error(`删除上传配对失败：${err.message}`);
       return error(`删除配对失败：${err.message}`);
@@ -4217,6 +4288,25 @@ class Server {
       }
     } catch (err) {
       console.warn(`清理上传失败清单异常：${err.message}`);
+    }
+  }
+
+  /** B3：失败项靠路径归属配对（记录里的 mapping 只是名字快照，改名会漂）。
+   *  配对删除/改源后，路径不再落在任何配对源目录内的条目一并清掉；返回清理条数。 */
+  _pruneOrphanUploadFailures(config) {
+    try {
+      const failures = this.store.getUploadFailures();
+      let pruned = 0;
+      for (const filePath of Object.keys(failures)) {
+        if (this._uploadMappingForPath(filePath, config)) continue;
+        delete failures[filePath];
+        pruned += 1;
+      }
+      if (pruned) this.store.saveUploadFailures(failures);
+      return pruned;
+    } catch (err) {
+      console.warn(`清理无归属上传失败项异常：${err.message}`);
+      return 0;
     }
   }
 
@@ -4332,7 +4422,7 @@ class Server {
       } else if (!shouldWatch && running) {
         this._fileWatcher.stop();
         running = this._fileWatcher.status().running;
-        this.recordLog("无可用上传配对，文件监听已自动关闭（空闲不轮询）", "INFO", "WATCH");
+        this.recordLog("无可用上传配对，文件监听已自动关闭（空闲不反复检查）", "INFO", "WATCH");
       }
       // 删除/停用配对后清掉对应快照；已启用未建快照的配对保持 starting 直到下一轮扫描
       if (shouldWatch) {
@@ -4424,27 +4514,27 @@ class Server {
         try {
           this._intents().resetBaseline(reason);
         } catch (err) {
-          console.warn(`[STRM] 删除意图基准重置失败，本次不开启反向删除：${err.message}`);
-          this.recordLog("删除记录写入失败，反向删除未开启（保护网盘）", "ERROR", "STRM");
+          console.warn(`[STRM] 删除意图基准重置失败，本次不开启联动删网盘：${err.message}`);
+          this.recordLog("删除记录写入失败，联动删网盘未开启（保护网盘）", "ERROR", "STRM");
           return;
         }
         this._strmDeleteWatcher.resetBaseline(reason);
         this._strmDeleteWatcher.start();
-        this.recordLog("反向删除监听已开启", "DEBUG", "STRM");
+        this.recordLog("联动删网盘监听已开启", "DEBUG", "STRM");
       } else if (shouldRun && status.interval_s !== desiredSeconds) {
         // 调整间隔不影响基准：不重置，避免把已排队意图误冻结。
         this._strmDeleteWatcher.stop();
         this._strmDeleteWatcher.start();
-        this.recordLog(`STRM 反向删除检查间隔已调整为 ${desiredSeconds}s`, "INFO", "STRM");
+        this.recordLog(`STRM 联动删网盘检查间隔已调整为 ${desiredSeconds}s`, "INFO", "STRM");
       } else if (!shouldRun && status.running) {
         this._strmDeleteWatcher.stop();
-        this.recordLog("STRM 反向删除监听已关闭", "INFO", "STRM");
+        this.recordLog("STRM 联动删网盘监听已关闭", "INFO", "STRM");
       } else if (shouldRun && status.running) {
         // 间隔未变但配对增删/改目录：对齐 fs.watch 目标（幂等）。
         this._strmDeleteWatcher.syncWatchTargets();
       }
     } catch (err) {
-      console.warn(`同步 STRM 反向删除状态失败：${err.message}`);
+      console.warn(`同步 STRM 联动删网盘状态失败：${err.message}`);
     } finally {
       // 关闭态需要独立扫描补记删除意图；开启态由 watch/轮询负责，扫描自动停。
       this._syncIntentSweeper();
@@ -4488,13 +4578,13 @@ class Server {
       const before = ledger.get(key);
       ledger.record(key, entry || {}, { source: source || "sync" });
       if (!before) {
-        this.recordLog(`[反向删除] 已记录待删：${path.basename(key)}（来自${deleteSourceLabel(source)}）`, "INFO", "STRM");
+        this.recordLog(`[联动删网盘] 已记录待删：${path.basename(key)}（来自${deleteSourceLabel(source)}）`, "INFO", "STRM");
       }
       this._dualWriteProjection(key, "deleted", { reason: "删除意图（来自" + deleteSourceLabel(source) + "）", identity: entry || {} });
       return true;
     } catch (err) {
       console.warn(`[STRM] 删除意图记录失败 ${key}：${err.message}`);
-      this.recordLog(`删除意图记录失败，已放弃本次清理：${path.basename(key)}`, "ERROR", "STRM");
+      this.recordLog(`删除标记记录失败，已放弃本次清理：${path.basename(key)}`, "ERROR", "STRM");
       return false;
     }
   }
@@ -4545,7 +4635,7 @@ class Server {
     const cfg = this.store.getConfig();
     if (cfg.strm_auto_delete !== true) return { enabled: false, reason: "switch_off" };
     const problems = [];
-    if (cfg.strm_reverse_delete !== true) problems.push("反向删除未开启");
+    if (cfg.strm_reverse_delete !== true) problems.push("联动删网盘未开启");
     // 取消强耦合：自动删除不再要求「事务记录」开关；是否正在重传由判定阶段自己查
     const maps = Array.isArray(cfg.strm_mappings)
       ? cfg.strm_mappings.filter((m) => m && typeof m === "object" && m.enabled !== false)
@@ -4592,8 +4682,8 @@ class Server {
     }
     try {
       this.recordLog(
-        "该路径有删除记录（删除意图保护），本次不重建 STRM：" + label +
-          "；如确认要重建，请在「反向删除」卡片下方「待重建」里点「放弃并重建」",
+        "该路径有删除记录（删除标记保护），本次不重建 STRM：" + label +
+          "；如确认要重建，请在「联动删网盘」卡片下方「待重建」里点「放弃并重建」",
         "WARN", "STRM"
       );
     } catch (err) {
@@ -4641,13 +4731,13 @@ class Server {
     try { switched = this.store.getConfig().strm_projection_authoritative === true; } catch { switched = false; }
     try {
       if (this._strmDeleteWatcher.tombstoneFor(key)) return true;
-    } catch { this._skipTrace?.("REVERSE","删除判定","","S_TOMBSTONE_UNREADABLE","墓碑不可读，继续看意图台账"); /* 墓碑不可读：继续看意图台账 */ }
+    } catch { this._skipTrace?.("REVERSE","删除判定","","S_TOMBSTONE_UNREADABLE","墓碑不可读，继续看意图记录"); /* 墓碑不可读：继续看意图台账 */ }
     try {
       if (this._dupSuppressCheck(key)) return true;
-    } catch { this._skipTrace?.("REVERSE","删除判定","","S_SUPPRESS_UNREADABLE","抑制清单不可读，本次不拦"); /* 抑制清单不可读：不拦 */ }
+    } catch { this._skipTrace?.("REVERSE","删除判定","","S_SUPPRESS_UNREADABLE","排除清单不可读，本次不拦"); /* 抑制清单不可读：不拦 */ }
     try {
       if (this._intents().blocking(key)) return true;
-    } catch { this._skipTrace?.("REVERSE","删除判定","","S_INTENT_UNREADABLE","意图台账不可读，按未拦处理"); /* 台账不可读：按未拦处理，避免整批 STRM 静默不生成 */ }
+    } catch { this._skipTrace?.("REVERSE","删除判定","","S_INTENT_UNREADABLE","意图记录不可读，按未拦处理"); /* 台账不可读：按未拦处理，避免整批 STRM 静默不生成 */ }
     return false;
   }
 
@@ -4729,7 +4819,7 @@ class Server {
       if (summary.missing > 0 && Date.now() - last > 10 * 60 * 1000) {
         this._intentSweepLastLogged = Date.now();
         this.recordLog(
-          `删除意图扫描：新增 ${summary.missing} 条（反向删除关闭，网盘未改动）`, "INFO", "STRM"
+          `删除标记扫描：新增 ${summary.missing} 条（联动删网盘关闭，网盘未改动）`, "INFO", "STRM"
         );
       }
       return summary;
@@ -4788,10 +4878,10 @@ class Server {
         if (out.sample.length < 20) out.sample.push({ path: key, days: ageDays });
       }
       if (out.expired > 0) {
-        console.log(`[STRM] 过期删除意图转终态 ${out.expired} 条（>${days} 天、从未执行、媒体已不在账本）`);
+        console.log(`[STRM] 过期删除意图转终态 ${out.expired} 条（>${days} 天、从未执行、媒体已不在记录）`);
         for (const item of out.sample) console.log(`[STRM]   过期意图：${item.path}（存在 ${item.days} 天）`);
         this.recordLog(
-          `过期删除意图转终态 ${out.expired} 条（保留期 ${days} 天；未执行且媒体已不在账本）`,
+          `过期删除标记转结束 ${out.expired} 条（保留期 ${days} 天；未执行且媒体已不在记录）`,
           "INFO", "STRM"
         );
       }
@@ -4850,7 +4940,7 @@ class Server {
       if (this._reviveDeleteIntent(filePath)) revived += 1;
     }
     if (revived > 0) {
-      this.recordLog(`解析失败的投影已恢复，撤销删除意图 ${revived} 条`, "INFO", "STRM");
+      this.recordLog(`解析失败的播放链接已恢复，撤销删除标记 ${revived} 条`, "INFO", "STRM");
     }
     return revived;
   }
@@ -5095,7 +5185,7 @@ class Server {
     if (complete) this._cloudIndex = index;
     if (complete) {
       this.recordLog(
-        `网盘媒体索引已扫完：${files.length} 个媒体、${state.dirs} 个目录，缓存 ${Math.round(ttlMs / 60000)} 分钟`,
+        `网盘媒体索引已扫完：网盘上共 ${files.length} 个媒体、扫了 ${state.dirs} 个目录，缓存 ${Math.round(ttlMs / 60000)} 分钟`,
         "INFO", "SYSTEM"
       );
     }
@@ -5123,7 +5213,8 @@ class Server {
         cloudIndex: {
           picks: cloudIndex.picks,
           paths: cloudIndex.paths,
-          ready: true,
+          // P0-2：只有完整扫完的索引才算「实况就绪」，半截/空索引退回旧口径，避免误排除
+          ready: cloudIndex.complete === true,
           complete: cloudIndex.complete,
           at: cloudIndex.at,
           files: cloudIndex.files,
@@ -5132,13 +5223,13 @@ class Server {
       this._shadowLastReport = report;
       this._shadowLastAt = Date.now();
       if (report.written === false) {
-        console.warn(`[SHADOW] 影子账本报告写入失败：${report.write_error || "unknown"}`);
+        console.warn(`[SHADOW] 同步记录报告写入失败：${report.write_error || "unknown"}`);
       } else {
         this.recordLog(formatReportLine(report), "INFO", "SYSTEM", "SHADOW_REPORT");
       }
       return report;
     } catch (err) {
-      console.warn(`[SHADOW] 影子账本观测失败（不影响主流程）：${err.message}`);
+      console.warn(`[SHADOW] 同步记录观测失败（不影响主流程）：${err.message}`);
       return null;
     } finally {
       this._shadowBusy = false;
@@ -5202,22 +5293,40 @@ class Server {
       if (!this._shadowEnabled(config)) {
         if (this._shadowWasRunning) {
           // SHADOW 已并入 SYSTEM（设计 §2.2）；SHADOW_DISABLED 不在 29 个 event 内，按 SYSTEM_CONSOLE 记录。
-          this.recordLog("影子账本已关闭（只读观测停止，行为与 1.5.0 一致）", "INFO", "SYSTEM");
+          this.recordLog("同步记录已关闭（只读观测停止，行为与 1.5.0 一致）", "INFO", "SYSTEM");
         }
         this._shadowWasRunning = false;
         return;
       }
       this._shadowWasRunning = true;
       const intervalMs = this._shadowIntervalMs(config);
+      this._shadowIndexCatchupRounds = 0;   // 重新排定时器时重置索引补扫计数，保证幂等
       // 首次延迟 8s：避开启动高峰（配对恢复 / 监听建立 / 302 绑定）。
       const firstDelay = this._shadowFirstRunDone ? 0 : 8000;
-      const tick = () => {
-        if (!this._shadowEnabled()) return;  // 运行中被关闭：不再继续
-        void this._runShadowOnce();
+      const tick = async () => {
+        try {
+          if (!this._shadowEnabled()) return;  // 运行中被关闭：不再继续
+          await this._runShadowOnce();
+        } catch (err) {
+          // _runShadowOnce 内部已兜底，这里再兜一层，保证定时器链不中断
+          console.warn(`[SHADOW] 定时观测异常：${err.message}`);
+        }
         if (intervalMs > 0) {
           this._shadowTimer = setTimeout(tick, intervalMs);
           if (this._shadowTimer.unref) this._shadowTimer.unref();
+          return;
         }
+        // P0-1：intervalMs=0（仅启动跑一次）时索引仍只扫一轮就停，324 个目录要 3 轮以上才能扫完。
+        // 这里只在索引未扫完时按短延迟继续推进，扫完/到上限即停，不破坏「不做周期性观测」的语义。
+        const indexDone = this._cloudIndex && this._cloudIndex.complete === true;
+        const rounds = Number(this._shadowIndexCatchupRounds) || 0;
+        if (indexDone || rounds >= SHADOW_INDEX_CATCHUP_MAX_ROUNDS) {
+          this._shadowIndexCatchupRounds = 0;
+          return;
+        }
+        this._shadowIndexCatchupRounds = rounds + 1;
+        this._shadowTimer = setTimeout(tick, SHADOW_INDEX_CATCHUP_DELAY_MS);
+        if (this._shadowTimer.unref) this._shadowTimer.unref();
       };
       this._shadowTimer = setTimeout(() => {
         this._shadowFirstRunDone = true;
@@ -5225,7 +5334,7 @@ class Server {
       }, firstDelay);
       if (this._shadowTimer.unref) this._shadowTimer.unref();
     } catch (err) {
-      console.warn(`同步影子账本状态失败：${err.message}`);
+      console.warn(`同步记录状态失败：${err.message}`);
     }
   }
 
@@ -5234,7 +5343,7 @@ class Server {
     try {
       const config = this.store.getConfig();
       if (!this._shadowEnabled(config)) {
-        return ok({ enabled: false, mode: "shadow_readonly", note: "影子账本已关闭（strm_shadow_ledger=false）" });
+        return ok({ enabled: false, mode: "shadow_readonly", note: "同步记录已关闭（strm_shadow_ledger=false）" });
       }
       const report = this._shadowLastReport;
       if (!report) {
@@ -5244,7 +5353,7 @@ class Server {
       }
       return ok(Object.assign({ enabled: true }, report));
     } catch (err) {
-      return error(`读取影子账本失败：${err.message}`);
+      return error(`读取同步记录失败：${err.message}`);
     }
   }
 
@@ -5253,10 +5362,10 @@ class Server {
     try {
       if (!this._shadowEnabled()) return error("影子比对功能已关闭，请先在设置里打开");
       const report = await this._runShadowOnce(false);
-      if (!report) return error("影子账本观测失败，详见运行日志");
-      return ok(Object.assign({ enabled: true }, report), "影子账本已刷新（只读，不影响任何行为）");
+      if (!report) return error("同步记录观测失败，详见运行日志");
+      return ok(Object.assign({ enabled: true }, report), "同步记录已刷新（只读，不影响任何行为）");
     } catch (err) {
-      return error(`刷新影子账本失败：${err.message}`);
+      return error(`刷新同步记录失败：${err.message}`);
     }
   }
 
@@ -5319,8 +5428,16 @@ class Server {
       if (this._cloudIndex && Array.isArray(this._cloudIndex.files)) {
         const before = this._cloudIndex.files.length;
         this._cloudIndex.files = this._cloudIndex.files.filter((f) => !hit(f));
-        if (this._cloudIndex.picks && pickcode) delete this._cloudIndex.picks[pickcode];
-        if (this._cloudIndex.paths && cloudPath) delete this._cloudIndex.paths[cloudPath];
+        // picks/paths 在 _cloudMediaIndex 里是 Set：对 Set 用 delete obj[key] 只删对象属性，
+        // 不会移除成员（P1-9）。Set 走 .delete()，非 Set（旧结构/数组）按数组过滤。
+        if (pickcode) {
+          if (this._cloudIndex.picks instanceof Set) this._cloudIndex.picks.delete(pickcode);
+          else if (Array.isArray(this._cloudIndex.picks)) this._cloudIndex.picks = this._cloudIndex.picks.filter((x) => String(x) !== pickcode);
+        }
+        if (cloudPath) {
+          if (this._cloudIndex.paths instanceof Set) this._cloudIndex.paths.delete(cloudPath);
+          else if (Array.isArray(this._cloudIndex.paths)) this._cloudIndex.paths = this._cloudIndex.paths.filter((x) => String(x) !== cloudPath);
+        }
         this._cloudIndex.at = Date.now();
         const removed = before - this._cloudIndex.files.length;
         if (removed > 0) this.recordLog(`云媒体索引已就地更新：移除 ${removed} 条（${cloudPath || pickcode}）`, "DEBUG", "SYNC");
@@ -5334,8 +5451,10 @@ class Server {
       const st = JSON.parse(fs.readFileSync(file, "utf8"));
       if (st && Array.isArray(st.files)) {
         st.files = st.files.filter((f) => !hit(f));
-        if (st.picks && pickcode) delete st.picks[pickcode];
-        if (st.paths && cloudPath) delete st.paths[cloudPath];
+        // 落盘的 picks/paths 是数组：delete arr[key] 只会留空洞（undefined），
+        // 必须用 filter 真正移除（P1-9）。
+        if (pickcode && Array.isArray(st.picks)) st.picks = st.picks.filter((p) => String(p) !== pickcode);
+        if (cloudPath && Array.isArray(st.paths)) st.paths = st.paths.filter((p) => String(p) !== cloudPath);
         st.at = Date.now();
         const tmp = file + ".tmp";
         fs.writeFileSync(tmp, JSON.stringify(st));
@@ -5423,7 +5542,7 @@ class Server {
         const mappingId = String(mapping.id || "default");
         this._uploadWorker.submit(mappingId);
       }
-      this.recordLog(`上传扫描已开始（${enabled.length} 个配对入队）`, "INFO", "UPLOAD");
+      this.recordLog(`上传扫描已开始（${enabled.length} 个配对加入）`, "INFO", "UPLOAD");
       return ok({ queued: enabled.length }, "上传扫描已开始");
     } catch (err) {
       console.error(`开始上传扫描失败：${err.message}`);
@@ -5732,7 +5851,12 @@ class Server {
             // TOP5：先把账本落盘、再删源。markUploaded 只改内存，若在整批结束前
             // （大目录 + 风控拖时窗口）崩溃或热升级被杀，会「源已删而账本未落盘」→
             // 账本与网盘脱节。改为每项上传成功即增量落盘，崩溃最多丢最后一项。
-            this.store.saveUploadRecords(records);
+            // P1-10：落盘可能因坏文件保护返回 false，此时绝不能继续删源/删让位备份，
+            // 否则「源已删而账本没落盘」无从恢复。抛出后走下面的 catch：记失败、不删源，
+            // 下一轮增量会重试（记录仍在内存里，整轮结束还会再尝试落盘一次）。
+            if (this.store.saveUploadRecords(records) === false) {
+              throw new Error("上传记录写盘失败，保留源文件不删除");
+            }
             if (journalOn) {
               this._stageRetransfer(txId, "uploaded", {
                 new_pickcode: String((result.fileItem && result.fileItem.pickcode) || ""),
@@ -5796,7 +5920,7 @@ class Server {
             this._recordUploadFailure(mapping, filePath, `风控中止：${err.message}`);
             this._riskPause(err.message);
             this.store.saveUploadRecords(records);
-            const summary = `因风控中止：新增 ${uploaded}，秒传 ${reused}，失败 ${failed + 1}，冲突 ${conflicts}，未变更 ${unchanged}`;
+            const summary = `因风控中止：新增 ${uploaded}，秒传 ${reused}，失败 ${failed}，冲突 ${conflicts}，未变更 ${unchanged}`;
             console.log(`配对 ${mapping.name} 扫描中止：${err.message}`);
             this._appendHistory({
               ts: Date.now(), type: "upload", title: `上传扫描中止：${mapping.name}`,
@@ -6194,7 +6318,7 @@ class Server {
         .join("；");
       this.recordLog(
         `检测到 ${overlaps.length} 组配对指向同一输出目录（存量配置，继续可用）：${sample}。` +
-          "这些路径上若同一 .strm 被多条记录引用，反向删除不会自动执行，会进「等你决定」列表。",
+          "这些路径上若同一 .strm 被多条记录引用，联动删网盘不会自动执行，会进「等你决定」列表。",
         "WARN", "STRM"
       );
       return overlaps.length;
@@ -6222,7 +6346,7 @@ class Server {
       // 源路径留空会让反向删除判「云目录不在配对源内」直接跳过：不静默保存，明确要求补全。
       const sourceName = String(payload.source_name || "").trim();
       if (!sourceName) {
-        return error("缺少源路径：请在上方「115 目录」里重新选择一次（选完会自动补全源路径）。留空会导致反向删除跳过该配对，删本地 .strm 时不动网盘。");
+        return error("缺少源路径：请在上方「115 目录」里重新选择一次（选完会自动补全源路径）。留空会导致联动删网盘跳过该配对，删本地 .strm 时不动网盘。");
       }
       const entry = {
         id: entryId,
@@ -6434,7 +6558,7 @@ class Server {
       this._strmDeleteStatusCache = { at: Date.now(), data: result };
       return result;
     } catch (err) {
-      return error(`读取反向删除状态失败：${err.message}`);
+      return error(`读取联动删网盘状态失败：${err.message}`);
     }
   }
 
@@ -6542,12 +6666,17 @@ class Server {
     try {
       const config = this.store.getConfig();
       if (config.strm_reverse_delete !== true) {
-        return error("反向删除未开启，请先打开开关");
+        return error("联动删网盘未开启，请先打开开关");
       }
       const summary = await this._strmDeleteWatcher.retryPending();
+      // D1：手动入口与定时轮互斥，忙时不排队、直接告诉用户稍后再试。
+      if (summary.busy) return error(summary.message || "联动删网盘任务运行中，请稍后重试");
+      // B4：状态接口 2s 缓存，写后必须失效，否则「立即处理」后界面还显示旧的待处理数
+      this._strmDeleteStatusCache = null;
+      this._confirmCloudCache.clear();
       return ok(summary, `处理完成：删除 ${summary.deleted}，跳过 ${summary.skipped}，失败 ${summary.failed}`);
     } catch (err) {
-      return error(`反向删除处理失败：${err.message}`);
+      return error(`联动删网盘处理失败：${err.message}`);
     }
   }
 
@@ -6596,16 +6725,19 @@ class Server {
                 groupKey: String(entry.groupKey || ""), cloudDelete: String(entry.cloudDelete || "") });
             } catch { /* 审计写失败不影响主流程 */ }
           } catch (err) {
-            console.warn(`[STRM] 放弃并重建时清理抑制项失败 ${p}：${err.message}`);
+            console.warn(`[STRM] 放弃并重建时清理排除项失败 ${p}：${err.message}`);
           }
         }
         summary.suppression_removed = suppressionRemoved;
+        // B4：放弃并重建改动了队列/意图，读缓存失效
+        this._strmDeleteStatusCache = null;
+        this._confirmCloudCache.clear();
         const suppressNote = suppressionRemoved > 0 ? `，并已一并清除 ${suppressionRemoved} 条对应的重复记录` : "";
         return ok(summary, `已放弃 ${summary.dismissed} 条，下次生成会重建${suppressNote}`);
       }
       const config = this.store.getConfig();
       if (config.strm_reverse_delete !== true) {
-        return error("反向删除未开启，请先打开开关");
+        return error("联动删网盘未开启，请先打开开关");
       }
       const promoted = this._promoteLedgerIntentsToTombstones(paths);
       const beforeTb = new Map();
@@ -6619,6 +6751,9 @@ class Server {
           if (!still) { try { this._noteReverseDeletedForIndex(tb); } catch { /* 忽略 */ } }
         }
       }
+      // B4：待确认处理改动了队列与网盘实况，两处缓存都要失效
+      this._strmDeleteStatusCache = null;
+      this._confirmCloudCache.clear();
       return ok(summary, `处理完成：删除 ${summary.deleted}，跳过 ${summary.skipped}，失败 ${summary.failed}`);
     } catch (err) {
       return error(`处理待处理删除失败：${err.message}`);
@@ -6703,7 +6838,7 @@ class Server {
     payload = payload || {};
     this._strmTraceT0 = Date.now();
     this._strmTraceFiles = 0;
-    try { this.recordLog(`[SYNC-TRACE] 本轮开始（${payload.force ? "全量" : "增量"}）`, "INFO", "STRM"); } catch (e) {}
+    try { this.recordLog(`[同步跟踪] 本轮开始（${payload.force ? "全量" : "增量"}）`, "INFO", "STRM"); } catch (e) {}
     const config = this.store.getConfig();
     const baseUrl = this._resolveStrmBaseUrl();
     if (!baseUrl) return error("无法确定 STRM 基础地址（请通过应用页面访问后再生成）");
@@ -6828,7 +6963,7 @@ class Server {
           const mid = first[0] && first[0].id ? String(first[0].id) : "";
           job.dirsTotal = Number(totals[mid] || 0);
         } catch { /* 没有历史就不显示总数 */ }
-        this.recordLog(`[SYNC-TRACE] 本轮开始 job=${job.id} 配对=${job.mappingTotal} 个`, "INFO", "STRM");
+        this.recordLog(`[同步跟踪] 本轮开始 job=${job.id} 配对=${job.mappingTotal} 个`, "INFO", "STRM");
         this._lastCleanupBlockedMessage = "";   // 1.7.8：每个任务开始清一次，避免串消息
         job.finishedAt = null;
         this._strmCancelFlag = false;   // 每个任务独立取消语义
@@ -6949,7 +7084,7 @@ class Server {
     if (job._trace) {
       const tr = job._trace;
       const totalMs = Date.now() - tr.t0;
-      this.recordLog(`[SYNC-TRACE] 队列任务结束 用时 ${Math.round(totalMs / 1000)}s 目录 ${job.dirsScanned} 文件 ${job.filesFound}` +
+      this.recordLog(`[同步跟踪] 队列任务结束 用时 ${Math.round(totalMs / 1000)}s 目录 ${job.dirsScanned} 文件 ${job.filesFound}` +
         ` filesFound 最后变化 ${Math.round((tr.lastChangeAt - tr.t0) / 1000)}s` +
         ` 90s缓存 命中 ${tr.cacheHits} / 未命中 ${tr.cacheMiss}`, "INFO", "STRM");
     }
@@ -6989,7 +7124,7 @@ class Server {
       if (tr && job.filesFound !== tr.lastFiles) {
         tr.lastFiles = job.filesFound;
         tr.lastChangeAt = Date.now();
-        this.recordLog(`[SYNC-TRACE] filesFound=${job.filesFound}（+${files}） 用时 ${Date.now() - tr.t0}ms`, "INFO", "STRM");
+        this.recordLog(`[同步跟踪] filesFound=${job.filesFound}（+${files}） 用时 ${Date.now() - tr.t0}ms`, "INFO", "STRM");
       }
     }
   }
@@ -7194,8 +7329,8 @@ class Server {
       const snaps = d("snapReadMs") + d("snapWriteMs");
       const matches = d("matchMs");
       const detail = [
-        `账本读 ${this._fmtMs(d("recordsReadMs"))}/${dn("recordsReadN")}次`,
-        `账本写 ${this._fmtMs(d("recordsWriteMs"))}/${dn("recordsWriteN")}次`,
+        `记录读 ${this._fmtMs(d("recordsReadMs"))}/${dn("recordsReadN")}次`,
+        `记录写 ${this._fmtMs(d("recordsWriteMs"))}/${dn("recordsWriteN")}次`,
         `快照读 ${this._fmtMs(d("snapReadMs"))}/${dn("snapReadN")}次`,
         `快照写 ${this._fmtMs(d("snapWriteMs"))}/${dn("snapWriteN")}次`,
         `侧车匹配 ${this._fmtMs(matches)}/${dn("matchN")}次`,
@@ -7304,7 +7439,7 @@ class Server {
       if (this._strmTraceT0 && cloudFiles.length > (this._strmTraceFiles || 0)) {
         this._strmTraceFiles = cloudFiles.length;
         try {
-          this.recordLog(`[SYNC-TRACE] filesFound=${cloudFiles.length} 用时 ${Date.now() - this._strmTraceT0}ms 目录=${current.prefix || "/"}`,
+          this.recordLog(`[同步跟踪] filesFound=${cloudFiles.length} 用时 ${Date.now() - this._strmTraceT0}ms 目录=${current.prefix || "/"}`,
             "INFO", "STRM");
         } catch (e) {}
       }
@@ -7631,6 +7766,10 @@ class Server {
           } else if (!current) {
             counts.added += 1;
             if (report) report({ phase: "write", added: 1 });
+          } else {
+            // 全量同步 + 关增量：文件已存在且内容需重写，同样计为更新，避免漏计
+            counts.updated += 1;
+            if (report) report({ phase: "write", updated: 1 });
           }
           const tmp = `${target.outputPath}.${process.pid}.tmp`;
           try {
@@ -7862,7 +8001,7 @@ class Server {
               verifySkipped += 1;
               counts.cleanup_skipped += 1;
               if (report) report({ phase: "finalize", cleanup_skipped: 1 });
-              this.recordLog("强制清理跳过（账本里没有网盘坐标，无法独立核对）：" + relPart, "WARN", "STRM");
+              this.recordLog("强制清理跳过（记录里没有网盘坐标，无法独立核对）：" + relPart, "WARN", "STRM");
               continue;
             }
             if (verifyBudget <= 0) {
@@ -7953,7 +8092,7 @@ class Server {
           try {
             this._saveStrmRecords(records);
           } catch (err) {
-            console.warn(`[STRM] 取消后清理账本失败（下次同步会补清）：${err.message}`);
+            console.warn(`[STRM] 取消后清理记录失败（下次同步会补清）：${err.message}`);
           }
         }
         return this._strmTimingDone(mapping, timing, counts);
@@ -8015,7 +8154,8 @@ class Server {
     for (const [outName, target] of expectedByRel) {
       await yieldIfDue();
       // B3/R3-1：正在重传的路径不写回（避免半轮同步把旧身份写回去）
-      if (busyPaths.size > 0 && busyPaths.has(outPath)) {
+      // P0-6：原代码误用了未定义的 outPath（busyPaths 非空时抛 ReferenceError），改用本轮输出绝对路径
+      if (busyPaths.size > 0 && busyPaths.has(target.outputPath)) {
         counts.skipped += 1;
         if (report) report({ phase: "finalize", skipped: 1 });
         continue;
@@ -8044,7 +8184,7 @@ class Server {
     let outDirReadable = true;
     try { fs.readdirSync(targetDir); } catch { outDirReadable = false; }
     if (!outDirReadable) {
-      console.warn(`[STRM] 输出目录不可读，跳过账本清理与意图记录：${targetDir}`);
+      console.warn(`[STRM] 输出目录不可读，跳过记录清理与意图记录：${targetDir}`);
     }
     for (const key of outDirReadable ? Object.keys(records) : []) {
       const record = records[key];
@@ -8061,7 +8201,7 @@ class Server {
       delete records[key];
     }
     this._saveStrmRecords(records);
-    if (Date.now() - __tSave0 > 500) console.log(`[BLOCK] 账本保存 ${Date.now() - __tSave0}ms（${Object.keys(records).length} 条）`);
+    if (Date.now() - __tSave0 > 500) console.log(`[BLOCK] 记录保存 ${Date.now() - __tSave0}ms（${Object.keys(records).length} 条）`);
     const __tFlush0 = Date.now();
     try {
       if (fullMode) dirState.markFull(Date.now());
@@ -8082,7 +8222,7 @@ class Server {
     if (this._strmTraceT0) {
       const ms = Date.now() - this._strmTraceT0;
       try {
-        this.recordLog(`[SYNC-TRACE] 本轮结束 用时 ${Math.round(ms / 1000)}s 目录 ${scannedPrefixes.size} 文件 ${expectedByRel.size}` +
+        this.recordLog(`[同步跟踪] 本轮结束 用时 ${Math.round(ms / 1000)}s 目录 ${scannedPrefixes.size} 文件 ${expectedByRel.size}` +
           ` filesFound 最后变化 ${this._strmTraceFiles || 0} 90s缓存 命中 ${this._browseTraceHit || 0} / 未命中 ${this._browseTraceMiss || 0}`,
           "INFO", "STRM");
       } catch (e) {}
@@ -8454,7 +8594,7 @@ class Server {
       }
       if (changed) {
         this.store.saveUploadRecords(upStore);
-        this.recordLog(`全量生成后身份对齐：回写 ${changed} 条上传台账 pickcode（以云端列目录为准）`, "WARN", "UPLOAD");
+        this.recordLog(`全量生成后身份对齐：回写 ${changed} 条上传记录的文件编号（以云端列目录为准）`, "WARN", "UPLOAD");
       }
     } catch (err) {
       this.recordLog("全量生成后身份对齐失败：" + err.message, "WARN", "UPLOAD");
@@ -8687,7 +8827,7 @@ class Server {
       );
       return{  updated: 0, error: String((err && err.message) || err) };
     }
-    try{  this._strmDeleteWatcher.updateSnapshotIdentity(target, info); } catch (err){  this._skipTrace?.("STRM","同步 STRM 身份","","S_STRM_IDENTITY","快照身份更新失败，台账照常写入"); /* 快照失败不影响台账 */ }
+    try{  this._strmDeleteWatcher.updateSnapshotIdentity(target, info); } catch (err){  this._skipTrace?.("STRM","同步 STRM 身份","","S_STRM_IDENTITY","快照身份更新失败，记录照常写入"); /* 快照失败不影响台账 */ }
     return{  updated: updated };
   }
 
@@ -8880,6 +9020,31 @@ class Server {
       return report?.schemaVersion === DUP_SCHEMA_VERSION && Array.isArray(report.groups) ? report : null;
     } catch { return null; }
   }
+  /** B1：删除成功后把结果增量应用到报告快照并写回，避免重进页面时已删项复活。
+   *  只从分组里摘掉该路径，分组为空就整组移除；报告 JSON 结构不变。 */
+  _dupApplyResultToReport(results) {
+    const paths = new Set((results || []).filter(r => r && r.ok === true && r.local === "deleted")
+      .map(r => String(r.path || "")).filter(Boolean));
+    if (!paths.size) return false;
+    try {
+      const rep = this._dupReadReport();
+      if (!rep) return false;
+      let changed = false;
+      rep.groups = rep.groups.filter(g => {
+        if (!g || !Array.isArray(g.files)) return true;
+        const before = g.files.length;
+        g.files = g.files.filter(f => !paths.has(String(f?.path || "")));
+        if (g.files.length !== before) {
+          changed = true;
+          g.totalBytes = g.files.reduce((n, f) => n + (Number(f?.size) || 0), 0);
+        }
+        return g.files.length > 0;
+      });
+      if (!changed) return false;
+      fs.writeFileSync(this._dupReportPath(), JSON.stringify(rep) + "\n");
+      return true;
+    } catch { return false; }
+  }
   _dupDiskId(stat) {
     return stat ? [stat.dev, stat.ino, stat.mode, stat.nlink, stat.size, stat.mtimeMs, stat.ctimeMs].join(":") : "";
   }
@@ -8896,7 +9061,7 @@ class Server {
     // Store 的通用读取吞解析错误；处理入口必须区分空账本与读取失败。
     try {
       const raw = JSON.parse(fs.readFileSync(this._dupLedgerPath(), "utf8"));
-      if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("账本格式无效");
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("记录格式无效");
       return raw;
     } catch (err) { if (!requirePresent && err.code === "ENOENT") return {}; throw err; }
   }
@@ -9036,7 +9201,7 @@ class Server {
     }
     groups.sort((a,b)=>a.groupKey.localeCompare(b.groupKey));
     if (ledgerMtime !== this._dupLedgerMtime() || JSON.stringify(raw) !== JSON.stringify(this._dupReadLedger())) {
-      throw new Error("扫描期间账本变化，请重试");
+      throw new Error("扫描期间记录变化，请重试");
     }
     return { report:{schemaVersion:DUP_SCHEMA_VERSION,scannedAt:new Date().toISOString(),ledgerMtime,scannedFiles:entries.size,orphanLedger,orphanOther,groups},entries,raw };
   }
@@ -9086,7 +9251,7 @@ class Server {
       if (rawScope !== undefined && rawScope !== "local" && rawScope !== "cloud")
         return error("删除范围取值非法，请选择「仅本地」或「本地+网盘」");
       if (rawScope === "cloud" && this.store.getConfig().strm_reverse_delete !== true)
-        return error("当前未开启反向删除，无法连带删除网盘；请改为仅删本地");
+        return error("当前未开启联动删网盘，无法连带删除网盘；请改为仅删本地");
       const scopeLocalOnly = rawScope === "local";
       this._dupQueueBegin(items);
       const groups = new Map(report.groups.map(g=>[g.groupKey,new Set(g.files.map(f=>f.path))]));
@@ -9123,12 +9288,12 @@ class Server {
           if (config.dup_enabled === false || !this._dupTrackedFile(input,this._dupRoots(config))) { reject("不在启用的 STRM 输出目录"); continue; }
           if (this._strmBusy) { reject("当前有同步任务在运行，等它结束后再试"); continue; }
           if (this._uploadWorker?.active()) { reject("当前有上传任务在运行，等它结束后再试"); continue; }
-          if (this._projectionBlocked(input)) { reject("该文件有历史删除记录，先到查重页「抑制清单」里移除对应记录再试"); continue; }
+          if (this._projectionBlocked(input)) { reject("该文件有历史删除记录，先到查重页「排除清单」里移除对应记录再试"); continue; }
           if (!currentGroup(groupKey,input)) { reject("分组已变化，请重新扫描"); continue; }
           const entry = entries.get(input);
           if (this._dupDiskId(stat) !== entry.diskId) { reject("文件状态已变化，请重新扫描"); continue; }
           const ledger = this._dupLedgerSnapshot(input);
-          if (JSON.stringify(ledger.map(([,r])=>r)) !== JSON.stringify(entry.records)) { reject("账本条目变化，请重新扫描"); continue; }
+          if (JSON.stringify(ledger.map(([,r])=>r)) !== JSON.stringify(entry.records)) { reject("记录条目变化，请重新扫描"); continue; }
           const coords = this._dupUnambiguousCoords(ledger.map(([,r])=>r),config,input);
           // 安全默认：只有明确选「本地+网盘」才把网盘交给反向删除；
           // 单条提交没带范围时一律按「仅本地」处理（否则会把查重的「只清本地」变成删网盘）
@@ -9145,6 +9310,9 @@ class Server {
         failed: results.filter((r) => r.ok === false).length,
       };
       this._flushSkipTrace?.("查重");
+      // B1：报告快照回写已删项（与账本同一步成功后落盘）；B4：有云端删除排队时清确认队列的网盘实况缓存
+      this._dupApplyResultToReport(results);
+      if (results.some(r => r && r.cloud === "pending")) this._confirmCloudCache.clear();
       return ok({ results, scope: scopeLocalOnly ? "local" : (rawScope === "cloud" ? "cloud" : "default"), summary });
     } catch (err) { return error("查重处理失败："+err.message); }
     finally { this._dupQueueEnd(); this._dupBusy = false; }
@@ -9159,7 +9327,7 @@ class Server {
       raw = this._dupReadLedger(true);
     } catch (err) {
       if (err && err.code === "ENOENT") return ok({ removed: 0, remaining: 0 });
-      return error("读取记录账本失败：" + ((err && err.message) || err));
+      return error("读取记录失败：" + ((err && err.message) || err));
     }
     const config = this.store.getConfig();
     const roots = this._dupRoots(config);
@@ -9272,7 +9440,7 @@ class Server {
 
   // ── B1 事务记录：开关关闭时全部退化为 no-op，不读盘、不写盘、不参与任何判断 ──
   _journalEnabled() {
-    return false;   // 重传记录功能已移除，事务记录恒关
+    return false;   // 重传记录功能已移除，操作记录恒关
   }
 
   _journalBegin(id, payload) {
@@ -9280,7 +9448,7 @@ class Server {
     try {
       return this._retransferJournal.begin(id, payload);
     } catch (err) {
-      this.recordLog("事务记录写入失败：" + ((err && err.message) || err) + "（本次重传按原流程继续）", "ERROR", "STRM");
+      this.recordLog("操作记录写入失败：" + ((err && err.message) || err) + "（本次重传按原流程继续）", "ERROR", "STRM");
       return { ok: false, error: String((err && err.message) || err) };
     }
   }
@@ -9290,7 +9458,7 @@ class Server {
     try {
       return this._retransferJournal.update(id, state, patch);
     } catch (err) {
-      this.recordLog("事务记录更新失败：" + ((err && err.message) || err), "ERROR", "STRM");
+      this.recordLog("操作记录更新失败：" + ((err && err.message) || err), "ERROR", "STRM");
       return { ok: false, error: String((err && err.message) || err) };
     }
   }
@@ -9300,7 +9468,7 @@ class Server {
     try {
       return this._retransferJournal.stage(id, patch);
     } catch (err) {
-      this.recordLog("事务记录暂存失败：" + ((err && err.message) || err), "ERROR", "STRM");
+      this.recordLog("操作记录暂存失败：" + ((err && err.message) || err), "ERROR", "STRM");
       return { ok: false, error: String((err && err.message) || err) };
     }
   }
@@ -9328,7 +9496,7 @@ class Server {
     try {
       return this._retransferJournal.finish(id, patch || {});
     } catch (err) {
-      this.recordLog("事务记录收尾失败：" + ((err && err.message) || err), "ERROR", "STRM");
+      this.recordLog("操作记录收尾失败：" + ((err && err.message) || err), "ERROR", "STRM");
       return { ok: false };
     }
   }
@@ -9338,7 +9506,7 @@ class Server {
     try {
       return this._retransferJournal.fail(id, reason);
     } catch (err) {
-      this.recordLog("事务记录置失败状态出错：" + ((err && err.message) || err), "ERROR", "STRM");
+      this.recordLog("操作记录置失败状态出错：" + ((err && err.message) || err), "ERROR", "STRM");
       return { ok: false };
     }
   }
@@ -9394,7 +9562,7 @@ class Server {
         if (Number(until) > now) out.add(key);
         else this._retransferInFlight.delete(key);   // 过期自动清，防漏清残留
       }
-    } catch (err) { /* 内存集合异常也继续看事务记录 */ }
+    } catch (err) { /* 内存集合异常也继续看操作记录 */ }
     if (this._journalEnabled()) {
       try {
         for (const e of this._retransferJournal.list({ open: true })) {
@@ -9553,7 +9721,7 @@ class Server {
     const data = this._dupSuppressRead();
     const entries = data.entries.filter((e) => path.resolve(e.path) !== key);
     entries.push({ path: key, reason: "dup_execute_trash", at: new Date().toISOString(), groupKey: String(groupKey || ""), ...handoff });
-    if (!this._dupSuppressWrite({ entries })) throw new Error("抑制清单不可写");
+    if (!this._dupSuppressWrite({ entries })) throw new Error("排除清单不可写");
     this._dualWriteProjection(key, "held", { reason: "查重产物，先留着" });
   }
   _dupSuppressRemove(filePath) {
@@ -9701,7 +9869,7 @@ class Server {
       for (const [f, buf] of Object.entries(backup)) { try { if (buf) fs.writeFileSync(f, buf); } catch { /* 尽力恢复 */ } }
       return error("清理被回滚：关键文件发生变化（" + changed.join("、") + "），已恢复查重历史");
     }
-    this.recordLog(`清理查重历史：清空 ${groups} 组结果、${auditN} 条审计；抑制清单与台账未变`, "WARN", "DUP");
+    this.recordLog(`清理查重历史：清空 ${groups} 组结果、${auditN} 条审计；排除清单与记录未变`, "WARN", "DUP");
     return ok({ groups, files, audit: auditN }, `已清空查重历史（${groups} 组、${files} 个文件、${auditN} 条审计）`);
   }
 
@@ -9814,6 +9982,8 @@ class Server {
         at: Date.now(),
       });
     }
+    // 同一路径重复提交会被 Map 去重，总数按去重后的条目数计
+    job.total = job.items.size;
     this._dupQueueJob = job;
   }
   _dupQueueMark(filePath, phase) {
@@ -9827,6 +9997,8 @@ class Server {
     const job = this._dupQueueJob;
     const item = job && job.items && result ? job.items.get(result.path) : null;
     if (!item) return;
+    // 同一路径可能被重复提交/重复结算：已是终态则保留首次结果，done 不重复累加
+    if (item.phase === "done_local" || item.phase === "waiting_cloud" || item.phase === "failed") return;
     item.phase = result.ok ? (result.cloud === "pending" ? "waiting_cloud" : "done_local") : "failed";
     item.cloud = String(result.cloud || "");
     item.reason = String(result.reason || "");
@@ -9866,7 +10038,7 @@ class Server {
     if (state === "failed" || state === "unresolved") {
       return {
         state: "failed",
-        reason: clean(intent.last_error) || (state === "unresolved" ? "网盘坐标无法解析，未执行删除" : "反向删除未完成"),
+        reason: clean(intent.last_error) || (state === "unresolved" ? "网盘坐标无法解析，未执行删除" : "联动删网盘未完成"),
       };
     }
     if (state === "pending") {
@@ -9875,7 +10047,7 @@ class Server {
       }
       let reverse = false;
       try { reverse = this.store.getConfig().strm_reverse_delete === true; } catch { reverse = false; }
-      return { state: "unknown", reason: reverse ? "已排队但未建立网盘任务" : "反向删除已关闭，网盘状态未确认" };
+      return { state: "unknown", reason: reverse ? "已排队但未建立网盘任务" : "联动删网盘已关闭，网盘状态未确认" };
     }
     // 台账没有该路径：只能退回审计快照（写时状态），并对 pending 降级，避免永久“处理中”。
     const cloud = String(auditEntry?.cloud || "");
@@ -9958,7 +10130,7 @@ class Server {
     if (state === "deleted") return { path: file, cloud: "done" };
     if (state === "absent") return { path: file, cloud: "done", reason: "网盘文件已不存在" };
     if (["failed", "unresolved"].includes(state) || (tombstone && tombstone.state === "failed")) {
-      return { path: file, cloud: "failed", reason: reason || "反向删除未完成" };
+      return { path: file, cloud: "failed", reason: reason || "联动删网盘未完成" };
     }
     if (state === "pending") {
       if (tombstone && ["pending", "pending_confirm"].includes(tombstone.state)) {
@@ -9969,7 +10141,7 @@ class Server {
       return {
         path: file,
         cloud: "unknown",
-        reason: reverse ? "已排队但没有网盘删除任务，网盘状态未确认" : "反向删除已关闭，网盘状态未确认",
+        reason: reverse ? "已排队但没有网盘删除任务，网盘状态未确认" : "联动删网盘已关闭，网盘状态未确认",
       };
     }
     // 只有墓碑、没有台账：墓碑本身就是队列，仍按 pending 显示。
@@ -10002,7 +10174,7 @@ class Server {
   _dupExecuteApply(item) {
     const {path:p,groupKey,coords,diskId,reverse,noCloud} = item;
     const watcher = this._strmDeleteWatcher;
-    const handoff = reverse && coords && noCloud !== true;   // noCloud：用户要求仅删本地，不交反向删除
+    const handoff = reverse && coords && noCloud !== true;   // noCloud：用户要求仅删本地，不交联动删网盘
     const self = !handoff;
     let suppressed = false;
     try {
@@ -10020,7 +10192,7 @@ class Server {
       fs.unlinkSync(p); // ② 仅删除已复核的本地 .strm
     } catch (err) {
       const reason = err.message;
-      if (suppressed) try { this._dupSuppressRemove(p); } catch { this._skipTrace?.("DUP","查重删除","","S_DUP_SUPPRESS","抑制项回滚失败，保留主错误"); /* 保留主错误 */ }
+      if (suppressed) try { this._dupSuppressRemove(p); } catch { this._skipTrace?.("DUP","查重删除","","S_DUP_SUPPRESS","排除项回滚失败，保留主错误"); /* 保留主错误 */ }
       if (self) watcher.clearSelfUnlink(p);
       this._dupAuditAppend({at:new Date().toISOString(),action:"execute",path:p,groupKey,ok:false,error:reason,cloud:"n/a",cloudDelete:"skipped"});
       return {path:p,ok:false,local:"failed",cloud:"n/a",reason:"处理失败："+reason};
@@ -10030,10 +10202,10 @@ class Server {
     try {
       watcher._removeRecordByPath(p);
       if (Object.values(this._dupReadLedger(true)).some(r=>r?.path===p)) {
-        ledgerFailure = "文件已删，账本未删：对应条目仍在 strm_records";
+        ledgerFailure = "文件已删，记录未删：对应条目仍在 strm_records";
       }
     } catch (err) {
-      ledgerFailure = "文件已删，但未能确认账本已删：" + err.message;
+      ledgerFailure = "文件已删，但未能确认记录已删：" + err.message;
     }
     if (ledgerFailure) {
       // 保留投影抑制，不重建本地文件；staged/skipped 抑制项不允许 watcher 猜测网盘删除。
@@ -10048,16 +10220,16 @@ class Server {
       try {
         this._dupSuppressAdd(p,groupKey,{cloudDelete:"pending",coords});
         if (watcher._handleSettledPath(p)) cloud = "pending";
-      } catch { this._skipTrace?.("DUP","查重删除","","S_DUP_HANDOFF","交接反向删除失败，本地已删除但网盘未排队"); /* 本地已完成，不能误报网盘已排队 */ }
+      } catch { this._skipTrace?.("DUP","查重删除","","S_DUP_HANDOFF","交接联动删网盘失败，本地已删除但网盘未排队"); /* 本地已完成，不能误报网盘已排队 */ }
       if (cloud !== "pending") {
-        try { this._dupSuppressAdd(p,groupKey,{cloudDelete:"skipped",coords:null}); } catch { this._skipTrace?.("DUP","查重删除","","S_DUP_SUPPRESS","抑制项写入失败，保持现有抑制状态"); /* 保持现有抑制 */ }
-        reason = "本地已删除，未确认反向删除已排队";
+        try { this._dupSuppressAdd(p,groupKey,{cloudDelete:"skipped",coords:null}); } catch { this._skipTrace?.("DUP","查重删除","","S_DUP_SUPPRESS","排除项写入失败，保持现有排除状态"); /* 保持现有抑制 */ }
+        reason = "本地已删除，未确认联动删网盘已排队";
       }
     } else if (!coords) reason = "缺少唯一的网盘坐标，仅移除本地文件";
     else if (noCloud === true) {
       // 用户显式要求"仅删本地"：网盘保留，但要留痕（审计 + 运行日志），便于事后解释
       reason = "按用户要求仅删本地，网盘文件保留";
-      try { this.recordLog(`查重删除（仅本地）：${path.basename(p)}，按用户要求未删除网盘`, "INFO", "SYSTEM"); } catch { /* 日志失败不影响结果 */ }
+      try { this.recordLog(`查重删除（仅本地）：${path.basename(p)}，按用户要求未删除网盘`, "INFO", "DUP"); } catch { /* 日志失败不影响结果 */ }
     }
     this._dupAuditAppend({at:new Date().toISOString(),action:"execute",path:p,groupKey,ok:true,error:"",deleted:"unlinked",cloud,cloudDelete:cloud === "pending" ? "pending" : "skipped"});
     return {path:p,ok:true,local:"deleted",cloud,...(reason ? {reason} : {})};
@@ -10086,7 +10258,7 @@ class Server {
       }
       return ok({ total: entries.length, byState, items: entries });
     } catch (err) {
-      return error("读取抑制清单失败：" + err.message);
+      return error("读取排除清单失败：" + err.message);
     }
   }
 
@@ -10108,7 +10280,7 @@ class Server {
           const d = r.data || {};
           if (Number(d.checked) > 0) {
             this.recordLog(
-              `启动后自动核对抑制清单 ${d.checked} 条：网盘已无 ${Number(d.absent) || 0}、仍在 ${Number(d.present) || 0}、失败 ${Number(d.failed) || 0}`,
+              `启动后自动核对排除清单 ${d.checked} 条：网盘已无 ${Number(d.absent) || 0}、仍在 ${Number(d.present) || 0}、失败 ${Number(d.failed) || 0}`,
               "INFO", "SYSTEM"
             );
           }
@@ -10125,11 +10297,11 @@ class Server {
     if (Object.keys(data).length > 0) return error("该操作不需要任何参数");
     try {
       const r = this._dupSuppressPruneTest();
-      if (!r.ok) return error("抑制清单不可写，未做任何修改");
-      try { this.recordLog("清理测试抑制记录 " + r.removed + " 条，保留 " + r.kept + " 条", "INFO", "SYSTEM"); } catch { /* 日志失败不影响结果 */ }
-      return ok(r, "已清理 " + r.removed + " 条测试抑制记录");
+      if (!r.ok) return error("排除清单不可写，未做任何修改");
+      try { this.recordLog("清理测试排除记录 " + r.removed + " 条，保留 " + r.kept + " 条", "INFO", "SYSTEM"); } catch { /* 日志失败不影响结果 */ }
+      return ok(r, "已清理 " + r.removed + " 条测试排除记录");
     } catch (err) {
-      return error("清理测试抑制记录失败：" + err.message);
+      return error("清理测试排除记录失败：" + err.message);
     }
   }
 
@@ -10187,7 +10359,7 @@ class Server {
     }
     try {
       this._dupSuppressWrite({ entries: data.entries });
-      this.recordLog("抑制清单核对完成：网盘已无 " + absent + " 条，仍在网盘 " + present + " 条，失败 " + failed + " 条", "INFO", "SYSTEM");
+      this.recordLog("排除清单核对完成：网盘已无 " + absent + " 条，仍在网盘 " + present + " 条，失败 " + failed + " 条", "INFO", "SYSTEM");
     } catch (err) {
       return error("核对结果写回失败：" + err.message);
     }
@@ -10200,12 +10372,12 @@ class Server {
     if (Object.keys(data).length > 0) return error("该操作不需要任何参数，请刷新页面后重试");
     try {
       const cleared = this._dupSuppressRead().entries.length;
-      if (!this._dupSuppressWrite({ entries: [] })) return error("抑制清单不可写，未做任何修改");
-      try { this.recordLog(`清空了 ${cleared} 条抑制记录`, "INFO", "SYSTEM"); } catch { /* 日志失败不影响结果 */ }
+      if (!this._dupSuppressWrite({ entries: [] })) return error("排除清单不可写，未做任何修改");
+      try { this.recordLog(`清空了 ${cleared} 条排除记录`, "INFO", "SYSTEM"); } catch { /* 日志失败不影响结果 */ }
       try { this._dupAuditAppend({ at: new Date().toISOString(), action: "suppress_clear", path: "", groupKey: "", cloudDelete: "", ok: true, error: "", cloud: "n/a" }); } catch { /* 审计失败不影响结果 */ }
       return ok({ cleared });
     } catch (err) {
-      return error("清空抑制记录失败：" + err.message);
+      return error("清空排除记录失败：" + err.message);
     }
   }
 
@@ -10215,18 +10387,18 @@ class Server {
     if (this.store.getConfig().dup_enabled === false) return error("查重功能未启用");
     const raw = payload && typeof payload === "object" ? payload.path : "";
     if (typeof raw !== "string" || !raw || raw.length > 4096 || raw.includes("\0") || !path.isAbsolute(raw)) {
-      return error("要移除的抑制条目无效（需要完整的绝对路径）");
+      return error("要移除的排除条目无效（需要完整的绝对路径）");
     }
     let key;
-    try { key = path.resolve(raw); } catch { return error("要移除的抑制条目无效（路径无法解析）"); }
+    try { key = path.resolve(raw); } catch { return error("要移除的排除条目无效（路径无法解析）"); }
     // 未规范化的路径（含 .. 段）一律拒绝：唯一键必须是规范化后的绝对路径，杜绝靠路径变形试探文件系统。
-    if (key !== raw) return error("要移除的抑制条目无效（路径必须已规范化）");
+    if (key !== raw) return error("要移除的排除条目无效（路径必须已规范化）");
     try {
       const before = this._dupSuppressRead().entries;
       const removedEntry = before.find((entry) => path.resolve(entry.path) === key);
-      if (!removedEntry) return error("未找到该抑制条目（可能已被移除）");
+      if (!removedEntry) return error("未找到该排除条目（可能已被移除）");
       const entries = before.filter((entry) => path.resolve(entry.path) !== key);
-      if (!this._dupSuppressWrite({ entries })) return error("抑制清单不可写，未做任何修改");
+      if (!this._dupSuppressWrite({ entries })) return error("排除清单不可写，未做任何修改");
       try {
         this._dupAuditAppend({
           at: new Date().toISOString(), action: "suppress_remove", path: key,
@@ -10241,7 +10413,7 @@ class Server {
         hint: "该操作不删除网盘文件；移除后对应文件可能被下次同步重新生成，下次查重会再次出现",
       });
     } catch (err) {
-      return error("移除抑制条目失败：" + err.message);
+      return error("移除排除条目失败：" + err.message);
     }
   }
 
@@ -10749,7 +10921,7 @@ class Server {
     try {
       const url = await this._getClient().getDownloadUrl(pickcode, userAgent, mode);
       if (!url) {
-        this.recordLog("302 取链失败：115 未返回下载地址（pickcode=" + String(pickcode || "").slice(0, 4) + "***）", "WARN", "LINK");
+        this.recordLog("302 取链失败：115 未返回下载地址（文件编号=" + String(pickcode || "").slice(0, 4) + "***）", "WARN", "LINK");
         return error("取链失败，115 未返回下载地址");
       }
       const expires = this._redirectSignExpires(); // TTL（v2）
@@ -11241,9 +11413,9 @@ class Server {
     try {
       const dir = (this.store && (this.store.dir || this.store._dir)) || "";
       const res = this._checkinLedger().migrateFromRecords(path.join(dir, "records.ndjson"));
-      if (res && res.migrated > 0) console.log("签到账本迁移：" + res.migrated + " 条（原有 " + res.seen + " 条签到记录）");
+      if (res && res.migrated > 0) console.log("签到记录迁移：" + res.migrated + " 条（原有 " + res.seen + " 条签到记录）");
     } catch (err) {
-      console.warn("签到账本迁移失败（不影响签到）：" + ((err && err.message) || err));
+      console.warn("签到记录迁移失败（不影响签到）：" + ((err && err.message) || err));
     }
   }
 
@@ -11256,7 +11428,7 @@ class Server {
         this._ensureCheckinLedgerMigrated();
         this._checkinLedger().append(recordModel.fromLegacyHistory(entry, { id: "" }));
       } catch (err) {
-        console.warn("写签到账本失败（不影响签到）：" + ((err && err.message) || err));
+        console.warn("写签到记录失败（不影响签到）：" + ((err && err.message) || err));
       }
     }
     this._ensureRecordsMigrated();
@@ -11670,7 +11842,7 @@ class Server {
     const p = params && typeof params === "object" ? params : {};
     const mv = this._logV2Migrate || { ok: true };
     if (!this._logStore) {
-      return ok({ items: [], latestId: 0, degraded: true, reason: String(mv.error || "日志账本未初始化") });
+      return ok({ items: [], latestId: 0, degraded: true, reason: String(mv.error || "日志记录未初始化") });
     }
     const items = this._logStore.list({
       since: p.since, limit: p.limit, level: p.level || "", source: p.source || "", q: p.q || "",
@@ -11678,7 +11850,8 @@ class Server {
     return ok({
       items,
       latestId: this._logStore.latestId(),
-      total: this._logStore.entries.length,
+      // DEBUG 是调试日志，不纳入日志页「全部日志」总数；仍可通过 level=DEBUG 单独查看。
+      total: this._logStore.entries.filter(function(e){ return String((e && e.level) || "").toUpperCase() !== "DEBUG"; }).length,
       degraded: mv.ok === false,
       ...(mv.ok === false ? { reason: String(mv.error || "") } : {}),
     });
@@ -11686,7 +11859,7 @@ class Server {
 
   /** 日志页 v2：清空（只清内存环与 logs/app.log；历史 .legacy 与 records 保持不动）。 */
   logsClear(payload) {
-    if (!this._logStore) return error("日志账本未初始化");
+    if (!this._logStore) return error("日志记录未初始化");
     const p = payload && typeof payload === "object" ? payload : {};
     const from = String(p.from || p.source || "").trim() || "接口";
     const before = this._logStore.entries.length;
@@ -11722,7 +11895,13 @@ class Server {
     }
     if (this._logStore) {
       try {
-        const srcName = String(src || "SYSTEM").toUpperCase();
+        // 界面日志来源：显式声明且在白名单内时保留原样（如 STRM/DUP），
+        // 避免被 _resolveSource 归一成 SYNC 后与真实同步日志混在一起。
+        // 非法/空来源仍回退归一结果或 SYSTEM。仅影响这一路，sink 侧不动。
+        const rawSource = String(source == null ? "" : source).trim().toUpperCase();
+        const srcName = hasExplicitSource && UI_LOG_SOURCES.has(rawSource)
+          ? rawSource
+          : String(src || "SYSTEM").toUpperCase();
         this._logStore.push(lvl, srcName, String(text), now.getTime());
       } catch { /* 日志写入异常不影响主流程 */ }
     }

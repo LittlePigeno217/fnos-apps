@@ -110,3 +110,12 @@ git add -A && git commit
 
 - 不得提交：`dist/`、`*.fpk`、`app.tgz`、`*.env`（meta.env 例外，必须入库）、`Backups/`。
 - 应用配置中的凭据（如 115 cookie/tokens）必须加密落盘，不得明文入库。
+
+## 8. 界面设计
+
+- 新应用前端从脚手架生成的 Momo 风模板起步（`scripts/new-app.sh` 会把
+  `scripts/templates/momo-ui/` 下的 `index.html` 与 `momo-tokens.css` 复制到
+  `apps/<slug>/fnos/app/ui/`），在此基础上填充业务即可。
+- 设计 token 来源是 `shared/ui/momo-tokens.css`（脚手架副本在 `scripts/templates/momo-ui/`），
+  全项目只有这一份设计规范，严禁另起一套配色 / 圆角 / 字体 / 组件风格。
+- 权威规范见 [`apps/p115assistant/docs/momo-frontend-spec.md`](../apps/p115assistant/docs/momo-frontend-spec.md)。

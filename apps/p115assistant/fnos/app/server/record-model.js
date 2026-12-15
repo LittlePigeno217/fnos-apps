@@ -93,7 +93,7 @@ const EVENT_TITLES = Object.freeze({
   CONFIG_SAVED: "配置已保存",
   LINK_FETCH_FAILED: "取链失败",
   CHECKIN_DONE: "签到完成",
-  SHADOW_REPORT: "影子账本报告",
+  SHADOW_REPORT: "同步记录报告",
   SYSTEM_ERROR: "系统错误",
   SYSTEM_CONSOLE: "系统输出",
 });

@@ -108,7 +108,8 @@ test('LN6 通用容器、卡片共用密度内距', () => {
   assert.doesNotMatch(html, /\.seg \{[^}]*padding: (?:12|14)px/);
 });
 test('LN7 窄屏先降时间再降次要列，不隐藏名称或操作', () => {
-  assert.match(html, /#driveTable \.col-mtime, #upFailTable \.col-time \{ display: none; \}[\s\S]*\.upload-map-table \.col-target \{ display: none; \}/);
+  // 目标列（115 目录）窄屏保留显示：用户要求手机端也能看到配对目录
+  assert.match(html, /#driveTable \.col-mtime, #upFailTable \.col-time \{ display: none; \}[\s\S]*grid-template-areas: "name status" "target target" "ops ops"/);
   assert.doesNotMatch(html, /#driveTable \.col-type/, "类型列规则应彻底移除");
   assert.doesNotMatch(html, /[^{}\n]*\.(?:ops|col-name)\s*\{[^{}]*display:\s*none/);
 });

@@ -46,6 +46,7 @@ let _logHandle = null;
 
 // /action/<name> -> [允许方法, Server 方法名]。只放与 UI 交互相关的安全暴露面。
 const REDIRECT_LIMITER = new Map(); // 302 播放中转限流桶（进程级共享，跨请求生效）
+const REDIRECT_PLAY_LOG = new Map(); // 302 成功播放日志节流：同一文件编号 60s 内只记一条，避免媒体库分片刷屏
 
 const ACTIONS = new Map([
   ["get_config", ["GET", "getConfig"]],
@@ -422,6 +423,21 @@ class TrimHandler {
           encodeURIComponent(c)
         );
         const headersOut = { Location: encodedUrl, Connection: "close", "Cache-Control": "no-store" };
+        // 302 成功播放留痕（脱敏：只记文件名+文件编号前缀，绝不记 sign/完整直链/IP）。
+        // 节流：同一文件编号 60s 内只记一条，媒体库分片/重复请求不刷屏。
+        try {
+          const playKey = String(pickcode || "").slice(0, 32) || "unknown";
+          const lastPlay = REDIRECT_PLAY_LOG.get(playKey) || 0;
+          if (Date.now() - lastPlay > 60000) {
+            REDIRECT_PLAY_LOG.set(playKey, Date.now());
+            if (REDIRECT_PLAY_LOG.size > 4096) {
+              for (const [k, ts] of REDIRECT_PLAY_LOG) if (Date.now() - ts > 120000) REDIRECT_PLAY_LOG.delete(k);
+            }
+            const baseName = String(file_name || "").split(/[\\/]/).pop().slice(0, 60);
+            const label = baseName ? "：" + baseName : "";
+            this.server.api.recordLog("302 播放" + label + "（编号=" + String(pickcode || "").slice(0, 4) + "***）", "INFO", "LINK");
+          }
+        } catch (e) { /* 留痕失败不影响播放 */ }
         this.res.writeHead(302, "Found", headersOut);
         if (isHead) {
           this.res.end();
@@ -813,7 +829,7 @@ async function main(argv) {
   try {
     api._syncShadowLedger();
   } catch (err) {
-    console.warn(`启动影子账本失败（不影响主流程）：${err.message}`);
+    console.warn(`启动同步记录失败（不影响主流程）：${err.message}`);
   }
 
   // 周期调度：每分钟推动一次 Server.schedulerTick。

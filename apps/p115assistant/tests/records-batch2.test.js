@@ -247,7 +247,7 @@ test("B5 本批接入事件产出合法记录且 toLegacy 兼容", () => {
     assert.equal(shadow.status, "unknown");
     const old = model.toLegacy(shadow);
     assert.equal(old.detail, shadowLine);
-    assert.equal(old.title, "影子账本报告");
+    assert.equal(old.title, "同步记录报告");
     assert.equal(old.type, "other");
     assert.equal(old.y, "SYSTEM");
     assert.equal(old.ok, false, "status=unknown 时旧面板按未成功处理");

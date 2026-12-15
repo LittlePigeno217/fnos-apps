@@ -40,7 +40,10 @@ test("D1 日志行无可点的详情入口", () => {
 test("D2 日志页内不存在查重入口", () => {
   assert.equal(html.includes("gotoDupTab"), false, "不得存在 gotoDupTab 调用或定义");
   const records = sliceBetween('id="tab-records"', 'id="logLevelSel"');
-  assert.equal(records.includes("查重"), false, "日志页工具栏不得出现查重按钮");
+  // 日志重设计后，来源筛选里有「查重」标签（data-v="DUP"），那是日志分类筛选，
+  // 不是跳转到查重页 / 触发查重扫描的入口，应放行。这里只守「查重功能入口」。
+  assert.equal(records.includes("查重扫描"), false, "日志页不得出现查重扫描按钮");
+  assert.equal(records.includes('data-tab="dup"'), false, "日志页不得内嵌跳转查重页的按钮");
   assert.equal(records.includes("dupScanBtn"), false, "日志页不得触发查重扫描");
   assert.ok(html.includes('data-tab="dup"'), "顶部查重导航应保留");
   assert.ok(html.includes('id="tab-dup"'), "独立查重页应保留");

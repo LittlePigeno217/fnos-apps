@@ -218,21 +218,21 @@ test("T7 明细行：六项 + 其他未归类都在", async function () {
   const lines = detailLines();
   assert.equal(lines.length, 1, "每次配对应有一条明细行");
   const line = lines[0];
-  for (const seg of ["账本读", "账本写", "快照读", "快照写", "侧车匹配", "日志", "内容解析", "其他未归类"]) {
+  for (const seg of ["记录读", "记录写", "快照读", "快照写", "侧车匹配", "日志", "内容解析", "其他未归类"]) {
     assert.ok(line.indexOf(seg) >= 0, "明细缺项：" + seg + " → " + line);
   }
   assert.equal(line.indexOf("NaN"), -1, "不许出现 NaN → " + line);
 });
 
-test("T8 账本读/写次数与实际调用一致（≥1 次）", async function () {
+test("T8 记录读/写次数与实际调用一致（≥1 次）", async function () {
   LOGS.length = 0;
   const c = makeServer();
   await run(c);
   const line = detailLines()[0];
-  const read = line.match(/账本读 \S+\/(\d+)次/);
-  const write = line.match(/账本写 \S+\/(\d+)次/);
-  assert.ok(read && Number(read[1]) >= 1, "本轮应至少读一次账本 → " + line);
-  assert.ok(write && Number(write[1]) >= 1, "本轮应至少写一次账本 → " + line);
+  const read = line.match(/记录读 \S+\/(\d+)次/);
+  const write = line.match(/记录写 \S+\/(\d+)次/);
+  assert.ok(read && Number(read[1]) >= 1, "本轮应至少读一次记录 → " + line);
+  assert.ok(write && Number(write[1]) >= 1, "本轮应至少写一次记录 → " + line);
 });
 
 test("T9 内容解析次数 = 写段文件数（parse ⊂ 写，不重复计）", async function () {
@@ -249,13 +249,13 @@ test("T9 内容解析次数 = 写段文件数（parse ⊂ 写，不重复计）"
 
 // ── 明细行分段校验（1.6.15 计划项「限流等待按通道统计」未落地，相关用例已移除）──
 
-test("T10 明细行分段齐全：账本读/账本写/快照读/快照写/侧车匹配/日志/内容解析", async function () {
+test("T10 明细行分段齐全：记录读/记录写/快照读/快照写/侧车匹配/日志/内容解析", async function () {
   LOGS.length = 0;
   const c = makeServer();
   await run(c);
   const line = detailLines()[0];
   // 逐段校验代码实际生成的 7 个分段（只比数量测不出"少一段/多一段"），并确认尾部汇总段仍在。
-  const segments = ["账本读", "账本写", "快照读", "快照写", "侧车匹配", "日志", "内容解析"];
+  const segments = ["记录读", "记录写", "快照读", "快照写", "侧车匹配", "日志", "内容解析"];
   for (const seg of segments) {
     assert.ok(line.indexOf(seg + " ") >= 0, "明细缺项：" + seg + " → " + line);
   }

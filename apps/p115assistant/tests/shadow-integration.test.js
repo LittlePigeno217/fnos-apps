@@ -240,11 +240,39 @@ test("开启态：_runShadowOnce 生成报告并缓存（只记一行日志）",
     },
   };
   const report = await Server.prototype._runShadowOnce.call(fake);
-  assert.ok(report && report.items_total === 8);
+  assert.ok(report && report.items_total === 4);
+  assert.equal(report.by_state.CLOUD_ONLY, 0, "网盘实况里没有的上传记录不再误报为 CLOUD_ONLY");
   assert.equal(fake._shadowLastReport, report, "报告应被缓存");
   assert.equal(logs.length, 1, "每次观测只记一行日志");
-  assert.match(logs[0], /文件同步情况检查完成/);
+  assert.match(logs[0], /文件同步检查完成/);
   assert.match(logs[0], /网盘和本地都有/);
   assert.match(logs[0], /网盘有但本地缺/);
   assert.equal(/SYNCED|CLOUD_ONLY|弱锚|shadow|pickcode|anchor/.test(logs[0]), false);
+});
+
+test("开启态：索引未完成时日志标注仅供参考（cloud_ready=false）", async () => {
+  const { dataDir, tree } = makeEnv();
+  const store = new Store(dataDir);
+  seedLedgers(store, tree);
+  const logs = [];
+  const fake = {
+    store,
+    recordLog: (msg) => logs.push(msg),
+    _shadowTimer: null,
+    _shadowBusy: false,
+    _shadowLastReport: null,
+    _shadowFirstRunDone: false,
+    _shadowWasRunning: false,
+    _shadowEnabled: Server.prototype._shadowEnabled,
+    _shadowIntervalMs: Server.prototype._shadowIntervalMs,
+    _runShadowOnce: Server.prototype._runShadowOnce,
+    // 索引还没扫完：complete=false → 传给 runShadow 的 ready=false
+    _cloudMediaIndex: async () => ({ picks: new Set(), paths: new Set(), files: [], complete: false, at: Date.now() }),
+  };
+  const report = await Server.prototype._runShadowOnce.call(fake);
+  assert.equal(report.cloud_ready, false, "索引未完成时报告应标记 cloud_ready=false");
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /网盘清单正在核对中/);
+  assert.match(logs[0], /仅供参考/);
+  assert.match(logs[0], /自动更正/);
 });
