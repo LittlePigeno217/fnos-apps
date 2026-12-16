@@ -1,7 +1,8 @@
-# AVHelper 影片助手 for fnOS
+# 9KG工程中心 for fnOS
 
-在 fnOS 上管理影片站点（M-Team / Rousi）、BT 来源与 qBittorrent 下载器，按规则筛选影片并归档。
+9KG工程中心 是部署在 fnOS 上的自用工程资料与媒体任务管理应用，提供多源检索、候选对比、下载任务推送、元数据刮削与归档整理。
 后端 **Python / FastAPI**，前端 **Vue3**，通过 fnOS 统一网关以 Unix Socket 挂载（`/app/avhelper`）。
+内部 slug 仍为 `avhelper`，安装路径与数据目录保持不变，升级不会迁移或丢失数据。
 
 > 本项目仅供个人学习、研究与自用维护，使用前请阅读
 > [`../../docs/DISCLAIMER.md`](../../docs/DISCLAIMER.md)（免责声明与个人研究说明）。
@@ -10,11 +11,11 @@
 
 | 版本 | 位置 | 当前值 | 说明 |
 |---|---|---|---|
-| FPK 版本 | `fnos/manifest` `version` | `1.0.3` | 安装包版本，**不随功能热更递增** |
-| 功能版本 | `apps/avhelper/VERSION`（同步到 `server/version.py`） | `0.1.0` | 每次功能热更递增，前端左下角显示 |
+| FPK 版本 | `fnos/manifest` `version` | `1.0.21` | 安装包版本，仅在需要变更安装骨架或运行时依赖时递增 |
+| 功能版本 | `apps/avhelper/VERSION`（同步到 `server/version.py`） | `0.3.4` | 每次功能热更递增，前端页脚与关于页显示 |
 
-> 运行时源码字面量：`server/version.py` 的 `VERSION = "0.1.0"` 与 `ui/index.html` 的
-> `id="appVersion">v0.1.0</span>` 由生成器同步，保证热更清单 sha 校验一致。
+> 运行时源码字面量：`server/version.py` 的 `VERSION = "0.3.4"` 与 `apps/avhelper/VERSION` 保持一致，
+> 由生成器同步进热更清单，保证 sha256 校验一致。
 
 ## 功能热更与自动重启
 
@@ -28,6 +29,8 @@
 3. 重启优先用 `appcenter-cli`（root 免凭据，detached 执行 `stop; sleep 2; start`，本进程被杀不影响脚本）；
    找不到时回退 `trim-cli` 会话（fnOS 用户名/密码仅本次内存传递，绝不落盘或写日志）。
 4. 重启失败时返回 `restarting:false` 并提示在应用中心手动重启。
+
+界面入口：`我的` → `系统` → `关于` → `功能热更`，提供「检查更新」与「立即热更」按钮。
 
 热更安全约束：清单仅从 GitHub raw 主源拉取（不走镜像，防止清单被劫持）；文件路径白名单仅
 `server/` 与 `www/`；禁止 `..`、绝对路径；每文件 sha256 必须匹配，任一失败整体回滚。
@@ -44,7 +47,7 @@
 apps/avhelper/
 ├── VERSION                     # 功能版本单一事实源
 ├── fnos/
-│   ├── manifest                # FPK 版本 1.0.3，install_dep_apps=python312
+│   ├── manifest                # FPK 版本 1.0.20，display_name=9KG工程中心，install_dep_apps=python312
 │   ├── health.json             # 健康检查 path=/api/health
 │   ├── cmd/                    # 生命周期脚本（main/install/upgrade/...）
 │   ├── config/                 # privilege(root) / resource(api-scope)

@@ -108,5 +108,69 @@ class ConfigStoreTests(TempDirMixin):
         self.assertEqual(cfg["rules"]["minSeeders"], 5)  # 好字段保留
 
 
+class GitHubTokenTests(TempDirMixin):
+    def _store(self):
+        store = config_store.ConfigStore(self.tmp)
+        store.load()
+        return store
+
+    def test_default_has_empty_github(self):
+        cfg = self._store().load()
+        self.assertEqual(cfg["github"], {"tokenEnc": ""})
+        self.assertEqual(config_store.public_config(cfg)["github"], {"hasToken": False})
+
+    def test_token_encrypted_and_hidden_from_public_view(self):
+        store = self._store()
+        saved = store.update({"github": {"token": "ghp-plain-secret"}})
+        self.assertTrue(saved["github"]["tokenEnc"].startswith("enc:v1:"))
+        with open(os.path.join(self.tmp, "config.json"), encoding="utf-8") as fh:
+            raw_text = fh.read()
+        self.assertNotIn("ghp-plain-secret", raw_text)
+        self.assertIn("enc:v1:", raw_text)
+
+        public = config_store.public_config(saved)
+        self.assertEqual(public["github"], {"hasToken": True})
+        blob = json.dumps(public, ensure_ascii=False)
+        self.assertNotIn("ghp-plain-secret", blob)
+        self.assertNotIn("tokenEnc", blob)
+
+    def test_update_keeps_token_when_github_omitted(self):
+        store = self._store()
+        first = store.update({"github": {"token": "keep-me"}})
+        enc = first["github"]["tokenEnc"]
+        saved = store.update({"mediaRoot": "/vol1/media"})
+        self.assertEqual(saved["github"]["tokenEnc"], enc)
+        self.assertEqual(config_store.github_token(saved), "keep-me")
+
+    def test_empty_token_clears(self):
+        store = self._store()
+        store.update({"github": {"token": "to-clear"}})
+        saved = store.update({"github": {"token": ""}})
+        self.assertEqual(saved["github"]["tokenEnc"], "")
+        self.assertFalse(config_store.public_config(saved)["github"]["hasToken"])
+        self.assertEqual(config_store.github_token(saved), "")
+
+    def test_explicit_token_enc_preserved_as_is(self):
+        store = self._store()
+        enc = config_store.crypto.encrypt_value("raw-enc-path")
+        saved = store.update({"github": {"tokenEnc": enc}})
+        self.assertEqual(saved["github"]["tokenEnc"], enc)
+        self.assertEqual(config_store.github_token(saved), "raw-enc-path")
+
+    def test_invalid_types_raise(self):
+        store = self._store()
+        for bad in ("not-an-object", 123, ["x"], {"token": 123}, {"tokenEnc": 5}):
+            with self.assertRaises(config_store.ConfigValidationError, msg=bad):
+                store.update({"github": bad})
+
+    def test_github_token_decrypt_and_corrupt(self):
+        self.assertEqual(config_store.github_token({}), "")
+        self.assertEqual(config_store.github_token({"github": "bad"}), "")
+        good = {"github": {"tokenEnc": config_store.crypto.encrypt_value("tok-123")}}
+        self.assertEqual(config_store.github_token(good), "tok-123")
+        self.assertEqual(config_store.github_token({"github": {"tokenEnc": "enc:v1:zz:zz"}}), "")
+        self.assertEqual(config_store.github_token({"github": {"tokenEnc": "plain-text"}}), "")
+
+
 if __name__ == "__main__":
     unittest.main()

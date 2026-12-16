@@ -1,0 +1,945 @@
+/* ============================================================================
+   9KG工程中心 — 设计系统 v2 (iOS HIG 合规版)
+
+   依据 Apple Human Interface Guidelines：
+   - typography.md：iOS 默认 17pt，最小 11pt；避免 Light 字重；用 Dynamic Type
+   - layout.md：视觉层级、44pt 触摸目标、安全区
+   - tab-bars.md：SF Symbols 风格图标、始终可见、带标签
+   - sheets.md：Cancel/Done 语义、手势下拉关闭
+   - color.md：深色模式对比度 WCAG AA（正文 4.5:1）
+
+   字号体系用 rem（1rem = 17px = iOS 默认正文），
+   用户放大系统字号时整体可缩放，符合 Dynamic Type 精神。
+   ============================================================================ */
+
+:root {
+  /* ---- 层级（z-index）----
+   *
+   * 统一在这里定义，避免各处随手写数字导致「弹窗被盖住」这类 bug。
+   * 实测踩过：Sheet 是 201，设置页是 300，弹窗渲染了但看不见，
+   * 用户以为「点了没反应」。
+   *
+   * 顺序（从低到高）：
+   *   base      普通内容
+   *   sticky    吸顶/吸底
+   *   overlay   遮罩
+   *   sheet     抽屉/弹窗
+   *   fullscreen 全屏页（设置页等）
+   *   popup     全屏页之上的弹窗（必须高于 fullscreen）
+   *   toast     提示（永远最上）
+   */
+  --z-sticky: 100;
+  --z-overlay: 200;
+  --z-sheet: 210;
+  --z-fullscreen: 300;
+  --z-popup: 400;
+  --z-toast: 9999;
+
+  /* ---------- iOS 字号阶梯（pt → rem，基准 17px） ---------- */
+  --fs-large-title: 2rem;      /* 34pt - 大标题 */
+  --fs-title1: 1.647rem;       /* 28pt - 页面标题 */
+  --fs-title2: 1.294rem;       /* 22pt - 区块标题 */
+  --fs-title3: 1.176rem;       /* 20pt */
+  --fs-headline: 1rem;         /* 17pt - 强调正文 */
+  --fs-body: 1rem;             /* 17pt - 正文（iOS 默认） */
+  --fs-callout: 0.941rem;      /* 16pt */
+  --fs-subhead: 0.882rem;      /* 15pt - 次要正文 */
+  --fs-footnote: 0.765rem;     /* 13pt - 辅助信息 */
+  --fs-caption1: 0.706rem;     /* 12pt - 说明文字 */
+  --fs-caption2: 0.647rem;     /* 11pt - 最小允许值 */
+
+  /* ---------- 背景层次（深色模式） ---------- */
+  --bg-0: #000000;             /* 纯黑（OLED 友好，iOS 深色模式底色） */
+  --bg-1: #0d0d0f;             /* 分组背景 */
+  --bg-2: #1c1c1e;             /* iOS systemGray6 dark - 卡片 */
+  --bg-3: #2c2c2e;             /* systemGray5 dark - 悬浮层 */
+  --bg-hover: #3a3a3c;         /* systemGray4 dark */
+
+  /* ---------- 文字（iOS label 层级） ---------- */
+  --tx-1: #ffffff;             /* label - 主文字 */
+  --tx-2: #ebebf5;             /* secondaryLabel（0.92 不透明） */
+  --tx-3: #8e8e93;             /* tertiaryLabel - systemGray */
+  --tx-4: #636366;             /* quaternaryLabel - systemGray2 */
+
+  /* ---------- 强调色（iOS systemBlue dark） ---------- */
+  --ac: #0a84ff;
+  --ac-2: #409cff;
+  --ac-dim: rgba(10, 132, 255, 0.15);
+  --ac-glow: rgba(10, 132, 255, 0.4);
+
+  /* ---------- 语义色（iOS system colors dark） ---------- */
+  --ok: #30d158;               /* systemGreen dark */
+  --ok-dim: rgba(48, 209, 88, 0.15);
+  --warn: #ffd60a;             /* systemYellow dark */
+  --warn-dim: rgba(255, 214, 10, 0.15);
+  --err: #ff453a;              /* systemRed dark */
+  --err-dim: rgba(255, 69, 58, 0.15);
+  --hot: #ff9f0a;              /* systemOrange dark */
+  --purple: #bf5af2;           /* systemPurple dark */
+
+  /* ---------- 分隔线 ---------- */
+  --bd: rgba(84, 84, 88, 0.5);  /* separator dark */
+  --bd-2: rgba(84, 84, 88, 0.8);
+
+  /* ---------- 圆角（iOS 惯例） ---------- */
+  --r-s: 8px;
+  --r-m: 10px;
+  --r-l: 13px;                 /* iOS 卡片标准 */
+  --r-xl: 20px;                /* sheet 顶部圆角 */
+  --r-full: 999px;
+
+  /* ---------- 阴影（iOS 深色模式要克制） ---------- */
+  --sh-1: 0 1px 3px rgba(0, 0, 0, 0.4);
+  --sh-2: 0 4px 16px rgba(0, 0, 0, 0.5);
+  --sh-3: 0 12px 40px rgba(0, 0, 0, 0.7);
+
+  /* ---------- 尺寸 ---------- */
+  --tabbar-h: 49px;            /* iOS 标准 tab bar 高度 */
+  --navbar-h: 44px;            /* iOS 标准导航栏高度 */
+  --touch-min: 44px;           /* HIG 最小触摸目标 */
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-t: env(safe-area-inset-top, 0px);
+
+  /* ---------- 动效（iOS 缓动曲线） ---------- */
+  --ease: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --ease-ios: cubic-bezier(0.4, 0, 0.2, 1);
+  --t-fast: 0.2s;
+  --t-mid: 0.32s;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html {
+  /* iOS 默认正文字号，rem 基准 */
+  font-size: 17px;
+  -webkit-text-size-adjust: 100%;
+  /* body 的 height:100% 依赖这里；iOS Safari 缺了会导致高度塌陷 */
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--bg-0);
+  color: var(--tx-1);
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC',
+    'Hiragino Sans GB', system-ui, sans-serif;
+  font-size: var(--fs-body);
+  line-height: 1.47;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  /* iOS Safari 地址栏动态变化时防止高度跳动 */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+#app {
+  height: 100%;
+}
+
+button {
+  font-family: inherit;
+  font-size: inherit;
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+  /* HIG: 最小触摸目标 44×44 */
+  min-height: var(--touch-min);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+input,
+textarea,
+select {
+  font-family: inherit;
+  font-size: var(--fs-body);
+}
+
+img {
+  display: block;
+  max-width: 100%;
+}
+
+/* ============================================================================
+   应用骨架
+   ============================================================================ */
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--bg-0);
+}
+
+/* 内容容器：必须是 flex 中间层，否则 .app-main 的 flex:1 失效
+   （2026-12-04 修：原先只在桌面 media query 里定义，手机端滚动失效） */
+.app-body {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.app-main {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  /* ⚠️ 关闭 Chrome 自带的 scroll anchoring（2026-12-05）：
+     浏览器会在内容上方插入元素时自动补偿 scrollTop，而我们自己也会补偿，
+     结果加了两遍 —— 实测插入 3 张卡补偿量 896px 而正确值是 448px。
+     由 PtSquareView.prependQuietly() 独占接管位置补偿。 */
+  overflow-anchor: none;
+  padding-bottom: calc(var(--tabbar-h) + var(--safe-b));
+}
+
+/* ============================================================================
+   导航栏（iOS Navigation Bar）
+   ============================================================================ */
+
+.topbar {
+  flex-shrink: 0;
+  height: calc(var(--navbar-h) + var(--safe-t));
+  padding-top: var(--safe-t);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding-inline: 16px;
+  background: rgba(13, 13, 15, 0.82);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 0.5px solid var(--bd);
+  position: relative;
+  z-index: 20;
+}
+
+/* 顶部栏图标：跟当前 Tab 走，比纯文字更容易扫读 */
+.topbar-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  color: var(--ac);
+}
+.topbar-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.topbar-title {
+  font-size: var(--fs-headline);
+  font-weight: 600;
+  letter-spacing: -0.022em;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-btn {
+  width: var(--touch-min);
+  height: var(--navbar-h);
+  border-radius: var(--r-m);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ac);
+  font-size: var(--fs-headline);
+  flex-shrink: 0;
+  transition: opacity var(--t-fast);
+}
+.topbar-btn:active {
+  opacity: 0.5;
+}
+
+/* ============================================================================
+   底部 Tab 栏（iOS Tab Bar）
+   
+   HIG tab-bars.md：
+   - 始终可见，带标签
+   - 用 SF Symbols 风格填充图标
+   - 不隐藏/禁用
+   ============================================================================ */
+
+.tabbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 100;
+  height: calc(var(--tabbar-h) + var(--safe-b));
+  padding-bottom: var(--safe-b);
+  display: flex;
+  align-items: stretch;
+  background: rgba(13, 13, 15, 0.92);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-top: 0.5px solid var(--bd);
+}
+
+.tab-item {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  /* HIG: 图标与标签间距 3pt，统一视觉重心 */
+  gap: 3px;
+  color: var(--tx-3);
+  font-size: var(--fs-caption2);
+  font-weight: 500;
+  letter-spacing: 0;
+  transition: color var(--t-fast);
+  padding: 4px 0 2px;
+  min-height: 0;
+  line-height: 1;
+}
+
+.tab-item-icon {
+  width: 25px;
+  height: 25px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform var(--t-fast) var(--ease-ios);
+  flex-shrink: 0;
+}
+.tab-item-icon svg {
+  width: 25px;
+  height: 25px;
+}
+
+.tab-item.active {
+  color: var(--ac);
+}
+
+.tab-item:active .tab-item-icon {
+  transform: scale(0.9);
+}
+
+/* ============================================================================
+   通用组件
+   ============================================================================ */
+
+.scroll-y {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: var(--bd-2) transparent;
+}
+.scroll-y::-webkit-scrollbar {
+  width: 4px;
+}
+.scroll-y::-webkit-scrollbar-thumb {
+  background: var(--bd-2);
+  border-radius: 2px;
+}
+
+/* 卡片（iOS Inset Grouped 风格） */
+.card {
+  background: var(--bg-2);
+  border-radius: var(--r-l);
+  overflow: hidden;
+}
+
+/* 按钮（iOS 尺寸：默认 44pt 高） */
+.btn {
+  height: var(--touch-min);
+  padding: 0 20px;
+  border-radius: var(--r-m);
+  background: var(--bg-3);
+  color: var(--ac);
+  font-size: var(--fs-headline);
+  font-weight: 590;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: opacity var(--t-fast), transform var(--t-fast);
+  white-space: nowrap;
+}
+.btn:active {
+  opacity: 0.6;
+  transform: scale(0.98);
+}
+.btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--ac);
+  color: #fff;
+}
+.btn-primary:active {
+  opacity: 0.75;
+}
+
+.btn-ghost {
+  background: transparent;
+  color: var(--ac);
+  border: 1px solid var(--bd-2);
+}
+
+.btn-sm {
+  height: 32px;
+  padding: 0 14px;
+  font-size: var(--fs-footnote);
+  border-radius: var(--r-s);
+  min-height: 32px;
+}
+
+/* 输入框（iOS 搜索框风格） */
+.input {
+  height: var(--touch-min);
+  padding: 0 14px;
+  border-radius: var(--r-m);
+  background: var(--bg-2);
+  border: none;
+  color: var(--tx-1);
+  font-size: var(--fs-headline);
+  outline: none;
+  transition: background var(--t-fast);
+  width: 100%;
+}
+.input::placeholder {
+  color: var(--tx-3);
+}
+.input:focus {
+  background: var(--bg-3);
+}
+
+/* 分段控件 chip（iOS Segmented Control 风格） */
+.chip {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--r-full);
+  background: var(--bg-2);
+  color: var(--tx-2);
+  font-size: var(--fs-subhead);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  transition: background var(--t-fast), color var(--t-fast);
+  min-height: 32px;
+}
+.chip.active {
+  background: var(--ac);
+  color: #fff;
+  font-weight: 590;
+}
+.chip:active {
+  opacity: 0.7;
+}
+
+/* 徽标 */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: var(--fs-caption2);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.badge-cnsub {
+  background: rgba(48, 209, 88, 0.22);
+  color: var(--ok);
+}
+.badge-uncensored {
+  background: rgba(255, 159, 10, 0.22);
+  color: var(--hot);
+}
+.badge-crack {
+  background: rgba(10, 132, 255, 0.22);
+  color: var(--ac-2);
+}
+.badge-new {
+  background: var(--err);
+  color: #fff;
+}
+.badge-site {
+  background: var(--bg-3);
+  color: var(--tx-2);
+}
+
+/* 空态 */
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 72px 32px;
+  text-align: center;
+}
+.empty-icon {
+  font-size: 48px;
+  opacity: 0.35;
+  margin-bottom: 4px;
+}
+.empty-title {
+  font-size: var(--fs-headline);
+  font-weight: 600;
+  color: var(--tx-2);
+}
+.empty-desc {
+  font-size: var(--fs-subhead);
+  color: var(--tx-3);
+  max-width: 280px;
+  line-height: 1.5;
+}
+
+/* 加载 */
+.spinner {
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--bd-2);
+  border-top-color: var(--tx-2);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.loading-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 56px;
+  color: var(--tx-3);
+  font-size: var(--fs-subhead);
+}
+
+/* 骨架屏 */
+.skeleton {
+  background: linear-gradient(90deg, var(--bg-2) 25%, var(--bg-3) 50%, var(--bg-2) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite;
+  border-radius: var(--r-s);
+}
+@keyframes shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+/* 错误条 */
+.errbar {
+  margin: 12px 16px;
+  padding: 12px 14px;
+  border-radius: var(--r-m);
+  background: var(--err-dim);
+  color: var(--err);
+  font-size: var(--fs-footnote);
+  line-height: 1.45;
+}
+
+/* 文本工具 */
+.t1 {
+  color: var(--tx-1);
+}
+.t2 {
+  color: var(--tx-2);
+}
+.t3 {
+  color: var(--tx-3);
+}
+.mono {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum';
+}
+.ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.clamp-3 {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ============================================================================
+   Toast（iOS 风格：圆角胶囊 + 毛玻璃）
+   ============================================================================ */
+
+.toast-wrap {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--tabbar-h) + var(--safe-b) + 20px);
+  transform: translateX(-50%);
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+  width: max-content;
+  max-width: 88vw;
+}
+
+.toast {
+  padding: 12px 20px;
+  border-radius: var(--r-full);
+  background: rgba(44, 44, 46, 0.94);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  box-shadow: var(--sh-2);
+  font-size: var(--fs-subhead);
+  font-weight: 500;
+  color: var(--tx-1);
+  animation: toast-in var(--t-mid) var(--ease-ios);
+  text-align: center;
+}
+.toast.ok,
+.toast.success {
+  color: var(--ok);
+}
+.toast.err {
+  color: var(--err);
+}
+.toast.warn {
+  color: var(--warn);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* ============================================================================
+   Sheet（iOS Modal Sheet）
+   
+   HIG sheets.md：从底部升起、圆角、可下拉关闭、
+   按钮用 Close/Done 语义而非 ✕
+   ============================================================================ */
+
+.sheet-mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+  z-index: var(--z-popup);
+  animation: fade-in var(--t-mid) var(--ease-ios);
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: calc(var(--z-popup) + 1);
+  max-height: 92dvh;
+  background: var(--bg-1);
+  border-radius: var(--r-xl) var(--r-xl) 0 0;
+  box-shadow: var(--sh-3);
+  display: flex;
+  flex-direction: column;
+  animation: sheet-up var(--t-mid) var(--ease-ios);
+  padding-bottom: var(--safe-b);
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+.sheet-handle {
+  width: 36px;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.25);
+  margin: 8px auto 4px;
+  flex-shrink: 0;
+}
+
+.sheet-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px 12px;
+  flex-shrink: 0;
+  min-height: 44px;
+}
+
+.sheet-title {
+  font-size: var(--fs-headline);
+  font-weight: 600;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  letter-spacing: -0.022em;
+}
+
+/* HIG: 用文字按钮 Close，不用 ✕ 图标 */
+.sheet-close {
+  font-size: var(--fs-headline);
+  color: var(--ac);
+  font-weight: 400;
+  padding: 0;
+  min-height: var(--touch-min);
+  min-width: var(--touch-min);
+}
+
+.sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 0 16px 24px;
+}
+
+/* ============================================================================
+   桌面端：转侧边栏（HIG sidebars.md）
+   ============================================================================ */
+
+@media (min-width: 900px) {
+  /* ==========================================================================
+     桌面布局：左侧导航栏 + 内容区
+     ========================================================================== */
+
+  .app {
+    flex-direction: row;
+  }
+
+  /* ---- 侧栏 ----
+   * 原 84px 太窄：中文两字标签 11px 挤成一团，图标和文字都小。
+   * 192px 能放图标 + 文字 + 分组，是桌面应用常见宽度。
+   */
+  .tabbar {
+    position: relative;
+    flex-direction: column;
+    width: 200px;
+    height: 100%;
+    padding: 16px 10px;
+    border-top: none;
+    border-right: 0.5px solid var(--bd);
+    gap: 4px;
+    justify-content: flex-start;
+    align-items: stretch;
+    background: rgba(13, 13, 15, 0.6);
+  }
+
+  /* 侧栏顶部品牌区 */
+  .tabbar::before {
+    content: '9KG工程中心';
+    display: block;
+    padding: 6px 12px 18px;
+    font-size: var(--fs-footnote);
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--tx-4);
+    text-transform: uppercase;
+  }
+
+  /* ---- 侧栏条目：横向图标 + 文字 ----
+   * 手机是竖排图标+文字，桌面改成横排更像应用导航，也更能读。
+   */
+  .tab-item {
+    flex: 0 0 auto;
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 11px;
+    width: 100%;
+    height: 44px;
+    padding: 0 12px;
+    margin: 0;
+    border-radius: var(--r-m);
+    font-size: var(--fs-body);
+    font-weight: 500;
+    letter-spacing: 0;
+    color: var(--tx-2);
+  }
+
+  .tab-item:hover {
+    background: rgba(255, 255, 255, 0.05);
+  }
+
+  .tab-item.active {
+    background: var(--ac-dim);
+    color: var(--ac-2);
+    font-weight: 600;
+  }
+
+  /* 桌面图标稍大 */
+  .tab-item-icon {
+    width: 20px;
+    height: 20px;
+    flex: none;
+  }
+  .tab-item-icon svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  /* ---- 内容区 ---- */
+  /* 内容区：占满侧栏右侧剩余空间 */
+  .app-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .app-main {
+    flex: 1;
+    min-height: 0;
+    padding-bottom: 24px;
+    padding-inline: 24px;
+    /* 大屏内容限宽，否则 1440px 上一行卡片拉到 1200px 宽，眼睛扫不过来 */
+    max-width: 1180px;
+    width: 100%;
+    margin: 0 auto;
+  }
+
+  /* 顶栏与内容同宽居中，视觉对齐 */
+  .topbar {
+    max-width: 1180px;
+    width: 100%;
+    margin: 0 auto;
+    padding-inline: 24px;
+    height: 52px;
+  }
+
+  .toast-wrap {
+    bottom: 32px;
+  }
+
+  /* ---- 弹层：桌面用居中对话框，不用底部抽屉 ---- */
+  .sheet {
+    left: 50%;
+    right: auto;
+    bottom: auto;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(720px, 86vw);
+    max-height: 84dvh;
+    border-radius: var(--r-xl);
+    animation: modal-in var(--t-mid) var(--ease-ios);
+  }
+
+  .sheet-handle {
+    display: none;
+  }
+
+  @keyframes modal-in {
+    from {
+      opacity: 0;
+      transform: translate(-50%, -48%) scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: translate(-50%, -50%) scale(1);
+    }
+  }
+
+  /* ---- 设置页：桌面居中面板，不铺满整个屏幕 ----
+   * 全屏铺满在 1440px 上像一张空表格，视觉上很散。
+   */
+  .sheet-full {
+    inset: 0;
+    background: rgba(0, 0, 0, 0.6);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    align-items: center;
+    justify-content: center;
+    padding: 40px 24px;
+  }
+
+  .sheet-full > .nav {
+    width: min(760px, 100%);
+    border-radius: var(--r-xl) var(--r-xl) 0 0;
+    border-bottom: 1px solid var(--bd);
+  }
+
+  .sheet-full > .nav-body {
+    width: min(760px, 100%);
+    max-height: 74dvh;
+    border-radius: 0 0 var(--r-xl) var(--r-xl);
+    background: var(--bg-0);
+    padding: 16px;
+  }
+}
+
+/* ============================================================================
+   无障碍：尊重系统的减少动态效果
+   ============================================================================ */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* 大字号适配（HIG: Dynamic Type） */
+@media (prefers-contrast: more) {
+  :root {
+    --tx-3: #a8a8ad;
+    --tx-4: #8e8e93;
+    --bd: rgba(120, 120, 128, 0.7);
+  }
+}

@@ -7,6 +7,7 @@ from _helpers import TempDirMixin  # noqa: F401 - 先把 server 目录加入 sys
 from fastapi.testclient import TestClient
 
 import main
+from version import VERSION
 
 PREFIX = "/app/avhelper"
 
@@ -33,7 +34,7 @@ class HttpTests(TempDirMixin):
             body = resp.json()
             self.assertTrue(body["ok"])
             self.assertEqual(body["data"]["service"], "avhelper")
-            self.assertEqual(body["data"]["version"], "0.1.0")
+            self.assertEqual(body["data"]["version"], VERSION)
             self.assertIn("python", body["data"])
 
     def test_unauthorized_without_identity(self):
@@ -63,6 +64,19 @@ class HttpTests(TempDirMixin):
         )
         self.assertEqual(resp.status_code, 403)
         self.assertEqual(resp.json()["error"]["code"], "cross_site_forbidden")
+
+    def test_ui_header_bypasses_cross_site_origin(self):
+        # 飞书内嵌浏览器会带跨站 Origin + UI 头，不能再被中间件 403。
+        resp = self.client.put(
+            f"{PREFIX}/api/config",
+            headers={
+                "x-avhelper-ui": "1",
+                "Origin": "https://example.com",
+                "Host": "nas.local",
+            },
+            json={"mediaRoot": "/vol1/media"},
+        )
+        self.assertEqual(resp.status_code, 200)
 
     def test_same_origin_write_allowed(self):
         resp = self.client.put(
@@ -115,6 +129,39 @@ class HttpTests(TempDirMixin):
     def test_write_method_not_allowed_on_static(self):
         resp = self.client.post(f"{PREFIX}/index.html", headers={"x-trim-userid": "1000"})
         self.assertEqual(resp.status_code, 405)
+
+    def test_update_endpoints_pass_configured_token(self):
+        from unittest import mock
+        import hotfix
+
+        self.client.put(
+            f"{PREFIX}/api/config",
+            headers={"x-trim-userid": "1000"},
+            json={"github": {"token": "ghp-http-secret"}},
+        )
+        seen = {}
+
+        def fake_check(app_dir, data_dir, token=""):
+            seen["check"] = token
+            return {"current_version": "0.1.0", "remote_version": "0.1.0", "changed": [], "up_to_date": True}
+
+        def fake_apply(app_dir, data_dir, creds=None, token=""):
+            seen["apply"] = token
+            return {"success": True, "applied": [], "message": "ok", "restarting": False, "version": "0.1.0"}
+
+        with mock.patch.object(hotfix, "check_hotfix", fake_check), \
+             mock.patch.object(hotfix, "apply_hotfix", fake_apply):
+            resp = self.client.get(f"{PREFIX}/api/update/check", headers={"x-trim-userid": "1000"})
+            self.assertEqual(resp.status_code, 200)
+            resp = self.client.post(f"{PREFIX}/api/update/apply", headers={"x-trim-userid": "1000"}, json={})
+            self.assertEqual(resp.status_code, 200)
+        self.assertEqual(seen["check"], "ghp-http-secret")
+        self.assertEqual(seen["apply"], "ghp-http-secret")
+        # 公开视图不泄露令牌
+        data = self.client.get(f"{PREFIX}/api/config", headers={"x-trim-userid": "1000"}).json()["data"]
+        self.assertTrue(data["github"]["hasToken"])
+        self.assertNotIn("ghp-http-secret", str(data))
+        self.assertNotIn("tokenEnc", str(data))
 
 
 if __name__ == "__main__":

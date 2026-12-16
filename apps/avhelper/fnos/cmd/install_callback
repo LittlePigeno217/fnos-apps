@@ -1,5 +1,5 @@
 #!/bin/sh
-# AVHelper 影片助手 安装回调：应用文件就位后执行。
+# 9KG工程中心 安装回调：应用文件就位后执行。
 #
 # 后端为 Python/FastAPI，依赖由 requirements.txt 声明。这里幂等创建 venv 并
 # 安装依赖（可配镜像）；任何失败仅告警、不阻断安装（start 阶段会再次尝试）。
@@ -25,7 +25,8 @@ find_python() {
 }
 
 APP_DIR="${TRIM_APPDEST:-.}"
-VAR_DIR="${TRIM_PKGVAR:-/tmp/avhelper_data}"
+# TRIM_PKGVAR 缺失时统一回落到持久化目录，绝不静默写 /tmp（重启即丢）。
+VAR_DIR="${TRIM_PKGVAR:-/vol1/@appdata/avhelper}"
 VENV_DIR="$VAR_DIR/venv"
 REQ_FILE="$APP_DIR/server/requirements.txt"
 PIP_INDEX="${AVHELPER_PIP_INDEX:-https://pypi.tuna.tsinghua.edu.cn/simple}"
@@ -33,8 +34,12 @@ PIP_INDEX="${AVHELPER_PIP_INDEX:-https://pypi.tuna.tsinghua.edu.cn/simple}"
 mkdir -p "$VAR_DIR"
 
 warn() {
-  echo "AVHelper：$1" >&2
+  echo "9KG工程中心：$1" >&2
 }
+
+if [ -z "${TRIM_PKGVAR:-}" ]; then
+  warn "TRIM_PKGVAR 未设置，数据目录回落到 $VAR_DIR"
+fi
 
 if [ ! -f "$REQ_FILE" ]; then
   warn "未找到 $REQ_FILE，跳过依赖安装（start 阶段将失败）。"

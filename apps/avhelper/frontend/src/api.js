@@ -1,0 +1,423 @@
+/**
+ * API 客户端。
+ *
+ * fnOS 网关以 /app/avhelper 前缀转发，后端中间件会剥掉前缀，
+ * 所以前端所有请求都必须带这个前缀；站点根的 /api 是别的服务。
+ */
+
+/** 应用挂载前缀（与 fnOS 网关、后端 APP_PREFIX 一致）。 */
+export const APP_PREFIX = '/app/avhelper'
+
+/** 后端要求的同源 UI 标记头，用来免令牌访问（fnOS 内置 WebView）。 */
+export const UI_HEADER = 'X-AVHelper-UI'
+
+/** 拼出带前缀的接口地址。 */
+export function apiUrl(path = '') {
+  return APP_PREFIX + '/api' + path
+}
+
+/**
+ * 图片代理地址（<img> 无法带自定义头，后端 /api/img 是匿名路由）。
+ * 必须带应用前缀，否则会打到站点根的 /api/img。
+ */
+export function imgProxyUrl(url) {
+  const raw = String(url || '')
+  if (!raw) return ''
+  return apiUrl('/img') + '?url=' + encodeURIComponent(raw)
+}
+
+/**
+ * 归一化后端返回的图片地址。
+ *
+ * 后端 `_proxy_url` 给的是站点根的 `/api/img?...`、`/api/actor-img?...`，
+ * 但 fnOS 网关只在 `/app/avhelper` 前缀下转发，直接当 img src 会 404。
+ * 这里统一补前缀；外链 http(s) 与 data: 原样返回。
+ */
+export function mediaUrl(url) {
+  const raw = String(url || '')
+  if (!raw) return ''
+  if (raw.startsWith(APP_PREFIX + '/')) return raw
+  if (raw.startsWith('/api/')) return APP_PREFIX + raw
+  return raw
+}
+
+const TOKEN_KEY = 'avh_token'
+
+export function getToken() {
+  return localStorage.getItem(TOKEN_KEY) || ''
+}
+export function setToken(t) {
+  localStorage.setItem(TOKEN_KEY, t)
+}
+export function clearToken() {
+  localStorage.removeItem(TOKEN_KEY)
+}
+
+export class ApiError extends Error {
+  constructor(message, status, code = '') {
+    super(message)
+    this.status = status
+    /** 后端错误码（如 unauthorized / auth_expired），用于区分「鉴权失败」与网络错误 */
+    this.code = code
+  }
+}
+
+async function req(path, { method = 'GET', body, params, timeout = 90000 } = {}) {
+  let url = apiUrl(path)
+
+  if (params) {
+    const sp = new URLSearchParams()
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== null && v !== '') sp.append(k, String(v))
+    }
+    const s = sp.toString()
+    if (s) url += '?' + s
+  }
+
+  const headers = { Accept: 'application/json', [UI_HEADER]: '1' }
+  // 令牌兜底：fnOS 内置 WebView 靠上面的 UI 头免令牌，但保留手动令牌
+  // 登录（外部浏览器/调试）能力，逻辑不变。
+  const t = getToken()
+  if (t) headers.Authorization = `Bearer ${t}`
+  if (body) headers['Content-Type'] = 'application/json'
+
+  // 写操作（会真的改状态）才谈得上「操作可能已成功」。
+  // GET 是只读的，超时了就是没拿到数据，绝不能让用户以为已经成功。
+  const isWrite = method !== 'GET'
+
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), timeout)
+
+  try {
+    const r = await fetch(url, {
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+      signal: ctrl.signal,
+    })
+
+    if (r.status === 401) {
+      clearToken()
+      throw new ApiError('登录已失效', 401, 'unauthorized')
+    }
+
+    const text = await r.text()
+    let d
+    try {
+      d = text ? JSON.parse(text) : null
+    } catch {
+      // 走到这里说明响应不是 JSON —— 通常是反向代理吐的 HTML 错误页
+      // （502/504 最常见），也可能是后端在返回响应前就挂了。
+      //
+      // ⚠️ 只有**写操作**才谈得上「可能已成功」。
+      //   实测 PT 下载撞上反代超时，用户看到「响应异常 502」，
+      //   但 qB 里种子已经在了 —— 写操作必须把这点说清楚，
+      //   否则用户会重复点击，白白消耗站点下载额度。
+      //
+      //   但 GET 请求（打开详情页、刷榜单、查下载列表）是只读的，
+      //   超时/502 就是纯粹没拿到数据，不存在「操作可能已成功」。
+      //   原来不分读写一律加这句话，导致用户打开详情页失败时
+      //   被提示「操作可能已成功，请到下载器确认」—— 完全牛头不对马嘴。
+      const hint =
+        isWrite && (r.status === 502 || r.status === 504)
+          ? '（可能是等待时间过长被反代切断，操作可能已成功，请到下载器确认再重试）'
+          : ''
+      throw new ApiError(`响应异常 (HTTP ${r.status})${hint}`, r.status)
+    }
+
+    if (!d) throw new ApiError('空响应', r.status)
+    if (d.success === false) throw new ApiError(d.message || '请求失败', r.status)
+
+    // 原生网关/auth 中间件用 {ok:false,error:{code,message}} 报错，
+    // 例如未登录时吞掉 UI 头会返回「未登录：请从 fnOS 桌面打开应用」。
+    // 直接展示它，不要退化成没信息量的「响应格式异常」。
+    if (d.ok === false && d.error && d.error.message) {
+      throw new ApiError(
+        String(d.error.message).slice(0, 200),
+        r.status,
+        String(d.error.code || ''),
+      )
+    }
+
+    // 后端偶发返回 FastAPI 校验错误 {detail:[...]}（没有 success/data）。
+    // 过去这里直接 return d.data（undefined），调用方读 d.ok 就炸出
+    // “Cannot read properties of undefined”。这里统一转成可读错误。
+    if (!Object.prototype.hasOwnProperty.call(d, 'data')) {
+      const detail = d.detail
+      let msg = '请求失败（响应格式异常）'
+      if (typeof detail === 'string' && detail) msg = detail
+      else if (Array.isArray(detail) && detail.length) {
+        msg = detail.map(x => (x && (x.msg || x.message)) || '参数错误').join('；')
+      } else if (detail && typeof detail === 'object' && (detail.msg || detail.message)) {
+        msg = detail.msg || detail.message
+      }
+      throw new ApiError(String(msg).slice(0, 200), r.status)
+    }
+
+    // ⚠️ 2026-12-08：把后端 message 一并挂到返回值上（非枚举，不影响既有解构）。
+    //   后端会用 message 表达「这次是重新下载」这类语义，
+    //   调用方硬编码「已推送」会丢掉这个信息。
+    if (d.data && typeof d.data === 'object' && d.message) {
+      try {
+        Object.defineProperty(d.data, 'message', {
+          value: d.message,
+          enumerable: false,
+          configurable: true,
+        })
+      } catch {
+        /* 冻结对象等极端情况，忽略 */
+      }
+    }
+    return d.data
+  } catch (e) {
+    if (e.name === 'AbortError') throw new ApiError('请求超时', 0)
+    throw e
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export const api = {
+  // 首屏
+  bootstrap: () => req('/bootstrap'),
+  javdbLogin: (username, password) =>
+    req('/javdb/login', { method: 'POST', body: { username, password }, timeout: 60000 }),
+  // 2026-12-15：javdb-cli 的 App 协议已被服务端封禁（AppVersion 硬编码 1.9.28），
+  // 改走官网 Web 会话：①取验证码（无参）②账号密码+验证码提交登录。
+  javdbCaptcha: () => req('/javdb/captcha', { method: 'POST', timeout: 60000 }),
+  javdbWebLogin: (username, password, captchaKey, code) =>
+    req('/javdb/web-login', {
+      method: 'POST',
+      body: { username, password, captchaKey, code },
+      timeout: 90000,
+    }),
+  javdbLogout: () => req('/javdb/logout', { method: 'POST' }),
+  javdbClearBan: () => req('/javdb/clear-ban', { method: 'POST' }),
+
+  // 榜单 / 演员 / 搜索
+  rankings: (period = 'week', kind = 'censored') =>
+    req('/rankings', { params: { period, kind } }),
+  actors: () => req('/actors'),
+  favs: () => req('/favs'),
+  favAdd: (body) => req('/favs', { method: 'POST', body }),
+  favDel: (name) => req(`/favs?name=${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  actor: (name, page = 1, limit = 30) =>
+    req('/actor', { params: { name, page, limit } }),
+  search: (keyword) => req('/search', { params: { keyword } }),
+  detail: (number, mid = '', withMagnets = false) =>
+    req('/detail', {
+      params: { number, mid, with_magnets: withMagnets ? 'true' : '' },
+    }),
+
+  /**
+   * 详情页的 PT 种子补充查询。
+   *
+   * ⚠️ 2026-12-07 从 /detail 拆出来：缓存没命中时要实时向馒头/Rousi
+   * 按番号搜索，实测 Rousi 读超时能卡满 46 秒，把 /detail 拖成 502。
+   * 现在详情页先秒开（只带广场缓存命中的种子），这个请求再补齐实时搜索的结果。
+   * 后端内部有 12 秒总预算 + 并行，单站卡死不拖累整页。
+   */
+  detailPt: (number) => req('/detail/pt', { params: { number } }),
+
+  /**
+   * 详情页的外部 BT 源补充查询。
+   *
+   * 单独一个请求，不塞进 /detail —— 外部源（Prowlarr/Jackett）单次检索
+   * 要 2-6 秒，放进首屏会把详情页从秒开拖成转圈。
+   */
+  detailBt: (number) => req('/detail/bt', { params: { number } }),
+
+  /**
+   * 长缩略图（剧情长条图）URL —— 只解析不下载。
+   *
+   * 后端抓 projectjav / javfree 两个源，可能 5~15 秒，所以超时给足 25 秒。
+   * force=1 绕过 7 天缓存（前端「重试」按钮用）。
+   */
+  longImage: (number, force = false) =>
+    req('/longimage', { params: force ? { number, force: 1 } : { number }, timeout: 25000 }),
+
+  /** 手动重试一条排队/失败的下载 */
+  downloadsRetry: (key) => req('/downloads/retry', { method: 'POST', body: { key } }),
+  // 任务操作（2026-12-10 新增）
+  downloadsPause: (key) => req('/downloads/pause', { method: 'POST', body: { key } }),
+  downloadsResume: (key) => req('/downloads/resume', { method: 'POST', body: { key } }),
+  downloadsRemove: (key, deleteFiles = false) =>
+    req('/downloads/remove', { method: 'POST', body: { key, delete_files: deleteFiles } }),
+
+  // PT 广场：跨站浏览最新发布（按番号聚合）
+  // 单番号补封面（前端串行队列用，见 composables/coverQueue.js）
+  ptSquareCover: (number) =>
+    req('/pt-square/cover', { params: { number }, timeout: 30000 }),
+
+  ptSquare: ({
+    page = 1, kind = 'all', keyword = '', sites = '', fresh = 0,
+    aiOnly = 0, freeOnly = 0, cnsubOnly = 0, res4k = 0, limit = 0,
+  } = {}) =>
+    req('/pt-square', {
+      params: {
+        page, kind, keyword, sites, fresh,
+        ai_only: aiOnly, free_only: freeOnly,
+        cnsub_only: cnsubOnly, res4k,
+        // limit 必须传：后端聚合可能远多于前端要显示的条数
+        // （实测搜 SSIS 聚合出 88 组，前端只画 40 张，剩下的静默丢弃且分页错乱）
+        ...(limit ? { limit } : {}),
+      },
+    }),
+
+  magnetDownload: (body) => req('/magnet/download', { method: 'POST', body }),
+
+  ptSquareDownload: (torrent) =>
+    req('/pt-square/download', { method: 'POST', body: torrent }),
+
+  // 设置：规则
+  rule: () => req('/rule'),
+  saveRule: (patch) => req('/rule', { method: 'POST', body: patch }),
+
+  // ⚠️ 2026-12-10 通知推送相关 API 已移除
+  // 面板整个删掉了：本服务是独立进程，没有宿主页面的 post_message 通道，
+  // 13 个渠道一个都发不出去。后端 /api/notify 接口保留（配置仍可存），
+  // 只是前端不再暴露入口。
+
+  // 设置：BT 源
+  btSources: () => req('/bt-sources'),
+  saveBtSources: (sources) => req('/bt-sources', { method: 'POST', body: { sources } }),
+  testBtSource: (source) => req('/bt-sources/test', { method: 'POST', body: { source } }),
+
+  /**
+   * BT 源搜索（新接口 /bt/search_api）。
+   *
+   * 后端若尚未提供该路由，回落到旧接口 /bt/search 一次；
+   * 两个都没有时抛中文 ApiError，调用方展示友好提示，不把 404 原文透给用户。
+   */
+  btApiSearch: async (keyword, limit = 20) => {
+    try {
+      return await req('/bt/search_api', { params: { keyword, limit } })
+    } catch (e) {
+      if (e.status !== 404 && e.status !== 405) throw e
+      try {
+        return await req('/bt/search', { params: { keyword, limit } })
+      } catch (e2) {
+        // 两个接口都没有：给中文提示，不透出 404 原文
+        throw new ApiError('BT 搜索暂不可用，请稍后重试', e2.status || 404, 'bt_search_unavailable')
+      }
+    }
+  },
+
+  // 系统
+  check: () => req('/check'),
+
+  // 任务 / 下载
+  tasks: () => req('/tasks'),
+  taskDownload: (payload) => req('/tasks/download', { method: 'POST', body: payload }),
+  acquire: (keyword) => req('/tasks/acquire', { method: 'POST', body: { keyword } }),
+  downloads: (limit = 100, fresh = 0) => req('/downloads', { params: { limit, fresh } }),
+
+  // 台账
+  subs: () => req('/subs'),
+  memory: () => req('/memory'),
+
+  // 订阅（2026-12-14：持久化 + 半自动定时检查）
+  // ⚠️ subs 是列表；下面这些是增删改查，别混用
+  listSubs: () => req('/subs'),
+  addSub: (keyword, note = '') => req('/subs/add', { method: 'POST', body: { keyword, note } }),
+  delSub: (id) => req('/subs/del', { method: 'POST', body: { id } }),
+  setSubAuto: (id, auto) => req('/subs/auto', { method: 'POST', body: { id, auto } }),
+  checkSub: (id) => req('/subs/check', { method: 'POST', body: { id } }),
+  checkSubs: () => req('/subs/check', { method: 'POST', body: {} }),
+  subsStatus: () => req('/subs/status'),
+  saveSubsConf: (patch) => req('/subs/conf', { method: 'POST', body: patch }),
+  // 缓存
+  cache: () => req('/cache'),
+  saveCache: (maxGb) => req('/cache', { method: 'POST', body: { max_gb: maxGb } }),
+  purgeCache: () => req('/cache/purge', { method: 'POST' }),
+  cleanCache: () => req('/cache/clean', { method: 'POST' }),
+
+  // 刮削
+  scrape: () => req('/scrape'),
+  saveScrape: (conf) => req('/scrape', { method: 'POST', body: { conf } }),
+  runScrape: (force = false) => req('/scrape/run', { method: 'POST', body: { force } }),
+  testScrape: (number) => req('/scrape/test', { method: 'POST', body: { number } }),
+  forgetScrape: (path) => req('/scrape/forget', { method: 'POST', body: { path } }),
+
+  // 配置
+  sites: () => req('/sites'),
+
+  // 站点管理（本地配置，不依赖 MP）
+  sitesManage: () => req('/sites/manage'),
+
+  // 全局代理
+  proxy: () => req('/proxy'),
+  saveProxy: (cfg) => req('/proxy', { method: 'POST', body: cfg }),
+  testProxy: (url) => req('/proxy/test', { method: 'POST', body: { url } }),
+
+  // JavDB 运行设置
+  javdbSettings: () => req('/javdb/settings'),
+  saveJavdbSettings: (cfg) => req('/javdb/settings', { method: 'POST', body: cfg }),
+
+  // 标题翻译（日译中）
+  translateCfg: () => req('/translate'),
+  saveTranslateCfg: (cfg) => req('/translate', { method: 'POST', body: cfg }),
+  testTranslate: (cfg) => req('/translate/test', { method: 'POST', body: cfg, timeout: 60000 }),
+  /** 翻译单个片名（详情页「译」按钮）。命中缓存时秒回。 */
+  translateTitle: (text, noCache = false) =>
+    req('/translate/title', { method: 'POST', body: { text, no_cache: noCache }, timeout: 60000 }),
+  siteCreate: (body) => req('/sites', { method: 'POST', body }),
+  siteUpdate: (id, body) => req(`/sites/${id}`, { method: 'PUT', body }),
+  siteDelete: (id) => req(`/sites/${id}`, { method: 'DELETE' }),
+
+  // 下载器管理
+  downloadersManage: () => req('/downloaders/manage'),
+  downloaderCreate: (body) => req('/downloaders', { method: 'POST', body }),
+  downloaderUpdate: (id, body) => req(`/downloaders/${id}`, { method: 'PUT', body }),
+  downloaderDelete: (id) => req(`/downloaders/${id}`, { method: 'DELETE' }),
+  downloaderTest: (id) => req(`/downloaders/${id}/test`, { method: 'POST' }),
+
+  // 配置来源（local / bridge）
+  configSource: () => req('/config-source'),
+  auth: () => req('/auth'),
+  mediaLibraries: () => req('/media-libraries'),
+
+  // 功能热更（后端 main.py 路由，返回 {ok,data} 而非 {success,data}，
+  // 所以这里单独处理，不走上面的信封解包）
+  updateCheck: () => reqRaw('/update/check'),
+  updateApply: (creds = null) =>
+    reqRaw('/update/apply', { method: 'POST', body: creds || undefined }),
+}
+
+/**
+ * 原始请求：后端历史路由（main.py 里的 /api/health、/api/config、
+ * /api/update/*）用的是 {ok,data} 信封，和 compat 层的 {success,data}
+ * 不一样。这里统一解包，失败抛 ApiError。
+ */
+async function reqRaw(path, { method = 'GET', body, timeout = 60000 } = {}) {
+  const headers = { Accept: 'application/json', [UI_HEADER]: '1' }
+  const t = getToken()
+  if (t) headers.Authorization = `Bearer ${t}`
+  if (body) headers['Content-Type'] = 'application/json'
+
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), timeout)
+  try {
+    const r = await fetch(apiUrl(path), {
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+      signal: ctrl.signal,
+    })
+    let d = null
+    try {
+      d = await r.json()
+    } catch {
+      throw new ApiError(`响应异常 (HTTP ${r.status})`, r.status)
+    }
+    if (!d || d.ok === false) {
+      throw new ApiError(d?.error?.message || d?.message || '请求失败', r.status)
+    }
+    return d.data
+  } catch (e) {
+    if (e.name === 'AbortError') throw new ApiError('请求超时', 0)
+    throw e
+  } finally {
+    clearTimeout(timer)
+  }
+}

@@ -1,556 +1,371 @@
 <script setup>
-import { reactive, ref, onMounted, watch } from 'vue'
+/**
+ * 应用根组件。
+ *
+ * 移动端：底部 4 Tab（发现/搜索/下载/我的）
+ * 桌面端：左侧边栏
+ */
+import { ref, computed, onMounted, nextTick } from 'vue'
+import { store, bootstrap, toasts, toast } from './store'
+import { saveSectionScroll, restoreSectionScroll } from './sectionScroll'
+import { api, setToken, apiUrl, UI_HEADER } from './api'
+import DiscoverView from './views/DiscoverView.vue'
+import PtSquareView from './views/PtSquareView.vue'
+import SearchView from './views/SearchView.vue'
+import DownloadsView from './views/DownloadsView.vue'
+import MineView from './views/MineView.vue'
+import ActorsView from './views/ActorsView.vue'
+import SubsView from './views/SubsView.vue'
+import DetailSheet from './components/DetailSheet.vue'
+import ConfirmHost from './components/ConfirmHost.vue'
+import TabIcon from './components/TabIcon.vue'
 
-const PREFIX = '/app/avhelper'
-const tab = ref('search')
-const message = ref('')
-const isError = ref(false)
-const busy = ref(false)
-const searchText = ref('')
-const updateInfo = ref(null)
+const tab = ref('downloads')
+/** 从详情点演员后，待演员页消费的名字（ActorsView 的 focus prop） */
+const focusActor = ref('')
 
-const searchBusy = ref(false)
-const searchResults = ref([])
-const searchMessages = ref([])
-const searched = ref(false)
-const pushing = reactive({})
+/**
+ * 详情里点演员 —— 照原插件 DetailDrawer 的行为：
+ * 先关掉详情抽屉，再切到「演员」栏。
+ *
+ * 原插件是 closeAll() + openActor(name)，会直接打开那个演员的作品史。
+ * 我们这里先做到「切到演员栏」；演员页的自动定位后续再接。
+ */
+function onOpenActor(actor) {
+  const name = String(actor?.name || '').trim()
+  detailOpen.value = false
+  tab.value = 'actors'
+  if (name) focusActor.value = name
+}
 
-const downloadTasks = ref([])
-const tasksBusy = ref(false)
-const tasksLoaded = ref(false)
-
-const scrapeForm = reactive({ code: '', title: '', sourcePath: '', downloadImage: false })
-const scrapeBusy = ref(false)
-const scrapeResult = ref(null)
-const scrapeSourcesText = ref('')
-const scrapeProxyInput = ref('')
-
-const config = reactive({
-  version: 1,
-  sites: [],
-  btSources: [],
-  downloader: { host: '', port: 8080, username: '', hasPassword: false, enabled: false, _password: '', _clearPassword: false },
-  mediaRoot: '',
-  downloadDir: '',
-  archiveDir: '',
-  scrape: { enabled: false, sources: [], hasProxy: false },
-  rules: { minSeeders: 0, preferChinese: true },
+/** 当前 Tab 对应的视图组件（配合 KeepAlive 使用）。 */
+const currentView = computed(() => {
+  switch (tab.value) {
+    case 'discover':
+      return DiscoverView
+    case 'ptsquare':
+      return PtSquareView
+    case 'actors':
+      return ActorsView
+    case 'search':
+      return SearchView
+    case 'subs':
+      return SubsView
+    case 'downloads':
+      return DownloadsView
+    case 'mine':
+      return MineView
+    default:
+      return DiscoverView
+  }
 })
+const detailOpen = ref(false)
+const detailMovie = ref({})
 
-function notify(text, error = false) {
-  message.value = text
-  isError.value = error
+// HIG tab-bars.md：单一词的标签，说明性而非操作性
+const TABS = [
+  { k: 'discover', label: '发现' },
+  { k: 'ptsquare', label: '广场' },
+  { k: 'actors', label: '演员' },
+  { k: 'search', label: '搜索' },
+  { k: 'subs', label: '订阅' },
+  { k: 'downloads', label: '下载' },
+  { k: 'mine', label: '我的' },
+]
+
+const currentTitle = computed(
+  () => TABS.find((t) => t.k === tab.value)?.label || '下载',
+)
+
+/* 登录 */
+const loginToken = ref('')
+const loginBusy = ref(false)
+const loginErr = ref('')
+
+async function doLogin() {
+  const t = loginToken.value.trim()
+  if (!t) {
+    loginErr.value = '请输入访问令牌'
+    return
+  }
+
+  loginBusy.value = true
+  loginErr.value = ''
+
+  try {
+    const r = await fetch(apiUrl('/bootstrap'), {
+      headers: { Authorization: `Bearer ${t}`, [UI_HEADER]: '1' },
+    })
+    if (r.status === 401) {
+      loginErr.value = '令牌无效'
+      return
+    }
+    const d = await r.json()
+    if (!d || d.success === false) {
+      loginErr.value = d?.message || '登录失败'
+      return
+    }
+    setToken(t)
+    store.authed = true
+    await bootstrap(true)
+  } catch (e) {
+    loginErr.value = e.message || '网络错误'
+  } finally {
+    loginBusy.value = false
+  }
 }
 
-async function api(path, options = {}) {
-  const opts = {
-    ...options,
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+/* 详情 */
+/**
+ * 打开详情抽屉。
+ *
+ * ⚠️ 2026-12-08 统一在这里补「首帧种子」
+ * ------------------------------------------------------------
+ * 各视图传进来的形状不统一：
+ *   · PtSquareView / ActorsView → { number, id, seed }
+ *   · DiscoverView / SearchView → 直接传整个影片对象 m（没有 seed）
+ *
+ * 与其逐个改视图，不如在这里兜一次 —— 卡片对象本身就有
+ * title/cover/date/actor 这些字段，直接挑出来当种子。
+ * 已经有 seed 的不动（视图自己挑的更精确）。
+ *
+ * 意义：详情接口 5~6 秒，期间抽屉只剩一个番号很难看。
+ * 带上卡片字段，首帧立刻有内容，详情回来原地替换。
+ */
+function openDetail(movie) {
+  const m = movie || {}
+  let seed = m.seed
+
+  if (!seed) {
+    seed = {}
+    if (m.title) seed.title = m.title
+    if (m.title_zh) seed.title_zh = m.title_zh
+    if (m.cover) seed.cover = m.cover
+    else if (m.cover_url) seed.cover = m.cover_url
+    if (m.thumb) seed.thumb = m.thumb
+    if (m.date) seed.date = m.date
+    if (m.actor) seed.actor = m.actor
+    if (m.lib) seed.lib = m.lib
+    // 全空就别塞空对象，让 DetailSheet 走纯 loading 分支
+    if (!Object.keys(seed).length) seed = null
   }
-  let res
-  try {
-    res = await fetch(PREFIX + path, opts)
-  } catch (e) {
-    throw new Error('无法连接后端：' + e.message)
-  }
-  let body
-  try {
-    body = await res.json()
-  } catch (e) {
-    throw new Error('后端返回不是 JSON（HTTP ' + res.status + '）')
-  }
-  if (!res.ok || body.ok === false) {
-    throw new Error(body.error?.message || '请求失败（HTTP ' + res.status + '）')
-  }
-  return body.data
+
+  detailMovie.value = { ...m, seed }
+  detailOpen.value = true
 }
 
-function decorate() {
-  config.sites.forEach((s) => {
-    s._apiKey = ''
-    s._cookie = ''
-    s._clearApiKey = false
-    s._clearCookie = false
+/*
+ * 切换 Tab：**记住每个栏目各自的滚动位置**，不是一律回顶部。
+ *
+ * ⚠️ 2026-12-05 修：原来这里写死 `scrollTo(0)`，切走再回来位置全丢，
+ * 用户翻到第 40 条切个 Tab 就得从头翻。原插件用 sectionScroll.ts
+ * 做同样的事（save → restore），这里照抄。
+ */
+const mainEl = ref(null)
+
+function switchTab(k) {
+  if (tab.value === k) return
+  saveSectionScroll(tab.value, mainEl.value)
+  tab.value = k
+  nextTick(() => {
+    restoreSectionScroll(k, mainEl.value)
   })
-  config.btSources.forEach((b) => { b._new = false })
-  config.downloader._password = ''
-  config.downloader._clearPassword = false
-  config.scrape = config.scrape || { enabled: false, sources: [], hasProxy: false }
-  config.scrape.sources = Array.isArray(config.scrape.sources) ? config.scrape.sources : []
-  config.scrape.hasProxy = !!config.scrape.hasProxy
-  scrapeSourcesText.value = config.scrape.sources.join(',')
-  scrapeProxyInput.value = ''
 }
 
-function parseSources(text) {
-  return String(text || '')
-    .split(/[,，\s]+/)
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean)
-}
-
-async function loadConfig() {
-  try {
-    const data = await api('/api/config')
-    Object.assign(config, data)
-    config.downloader = config.downloader || {}
-    decorate()
-    notify('配置已加载')
-  } catch (e) {
-    notify(e.message, true)
-  }
-}
-
-function addSite() {
-  config.sites.push({ id: '', name: '', type: 'mteam', enabled: true, baseUrl: '', hasApiKey: false, hasCookie: false })
-  decorate()
-}
-function removeSite(i) { config.sites.splice(i, 1) }
-function addBt() { config.btSources.push({ id: '', name: '', url: '', enabled: true }); decorate() }
-function removeBt(i) { config.btSources.splice(i, 1) }
-
-async function saveConfig() {
-  busy.value = true
-  try {
-    const sites = config.sites.map((s) => {
-      const out = { id: s.id, name: s.name, type: s.type, enabled: s.enabled, baseUrl: s.baseUrl }
-      if (s._apiKey) out.apiKey = s._apiKey
-      else if (s._clearApiKey) out.apiKey = ''
-      if (s._cookie) out.cookie = s._cookie
-      else if (s._clearCookie) out.cookie = ''
-      return out
-    })
-    const downloader = { ...config.downloader }
-    if (downloader._password) downloader.password = downloader._password
-    else if (downloader._clearPassword) downloader.password = ''
-    delete downloader._password
-    delete downloader._clearPassword
-    const scrape = { enabled: !!config.scrape.enabled, sources: parseSources(scrapeSourcesText.value) }
-    if (scrapeProxyInput.value.trim()) scrape.proxy = scrapeProxyInput.value.trim()
-    await api('/api/config', {
-      method: 'PUT',
-      body: JSON.stringify({ ...config, sites, downloader, scrape }),
-    })
-    await loadConfig()
-    notify('配置已保存；敏感信息只保存布尔状态，不回显明文')
-  } catch (e) {
-    notify(e.message, true)
-  } finally {
-    busy.value = false
-  }
-}
-
-async function clearProxy() {
-  busy.value = true
-  try {
-    await api('/api/config', { method: 'PUT', body: JSON.stringify({ scrape: { proxy: '' } }) })
-    scrapeProxyInput.value = ''
-    await loadConfig()
-    notify('代理已清除')
-  } catch (e) {
-    notify(e.message, true)
-  } finally {
-    busy.value = false
-  }
-}
-
-async function testDownloader() {
-  busy.value = true
-  try {
-    const body = {
-      host: config.downloader.host,
-      port: config.downloader.port,
-      username: config.downloader.username,
+onMounted(async () => {
+  if (store.authed) {
+    await bootstrap()
+    /*
+     * ⚠️ 只有**明确的鉴权失败**才退回登录页。
+     *
+     * 原逻辑是 `if (!store.booted) store.authed = false` —— 但 booted 在
+     * 加载期间本来就是 false，网络慢/后端重启时会先闪一下登录页，
+     * 网络错误也被当成登出。
+     *
+     * 现在 bootstrap() 只在 401 / unauthorized / auth_expired 时置
+     * authFailed，网络错误保持登录态并已由 bootstrap 内部 toast 提示。
+     */
+    if (store.authFailed) {
+      store.authed = false
     }
-    if (config.downloader._password) body.password = config.downloader._password
-    const data = await api('/api/config/test-downloader', { method: 'POST', body: JSON.stringify(body) })
-    notify(data.message || '下载器连接测试完成')
-  } catch (e) {
-    notify(e.message, true)
-  } finally {
-    busy.value = false
   }
-}
-
-async function checkUpdate() {
-  busy.value = true
-  try {
-    updateInfo.value = await api('/api/update/check')
-    notify(updateInfo.value.up_to_date ? '已是最新功能版本' : '发现新版本：v' + updateInfo.value.remote_version)
-  } catch (e) {
-    notify(e.message, true)
-  } finally {
-    busy.value = false
-  }
-}
-
-async function applyUpdate() {
-  if (!window.confirm('应用热更后会自动重启，确定继续？')) return
-  busy.value = true
-  try {
-    const data = await api('/api/update/apply', { method: 'POST', body: '{}' })
-    notify(data.message || '热更请求已提交', false)
-    if (data.restarting) {
-      window.setTimeout(() => { notify('应用正在重启，稍后刷新页面即可看到新版本') }, 800)
-    }
-  } catch (e) {
-    notify(e.message, true)
-  } finally {
-    busy.value = false
-  }
-}
-
-/* ---------- 搜索 ---------- */
-
-function itemKey(item) {
-  return String(item.siteId) + ':' + String(item.torrentId)
-}
-
-async function search() {
-  const keyword = searchText.value.trim()
-  if (!keyword) {
-    notify('请输入番号或关键词', true)
-    return
-  }
-  searchBusy.value = true
-  try {
-    const data = await api('/api/search', {
-      method: 'POST',
-      body: JSON.stringify({ keyword, page: 1 }),
-    })
-    searchResults.value = Array.isArray(data?.items) ? data.items : []
-    searchMessages.value = Array.isArray(data?.messages) ? data.messages : []
-    searched.value = true
-    notify(searchResults.value.length ? '搜索完成，共 ' + searchResults.value.length + ' 条结果' : '没有找到匹配的资源，换个关键词试试')
-  } catch (e) {
-    searched.value = false
-    searchResults.value = []
-    searchMessages.value = []
-    notify(e.message, true)
-  } finally {
-    searchBusy.value = false
-  }
-}
-
-async function pushDownload(item) {
-  const key = itemKey(item)
-  if (pushing[key]) return
-  pushing[key] = true
-  try {
-    const body = { siteId: item.siteId, torrentId: item.torrentId, title: item.title }
-    if (config.downloadDir) body.savePath = config.downloadDir
-    const data = await api('/api/download/push', { method: 'POST', body: JSON.stringify(body) })
-    const title = data?.title || item.title || '资源'
-    notify('已推送下载：' + title + (data?.message ? '（' + data.message + '）' : ''))
-    tasksLoaded.value = false
-  } catch (e) {
-    notify(e.message, true)
-  } finally {
-    pushing[key] = false
-  }
-}
-
-/* ---------- 下载任务 ---------- */
-
-const STATE_LABELS = {
-  downloading: '下载中',
-  uploading: '做种中',
-  stalledDL: '等待中',
-  stalledUP: '做种等待',
-  pausedDL: '已暂停',
-  pausedUP: '已完成',
-  queuedDL: '排队中',
-  queuedUP: '排队中',
-  checkingDL: '校验中',
-  checkingUP: '校验中',
-  moving: '移动中',
-  error: '错误',
-  missingFiles: '文件缺失',
-  unknown: '未知',
-}
-
-function stateLabel(state) {
-  return STATE_LABELS[state] || state || '未知'
-}
-
-function progressPercent(task) {
-  const p = Number(task.progress)
-  if (!Number.isFinite(p)) return 0
-  return Math.max(0, Math.min(100, Math.round(p * 1000) / 10))
-}
-
-async function loadTasks() {
-  tasksBusy.value = true
-  try {
-    const data = await api('/api/download/tasks')
-    downloadTasks.value = Array.isArray(data?.tasks) ? data.tasks : []
-    tasksLoaded.value = true
-  } catch (e) {
-    notify(e.message, true)
-  } finally {
-    tasksBusy.value = false
-  }
-}
-
-watch(tab, (next) => {
-  if (next === 'download' && !tasksLoaded.value) loadTasks()
 })
-
-/* ---------- 刮削 ---------- */
-
-async function runScrape() {
-  const code = scrapeForm.code.trim()
-  const title = scrapeForm.title.trim()
-  const sourcePath = scrapeForm.sourcePath.trim()
-  if (!code && !title && !sourcePath) {
-    notify('请至少填写番号、标题或源文件路径之一', true)
-    return
-  }
-  const body = { downloadImage: scrapeForm.downloadImage }
-  if (code) body.code = code
-  if (title) body.title = title
-  if (sourcePath) body.sourcePath = sourcePath
-  scrapeBusy.value = true
-  scrapeResult.value = null
-  try {
-    const data = await api('/api/scrape/run', { method: 'POST', body: JSON.stringify(body) })
-    scrapeResult.value = data || null
-    if (data?.metadata?.error) {
-      notify('刮削未成功：' + data.metadata.error)
-    } else {
-      notify('刮削完成' + (data?.archived ? '，已归档' : ''))
-    }
-  } catch (e) {
-    notify(e.message, true)
-  } finally {
-    scrapeBusy.value = false
-  }
-}
-
-function archivedText(archived) {
-  if (archived == null) return ''
-  if (typeof archived === 'string') return archived
-  try {
-    return JSON.stringify(archived, null, 2)
-  } catch (e) {
-    return String(archived)
-  }
-}
-
-/* ---------- 展示辅助 ---------- */
-
-function formatSize(bytes) {
-  const n = Number(bytes)
-  if (!Number.isFinite(n) || n <= 0) return '—'
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
-  let value = n
-  let i = 0
-  while (value >= 1024 && i < units.length - 1) {
-    value /= 1024
-    i += 1
-  }
-  return (i === 0 ? value.toFixed(0) : value.toFixed(value >= 100 ? 0 : 1)) + ' ' + units[i]
-}
-
-function prettyJson(value) {
-  if (value == null) return ''
-  if (typeof value === 'string') return value
-  try {
-    return JSON.stringify(value, null, 2)
-  } catch (e) {
-    return String(value)
-  }
-}
-
-onMounted(loadConfig)
 </script>
 
 <template>
-  <header class="card">
-    <div class="row">
-      <div>
-        <h1>AVHelper 影片助手</h1>
-        <div class="muted">多源检索 · 候选对比 · 推送 qBittorrent · 刮削归档</div>
-      </div>
-      <span class="badge">功能热更已启用</span>
+  <!-- 登录页 -->
+  <div v-if="!store.authed" class="login">
+    <div class="login-card">
+      <div class="login-logo">9K</div>
+      <h1 class="login-title">9KG工程中心</h1>
+      <p class="login-sub">独立版{{ store.version ? ' v' + store.version : '' }}</p>
+
+      <input
+        v-model="loginToken"
+        type="password"
+        class="input login-input"
+        placeholder="粘贴访问令牌"
+        @keyup.enter="doLogin"
+      />
+
+      <div v-if="loginErr" class="login-err">{{ loginErr }}</div>
+
+      <button class="btn btn-primary login-btn" :disabled="loginBusy" @click="doLogin">
+        {{ loginBusy ? '验证中…' : '进入' }}
+      </button>
+
+      <p class="login-hint">令牌在容器 /app/data/auth_token.txt</p>
     </div>
-  </header>
+  </div>
 
-  <nav class="tabs">
-    <button :class="{ active: tab === 'search' }" @click="tab = 'search'">搜索</button>
-    <button :class="{ active: tab === 'download' }" @click="tab = 'download'">下载</button>
-    <button :class="{ active: tab === 'settings' }" @click="tab = 'settings'">设置</button>
-  </nav>
+  <!-- 主应用 -->
+  <div v-else class="app">
+    <!--
+      导航：手机是底部 Tab，桌面是左侧栏。
+      ⚠️ 必须放在 .app-body 之前，且 .app-body 是它唯一的兄弟 ——
+         原先 topbar / tabbar / app-body 三个平级，桌面 row 布局把 topbar
+         也当成一列，结果内容区被挤到最右边只剩 60px。
+    -->
+    <nav class="tabbar">
+      <button
+        v-for="t in TABS"
+        :key="t.k"
+        class="tab-item"
+        :class="{ active: tab === t.k }"
+        :aria-label="t.label"
+        :aria-current="tab === t.k ? 'page' : undefined"
+        @click="switchTab(t.k)"
+      >
+        <span class="tab-item-icon">
+          <TabIcon :name="t.k" :filled="tab === t.k" />
+        </span>
+        <span class="tab-label">{{ t.label }}</span>
+      </button>
+    </nav>
 
-  <section v-if="tab === 'search'" class="card">
-    <h2>资源检索</h2>
-    <div class="row">
-      <input v-model="searchText" placeholder="输入番号或关键词，例如 ABP-001" :disabled="searchBusy" @keyup.enter="search" />
-      <button class="primary" :disabled="searchBusy" @click="search">{{ searchBusy ? '搜索中…' : '搜索' }}</button>
+    <!-- 内容区：顶栏 + 主内容，两者在桌面一起右移 -->
+    <div class="app-body">
+      <!-- 顶部栏：图标 + 标题 -->
+      <header class="topbar">
+        <span class="topbar-icon">
+          <TabIcon :name="tab" :filled="true" />
+        </span>
+        <h1 class="topbar-title">{{ currentTitle }}</h1>
+      </header>
+
+      <main class="app-main" ref="mainEl">
+        <!--
+          keep-alive 必须包住：否则每次切 Tab 都重新挂载视图，
+          已加载的列表和滚动位置全部丢失（切回来又得重拉一次站点）。
+          原插件用模块级缓存（squareCache）达到同样效果，这里用 keep-alive 更直接。
+        -->
+        <KeepAlive>
+          <!--
+            focusActor：详情页点演员后带给 ActorsView 的名字，
+            让它直接进那个人的作品史（原插件 openActorFromDetail 的行为）。
+            ⚠️ 之前这里是 `@open-actor="() => {}"` 空函数 ——
+               视图里 emit 出去没人接，点了没反应。
+          -->
+          <component
+            :is="currentView"
+            :focus="focusActor"
+            @open="openDetail"
+            @open-actor="onOpenActor"
+          />
+        </KeepAlive>
+      </main>
     </div>
 
-    <div v-if="searchMessages.length" class="hint">{{ searchMessages.join('\n') }}</div>
+    <!-- 详情抽屉 -->
+    <DetailSheet
+      v-model="detailOpen"
+      :number="detailMovie.number || ''"
+      :mid="detailMovie.id || ''"
+      :seed="detailMovie.seed || null"
+      @open-actor="onOpenActor"
+    />
 
-    <div v-if="searched && !searchResults.length" class="empty">没有找到匹配的资源，换个番号或关键词再试试。</div>
+    <!-- 命令式确认弹窗宿主（confirmDialog() 用） -->
+    <ConfirmHost />
 
-    <div v-for="item in searchResults" :key="itemKey(item)" class="item">
-      <div class="result-head">
-        <span class="tag">{{ item.siteName || item.siteId || '未知站点' }}</span>
-        <span v-if="item.discountLabel" class="tag warn">{{ item.discountLabel }}</span>
-        <span v-if="item.category" class="tag">{{ item.category }}</span>
-      </div>
-      <div class="result-title">{{ item.title }}</div>
-      <div v-if="item.subtitle" class="muted">{{ item.subtitle }}</div>
-      <div class="row stats">
-        <span class="stat">大小 {{ formatSize(item.size) }}</span>
-        <span class="stat">做种 {{ item.seeders ?? '—' }}</span>
-        <span class="stat">下载 {{ item.leechers ?? '—' }}</span>
-      </div>
-      <div class="row" style="margin-top:10px">
-        <button class="primary" :disabled="pushing[itemKey(item)]" @click="pushDownload(item)">
-          {{ pushing[itemKey(item)] ? '推送中…' : '推送下载' }}
-        </button>
-      </div>
-    </div>
-  </section>
-
-  <section v-else-if="tab === 'download'" class="card">
-    <h2>下载任务</h2>
-    <div class="row">
-      <button :disabled="tasksBusy" @click="loadTasks">{{ tasksBusy ? '刷新中…' : '刷新任务' }}</button>
-      <span class="muted">状态来自 qBittorrent，进度与体积为当前快照</span>
-    </div>
-
-    <div v-if="tasksLoaded && !downloadTasks.length" class="empty">暂无下载任务。去搜索页推送一个资源试试。</div>
-
-    <div v-for="task in downloadTasks" :key="task.hash" class="item">
-      <div class="result-title">{{ task.name || task.hash }}</div>
-      <div class="row stats">
-        <span class="tag">{{ stateLabel(task.state) }}</span>
-        <span class="stat">{{ progressPercent(task) }}%</span>
-        <span class="stat">{{ formatSize(task.size) }}</span>
-        <span class="stat">已下载 {{ formatSize(task.downloaded) }}</span>
-      </div>
-      <div class="progress"><span :style="{ width: progressPercent(task) + '%' }"></span></div>
-      <div v-if="task.savePath" class="muted mono">保存到 {{ task.savePath }}</div>
-    </div>
-  </section>
-
-  <section v-else class="card">
-    <h2>站点与下载器</h2>
-
-    <h3>PT 站点</h3>
-    <div v-for="(s, i) in config.sites" :key="i" class="item">
-      <div class="grid">
-        <div class="col"><label>名称</label><input v-model="s.name" placeholder="例如 M-Team" /></div>
-        <div class="col"><label>类型</label>
-          <select v-model="s.type">
-            <option value="mteam">M-Team（API Key）</option>
-            <option value="rousi">Rousi（Cookie）</option>
-          </select>
-        </div>
-        <div class="col"><label>站点地址</label><input v-model="s.baseUrl" placeholder="https://..." /></div>
-        <div class="col"><label>API Key（{{ s.hasApiKey ? '已配置' : '未配置' }}）</label><input v-model="s._apiKey" type="password" placeholder="留空保持不变" /></div>
-        <div class="col"><label>Cookie（{{ s.hasCookie ? '已配置' : '未配置' }}）</label><input v-model="s._cookie" type="password" placeholder="留空保持不变" /></div>
-      </div>
-      <div class="row" style="margin-top:10px">
-        <label><input type="checkbox" v-model="s.enabled" style="width:auto;min-height:0" /> 启用</label>
-        <label><input type="checkbox" v-model="s._clearApiKey" style="width:auto;min-height:0" /> 清除 API Key</label>
-        <label><input type="checkbox" v-model="s._clearCookie" style="width:auto;min-height:0" /> 清除 Cookie</label>
-        <button class="danger" @click="removeSite(i)">删除</button>
-      </div>
-    </div>
-    <button @click="addSite">+ 添加站点</button>
-
-    <h3>公开 BT 源</h3>
-    <div v-for="(b, i) in config.btSources" :key="i" class="item">
-      <div class="grid">
-        <div class="col"><label>名称</label><input v-model="b.name" /></div>
-        <div class="col"><label>地址</label><input v-model="b.url" placeholder="https://..." /></div>
-      </div>
-      <div class="row" style="margin-top:10px">
-        <label><input type="checkbox" v-model="b.enabled" style="width:auto;min-height:0" /> 启用</label>
-        <button class="danger" @click="removeBt(i)">删除</button>
+    <!-- Toast -->
+    <div class="toast-wrap">
+      <div v-for="t in toasts" :key="t.id" class="toast" :class="t.kind">
+        {{ t.text }}
       </div>
     </div>
-    <button @click="addBt">+ 添加 BT 源</button>
-
-    <h3>qBittorrent</h3>
-    <div class="grid">
-      <div class="col"><label>地址</label><input v-model="config.downloader.host" placeholder="NAS 内网 IP" /></div>
-      <div class="col"><label>端口</label><input v-model.number="config.downloader.port" type="number" /></div>
-      <div class="col"><label>用户名</label><input v-model="config.downloader.username" /></div>
-      <div class="col"><label>密码（{{ config.downloader.hasPassword ? '已配置' : '未配置' }}）</label><input v-model="config.downloader._password" type="password" placeholder="留空保持不变" /></div>
-    </div>
-    <div class="row" style="margin-top:10px">
-      <label><input type="checkbox" v-model="config.downloader.enabled" style="width:auto;min-height:0" /> 启用</label>
-      <label><input type="checkbox" v-model="config.downloader._clearPassword" style="width:auto;min-height:0" /> 清除密码</label>
-      <button @click="testDownloader" :disabled="busy">测试连接</button>
-    </div>
-
-    <h3>目录与规则</h3>
-    <div class="grid">
-      <div class="col"><label>媒体库父目录</label><input v-model="config.mediaRoot" placeholder="/vol1/1000/媒体库" /></div>
-      <div class="col"><label>下载目录</label><input v-model="config.downloadDir" placeholder="/vol1/1000/媒体库/小电影" /></div>
-      <div class="col"><label>归档目录</label><input v-model="config.archiveDir" placeholder="/vol1/1000/媒体库/小电影归档" /></div>
-      <div class="col"><label>最小做种数</label><input v-model.number="config.rules.minSeeders" type="number" /></div>
-    </div>
-    <div class="row" style="margin-top:10px">
-      <label><input type="checkbox" v-model="config.rules.preferChinese" style="width:auto;min-height:0" /> 优先中字</label>
-      <label><input type="checkbox" v-model="config.scrape.enabled" style="width:auto;min-height:0" /> 启用元数据刮削</label>
-    </div>
-
-    <h3>刮削来源与代理</h3>
-    <div class="grid">
-      <div class="col">
-        <label>来源顺序</label>
-        <input v-model="scrapeSourcesText" placeholder="javbus,jav321,javdb（留空用默认顺序）" />
-      </div>
-      <div class="col">
-        <label>代理地址</label>
-        <input v-model="scrapeProxyInput" type="password" placeholder="已设置则留空保持不变；填 new 值覆盖；点清除可删除" />
-      </div>
-    </div>
-    <div class="row" style="margin-top:10px">
-      <span v-if="config.scrape.hasProxy" class="tag">已设置代理</span>
-      <button :disabled="busy" @click="clearProxy">清除代理</button>
-    </div>
-
-    <h3>刮削与归档</h3>
-    <div class="grid">
-      <div class="col"><label>番号</label><input v-model="scrapeForm.code" placeholder="例如 ABP-001" /></div>
-      <div class="col"><label>标题</label><input v-model="scrapeForm.title" placeholder="可选，用于辅助识别" /></div>
-      <div class="col"><label>源文件路径</label><input v-model="scrapeForm.sourcePath" placeholder="可选，NAS 上待刮削的目录或文件" /></div>
-    </div>
-    <div class="row" style="margin-top:10px">
-      <label><input type="checkbox" v-model="scrapeForm.downloadImage" style="width:auto;min-height:0" /> 同时下载封面</label>
-      <button class="primary" :disabled="scrapeBusy" @click="runScrape">{{ scrapeBusy ? '刮削中…' : '刮削并归档' }}</button>
-    </div>
-
-    <div v-if="scrapeResult" class="item" style="margin-top:12px">
-      <div class="row stats">
-        <span class="tag">番号 {{ scrapeResult.code || '—' }}</span>
-        <span v-if="scrapeResult.metadata && scrapeResult.metadata.error" class="tag warn">刮削未成功</span>
-      </div>
-      <div v-if="scrapeResult.metadata && scrapeResult.metadata.error" class="msg warn-msg">{{ scrapeResult.metadata.error }}</div>
-      <div v-if="scrapeResult.metadata && !scrapeResult.metadata.error" class="col" style="margin-top:8px">
-        <label>元数据</label>
-        <pre class="pre">{{ prettyJson(scrapeResult.metadata) }}</pre>
-      </div>
-      <div class="col" style="margin-top:8px">
-        <label>归档路径</label>
-        <div v-if="scrapeResult.archived" class="pre">{{ archivedText(scrapeResult.archived) }}</div>
-        <div v-else class="muted">未归档（返回 archived 为空）</div>
-      </div>
-    </div>
-
-    <div class="row" style="margin-top:16px">
-      <button class="primary" :disabled="busy" @click="saveConfig">保存配置</button>
-      <button :disabled="busy" @click="checkUpdate">检查更新</button>
-      <button :disabled="busy" @click="applyUpdate">应用热更并重启</button>
-    </div>
-    <div v-if="updateInfo" class="msg">当前 v{{ updateInfo.current_version }} / 远端 v{{ updateInfo.remote_version }} · 变更 {{ updateInfo.changed.length }} 个文件</div>
-  </section>
-
-  <div v-if="message" class="msg" :class="{ error: isError }">{{ message }}</div>
+  </div>
 </template>
+
+<style scoped>
+/* 登录 */
+.login {
+  height: 100%;
+  height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: radial-gradient(ellipse 80% 60% at 50% 0%, rgba(76, 141, 255, 0.1), transparent 65%);
+}
+
+.login-card {
+  width: 100%;
+  max-width: 330px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.login-logo {
+  font-size: 52px;
+  margin-bottom: 12px;
+  filter: drop-shadow(0 6px 20px rgba(76, 141, 255, 0.3));
+}
+
+.login-title {
+  font-size: var(--fs-title2);
+  font-weight: 700;
+  margin: 0 0 4px;
+  letter-spacing: -0.02em;
+}
+
+.login-sub {
+  font-size: var(--fs-caption1);
+  color: var(--tx-4);
+  margin: 0 0 28px;
+}
+
+.login-input {
+  height: 46px;
+  font-size: var(--fs-subhead);
+  text-align: center;
+}
+
+.login-err {
+  width: 100%;
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: var(--r-s);
+  background: var(--err-dim);
+  color: var(--err);
+  font-size: var(--fs-footnote);
+  text-align: center;
+}
+
+.login-btn {
+  width: 100%;
+  height: 46px;
+  margin-top: 14px;
+  font-size: var(--fs-subhead);
+  font-weight: 600;
+}
+
+.login-hint {
+  margin-top: 20px;
+  font-size: var(--fs-caption2);
+  color: var(--tx-4);
+  text-align: center;
+  line-height: 1.6;
+}
+</style>

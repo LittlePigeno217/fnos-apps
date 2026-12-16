@@ -1,0 +1,241 @@
+"""后端优化回归：重复路由清理、AUTH_TOKEN 单令牌源、query token 拒绝、
+trim-cli 凭据不外泄、热更拒绝降级。
+
+全部离线：不联网、不连 NAS；trim-cli 用临时目录里的假脚本代替。
+"""
+
+import json
+import os
+import stat
+import unittest
+from unittest import mock
+
+from _helpers import TempDirMixin  # noqa: F401 - 先把 server 目录加入 sys.path
+from fastapi.testclient import TestClient
+
+import main
+
+PREFIX = "/app/avhelper"
+GATEWAY = {"x-trim-userid": "1000"}
+
+
+class RouteDedupTests(unittest.TestCase):
+    """compat 里同方法同路径只能有一个实现。"""
+
+    def setUp(self):
+        import backend.api.compat as compat
+
+        self.compat = compat
+        self.pairs = [
+            (method, getattr(route, "path", ""))
+            for route in compat.router.routes
+            for method in (getattr(route, "methods", None) or ())
+        ]
+
+    def test_no_duplicate_method_path(self):
+        seen = set()
+        dupes = set()
+        for pair in self.pairs:
+            if pair in seen:
+                dupes.add(pair)
+            seen.add(pair)
+        self.assertEqual(dupes, set())
+
+    def test_favs_get_only_once(self):
+        self.assertEqual(self.pairs.count(("GET", "/api/favs")), 1)
+
+    def test_cache_clean_renamed(self):
+        self.assertEqual(self.pairs.count(("POST", "/api/cache/clean")), 1)
+        self.assertIn(("POST", "/api/javdb/cache/clean"), self.pairs)
+        self.assertNotIn(("POST", "/api/javdb/cache/clean"), [])
+
+    def test_scrape_run_removed_from_compat(self):
+        self.assertNotIn(("POST", "/api/scrape/run"), self.pairs)
+
+
+class AuthTokenSourceTests(TempDirMixin):
+    """AUTH_TOKEN 环境变量优先，且与 backend/auth.py 共用同一令牌源。"""
+
+    def setUp(self):
+        super().setUp()
+        self.ui = os.path.join(self.tmp, "ui")
+        os.makedirs(self.ui)
+        with open(os.path.join(self.ui, "index.html"), "w", encoding="utf-8") as fh:
+            fh.write("<html>AVHelper</html>")
+        self.data = os.path.join(self.tmp, "data")
+        self.env_token = "env-token-for-test-0123456789"
+        self._env = mock.patch.dict(os.environ, {"AUTH_TOKEN": self.env_token})
+        self._env.start()
+        self.addCleanup(self._env.stop)
+        import backend.config as legacy_config
+
+        self._cfg = mock.patch.object(legacy_config, "AUTH_TOKEN", self.env_token)
+        self._cfg.start()
+        self.addCleanup(self._cfg.stop)
+        self.app = main.create_app(self.data, self.ui)
+        self.client = TestClient(self.app)
+
+    def test_env_token_used_by_main_gate(self):
+        resp = self.client.get(
+            f"{PREFIX}/api/config",
+            headers={"Authorization": f"Bearer {self.env_token}"},
+        )
+        self.assertEqual(resp.status_code, 200)
+
+    def test_env_token_used_by_compat_gate(self):
+        resp = self.client.get(
+            f"{PREFIX}/api/sites",
+            headers={"Authorization": f"Bearer {self.env_token}"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("success", resp.json())
+
+    def test_env_token_does_not_create_file_token(self):
+        # 环境变量非空时不应再落盘生成文件令牌
+        self.assertFalse(os.path.exists(os.path.join(self.data, "auth_token")))
+
+
+class QueryTokenRejectedTests(TempDirMixin):
+    def setUp(self):
+        super().setUp()
+        self.ui = os.path.join(self.tmp, "ui")
+        os.makedirs(self.ui)
+        with open(os.path.join(self.ui, "index.html"), "w", encoding="utf-8") as fh:
+            fh.write("<html>AVHelper</html>")
+        self.data = os.path.join(self.tmp, "data")
+        self.app = main.create_app(self.data, self.ui)
+        self.client = TestClient(self.app)
+        with open(os.path.join(self.data, "auth_token"), encoding="utf-8") as fh:
+            self.token = fh.read().strip()
+
+    def test_query_token_rejected(self):
+        resp = self.client.get(f"{PREFIX}/api/sites?token={self.token}")
+        self.assertEqual(resp.status_code, 401)
+
+    def test_bearer_still_accepted(self):
+        resp = self.client.get(
+            f"{PREFIX}/api/sites", headers={"Authorization": f"Bearer {self.token}"}
+        )
+        self.assertEqual(resp.status_code, 200)
+
+    def test_x_auth_token_still_accepted(self):
+        resp = self.client.get(f"{PREFIX}/api/sites", headers={"X-Auth-Token": self.token})
+        self.assertEqual(resp.status_code, 200)
+
+
+class TrimCliCredentialTests(TempDirMixin):
+    """fake trim 子进程：argv / env 里都不许出现密码。"""
+
+    def _write_fake_trim(self, argv_log: str) -> str:
+        script = os.path.join(self.tmp, "fake-trim.sh")
+        with open(script, "w", encoding="utf-8") as fh:
+            fh.write(
+                "#!/bin/sh\n"
+                f'printf "%s\\n" "$@" >> "{argv_log}"\n'
+                'echo "----" >> "' + argv_log + '"\n'
+                'case "$*" in\n'
+                '  *"app list"*)\n'
+                '    echo "saved session is required" >&2\n'
+                '    exit 3\n'
+                '    ;;\n'
+                '  *"--credentials-file"*)\n'
+                '    exit 2\n'  # 模拟旧版 trim-cli 不支持该参数
+                '    ;;\n'
+                '  *"login"*)\n'
+                '    cat >/dev/null\n'  # 读走 stdin（密码）
+                '    exit 0\n'
+                '    ;;\n'
+                '  *"app restart"*)\n'
+                '    exit 0\n'
+                '    ;;\n'
+                'esac\n'
+                'exit 0\n'
+            )
+        os.chmod(script, os.stat(script).st_mode | stat.S_IXUSR)
+        return script
+
+    def test_password_never_in_argv_or_env(self):
+        import hotfix
+
+        argv_log = os.path.join(self.tmp, "argv.log")
+        fake_trim = self._write_fake_trim(argv_log)
+        data_dir = os.path.join(self.tmp, "data")
+        os.makedirs(data_dir, exist_ok=True)
+
+        password = "Sup3r-Secret-Pass!"
+        username = "tester"
+        creds = {"username": username, "password": password}
+
+        with mock.patch.object(hotfix, "_appcenter_cli", return_value=""), \
+             mock.patch.object(hotfix, "_trim_cli", return_value=fake_trim):
+            ok, reason = hotfix._restart(data_dir, creds)
+
+        self.assertTrue(ok, reason)
+        with open(argv_log, encoding="utf-8") as fh:
+            logged = fh.read()
+        self.assertNotIn(password, logged)
+        self.assertNotIn(username, logged)  # 用户名也不进 argv
+        # 凭据临时文件用完即删
+        leftovers = [n for n in os.listdir(os.path.join(data_dir, "trimclip")) if n.startswith(".cred-")]
+        self.assertEqual(leftovers, [])
+
+    def test_credentials_file_passed_via_env(self):
+        import hotfix
+
+        seen_env = {}
+
+        def fake_run(args, timeout=25, env_extra=None, stdin_input=None):
+            if env_extra and "TRIM_CLI_CREDENTIALS_FILE" in env_extra:
+                path = env_extra["TRIM_CLI_CREDENTIALS_FILE"]
+                with open(path, encoding="utf-8") as fh:
+                    seen_env.update(json.load(fh))
+
+            class R:
+                returncode = 0 if "login" in args else 3
+
+            return R()
+
+        ok = hotfix._trim_cli_login(
+            "/bin/false", ["trim"], fake_run, os.path.join(self.tmp, "data"), {
+                "username": "u1", "password": "p1-secret",
+            }
+        )
+        self.assertTrue(ok)
+        self.assertEqual(seen_env.get("password"), "p1-secret")
+
+
+class HotfixVersionMonotonicityTests(TempDirMixin):
+    def _manifest(self, version: str) -> dict:
+        return {"version": version, "files": {"server/main.py": {"sha256": "a" * 64, "size": 1}}}
+
+    def test_reject_downgrade(self):
+        import hotfix
+
+        app_dir = os.path.join(self.tmp, "app")
+        os.makedirs(os.path.join(app_dir, "server"))
+        with open(os.path.join(self.tmp, "runtime-manifest.json"), "w", encoding="utf-8") as fh:
+            json.dump({"version": "0.2.9", "files": {}}, fh)
+
+        with mock.patch.object(hotfix, "fetch_manifest", return_value=self._manifest("0.1.0")):
+            with self.assertRaises(hotfix.HotfixError) as ctx:
+                hotfix.apply_hotfix(app_dir, self.tmp)
+        self.assertIn("拒绝降级", str(ctx.exception))
+
+    def test_equal_version_allowed(self):
+        import hotfix
+
+        app_dir = os.path.join(self.tmp, "app")
+        os.makedirs(os.path.join(app_dir, "server"))
+        with open(os.path.join(self.tmp, "runtime-manifest.json"), "w", encoding="utf-8") as fh:
+            json.dump({"version": "0.2.9", "files": {}}, fh)
+
+        with mock.patch.object(hotfix, "fetch_manifest", return_value=self._manifest("0.2.9")), \
+             mock.patch.object(hotfix, "_restart", return_value=(False, "test")):
+            # 相等版本不拦，按 sha 差异继续（这里会因 sha 不符而下载失败）
+            with self.assertRaises(hotfix.HotfixError) as ctx:
+                hotfix.apply_hotfix(app_dir, self.tmp)
+        self.assertNotIn("拒绝降级", str(ctx.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

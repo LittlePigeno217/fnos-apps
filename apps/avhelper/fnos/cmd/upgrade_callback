@@ -1,5 +1,5 @@
 #!/bin/sh
-# AVHelper 影片助手 升级回调：新版本应用文件写入后执行。
+# 9KG工程中心 升级回调：新版本应用文件写入后执行。
 #
 # 策略：
 #   1. 读取随包部署的版本 env（config/bootstrap/avhelper-version.env，构建注入）。

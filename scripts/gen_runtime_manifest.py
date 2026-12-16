@@ -6,7 +6,7 @@
 
   --app <slug>   应用 slug（apps/<slug>/）；必填
   （无版本参数） 用 apps/<slug>/VERSION 重新生成清单（构建流程/构建后重生成）
-  --bump         VERSION 补丁号 +1 并同步源码版本字面量（功能热更发布流程）
+  --bump         已停用：版本由 apps/<slug>/VERSION 单一事实源维护，保留参数仅为兼容旧命令
   <VERSION>      显式版本（写入 VERSION 并同步源码字面量）
   --check        仅校验本地清单与仓库一致（CI/发布前）
 
@@ -339,7 +339,11 @@ def main():
         description="生成/校验 runtime-manifest.json（统一热更清单生成器）")
     parser.add_argument("--app", required=True, help="应用 slug（apps/<slug>/）")
     parser.add_argument("--check", action="store_true", help="仅校验清单与 VERSION 及仓库一致")
-    parser.add_argument("--bump", action="store_true", help="VERSION 补丁号 +1 并同步源码字面量")
+    parser.add_argument(
+        "--bump",
+        action="store_true",
+        help="已停用，版本由 VERSION 单一事实源维护（保留仅为兼容旧命令）",
+    )
     parser.add_argument("version", nargs="?", default=None, help="显式版本（写入 VERSION 并同步源码字面量）")
     args = parser.parse_args()
 
@@ -376,7 +380,7 @@ def main():
     if args.bump:
         # 版本已冻结：普通改动不再升版本，版本号只在功能节点手动指定
         version = load_version(slug)
-        print(f"--bump 已停用：版本保持 {version}（普通改动不再升版本；确需改版本请显式传版本号）")
+        print(f"--bump 已停用，版本由 VERSION 单一事实源维护：保持 {version}（确需改版本请显式传版本号）")
     elif args.version:
         version = args.version
         verr = validate_version_line(version)

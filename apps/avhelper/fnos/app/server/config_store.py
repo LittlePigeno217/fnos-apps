@@ -1,4 +1,4 @@
-"""AVHelper 配置读写（config.json，schema version 1）。
+"""9KG工程中心 配置读写（config.json，schema version 1）。
 
 设计要点：
 - 默认值安全：文件缺失、损坏、字段类型不对，一律回落默认值并自愈（坏文件改名
@@ -43,6 +43,7 @@ def default_config() -> dict:
         "archiveDir": "",
         "scrape": {"enabled": False, "sources": [], "proxyEnc": ""},
         "rules": {"minSeeders": 0, "preferChinese": True},
+        "github": {"tokenEnc": ""},
     }
 
 
@@ -251,6 +252,28 @@ def _normalize_scrape(raw, previous) -> dict:
     return {"enabled": enabled, "sources": sources, "proxyEnc": _normalize_scrape_proxy(raw, prev)}
 
 
+def _normalize_github(raw, previous) -> dict:
+    """GitHub 令牌：明文 token→加密；tokenEnc 原样；都缺→沿用旧密文。不落明文。"""
+    prev = previous if _is_obj(previous) else {}
+    old_enc = prev.get("tokenEnc")
+    old_enc = old_enc if isinstance(old_enc, str) else ""
+    if raw is None:
+        return {"tokenEnc": old_enc}
+    if not _is_obj(raw):
+        raise ConfigValidationError("github 必须是对象")
+    if "token" in raw:
+        text = _as_str(raw["token"], "github.token", 4096)
+        if not text:
+            return {"tokenEnc": ""}
+        if crypto.is_encrypted(text):
+            return {"tokenEnc": text}
+        return {"tokenEnc": crypto.encrypt_value(text)}
+    if "tokenEnc" in raw:
+        enc = _as_str(raw["tokenEnc"], "github.tokenEnc", 4096)
+        return {"tokenEnc": enc}
+    return {"tokenEnc": old_enc}
+
+
 def _normalize_rules(raw, previous) -> dict:
     prev = previous if _is_obj(previous) else {}
     if raw is None:
@@ -291,6 +314,7 @@ def normalize_config(payload, previous=None, mode: str = "update") -> dict:
 
     out["scrape"] = _normalize_scrape(raw.get("scrape"), prev.get("scrape"))
     out["rules"] = _normalize_rules(raw.get("rules"), prev.get("rules"))
+    out["github"] = _normalize_github(raw.get("github"), prev.get("github"))
     return out
 
 
@@ -313,6 +337,7 @@ def normalize_config_lenient(payload, previous=None) -> dict:
         out[key] = raw[key].strip() if isinstance(raw.get(key), str) else ""
     out["scrape"] = safe(lambda: _normalize_scrape(raw.get("scrape"), prev.get("scrape")), default_config()["scrape"])
     out["rules"] = safe(lambda: _normalize_rules(raw.get("rules"), prev.get("rules")), default_config()["rules"])
+    out["github"] = safe(lambda: _normalize_github(raw.get("github"), prev.get("github")), default_config()["github"])
     return out
 
 
@@ -322,6 +347,7 @@ def public_config(config: dict) -> dict:
     dl = c.get("downloader") if _is_obj(c.get("downloader")) else {}
     scrape = c.get("scrape") if _is_obj(c.get("scrape")) else {}
     rules = c.get("rules") if _is_obj(c.get("rules")) else {}
+    github = c.get("github") if _is_obj(c.get("github")) else {}
     return {
         "version": CONFIG_VERSION,
         "sites": [
@@ -361,6 +387,7 @@ def public_config(config: dict) -> dict:
             "minSeeders": rules.get("minSeeders", 0) if _is_int(rules.get("minSeeders")) else 0,
             "preferChinese": bool(rules.get("preferChinese")),
         },
+        "github": {"hasToken": bool(crypto.decrypt_value(github.get("tokenEnc", "")))},
     }
 
 
@@ -374,6 +401,12 @@ def scrape_proxy(config: dict) -> str:
     """取刮削代理明文（仅供 scraper 内部使用，禁止回传或写日志）。"""
     scrape = config.get("scrape") if _is_obj(config) and _is_obj(config.get("scrape")) else {}
     return crypto.decrypt_value(scrape.get("proxyEnc", ""))
+
+
+def github_token(config: dict) -> str:
+    """取 GitHub 令牌明文（仅供热更内部使用，禁止回传、写日志或拼进 URL）。"""
+    gh = config.get("github") if _is_obj(config) and _is_obj(config.get("github")) else {}
+    return crypto.decrypt_value(gh.get("tokenEnc", ""))
 
 
 def _site_secret(config, site_id: str, field: str, data_dir=None) -> str:

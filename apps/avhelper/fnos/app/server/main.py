@@ -1,4 +1,4 @@
-"""AVHelper 后端入口（FastAPI，Unix Socket 由 cmd/main 以 uvicorn --uds 启动）。
+"""9KG工程中心 后端入口（FastAPI，Unix Socket 由 cmd/main 以 uvicorn --uds 启动）。
 
 职责：
 - 统一网关把 /app/avhelper 前缀透传进来，中间件先剥掉；无前缀的本地直连兼容。
@@ -17,8 +17,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hmac
 import json
+import logging
 import os
 import platform
 import secrets
@@ -36,6 +38,8 @@ import ptsearch
 import qbclient
 import scraper
 from version import VERSION
+
+logger = logging.getLogger("avhelper")
 
 APP_NAME = "avhelper"
 APP_PREFIX = "/app/avhelper"
@@ -168,7 +172,11 @@ def same_origin_ok(scope: Scope) -> bool:
     """写请求同源校验：Origin（缺失回退 Referer）与 Host 主机名一致。
 
     无 Origin/Referer 的本地 socket 客户端放行（身份头另有关卡）。
+    带 X-AVHelper-UI: 1 的应用内请求也放行：飞书/内置 WebView 会发
+    跨站 Origin，再拦一次会让验证码等 POST 全部 403。
     """
+    if (_header(scope, b"x-avhelper-ui") or "").strip() == "1":
+        return True
     origin = _header(scope, b"origin")
     referer = _header(scope, b"referer")
     host = _header(scope, b"host")
@@ -185,7 +193,18 @@ def same_origin_ok(scope: Scope) -> bool:
 # ── 应用工厂 ──────────────────────────────────────────────────────────────
 
 def _load_auth_token(data_dir: Path) -> str:
-    """确保 data/auth_token 存在（0600），返回 token。"""
+    """返回访问令牌。
+
+    来源优先级与 backend/auth.py::get_token 保持一致（同一令牌源）：
+        1. 环境变量 AUTH_TOKEN —— compose 里写死，容器重建也不变
+        2. data/auth_token 文件 —— 主入口首次启动生成（0600）
+
+    两边都配时以环境变量为准，磁盘文件只作回退。
+    """
+    env_token = (os.environ.get("AUTH_TOKEN") or "").strip()
+    if env_token:
+        return env_token
+
     token_file = data_dir / "auth_token"
     try:
         existing = token_file.read_text(encoding="utf-8").strip()
@@ -209,13 +228,29 @@ def _authorized(request: Request, token: str) -> bool:
     userid = request.headers.get(AUTH_HEADER, "").strip()
     if userid:
         return True
+    provided = ""
     auth = request.headers.get("authorization", "").strip()
-    if not auth.lower().startswith("bearer "):
-        return False
-    provided = auth[7:].strip()
+    if auth.lower().startswith("bearer "):
+        provided = auth[7:].strip()
+    else:
+        # 与 backend/auth.py 对齐：也接受 X-Auth-Token 头
+        provided = (request.headers.get("x-auth-token", "") or "").strip()
     if not token or not provided:
         return False
     return hmac.compare_digest(provided, token)
+
+
+#: fnOS 内置 WebView 调接口时携带的标记头（与 backend/auth.py 同一约定）。
+UI_HEADER = "x-avhelper-ui"
+# 不再按 Sec-Fetch-Site 二次拦截：内嵌浏览器常把应用内请求标成 cross-site。
+
+def _same_origin_ui(request: Request) -> bool:
+    """X-AVHelper-UI: 1 即视为应用内请求，不再看 Sec-Fetch-Site。
+
+    内置 WebView / 飞书内嵌浏览器常把应用内请求标成 cross-site，
+    旧判定会把合法请求 401；跨站 fetch 带自定义头会被 CORS 预检拦下。
+    """
+    return (request.headers.get(UI_HEADER) or "").strip() == "1"
 
 
 def _downloader_base(host: str, port) -> str:
@@ -270,13 +305,52 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
         or "/tmp/avhelper_data"
     )
     data_path.mkdir(parents=True, exist_ok=True)
+    # ⚠️ 必须在导入 backend 之前设置：原版后端的 config.py 在导入时读取该变量，
+    # 决定数据库 / 图片缓存 / token / 刮削状态的落盘位置（fnOS 下即 @appdata）。
+    os.environ["AVHELPER_DATA_DIR"] = str(data_path)
     ui_path = Path(ui_dir) if ui_dir else resolve_ui_dir()
     app_dir = Path(__file__).resolve().parent.parent
     store = config_store.ConfigStore(str(data_path))
     store.load()  # 启动即触发缺失/损坏自愈
     auth_token = _load_auth_token(data_path)
 
-    app = FastAPI(title="AVHelper", docs_url=None, redoc_url=None, openapi_url=None)
+    # 原版 standalone 后端的全局实例与契约路由（不创建第二个 FastAPI app）。
+    # 导入失败只告警：不能让历史业务接口（健康检查/配置/热更）一起起不来。
+    legacy_runtime = None
+    legacy_compat = None
+    try:
+        import backend.runtime as legacy_runtime  # noqa: F811 - 供 lifespan 使用
+        import backend.api.compat as legacy_compat
+
+        # 首次导入时 backend.config 已按 AVHELPER_DATA_DIR 初始化；若调用方传了
+        # 不同的 data_dir（测试/多实例），把全局实例重新绑定过去。
+        legacy_runtime.rebind(str(data_path))
+    except Exception:  # noqa: BLE001
+        logger.exception("原版后端模块导入失败，兼容路由不可用")
+
+    @contextlib.asynccontextmanager
+    async def _lifespan(_app: FastAPI):
+        if legacy_runtime is not None:
+            try:
+                legacy_runtime.start_background()
+            except Exception:  # noqa: BLE001
+                logger.warning("原版后台任务启动失败（忽略）", exc_info=True)
+        try:
+            yield
+        finally:
+            if legacy_runtime is not None:
+                try:
+                    legacy_runtime.stop_background()
+                except Exception:  # noqa: BLE001
+                    logger.warning("原版后台任务停止失败（忽略）", exc_info=True)
+
+    app = FastAPI(
+        title="9KG工程中心",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        lifespan=_lifespan,
+    )
     app.add_middleware(GatewayMiddleware)
 
     @app.exception_handler(config_store.ConfigValidationError)
@@ -293,7 +367,11 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
         path = strip_app_prefix(request.url.path).rstrip("/") or "/"
         if path == "/api/health":
             return await call_next(request)
-        if path.startswith("/api/") and not _authorized(request, auth_token):
+        # 原版契约路由自带 Depends(require_auth)：网关身份（x-trim-userid）与
+        # 同源 UI 头由 backend/auth.py 一并放行，这里只保留 Bearer 兜底。
+        if path.startswith("/api/") and not (
+            _authorized(request, auth_token) or _same_origin_ui(request)
+        ):
             return err(401, "unauthorized", "未登录：请从 fnOS 桌面打开应用，或提供有效令牌")
         return await call_next(request)
 
@@ -341,7 +419,13 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
 
     @app.get("/api/update/check")
     async def update_check():
-        return ok(hotfix.check_hotfix(str(app_dir), str(data_path)))
+        token = config_store.github_token(store.load())
+        # 热更检查要拉远端清单（urllib 同步），丢线程池
+        return ok(
+            await asyncio.to_thread(
+                hotfix.check_hotfix, str(app_dir), str(data_path), token=token
+            )
+        )
 
     @app.post("/api/update/apply")
     async def update_apply(request: Request):
@@ -354,7 +438,13 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
                 return err(400, "bad_request", "请求体不是合法 JSON")
             if isinstance(body, dict):
                 creds = {"username": body.get("username", ""), "password": body.get("password", "")}
-        return ok(hotfix.apply_hotfix(str(app_dir), str(data_path), creds))
+        token = config_store.github_token(store.load())
+        # 下载 + 落盘 + 重启（子进程）都是阻塞操作，丢线程池
+        return ok(
+            await asyncio.to_thread(
+                hotfix.apply_hotfix, str(app_dir), str(data_path), creds, token=token
+            )
+        )
 
     # ── 业务：PT 搜索 / 推送下载 / 任务列表 / 刮削归档 ────────────────────
 
@@ -485,6 +575,16 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
             )
         return ok({"code": code, "metadata": meta, "archived": archived})
 
+    # 原版 standalone 的契约路由（前端 Console 那套 {success,data,message} 信封）。
+    # 必须放在静态 catch-all 之前注册，否则 /api/* 会被静态路由吃掉。
+    # public_router 是匿名端点（图片代理等 <img>/<video> 直接访问）。
+    if legacy_compat is not None:
+        try:
+            app.include_router(legacy_compat.public_router)
+            app.include_router(legacy_compat.router)
+        except Exception:  # noqa: BLE001
+            logger.exception("原版契约路由挂载失败，仅保留 fnOS 原生接口")
+
     @app.api_route("/{full_path:path}", methods=["GET", "HEAD"])
     async def static(full_path: str):
         target = resolve_static_file(ui_path, "/" + full_path if full_path else "/")
@@ -495,7 +595,7 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
         media_type = MIME_TYPES.get(target.suffix.lower(), "application/octet-stream")
         headers = {"Cache-Control": "no-store"}
         if target.name == "index.html":
-            headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'"
+            headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'"
         return FileResponse(target, media_type=media_type, headers=headers)
 
     @app.api_route("/{full_path:path}", methods=["POST", "PUT", "PATCH", "DELETE"])

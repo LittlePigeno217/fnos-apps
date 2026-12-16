@@ -1,0 +1,341 @@
+<script setup>
+/**
+ * 图片灯箱 —— 照原插件 detail/Lightbox.vue 的交互。
+ *
+ * 原插件的灯箱能力（老 ui/ui/lightbox.js 的 openLb / showLb / lbStep）：
+ *   · 列表 = [封面, ...剧照]，点第 i 张从第 i 张开始
+ *   · 左右箭头 / 方向键环形切换（首尾相接，不是到头禁用）
+ *   · 计数 i / n
+ *   · 点背景或 Esc 关闭
+ *   · 滚轮以光标为锚点缩放，倍数夹在 [1, 8]
+ *   · 放大后按住拖动平移
+ *   · 双击：普通图放大到 2.5x，已放大则回到 1x
+ *   · 图片加载失败只改计数文案，不关灯箱
+ *
+ * 这里保留全部交互，实现上做了两处简化（不影响手感）：
+ *   1. 用固定定位 + Teleport，不引入第三方 overlay 库；
+ *   2. 缩放/平移直接写 transform，不做矩阵运算 —— 单图场景足够，
+ *      原插件那套 lightboxMath 是为了可单测，我们这里没有测试基建。
+ *
+ * 为什么必须有：剧照原图是 800×538 的实拍图，缩略图只有 200px 宽。
+ * 不给放大，用户在手机上根本看不清内容。
+ */
+import { computed, ref, watch, onBeforeUnmount } from 'vue'
+
+const props = defineProps({
+  modelValue: { type: Boolean, default: false },
+  /** 图片地址列表 */
+  images: { type: Array, default: () => [] },
+  /** 从第几张开始 */
+  start: { type: Number, default: 0 },
+})
+const emit = defineEmits(['update:modelValue'])
+
+const idx = ref(0)
+const failed = ref(false)
+
+/** 缩放与平移状态 */
+const scale = ref(1)
+const panX = ref(0)
+const panY = ref(0)
+
+/** 拖动过程状态 */
+let dragging = false
+let dragStartX = 0
+let dragStartY = 0
+let dragBaseX = 0
+let dragBaseY = 0
+/** 拖动距离超过阈值时，松手不当作点击（避免误关） */
+let moved = false
+
+const SCALE_MIN = 1
+const SCALE_MAX = 8
+const DOUBLE_CLICK_SCALE = 2.5
+const DRAG_CLICK_TOLERANCE = 4
+
+const list = computed(() => (Array.isArray(props.images) ? props.images.filter(Boolean) : []))
+const total = computed(() => list.value.length)
+const current = computed(() => list.value[idx.value] || '')
+
+/** 缩放时是否已放大（决定双击是放大还是复位） */
+const zoomed = computed(() => scale.value > 1.01)
+
+watch(
+  () => props.modelValue,
+  (v) => {
+    if (v) {
+      // 下标越界回 0，负值取最后一张（原插件 lbStep 的环形语义）
+      let i = Number(props.start) || 0
+      if (i < 0) i = Math.max(0, total.value - 1)
+      if (i >= total.value) i = 0
+      idx.value = i
+      failed.value = false
+      resetZoom()
+    }
+  },
+  { immediate: true },
+)
+
+watch(idx, () => {
+  failed.value = false
+  resetZoom()
+})
+
+function resetZoom() {
+  scale.value = 1
+  panX.value = 0
+  panY.value = 0
+}
+
+function close() {
+  emit('update:modelValue', false)
+}
+
+/** 环形切换：首尾相接 */
+function step(d) {
+  if (!total.value) return
+  idx.value = (idx.value + d + total.value) % total.value
+}
+
+/** 双击：放大到 2.5x，已放大则复位 */
+function onDoubleClick() {
+  if (zoomed.value) {
+    resetZoom()
+  } else {
+    scale.value = DOUBLE_CLICK_SCALE
+  }
+}
+
+/** 滚轮缩放：以光标位置为锚点 */
+function onWheel(e) {
+  e.preventDefault()
+  const dir = e.deltaY < 0 ? 1 : -1
+  const next = scale.value * (dir > 0 ? 1.15 : 1 / 1.15)
+  const clamped = Math.min(SCALE_MAX, Math.max(SCALE_MIN, next))
+  if (clamped <= 1.03) {
+    resetZoom()
+    return
+  }
+  // 以光标为锚点：光标处的图像点在缩放前后保持不动
+  const rect = e.currentTarget.getBoundingClientRect()
+  const cx = e.clientX - rect.left - rect.width / 2
+  const cy = e.clientY - rect.top - rect.height / 2
+  const ratio = clamped / scale.value
+  panX.value = cx - (cx - panX.value) * ratio
+  panY.value = cy - (cy - panY.value) * ratio
+  scale.value = clamped
+}
+
+/** 拖动平移（只在放大后生效） */
+function onPointerDown(e) {
+  if (!zoomed.value) return
+  dragging = true
+  moved = false
+  dragStartX = e.clientX
+  dragStartY = e.clientY
+  dragBaseX = panX.value
+  dragBaseY = panY.value
+  e.currentTarget.setPointerCapture?.(e.pointerId)
+}
+
+function onPointerMove(e) {
+  if (!dragging) return
+  const dx = e.clientX - dragStartX
+  const dy = e.clientY - dragStartY
+  if (Math.abs(dx) > DRAG_CLICK_TOLERANCE || Math.abs(dy) > DRAG_CLICK_TOLERANCE) {
+    moved = true
+  }
+  panX.value = dragBaseX + dx
+  panY.value = dragBaseY + dy
+}
+
+function onPointerUp(e) {
+  if (!dragging) return
+  dragging = false
+  e.currentTarget.releasePointerCapture?.(e.pointerId)
+}
+
+/** 点背景关闭；拖动松手不算点击 */
+function onBackdropClick() {
+  if (moved) {
+    moved = false
+    return
+  }
+  close()
+}
+
+/** 键盘：Esc 关闭，左右切换 */
+function onKey(e) {
+  if (!props.modelValue) return
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    close()
+  } else if (e.key === 'ArrowLeft') {
+    e.preventDefault()
+    step(-1)
+  } else if (e.key === 'ArrowRight') {
+    e.preventDefault()
+    step(1)
+  }
+}
+
+window.addEventListener('keydown', onKey)
+onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+</script>
+
+<template>
+  <Teleport to="body">
+    <div v-if="modelValue && total" class="lb" @click.self="onBackdropClick">
+      <!-- 图片区 -->
+      <div
+        class="lb-stage"
+        @wheel="onWheel"
+        @dblclick="onDoubleClick"
+        @pointerdown="onPointerDown"
+        @pointermove="onPointerMove"
+        @pointerup="onPointerUp"
+        @pointercancel="onPointerUp"
+      >
+        <img
+          v-if="current && !failed"
+          :src="current"
+          class="lb-img"
+          :style="{
+            transform: `translate(${panX}px, ${panY}px) scale(${scale})`,
+            cursor: zoomed ? (dragging ? 'grabbing' : 'grab') : 'zoom-in',
+          }"
+          referrerpolicy="no-referrer"
+          draggable="false"
+          @error="failed = true"
+        />
+        <div v-else class="lb-fail">图片加载失败</div>
+      </div>
+
+      <!-- 计数 -->
+      <div class="lb-ctr">
+        {{ idx + 1 }} / {{ total }}<span v-if="failed">（图片加载失败）</span>
+      </div>
+
+      <!-- 左右切换：多张时才显示 -->
+      <template v-if="total > 1">
+        <button class="lb-nav lb-prev" aria-label="上一张" @click.stop="step(-1)">‹</button>
+        <button class="lb-nav lb-next" aria-label="下一张" @click.stop="step(1)">›</button>
+      </template>
+
+      <!-- 关闭 -->
+      <button class="lb-close" aria-label="关闭" @click.stop="close">✕</button>
+
+      <!-- 操作提示 -->
+      <div class="lb-hint">双击放大 · 滚轮缩放 · 拖动平移</div>
+    </div>
+  </Teleport>
+</template>
+
+<style scoped>
+.lb {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  background: rgba(0, 0, 0, 0.94);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* 移动端不允许页面跟着滚 */
+  overscroll-behavior: contain;
+  touch-action: none;
+}
+
+.lb-stage {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 44px 8px;
+  box-sizing: border-box;
+}
+
+.lb-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  /* 缩放时保持像素锐利：不加 transition，避免拖拽延迟 */
+  will-change: transform;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.lb-fail {
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 0.9rem;
+}
+
+.lb-ctr {
+  position: absolute;
+  bottom: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.lb-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-size: 1.7rem;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.lb-nav:active {
+  background: rgba(255, 255, 255, 0.28);
+}
+.lb-prev {
+  left: 10px;
+}
+.lb-next {
+  right: 10px;
+}
+
+.lb-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-size: 1.05rem;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lb-hint {
+  position: absolute;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: rgba(255, 255, 255, 0.42);
+  font-size: 0.7rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+</style>

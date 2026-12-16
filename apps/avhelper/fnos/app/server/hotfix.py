@@ -1,4 +1,4 @@
-"""AVHelper 功能热更新（不更新 FPK）。
+"""9KG工程中心 功能热更新（不更新 FPK）。
 
 原理：运行时文件（server/、www/）属主为应用用户，进程可自行改写安装目录；
 配合 appcenter-cli（root 免凭据）或 trim-cli 会话触发系统级 stop/start，即可
@@ -25,6 +25,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 import version
@@ -87,10 +88,78 @@ def is_version(value) -> bool:
     return isinstance(value, str) and bool(VERSION_RE.match(value))
 
 
-def _fetch(url: str, max_bytes: int) -> bytes:
-    """有界下载：超时 + 字节上限。"""
-    req = urllib.request.Request(url, headers={"User-Agent": _UA, "Cache-Control": "no-cache"})
-    with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT) as resp:
+def _version_tuple(value: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in str(value).split("."))
+
+
+#: 单次请求允许的最大跳转次数（同主机 + 跨主机合计）。
+MAX_REDIRECTS = 5
+_REDIRECT_CODES = (301, 302, 303, 307, 308)
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """受限重定向：同主机跟随；跨主机剥离凭据后跟随；协议/次数受限。
+
+    为什么需要：urllib 默认的 HTTPRedirectHandler 会把原请求头（含
+    Authorization）原样带到跳转目标。GitHub raw 一旦被劫持/误配跳转到
+    别的主机，Bearer Token 就会明文送给第三方。这里在跳转时按主机判断，
+    跨主机一律丢掉 Authorization / Accept。
+    """
+
+    def __init__(self, max_redirects: int = MAX_REDIRECTS):
+        super().__init__()
+        self.max_redirects = max_redirects
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # 只接受 http(s)；file:/ftp:/data: 等直接拒绝
+        scheme = urllib.parse.urlsplit(newurl).scheme.lower()
+        if scheme not in ("http", "https"):
+            raise HotfixError("拒绝跳转到非 http(s) 地址")
+
+        # urllib 用 req.redirect_dict 记录跳转；累计超过上限直接拒绝
+        seen = getattr(req, "redirect_dict", {}) or {}
+        if sum(seen.values()) >= self.max_redirects:
+            raise HotfixError("跳转次数超限")
+
+        old_host = urllib.parse.urlsplit(req.full_url).hostname
+        new_host = urllib.parse.urlsplit(newurl).hostname
+        same_host = bool(old_host) and old_host == new_host
+
+        # 复制原头，跨主机时剔除敏感头
+        new_headers = dict(req.headers or {})
+        if not same_host:
+            new_headers.pop("Authorization", None)
+            new_headers.pop("Accept", None)
+
+        return urllib.request.Request(
+            newurl,
+            headers=new_headers,
+            origin_req_host=req.origin_req_host,
+            unverifiable=True,
+        )
+
+
+def _build_opener() -> urllib.request.OpenerDirector:
+    """build_opener + 受限重定向处理器（替换默认 HTTPRedirectHandler）。"""
+    return urllib.request.build_opener(_SafeRedirectHandler())
+
+
+def _open(req: urllib.request.Request, timeout: int = FETCH_TIMEOUT):
+    """发起请求；独立函数便于测试替换，不影响其它调用方的 urlopen。"""
+    return _build_opener().open(req, timeout=timeout)
+
+
+def _fetch(url: str, max_bytes: int, token: str = "") -> bytes:
+    """有界下载：超时 + 字节上限。token 非空时走 GitHub 私人仓库鉴权头。
+
+    跳转走 _SafeRedirectHandler：跨主机不携带令牌，非法协议/超次数直接失败。
+    """
+    headers = {"User-Agent": _UA, "Cache-Control": "no-cache"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+        headers["Accept"] = "application/vnd.github.raw+json"
+    req = urllib.request.Request(url, headers=headers)
+    with _open(req, FETCH_TIMEOUT) as resp:
         if getattr(resp, "status", 200) >= 400:
             raise HotfixError(f"HTTP {resp.status}")
         data = resp.read(max_bytes + 1)
@@ -103,8 +172,16 @@ def _bust(url: str) -> str:
     return url + ("&" if "?" in url else "?") + f"t={int(time.time() * 1000)}"
 
 
-def _fetch_with_mirror(url: str, max_bytes: int) -> bytes:
-    """主源优先；失败才依次尝试镜像（串行，镜像不能抢先）。"""
+def _fetch_with_mirror(url: str, max_bytes: int, token: str = "") -> bytes:
+    """主源优先；失败才依次尝试镜像（串行，镜像不能抢先）。
+
+    token 非空时只请求主源：令牌绝不发给任何镜像（镜像会看到明文凭据）。
+    """
+    if token:
+        try:
+            return _fetch(url, max_bytes, token)
+        except Exception as exc:  # noqa: BLE001
+            raise HotfixError(f"下载失败：{exc}") from exc
     last: Exception | None = None
     for base in (None, *MIRRORS):
         try:
@@ -114,10 +191,10 @@ def _fetch_with_mirror(url: str, max_bytes: int) -> bytes:
     raise HotfixError(f"下载失败：{last}")
 
 
-def fetch_manifest() -> dict:
+def fetch_manifest(token: str = "") -> dict:
     """拉取并严格校验远程清单（仅主源，不走镜像）。"""
     try:
-        buf = _fetch(_bust(manifest_url()), MANIFEST_MAX_BYTES)
+        buf = _fetch(_bust(manifest_url()), MANIFEST_MAX_BYTES, token)
     except HotfixError:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -181,9 +258,9 @@ def _diff(manifest: dict, app_dir: str) -> list[dict]:
     return changed
 
 
-def check_hotfix(app_dir: str, data_dir: str) -> dict:
+def check_hotfix(app_dir: str, data_dir: str, token: str = "") -> dict:
     """比对本地文件与远程清单。"""
-    manifest = fetch_manifest()
+    manifest = fetch_manifest(token)
     changed = _diff(manifest, app_dir)
     current = _local_version(data_dir)
     return {
@@ -242,23 +319,30 @@ def _rollback(app_dir: str, backup_dir: str, rels: list[str]) -> list[str]:
     return rolled
 
 
-def _download_verified(rel: str, expected_sha: str) -> bytes:
+def _download_verified(rel: str, expected_sha: str, token: str = "") -> bytes:
     url = _bust(f"{RAW_BASE}/{raw_rel(rel)}")
-    data = _fetch_with_mirror(url, FILE_MAX_BYTES)
+    data = _fetch_with_mirror(url, FILE_MAX_BYTES, token)
     if _sha256_bytes(data) != expected_sha:
         # CDN 传播窗口：清单与文件异步传播时可能短暂不一致 → 换镜像再试一次
-        data = _fetch_with_mirror(_bust(f"{RAW_BASE}/{raw_rel(rel)}"), FILE_MAX_BYTES)
+        data = _fetch_with_mirror(_bust(f"{RAW_BASE}/{raw_rel(rel)}"), FILE_MAX_BYTES, token)
     if _sha256_bytes(data) != expected_sha:
         raise HotfixError(f"SHA-256 校验失败：{rel}（CDN 缓存未同步，请稍后重试）")
     return data
 
 
-def apply_hotfix(app_dir: str, data_dir: str, creds: dict | None = None) -> dict:
+def apply_hotfix(app_dir: str, data_dir: str, creds: dict | None = None, token: str = "") -> dict:
     """下载变更文件并原子替换，然后触发自动重启。"""
     if not _apply_lock.acquire(timeout=5):
         return {"success": False, "applied": [], "message": "已有热更任务在执行", "restarting": False, "version": ""}
     try:
-        manifest = fetch_manifest()
+        manifest = fetch_manifest(token)
+        # 版本单调性：远端版本低于本地 = 降级，拒绝（防止清单被回滚/误发）
+        remote_version = manifest["version"]
+        local_version = _local_version(data_dir)
+        if _version_tuple(remote_version) < _version_tuple(local_version):
+            raise HotfixError(
+                f"远端版本低于本地，拒绝降级（本地 v{local_version}，远端 v{remote_version}）"
+            )
         changed = _diff(manifest, app_dir)
         if not changed:
             return {
@@ -272,7 +356,7 @@ def apply_hotfix(app_dir: str, data_dir: str, creds: dict | None = None) -> dict
         applied: list[str] = []
         try:
             for item in changed:
-                data = _download_verified(item["rel"], item["sha256"])
+                data = _download_verified(item["rel"], item["sha256"], token)
                 _atomic_replace(os.path.join(app_dir, item["rel"]), data)
                 applied.append(item["rel"])
         except Exception as exc:  # noqa: BLE001 - 失败回滚后统一报错
@@ -318,6 +402,68 @@ def _trim_cli() -> str:
     return ""
 
 
+def _secure_unlink(path: str) -> None:
+    """覆盖后删除临时文件（凭据文件用）。"""
+    try:
+        size = os.path.getsize(path)
+        with open(path, "r+b", buffering=0) as fh:
+            fh.write(b"\x00" * size)
+            fh.flush()
+            os.fsync(fh.fileno())
+    except OSError:
+        pass
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def _trim_cli_login(trim: str, base_args: list[str], run, data_dir: str, creds: dict) -> bool:
+    """用 fnOS 凭据建立 trim-cli 会话。
+
+    密码绝不出现在 argv / env 值 / 日志 / 异常文案里：
+      1. 写 0600 临时凭据文件，经环境变量 TRIM_CLI_CREDENTIALS_FILE 传给子进程；
+         优先尝试 `--credentials-file <path>` 参数。
+      2. 该参数不被支持时，退回 stdin 交互（input="用户名\\n密码\\n"）。
+      3. 无论成败，凭据文件立即覆盖并删除。
+    """
+    username = str(creds.get("username") or "")
+    password = str(creds.get("password") or "")
+    if not username or not password:
+        return False
+
+    cred_dir = os.path.join(data_dir, "trimclip")
+    os.makedirs(cred_dir, mode=0o700, exist_ok=True)
+    fd, cred_path = tempfile.mkstemp(prefix=".cred-", suffix=".json", dir=cred_dir)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({"username": username, "password": password}, fh)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(cred_path, 0o600)
+
+        # 方案一：--credentials-file（凭据只在文件里，argv 不含密码）
+        with_file = run(
+            base_args + ["login", "--credentials-file", cred_path],
+            env_extra={"TRIM_CLI_CREDENTIALS_FILE": cred_path},
+        )
+        if with_file.returncode == 0:
+            return True
+
+        # 方案二：stdin 交互输入（密码只在管道里）
+        stdin_input = f"{username}\n{password}\n"
+        with_stdin = run(
+            base_args + ["login"],
+            env_extra={"TRIM_CLI_CREDENTIALS_FILE": cred_path},
+            stdin_input=stdin_input,
+        )
+        return with_stdin.returncode == 0
+    except (subprocess.SubprocessError, OSError):
+        return False
+    finally:
+        _secure_unlink(cred_path)
+
+
 def _restart(data_dir: str, creds: dict | None) -> tuple[bool, str]:
     """优先 appcenter-cli（root 免凭据），回退 trim-cli 会话。"""
     cli = _appcenter_cli()
@@ -347,8 +493,24 @@ def _restart(data_dir: str, creds: dict | None) -> tuple[bool, str]:
     env.update({"HOME": env.get("HOME", f"/vol1/@apphome/{APP_NAME}"), "TRIM_CLI_CONFIG_DIR": session_dir, "TRIM_CLI_SESSION_STORAGE": "file"})
     base_args = [trim, "--host", "127.0.0.1", "--port", "53892", "--scheme", "ws", "--allow-insecure-ws", "--profile", "app"]
 
-    def run(args: list[str], timeout: int = 25) -> subprocess.CompletedProcess:
-        return subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=env, check=False)
+    def run(
+        args: list[str],
+        timeout: int = 25,
+        env_extra: dict | None = None,
+        stdin_input: str | None = None,
+    ) -> subprocess.CompletedProcess:
+        run_env = dict(env)
+        if env_extra:
+            run_env.update(env_extra)
+        return subprocess.run(
+            args,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=run_env,
+            input=stdin_input,
+            check=False,
+        )
 
     session_ok = False
     try:
@@ -360,13 +522,8 @@ def _restart(data_dir: str, creds: dict | None) -> tuple[bool, str]:
     if not session_ok:
         if not creds or not creds.get("username") or not creds.get("password"):
             return False, "trim-cli 会话不可用且未提供 fnOS 凭据"
-        try:
-            login = run(base_args + ["login", "-u", str(creds["username"]), "-p", str(creds["password"])])
-            session_ok = login.returncode == 0
-        except (subprocess.SubprocessError, OSError):
-            session_ok = False
-        finally:
-            creds = None  # 仅本次内存使用，不保留
+        session_ok = _trim_cli_login(trim, base_args, run, data_dir, creds)
+        creds = None  # 仅本次内存使用，不保留
     if not session_ok:
         return False, "trim-cli 登录失败"
 
