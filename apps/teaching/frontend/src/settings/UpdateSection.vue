@@ -97,7 +97,7 @@ async function retryRestart() {
   }
 }
 
-// 打开「我的」页即静默检查：有更新自动亮红点，无需手动点。
+// 打开「设置」页即静默检查：有更新自动亮红点，无需手动点。
 onMounted(() => checkUpdate({ quiet: true }))
 </script>
 

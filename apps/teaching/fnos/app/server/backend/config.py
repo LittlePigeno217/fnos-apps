@@ -53,7 +53,7 @@ LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO")
 # （排查「刮削面板看不到归档方式」时就卡在这）。
 # 现在版本号形如 1.0.0+20261209-1930，改完刷新页面看一眼「关于」就知道。
 _BUILD_STAMP = os.environ.get("BUILD_STAMP", "")
-# fnOS 功能版本以 server/version.py 为唯一来源，避免「关于/我的」页长期显示
+# fnOS 功能版本以 server/version.py 为唯一来源，避免「关于/设置」页长期显示
 # 原版独立服务的 1.0.0 固定值；测试环境没把 server/ 放进 sys.path 时回退原值。
 try:
     from version import VERSION as _APP_VERSION

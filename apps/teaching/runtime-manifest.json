@@ -1,7 +1,7 @@
 {
-  "version": "1.0.3",
-  "commit": "2bb3845",
-  "generated_at": "2026-12-16T18:02:52Z",
+  "version": "1.0.4",
+  "commit": "c6d6a11",
+  "generated_at": "2026-12-16T18:16:44Z",
   "files": {
     "server/config_store.py": {
       "sha256": "b31d1f0c87ecc62d3314add412ed998bcbae9dbc8f96f4bc7e601fb0624027b9",
@@ -32,7 +32,7 @@
       "size": 24901
     },
     "server/version.py": {
-      "sha256": "53ac93c467d805bdfbb630e642ea11f14c0152351a1b33a0ad965a603c323f34",
+      "sha256": "48c1f858205c12e697ccc12216f24646519a2e957eb4cd5237f8627df14adec2",
       "size": 231
     },
     "server/backend/__init__.py": {
@@ -44,7 +44,7 @@
       "size": 3824
     },
     "server/backend/config.py": {
-      "sha256": "bfbbcfe2f4fe7e96d48d9b21d474d715fc736ed0f09ebeb4f2d5a259ada71236",
+      "sha256": "9e53856a99888cf6fda63b243fb2ca26602b4a2b397de8abc8478cc82f29877f",
       "size": 3466
     },
     "server/backend/fnos_api.py": {
@@ -76,8 +76,8 @@
       "size": 16000
     },
     "server/backend/clients/javdb.py": {
-      "sha256": "3b6f9e4d4c83813a8ec497627561087f8b371328a3fa46b95cda52ca2d82660c",
-      "size": 47016
+      "sha256": "7d3a749a3e309298a3b08ad9ec1b75dd695ca62d331850e351556d2a40fe24ce",
+      "size": 47008
     },
     "server/backend/clients/javdb_web.py": {
       "sha256": "7bf0c37e2270ef8cd93b6df937cfe5e3471d4f850c291a5558d33aa8449d62da",
@@ -256,8 +256,8 @@
       "size": 10610
     },
     "www/index.html": {
-      "sha256": "be1f620ff5d0f1b8ac7176eb468914488a9e6ace55d480c30889d5cfcb3131ba",
-      "size": 451388
+      "sha256": "efde1c07de989d82a8749d3f48b484d4c105f7ae6fcbc696d59639af42d7d05b",
+      "size": 451408
     }
   }
 }

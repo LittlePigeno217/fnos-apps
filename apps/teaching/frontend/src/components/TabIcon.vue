@@ -120,9 +120,9 @@ const props = defineProps({
     <path d="M6.2 3.5h11.6a1.3 1.3 0 0 1 1.3 1.3v15.4a.6.6 0 0 1-.94.5L12 16.4l-6.16 4.3a.6.6 0 0 1-.94-.5V4.8a1.3 1.3 0 0 1 1.3-1.3z" />
   </svg>
 
-  <!-- 设置：gearshape（页签由「我的」改为「设置」，图标从人像换成齿轮，iOS 惯例） -->
+  <!-- 设置：gearshape（页签统一叫「设置」，齿轮图标，iOS 惯例） -->
   <svg
-    v-else-if="name === 'mine'"
+    v-else-if="name === 'settings'"
     viewBox="0 0 24 24"
     :fill="filled ? 'currentColor' : 'none'"
     :stroke="filled ? 'none' : 'currentColor'"

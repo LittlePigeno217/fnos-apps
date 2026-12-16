@@ -18,7 +18,7 @@ import DiscoverView from './views/DiscoverView.vue'
 import PtSquareView from './views/PtSquareView.vue'
 import SearchView from './views/SearchView.vue'
 import DownloadsView from './views/DownloadsView.vue'
-import MineView from './views/MineView.vue'
+import SettingsView from './views/SettingsView.vue'
 import ActorsView from './views/ActorsView.vue'
 import SubsView from './views/SubsView.vue'
 import DetailSheet from './components/DetailSheet.vue'
@@ -60,8 +60,8 @@ const currentView = computed(() => {
       return SubsView
     case 'downloads':
       return DownloadsView
-    case 'mine':
-      return MineView
+    case 'settings':
+      return SettingsView
     default:
       return DiscoverView
   }
@@ -76,7 +76,7 @@ const TABS = [
   { k: 'search', label: '搜索' },
   { k: 'subs', label: '订阅' },
   { k: 'downloads', label: '下载' },
-  { k: 'mine', label: '设置' },
+  { k: 'settings', label: '设置' },
 ]
 
 const currentTitle = computed(
@@ -92,7 +92,7 @@ const topMeta = computed(() => {
   if (tab.value === 'downloads') {
     return s.downloads ? `${s.downloads} 部` : ''
   }
-  if (tab.value === 'mine' && store.version) return `v${store.version}`
+  if (tab.value === 'settings' && store.version) return `v${store.version}`
   return ''
 })
 

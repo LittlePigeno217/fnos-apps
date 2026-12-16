@@ -382,7 +382,7 @@ class JavDBClient:
             self._last_error = (
                 "JavDB 账号已被临时封禁（访问过于频繁，被判为异常抓取）。"
                 "已停止所有请求以避免加重封禁。"
-                "解封后会自动恢复；也可在「我的 → 设置」查看状态。"
+                "解封后会自动恢复；也可在「设置」页查看状态。"
             )
             logger.error(f"JavDB BANNED：{combined[:300]}")
             return None

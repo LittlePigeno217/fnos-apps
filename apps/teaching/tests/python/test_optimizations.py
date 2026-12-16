@@ -251,10 +251,10 @@ class AboutPanelHotfixUiTests(unittest.TestCase):
         self.assertNotIn("checkUpdate", about)
         self.assertNotIn("功能热更", about)
 
-    def test_mounts_on_mine_view(self):
-        mine = (Path(__file__).resolve().parents[2] / "frontend/src/views/MineView.vue").read_text(encoding="utf-8")
-        self.assertIn("<UpdateSection", mine)
-        self.assertIn("UpdateSection.vue", mine)
+    def test_mounts_on_settings_view(self):
+        settings = (Path(__file__).resolve().parents[2] / "frontend/src/views/SettingsView.vue").read_text(encoding="utf-8")
+        self.assertIn("<UpdateSection", settings)
+        self.assertIn("UpdateSection.vue", settings)
 
 
 class FpkVersionTests(unittest.TestCase):
@@ -287,9 +287,9 @@ class AppDisplayNameTests(unittest.TestCase):
         self.assertIn(f"<title>{self.name}</title>", index)
         about = (self.root / "frontend/src/settings/AboutPanel.vue").read_text(encoding="utf-8")
         self.assertIn(f'<div class="brand-name">{self.name}</div>', about)
-        mine = (self.root / "frontend/src/views/MineView.vue").read_text(encoding="utf-8")
+        settings = (self.root / "frontend/src/views/SettingsView.vue").read_text(encoding="utf-8")
         # 页脚品牌名必须在；标签可能是 div 或语义化 p，不过拟合具体元素
-        self.assertIn(f'class="foot">{self.name}', mine)
+        self.assertIn(f'class="foot">{self.name}', settings)
 
 
 class FunctionVersionLineTests(unittest.TestCase):
@@ -356,22 +356,22 @@ class UpdateSectionOneClickTests(unittest.TestCase):
         self.assertIn("onMounted(() => checkUpdate({ quiet: true }))", src)
 
 
-class MineViewSettingsPolishTests(unittest.TestCase):
+class SettingsViewPolishTests(unittest.TestCase):
     """设置页打磨：空摘要补引导文案 + 状态灯语义修正 + 桌面 hover。"""
 
     def test_empty_summaries_have_hint(self):
-        src = (Path(__file__).resolve().parents[2] / "frontend/src/views/MineView.vue").read_text(encoding="utf-8")
+        src = (Path(__file__).resolve().parents[2] / "frontend/src/views/SettingsView.vue").read_text(encoding="utf-8")
         for key in ("proxy", "translate", "cache"):
             self.assertIn(f"{key}: '点击配置'", src)
 
     def test_stateless_panels_use_idle_tone(self):
-        src = (Path(__file__).resolve().parents[2] / "frontend/src/views/MineView.vue").read_text(encoding="utf-8")
+        src = (Path(__file__).resolve().parents[2] / "frontend/src/views/SettingsView.vue").read_text(encoding="utf-8")
         self.assertIn("const stateless = new Set(", src)
         for key in ("proxy", "translate", "cache", "about"):
             self.assertIn(f"'{key}'", src)
 
     def test_desktop_hover_feedback(self):
-        src = (Path(__file__).resolve().parents[2] / "frontend/src/views/MineView.vue").read_text(encoding="utf-8")
+        src = (Path(__file__).resolve().parents[2] / "frontend/src/views/SettingsView.vue").read_text(encoding="utf-8")
         self.assertIn("@media (hover: hover)", src)
         self.assertIn(".row:hover", src)
 
