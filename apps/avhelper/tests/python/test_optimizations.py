@@ -259,5 +259,27 @@ class FpkVersionTests(unittest.TestCase):
         self.fail("manifest 缺少 version 字段")
 
 
+class AppDisplayNameTests(unittest.TestCase):
+    """对外名称统一为「媒体管理（9KG）」，内部 slug 仍是 avhelper。"""
+
+    def setUp(self):
+        self.root = Path(__file__).resolve().parents[2]
+        self.name = "媒体管理（9KG）"
+
+    def test_manifest_and_ui_config(self):
+        manifest = (self.root / "fnos/manifest").read_text(encoding="utf-8")
+        self.assertIn(f"display_name    = {self.name}", manifest)
+        cfg = (self.root / "fnos/ui/config").read_text(encoding="utf-8")
+        self.assertIn(f'"title": "{self.name}"', cfg)
+
+    def test_frontend_titles(self):
+        index = (self.root / "frontend/index.html").read_text(encoding="utf-8")
+        self.assertIn(f"<title>{self.name}</title>", index)
+        about = (self.root / "frontend/src/settings/AboutPanel.vue").read_text(encoding="utf-8")
+        self.assertIn(f'<div class="brand-name">{self.name}</div>', about)
+        mine = (self.root / "frontend/src/views/MineView.vue").read_text(encoding="utf-8")
+        self.assertIn(f'<div class="foot">{self.name}', mine)
+
+
 if __name__ == "__main__":
     unittest.main()

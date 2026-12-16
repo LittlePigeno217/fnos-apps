@@ -1,5 +1,5 @@
 #!/bin/sh
-# 9KG工程中心 安装回调：应用文件就位后执行。
+# 媒体管理（9KG） 安装回调：应用文件就位后执行。
 #
 # 后端为 Python/FastAPI，依赖由 requirements.txt 声明。这里幂等创建 venv 并
 # 安装依赖（可配镜像）；任何失败仅告警、不阻断安装（start 阶段会再次尝试）。
@@ -34,7 +34,7 @@ PIP_INDEX="${AVHELPER_PIP_INDEX:-https://pypi.tuna.tsinghua.edu.cn/simple}"
 mkdir -p "$VAR_DIR"
 
 warn() {
-  echo "9KG工程中心：$1" >&2
+  echo "媒体管理（9KG）：$1" >&2
 }
 
 if [ -z "${TRIM_PKGVAR:-}" ]; then

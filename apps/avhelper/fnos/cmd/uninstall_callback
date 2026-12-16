@@ -1,5 +1,5 @@
 #!/bin/sh
-# 9KG工程中心 卸载回调：应用文件移除后执行。
+# 媒体管理（9KG） 卸载回调：应用文件移除后执行。
 # 只清理本应用私有的运行态残留（pid/socket），不删除用户数据。
 set -u
 
@@ -7,7 +7,7 @@ VAR_DIR="${TRIM_PKGVAR:-/vol1/@appdata/avhelper}"
 APP_DIR="${TRIM_APPDEST:-.}"
 
 if [ -z "${TRIM_PKGVAR:-}" ]; then
-  echo "9KG工程中心：TRIM_PKGVAR 未设置，运行态清理回落到 $VAR_DIR" >&2
+  echo "媒体管理（9KG）：TRIM_PKGVAR 未设置，运行态清理回落到 $VAR_DIR" >&2
 fi
 
 rm -f "$VAR_DIR/avhelper.pid"

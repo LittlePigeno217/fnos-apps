@@ -1,6 +1,6 @@
-# 9KG工程中心 for fnOS
+# 媒体管理（9KG） for fnOS
 
-9KG工程中心 是部署在 fnOS 上的自用工程资料与媒体任务管理应用，提供多源检索、候选对比、下载任务推送、元数据刮削与归档整理。
+媒体管理（9KG） 是部署在 fnOS 上的自用工程资料与媒体任务管理应用，提供多源检索、候选对比、下载任务推送、元数据刮削与归档整理。
 后端 **Python / FastAPI**，前端 **Vue3**，通过 fnOS 统一网关以 Unix Socket 挂载（`/app/avhelper`）。
 内部 slug 仍为 `avhelper`，安装路径与数据目录保持不变，升级不会迁移或丢失数据。
 
@@ -12,9 +12,9 @@
 | 版本 | 位置 | 当前值 | 说明 |
 |---|---|---|---|
 | FPK 版本 | `fnos/manifest` `version` | `1.0.0` | 固定安装包版本；日常功能更新走热更，不随功能版本递增 |
-| 功能版本 | `apps/avhelper/VERSION`（同步到 `server/version.py`） | `0.4.0` | 每次功能热更递增，前端页脚与关于页显示 |
+| 功能版本 | `apps/avhelper/VERSION`（同步到 `server/version.py`） | `0.4.1` | 每次功能热更递增，前端页脚与关于页显示 |
 
-> 运行时源码字面量：`server/version.py` 的 `VERSION = "0.4.0"` 与 `apps/avhelper/VERSION` 保持一致，
+> 运行时源码字面量：`server/version.py` 的 `VERSION = "0.4.1"` 与 `apps/avhelper/VERSION` 保持一致，
 > 由生成器同步进热更清单，保证 sha256 校验一致。
 
 ## 功能热更与自动重启
@@ -47,7 +47,7 @@
 apps/avhelper/
 ├── VERSION                     # 功能版本单一事实源
 ├── fnos/
-│   ├── manifest                # FPK 版本固定 1.0.0，display_name=9KG工程中心，install_dep_apps=python312
+│   ├── manifest                # FPK 版本固定 1.0.0，display_name=媒体管理（9KG），install_dep_apps=python312
 │   ├── health.json             # 健康检查 path=/api/health
 │   ├── cmd/                    # 生命周期脚本（main/install/upgrade/...）
 │   ├── config/                 # privilege(root) / resource(api-scope)

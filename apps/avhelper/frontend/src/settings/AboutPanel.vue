@@ -153,7 +153,7 @@ onMounted(async () => {
   <div class="panel">
     <div class="brand">
       <div class="brand-logo">9K</div>
-      <div class="brand-name">9KG工程中心</div>
+      <div class="brand-name">媒体管理（9KG）</div>
       <div class="brand-ver">独立版 v{{ info.version || store.version }}</div>
     </div>
 

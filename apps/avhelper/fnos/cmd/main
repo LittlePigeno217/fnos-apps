@@ -1,5 +1,5 @@
 #!/bin/sh
-# 9KG工程中心 生命周期脚本（Python/FastAPI 版）
+# 媒体管理（9KG） 生命周期脚本（Python/FastAPI 版）
 #
 # 后端由 install_dep_apps=python312 提供解释器；不同 fnOS 版本可能把 python3
 # 放进不同 PATH，这里按依赖顺序探测常见位置。依赖装进 $TRIM_PKGVAR/venv，
@@ -75,7 +75,7 @@ start_serve() {
   fi
   py="$(service_python)"
   if [ -z "$py" ] || [ ! -f "$SERVER_ENTRY" ]; then
-    echo "9KG工程中心 启动失败：找不到 python3（依赖 python312）或后端入口缺失。" > "${TRIM_TEMP_LOGFILE:-/tmp/avhelper-start.err}"
+    echo "媒体管理（9KG） 启动失败：找不到 python3（依赖 python312）或后端入口缺失。" > "${TRIM_TEMP_LOGFILE:-/tmp/avhelper-start.err}"
     return 1
   fi
   # 上一次异常退出可能遗留 pid/socket
@@ -96,11 +96,11 @@ start_serve() {
   done
   if ! kill -0 "$pid" 2>/dev/null; then
     rm -f "$PID_FILE" "$SOCKET_FILE"
-    echo "9KG工程中心 启动失败：进程未存活，见 $LOG_FILE" > "${TRIM_TEMP_LOGFILE:-/tmp/avhelper-start.err}"
+    echo "媒体管理（9KG） 启动失败：进程未存活，见 $LOG_FILE" > "${TRIM_TEMP_LOGFILE:-/tmp/avhelper-start.err}"
     return 1
   fi
   if [ ! -S "$SOCKET_FILE" ]; then
-    echo "9KG工程中心 启动失败：socket 未就绪（$SOCKET_FILE），见 $LOG_FILE" > "${TRIM_TEMP_LOGFILE:-/tmp/avhelper-start.err}"
+    echo "媒体管理（9KG） 启动失败：socket 未就绪（$SOCKET_FILE），见 $LOG_FILE" > "${TRIM_TEMP_LOGFILE:-/tmp/avhelper-start.err}"
     return 1
   fi
   return 0
