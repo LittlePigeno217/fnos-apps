@@ -12,9 +12,9 @@
 | 版本 | 位置 | 当前值 | 说明 |
 |---|---|---|---|
 | FPK 版本 | `fnos/manifest` `version` | `1.0.0` | 固定安装包版本；日常功能更新走热更，不随功能版本递增 |
-| 功能版本 | `apps/avhelper/VERSION`（同步到 `server/version.py`） | `0.4.1` | 每次功能热更递增，前端页脚与关于页显示 |
+| 功能版本 | `apps/avhelper/VERSION`（同步到 `server/version.py`） | `0.0.1` | 每次功能热更递增，前端页脚与关于页显示 |
 
-> 运行时源码字面量：`server/version.py` 的 `VERSION = "0.4.1"` 与 `apps/avhelper/VERSION` 保持一致，
+> 运行时源码字面量：`server/version.py` 的 `VERSION = "0.0.1"` 与 `apps/avhelper/VERSION` 保持一致，
 > 由生成器同步进热更清单，保证 sha256 校验一致。
 
 ## 功能热更与自动重启
