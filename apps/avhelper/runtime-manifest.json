@@ -1,7 +1,7 @@
 {
-  "version": "0.0.6",
-  "commit": "aa640f1",
-  "generated_at": "2026-12-16T06:25:31Z",
+  "version": "0.4.1",
+  "commit": "96621b0",
+  "generated_at": "2026-12-16T06:27:42Z",
   "files": {
     "server/config_store.py": {
       "sha256": "952f83a91a50a56affdbc35f56207524a5b2dc8a2ea80a42dd2c0a59bef9593b",
@@ -32,7 +32,7 @@
       "size": 24901
     },
     "server/version.py": {
-      "sha256": "6521e33c19e0b6750173d5f2e4b81931df34f21e183edee82227066f68806033",
+      "sha256": "16f8c70dd94e8a9700b959869448d2038f9aa1621befbb5a1bf935c66d362e7c",
       "size": 240
     },
     "server/backend/__init__.py": {

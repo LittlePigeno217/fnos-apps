@@ -3,4 +3,4 @@
 FPK 版本见 fnos/manifest，功能版本见 VERSION：两者分离，功能热更只升本值。
 """
 
-VERSION = "0.0.6"
+VERSION = "0.4.1"
