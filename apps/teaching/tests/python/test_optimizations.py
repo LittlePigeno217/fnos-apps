@@ -356,5 +356,25 @@ class UpdateSectionOneClickTests(unittest.TestCase):
         self.assertIn("onMounted(() => checkUpdate({ quiet: true }))", src)
 
 
+class MineViewSettingsPolishTests(unittest.TestCase):
+    """设置页打磨：空摘要补引导文案 + 状态灯语义修正 + 桌面 hover。"""
+
+    def test_empty_summaries_have_hint(self):
+        src = (Path(__file__).resolve().parents[2] / "frontend/src/views/MineView.vue").read_text(encoding="utf-8")
+        for key in ("proxy", "translate", "cache"):
+            self.assertIn(f"{key}: '点击配置'", src)
+
+    def test_stateless_panels_use_idle_tone(self):
+        src = (Path(__file__).resolve().parents[2] / "frontend/src/views/MineView.vue").read_text(encoding="utf-8")
+        self.assertIn("const stateless = new Set(", src)
+        for key in ("proxy", "translate", "cache", "about"):
+            self.assertIn(f"'{key}'", src)
+
+    def test_desktop_hover_feedback(self):
+        src = (Path(__file__).resolve().parents[2] / "frontend/src/views/MineView.vue").read_text(encoding="utf-8")
+        self.assertIn("@media (hover: hover)", src)
+        self.assertIn(".row:hover", src)
+
+
 if __name__ == "__main__":
     unittest.main()

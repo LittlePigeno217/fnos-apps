@@ -88,7 +88,7 @@ const panelSummary = computed(() => {
         ? `${btList.length} 个${protoLabel ? ' · ' + protoLabel : ''} · ${btOn} 启用`
         : `${btList.length} 个 · 全部关闭`,
 
-    proxy: '',
+    proxy: '点击配置',
 
     general: j.auth?.ok
       ? 'JavDB 已登录'
@@ -98,9 +98,9 @@ const panelSummary = computed(() => {
           ? 'JavDB 未登录'
           : 'JavDB 离线',
 
-    translate: '',
+    translate: '点击配置',
 
-    cache: '',
+    cache: '点击配置',
 
     about: store.version ? `v${store.version}` : '',
   }
@@ -122,9 +122,14 @@ const groupTone = computed(() => {
 })
 
 const panelTone = computed(() => {
+  // 这些面板没有可从 bootstrap 直接判断的独立状态，一律中性灯，
+  // 不跟着同组别的面板变色（例如 JavDB 没登录不该让「缓存」亮警告黄灯）。
+  const stateless = new Set(['proxy', 'translate', 'cache', 'about'])
   const map = {}
   for (const g of GROUPS) {
-    for (const it of g.items) map[it.k] = groupTone.value[g.slug]
+    for (const it of g.items) {
+      map[it.k] = stateless.has(it.k) ? 'idle' : groupTone.value[g.slug]
+    }
   }
   return map
 })
@@ -228,7 +233,7 @@ async function logout() {
     <!-- 功能热更：移到「我的」页底部，入口更显眼 -->
     <UpdateSection />
 
-    <p class="foot">教材管理{{ store.version ? ' v' + store.version : '' }} · 独立版</p>
+    <p class="foot">教材管理{{ store.version ? ' v' + store.version : '' }}</p>
 
     <SettingsSheet
       v-if="showSettings"
@@ -344,6 +349,11 @@ async function logout() {
 }
 .row:active {
   background: var(--bg-3);
+}
+@media (hover: hover) {
+  .row:hover {
+    background: var(--bg-3);
+  }
 }
 
 .tone {
