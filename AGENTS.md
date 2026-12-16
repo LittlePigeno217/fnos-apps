@@ -67,7 +67,7 @@ fnos-apps/
 
 | 版本 | 位置 | 语义 | 变化时机 |
 |---|---|---|---|
-| FPK 版本 | `fnos/manifest` `version` | fnOS 安装/升级包版本 | 当前 1.0.1；发布模型=纯热更（不走 fpk 升级）。若未来启用 fpk 升级通道，按官方语义随发布递增（勿降级） |
+| FPK 版本 | `fnos/manifest` `version` | fnOS 安装/升级包版本 | `p115assistant`/`checkin` 为 1.0.1；`avhelper` 固定 1.0.0；发布模型=纯热更（不走 fpk 升级）。若未来启用 fpk 升级通道，按官方语义随发布递增（勿降级） |
 | 功能版本 | `apps/<app>/VERSION` + 热更清单 `version` | 前端左下角显示的功能版本 | **每次功能热更发布递增** |
 
 - 版本号不接受 `.10+` 段：`gen_runtime_manifest.py` 直接拒绝 patch ≥10；超标时应进位到

@@ -11,7 +11,7 @@
 
 | 版本 | 位置 | 当前值 | 说明 |
 |---|---|---|---|
-| FPK 版本 | `fnos/manifest` `version` | `1.0.21` | 安装包版本，仅在需要变更安装骨架或运行时依赖时递增 |
+| FPK 版本 | `fnos/manifest` `version` | `1.0.0` | 固定安装包版本；日常功能更新走热更，不随功能版本递增 |
 | 功能版本 | `apps/avhelper/VERSION`（同步到 `server/version.py`） | `0.4.0` | 每次功能热更递增，前端页脚与关于页显示 |
 
 > 运行时源码字面量：`server/version.py` 的 `VERSION = "0.4.0"` 与 `apps/avhelper/VERSION` 保持一致，
@@ -47,7 +47,7 @@
 apps/avhelper/
 ├── VERSION                     # 功能版本单一事实源
 ├── fnos/
-│   ├── manifest                # FPK 版本 1.0.20，display_name=9KG工程中心，install_dep_apps=python312
+│   ├── manifest                # FPK 版本固定 1.0.0，display_name=9KG工程中心，install_dep_apps=python312
 │   ├── health.json             # 健康检查 path=/api/health
 │   ├── cmd/                    # 生命周期脚本（main/install/upgrade/...）
 │   ├── config/                 # privilege(root) / resource(api-scope)

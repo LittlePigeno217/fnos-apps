@@ -247,5 +247,17 @@ class AboutPanelHotfixUiTests(unittest.TestCase):
         self.assertIn("const updMsg = ref('')", text)
 
 
+class FpkVersionTests(unittest.TestCase):
+    """avhelper 的 FPK 安装包版本固定为 1.0.0，功能更新只走热更。"""
+
+    def test_manifest_version_fixed(self):
+        manifest = Path(__file__).resolve().parents[2] / "fnos/manifest"
+        for line in manifest.read_text(encoding="utf-8").splitlines():
+            if line.startswith("version"):
+                self.assertEqual(line.split("=", 1)[1].strip(), "1.0.0")
+                return
+        self.fail("manifest 缺少 version 字段")
+
+
 if __name__ == "__main__":
     unittest.main()

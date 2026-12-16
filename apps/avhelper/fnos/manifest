@@ -1,5 +1,5 @@
 appname         = avhelper
-version = 1.0.21
+version = 1.0.0
 display_name    = 9KG工程中心
 platform        = all
 maintainer      = LittlePigeno
@@ -16,5 +16,5 @@ ctl_stop        = true
 micro_app       = true
 desc            = 9KG工程中心是面向 fnOS 的自用工程资料与媒体任务管理应用，提供多源检索、元数据整理、下载任务推送与归档管理；后端 Python/FastAPI，前端 Vue3，支持应用内功能热更与自动重启。
 source          = thirdparty
-changelog = v0.3.4：应用更名为「9KG工程中心」，规范 FPK 说明、界面标题与项目文档。
+changelog = v0.4.0：修复检查更新卡住与热更检查并发问题；FPK 版本固定为 1.0.0，功能更新走应用内热更。
 checksum        =

@@ -8,7 +8,7 @@
 #   app_dir         应用目录（apps/<slug>）
 #   slug            应用 slug
 #   version_env_name bootstrap env 变量名（如 P115ASSISTANT_VERSION）
-#   fpk_version     FPK 版本（manifest 实值，由引擎读取后传入；纯热更模型下当前 1.0.1 稳定不递增）
+#   fpk_version     FPK 版本（manifest 实值，由引擎读取后传入；纯热更模型下 avhelper 固定 1.0.0）
 #   out_tgz         输出的 app.tgz 路径
 
 [ -n "${_BUILD_APP_LIB_LOADED:-}" ] && return 0
