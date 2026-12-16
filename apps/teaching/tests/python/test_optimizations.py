@@ -345,5 +345,16 @@ class CacheRootSettingTests(unittest.TestCase):
             self.assertEqual(cache_service.validate_cache_root("  "), "")
 
 
+class UpdateSectionOneClickTests(unittest.TestCase):
+    """一键式热更 + 更新红点角标。"""
+
+    def test_one_click_and_badge(self):
+        src = (Path(__file__).resolve().parents[2] / "frontend/src/settings/UpdateSection.vue").read_text(encoding="utf-8")
+        self.assertIn("function oneClick()", src)
+        self.assertIn("立即更新", src)
+        self.assertIn("upd-badge", src)
+        self.assertIn("onMounted(() => checkUpdate({ quiet: true }))", src)
+
+
 if __name__ == "__main__":
     unittest.main()

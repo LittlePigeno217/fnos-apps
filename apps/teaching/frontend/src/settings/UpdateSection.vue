@@ -2,10 +2,10 @@
 /**
  * 功能热更 — 检查 / 下载 / 自动重启，独立卡片。
  *
- * 2026-12-17：原嵌在「关于」面板深处，移到「我的」页最底部，
- * 入口更显眼。逻辑原样搬迁，未改接口与交互。
+ * 交互对齐 p115：一键式——进页面自动检查，有更新时按钮变「立即更新」；
+ * 标题带红点角标，一眼能看到。逻辑沿用后端 check/apply/restart 接口。
  */
-import { ref } from 'vue'
+import { ref, onMounted } from 'vue'
 import { api } from '../api'
 import { store } from '../store'
 import { confirmDialog } from '../components/confirm'
@@ -17,13 +17,21 @@ const updErr = ref('')
 const updMsg = ref('')
 const pending = ref(null)
 
-async function checkUpdate() {
+/** 是否检测到新版本（驱动红点与按钮文案） */
+const hasUpdate = ref(false)
+
+async function checkUpdate({ quiet = false } = {}) {
+  if (updBusy.value) return
   updBusy.value = 'check'
-  updErr.value = ''
-  updMsg.value = ''
+  if (!quiet) {
+    updErr.value = ''
+    updMsg.value = ''
+  }
   try {
     upd.value = await api.updateCheck()
     pending.value = upd.value?.pending_restart || null
+    hasUpdate.value = !upd.value?.up_to_date
+    if (quiet) return
     if (upd.value?.up_to_date) {
       updMsg.value = '已是最新功能版本'
     } else {
@@ -31,10 +39,16 @@ async function checkUpdate() {
       updMsg.value = `发现新版本 v${upd.value?.remote_version || '?'}，${n} 个文件待更新`
     }
   } catch (e) {
-    updErr.value = e.message || '检查失败'
+    if (!quiet) updErr.value = e.message || '检查失败'
   } finally {
     updBusy.value = ''
   }
+}
+
+/** 一键：有更新则应用；否则检查 */
+async function oneClick() {
+  if (hasUpdate.value) return applyUpdate()
+  return checkUpdate()
 }
 
 async function applyUpdate() {
@@ -59,6 +73,7 @@ async function applyUpdate() {
       pending.value = null
       updMsg.value = d?.message || `已更新 ${n} 个文件，应用正在重启…`
     }
+    hasUpdate.value = false
     upd.value = null
   } catch (e) {
     updErr.value = e.message || '热更失败'
@@ -81,11 +96,17 @@ async function retryRestart() {
     updBusy.value = ''
   }
 }
+
+// 打开「我的」页即静默检查：有更新自动亮红点，无需手动点。
+onMounted(() => checkUpdate({ quiet: true }))
 </script>
 
 <template>
   <section class="update" aria-label="功能热更">
-    <p class="group-title">功能热更</p>
+    <p class="group-title">
+      功能热更
+      <span v-if="hasUpdate" class="upd-badge" title="发现新版本">有更新</span>
+    </p>
     <div class="update-card">
       <div class="row">
         <span class="row-label">当前功能版本</span>
@@ -99,18 +120,18 @@ async function retryRestart() {
       </div>
       <div class="row upd-actions">
         <button
-          class="upd-btn"
-          :disabled="!!updBusy"
-          @click="checkUpdate"
-        >
-          {{ updBusy === 'check' ? '检查中…' : '检查更新' }}
-        </button>
-        <button
           class="upd-btn upd-btn-primary"
-          :disabled="!!updBusy || !upd || upd.up_to_date"
-          @click="applyUpdate"
+          :class="{ 'has-update': hasUpdate }"
+          :disabled="!!updBusy"
+          @click="oneClick"
         >
-          {{ updBusy === 'apply' ? '更新中…' : '立即热更' }}
+          <span v-if="hasUpdate" class="upd-dot" aria-hidden="true"></span>
+          {{
+            updBusy === 'check' ? '检查中…'
+            : updBusy === 'apply' ? '更新中…'
+            : hasUpdate ? '立即更新'
+            : '检查更新'
+          }}
         </button>
       </div>
       <div v-if="pending" class="row upd-msg upd-msg-warning">
@@ -134,9 +155,20 @@ async function retryRestart() {
   margin-top: 20px;
 }
 .group-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 0 2px 8px;
   font-size: var(--fs-caption1);
   color: var(--tx-4);
+}
+.upd-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--err);
+  color: #fff;
+  font-size: var(--fs-caption2, 10px);
+  font-weight: 600;
 }
 .update-card {
   background: var(--bg-2);
@@ -193,6 +225,19 @@ async function retryRestart() {
   border-color: transparent;
   background: var(--ac);
   color: #fff;
+}
+.upd-btn.has-update {
+  background: var(--err);
+  color: #fff;
+}
+.upd-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: #fff;
+  vertical-align: middle;
 }
 .upd-msg {
   font-size: var(--fs-caption1);
