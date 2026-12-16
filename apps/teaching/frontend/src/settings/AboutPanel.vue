@@ -19,71 +19,12 @@
 import { ref, computed, onMounted } from 'vue'
 import { api } from '../api'
 import { store } from '../store'
-import { confirmDialog } from '../components/confirm'
 
 const loading = ref(true)
 const info = ref({})
 const sites = ref([])
 const downloaders = ref([])
 const downloads = ref([])
-
-/* ---------------- 功能热更 ---------------- */
-/** 检查结果：{ current_version, remote_version, changed, up_to_date, pending_restart } */
-const upd = ref(null)
-const updBusy = ref('') // '' | 'check' | 'apply' | 'restart'
-const updErr = ref('')
-const updMsg = ref('')
-const pending = ref(null)
-
-async function checkUpdate() {
-  updBusy.value = 'check'
-  updErr.value = ''
-  updMsg.value = ''
-  try {
-    upd.value = await api.updateCheck()
-    pending.value = upd.value?.pending_restart || null
-    if (upd.value?.up_to_date) {
-      updMsg.value = '已是最新功能版本'
-    } else {
-      const n = (upd.value?.changed || []).length
-      updMsg.value = `发现新版本 v${upd.value?.remote_version || '?'}，${n} 个文件待更新`
-    }
-  } catch (e) {
-    updErr.value = e.message || '检查失败'
-  } finally {
-    updBusy.value = ''
-  }
-}
-
-async function applyUpdate() {
-  const ok = await confirmDialog({
-    title: '立即热更',
-    message: '将下载并替换运行时文件，完成后应用会自动重启。确定继续？',
-    okText: '更新',
-    danger: true,
-  })
-  if (!ok) return
-  updBusy.value = 'apply'
-  updErr.value = ''
-  updMsg.value = ''
-  try {
-    const d = await api.updateApply()
-    const n = (d?.applied || []).length
-    if (d?.restarting === false) {
-      // 代码已落盘但自动重启未生效：记录状态，允许在关于页重试
-      pending.value = { version: d?.version || '', reason: d?.message || '自动重启未生效' }
-      updMsg.value = d?.message || `已更新 ${n} 个文件，请手动重启应用`
-    } else {
-      pending.value = null
-      updMsg.value = d?.message || `已更新 ${n} 个文件，应用正在重启…`
-    }
-    upd.value = null
-  } catch (e) {
-    updErr.value = e.message || '热更失败'
-  } finally {
-    updBusy.value = ''
-  }
-}
 
 /** 启用的站点数（真正能搜的） */
 const sitesActive = computed(() => sites.value.filter((s) => s.active).length)
@@ -98,21 +39,6 @@ const downloaderNames = computed(() =>
 )
 
 /** 台账状态细分 */
-async function retryRestart() {
-  updBusy.value = 'restart'
-  updErr.value = ''
-  updMsg.value = ''
-  try {
-    const d = await api.updateRestart()
-    updMsg.value = d?.message || '已重新触发重启'
-    if (d?.restarting) pending.value = null
-  } catch (e) {
-    updErr.value = e.message || '重启失败'
-  } finally {
-    updBusy.value = ''
-  }
-}
-
 const dlStat = computed(() => {
   const c = { downloading: 0, completed: 0, deleted: 0, other: 0 }
   for (const x of downloads.value) {
@@ -204,50 +130,6 @@ onMounted(async () => {
       </div>
     </div>
 
-    <div class="sec">
-      <div class="sec-title">功能热更</div>
-      <div class="card">
-        <div class="row">
-          <span class="row-label">当前功能版本</span>
-          <span class="row-value mono">v{{ info.version || store.version || '—' }}</span>
-        </div>
-        <div class="row">
-          <span class="row-label">远程最新版本</span>
-          <span class="row-value mono">
-            {{ upd?.remote_version ? 'v' + upd.remote_version : '—' }}
-          </span>
-        </div>
-        <div class="row upd-actions">
-          <button
-            class="upd-btn"
-            :disabled="!!updBusy"
-            @click="checkUpdate"
-          >
-            {{ updBusy === 'check' ? '检查中…' : '检查更新' }}
-          </button>
-          <button
-            class="upd-btn upd-btn-primary"
-            :disabled="!!updBusy || !upd || upd.up_to_date"
-            @click="applyUpdate"
-          >
-            {{ updBusy === 'apply' ? '更新中…' : '立即热更' }}
-          </button>
-        </div>
-        <div v-if="pending" class="row upd-msg upd-msg-warning">
-          代码已更新，但自动重启未完成（v{{ pending.version || '?' }}）。
-          <button
-            class="upd-btn"
-            :disabled="!!updBusy"
-            @click="retryRestart"
-          >
-            {{ updBusy === 'restart' ? '重启中…' : '重试重启' }}
-          </button>
-        </div>
-        <div v-if="updMsg" class="row upd-msg">{{ updMsg }}</div>
-        <div v-if="updErr" class="row upd-msg upd-msg-err">{{ updErr }}</div>
-      </div>
-    </div>
-
     <div class="note">
       数据源：javdb-cli（元数据）+ PT 站点（种子）。
       所有配置保存在本服务自己的数据库里，独立运行，不依赖其它应用。
@@ -328,30 +210,4 @@ onMounted(async () => {
   color: var(--tx-3);
 }
 
-/* 热更按钮区 */
-.upd-actions { gap: 8px; }
-.upd-btn {
-  flex: 1;
-  min-height: 36px;
-  padding: 0 12px;
-  border-radius: var(--r-s);
-  border: 1px solid var(--bd);
-  background: var(--bg-3);
-  color: var(--tx-2);
-  font-size: var(--fs-footnote);
-  font-weight: 600;
-}
-.upd-btn:disabled { opacity: 0.45; }
-.upd-btn-primary {
-  border-color: transparent;
-  background: var(--ac);
-  color: #fff;
-}
-.upd-msg {
-  font-size: var(--fs-caption1);
-  color: var(--tx-3);
-}
-.upd-msg-err { color: var(--err, #ff453a); }
-.upd-msg-warning { color: var(--warning, #b26a00); }
-.upd-msg-warning .upd-btn { margin-left: 6px; }
 </style>

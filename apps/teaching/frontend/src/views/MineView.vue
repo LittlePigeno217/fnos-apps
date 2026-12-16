@@ -9,6 +9,7 @@
  */
 import { ref, computed } from 'vue'
 import SettingsSheet from '../settings/SettingsSheet.vue'
+import UpdateSection from '../settings/UpdateSection.vue'
 import { api } from '../api'
 import { store, toast, logout as storeLogout } from '../store'
 import { GROUPS } from '../settings/meta'
@@ -223,6 +224,9 @@ async function logout() {
         </svg>
       </button>
     </div>
+
+    <!-- 功能热更：移到「我的」页底部，入口更显眼 -->
+    <UpdateSection />
 
     <p class="foot">教材管理{{ store.version ? ' v' + store.version : '' }} · 独立版</p>
 

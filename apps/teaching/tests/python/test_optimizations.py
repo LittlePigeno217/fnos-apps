@@ -239,12 +239,22 @@ class HotfixVersionMonotonicityTests(TempDirMixin):
 
 
 class AboutPanelHotfixUiTests(unittest.TestCase):
-    """关于页热更区用到的响应式变量必须在 setup 里声明。"""
+    """热更区的响应式变量必须在 setup 里声明（2026-12-17 起在 UpdateSection.vue）。"""
 
     def test_upd_msg_declared(self):
-        src = Path(__file__).resolve().parents[2] / "frontend/src/settings/AboutPanel.vue"
+        src = Path(__file__).resolve().parents[2] / "frontend/src/settings/UpdateSection.vue"
         text = src.read_text(encoding="utf-8")
         self.assertIn("const updMsg = ref('')", text)
+
+    def test_hotfix_removed_from_about(self):
+        about = (Path(__file__).resolve().parents[2] / "frontend/src/settings/AboutPanel.vue").read_text(encoding="utf-8")
+        self.assertNotIn("checkUpdate", about)
+        self.assertNotIn("功能热更", about)
+
+    def test_mounts_on_mine_view(self):
+        mine = (Path(__file__).resolve().parents[2] / "frontend/src/views/MineView.vue").read_text(encoding="utf-8")
+        self.assertIn("<UpdateSection", mine)
+        self.assertIn("UpdateSection.vue", mine)
 
 
 class FpkVersionTests(unittest.TestCase):
@@ -289,10 +299,16 @@ class FunctionVersionLineTests(unittest.TestCase):
         self.root = Path(__file__).resolve().parents[2]
 
     def test_current_version(self):
-        version = (self.root / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertEqual(version, "1.0.1")
-        server = (self.root / "fnos/app/server/version.py").read_text(encoding='utf-8')
-        self.assertIn('VERSION = "1.0.1"', server)
+        # 功能版本不锁死：只要求 VERSION 与 server/version.py 单一事实源一致且格式合法。
+        import importlib.util
+        version_text = (self.root / "VERSION").read_text(encoding="utf-8").strip()
+        server = (self.root / "fnos/app/server/version.py").read_text(encoding="utf-8")
+        self.assertIn(f'VERSION = "{version_text}"', server)
+        script = self.root.parents[1] / "scripts/gen_runtime_manifest.py"
+        spec = importlib.util.spec_from_file_location("gen_runtime_manifest", script)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        self.assertIsNone(mod.validate_version_line(version_text), version_text)
 
     def test_generator_rejects_two_digit_segments(self):
         import importlib.util
