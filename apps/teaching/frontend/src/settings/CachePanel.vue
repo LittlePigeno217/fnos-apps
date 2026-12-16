@@ -43,6 +43,27 @@ const barWidth = computed(() => {
   return `${Math.min(p, 100).toFixed(1)}%`
 })
 
+/** 缓存路径按用途标注：把后端给的完整路径整理成「用途 + 路径」清单 */
+const CACHE_DIR_LABELS = {
+  images: '封面 / 剧照 / 长图',
+  meta: '番号元数据',
+  cache: '详情缓存',
+  detailcache: '长图地址缓存',
+}
+const pathItems = computed(() => {
+  const cr = String(cacheRoot.value || '').replace(/\/+$/, '')
+  return (roots.value || []).map((raw) => {
+    const path = String(raw)
+    const name = path.split('/').filter(Boolean).pop() || ''
+    let label = CACHE_DIR_LABELS[name] || '缓存数据'
+    // 图片缓存根目录（可更换的那一个）单独强调，和普通刮削目录区分开
+    if (name === 'images' && cr && path === `${cr}/images`) {
+      label = '图片缓存（可更换目录）'
+    }
+    return { path, label }
+  })
+})
+
 const { dirty, markSaved } = useDirty(() => ({ maxGb: maxGb.value, cacheRoot: cacheRoot.value }))
 
 async function load() {
@@ -149,14 +170,21 @@ onMounted(load)
             <div class="usage-pct">{{ status.used_pct }}% 已用</div>
           </div>
 
-          <div class="row-static">
-            <span class="row-label">缓存目录</span>
-            <span class="row-value">{{ roots.join(' / ') || '—' }}</span>
+          <div class="path-block">
+            <div class="row-label">缓存路径</div>
+            <ul class="path-list">
+              <li v-for="item in pathItems" :key="item.path" class="path-item">
+                <span class="path-label">{{ item.label }}</span>
+                <code class="path-value">{{ item.path }}</code>
+              </li>
+              <li v-if="!pathItems.length" class="path-item path-empty">—</li>
+            </ul>
           </div>
         </div>
 
         <p class="note">
-          缓存包含影片封面、背景图、番号详情和长图地址。
+          缓存包含影片封面、背景图、番号详情和长图地址，分几类存在上面的目录里。
+          图片缓存目录可以更换；其余是刮削产生的中间文件，随应用数据目录走。
           体积统计在后台算，刚打开时可能显示上一次的数字。
         </p>
       </section>
@@ -343,6 +371,58 @@ onMounted(load)
   margin-top: 8px;
   font-size: var(--fs-caption2);
   color: var(--tx-4);
+}
+
+/* ---- 缓存路径清单 ---- */
+.path-block {
+  padding: 12px 14px;
+  border-top: 1px solid var(--bd);
+}
+
+.path-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.path-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.path-label {
+  flex: none;
+  min-width: 132px;
+  font-size: var(--fs-footnote);
+  color: var(--tx-2);
+}
+
+.path-value {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--fs-caption2);
+  color: var(--tx-4);
+  word-break: break-all;
+}
+
+.path-empty {
+  color: var(--tx-4);
+}
+
+@media (max-width: 420px) {
+  .path-item {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .path-label {
+    min-width: 0;
+  }
 }
 
 /* ---- 静态行 ---- */

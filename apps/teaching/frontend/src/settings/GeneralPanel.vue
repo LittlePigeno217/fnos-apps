@@ -327,13 +327,17 @@ async function cleanCache() {
         <div class="card">
           <div class="row">
             <span class="row-label">
-              图片缓存
+              缓存占用
               <span class="row-hint">{{ cacheSize }}</span>
             </span>
             <button class="btn btn-ghost btn-sm" :disabled="cleaning" @click="cleanCache">
               {{ cleaning ? '清理中…' : '清理' }}
             </button>
           </div>
+          <p class="note">
+            这里是快速容量治理：缓存超过上限时淘汰最旧的图片和刮削中间文件，数据库不动。
+            要改缓存上限、换图片目录或彻底清空，请到「设置 → 缓存」。
+          </p>
         </div>
       </div>
 

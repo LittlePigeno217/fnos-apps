@@ -509,5 +509,41 @@ class HotfixProxyTests(unittest.TestCase):
                 os.environ["TEACHING_MANIFEST_URL"] = saved
 
 
+class CacheExplanationTests(unittest.TestCase):
+    """设置页几处缓存要说清是什么、清什么，路径要整理成可辨认的清单。"""
+
+    @classmethod
+    def setUpClass(cls):
+        root = Path(__file__).resolve().parents[2] / "frontend/src"
+        cls.settings_view = (root / "views/SettingsView.vue").read_text(encoding="utf-8")
+        cls.general = (root / "settings/GeneralPanel.vue").read_text(encoding="utf-8")
+        cls.cache = (root / "settings/CachePanel.vue").read_text(encoding="utf-8")
+
+    def test_account_cleanup_no_longer_claims_full_delete(self):
+        # 账户区「清理缓存」实际调容量治理，不应再说"删掉…下次重新下载"
+        self.assertNotIn("删掉图片和元数据缓存，下次浏览会重新下载", self.settings_view)
+        self.assertIn("缓存超上限时淘汰最旧", self.settings_view)
+        self.assertIn("数据库与下载记录不受影响", self.settings_view)
+
+    def test_general_panel_labels_cache_correctly(self):
+        # 不再笼统叫"图片缓存"，并指向完整缓存面板
+        self.assertIn("缓存占用", self.general)
+        self.assertIn("淘汰最旧的图片和刮削中间文件", self.general)
+        self.assertIn("设置 → 缓存", self.general)
+
+    def test_cache_panel_has_structured_path_list(self):
+        self.assertIn("pathItems", self.cache)
+        self.assertIn("path-list", self.cache)
+        # 挤成一行的旧写法应移除
+        self.assertNotIn("roots.join(' / ')", self.cache)
+
+    def test_cache_panel_labels_each_dir_kind(self):
+        for label in ("封面 / 剧照 / 长图", "番号元数据", "详情缓存", "长图地址缓存"):
+            self.assertIn(label, self.cache)
+
+    def test_cache_panel_distinguishes_swappable_image_dir(self):
+        self.assertIn("图片缓存（可更换目录）", self.cache)
+
+
 if __name__ == "__main__":
     unittest.main()

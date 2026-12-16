@@ -230,7 +230,7 @@ async function logout() {
     <div class="menu">
       <button class="menu-item" @click="cleanCache">
         <span class="menu-label">清理缓存</span>
-        <span class="menu-hint">删掉图片和元数据缓存，下次浏览会重新下载</span>
+        <span class="menu-hint">缓存超上限时淘汰最旧的图片和元数据；数据库与下载记录不受影响</span>
         <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
           <path d="M9 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
