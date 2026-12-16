@@ -37,6 +37,7 @@ from .services.download import DownloadService
 from .services.search import SearchService
 from .services.push_queue import PushQueue
 from .services import sub_scheduler as sub_sched_mod
+from .services import cache as cache_service
 from .services.scrape_monitor import ScrapeMonitor
 
 logger = logging.getLogger(__name__)
@@ -50,6 +51,26 @@ downloader = DownloadService(db)
 push_queue = PushQueue(db, downloader)
 sub_scheduler = sub_sched_mod.SubScheduler(db, searcher)
 scrape_monitor = ScrapeMonitor(db)
+
+
+def apply_configured_cache_root(database=None) -> str:
+    """把规则里保存的缓存目录应用到进程环境；空值不覆盖部署默认。"""
+    target = database or db
+    try:
+        raw = str((target.get_rule() or {}).get("cache_root") or "").strip()
+    except Exception:  # noqa: BLE001 - 老库/坏数据不应阻断启动
+        logger.warning("读取缓存目录设置失败，使用默认目录", exc_info=True)
+        return ""
+    if not raw:
+        return ""
+    try:
+        return cache_service.set_configured_root(raw)
+    except Exception:  # noqa: BLE001 - 失效路径不应阻断启动
+        logger.warning("应用缓存目录设置失败，使用默认目录", exc_info=True)
+        return ""
+
+
+apply_configured_cache_root()
 
 # 与原版 main 一致：确保认证 token 就绪（与 fnOS 主入口共用 DATA_DIR/auth_token）。
 try:
@@ -89,6 +110,7 @@ def rebind(data_dir: str) -> bool:
     push_queue = PushQueue(db, downloader)
     sub_scheduler = sub_sched_mod.SubScheduler(db, searcher)
     scrape_monitor = ScrapeMonitor(db)
+    apply_configured_cache_root(db)
     return True
 
 

@@ -1,7 +1,7 @@
 {
-  "version": "0.0.1",
-  "commit": "f0ad070",
-  "generated_at": "2026-12-16T05:29:31Z",
+  "version": "0.0.2",
+  "commit": "e9f5898",
+  "generated_at": "2026-12-16T05:50:30Z",
   "files": {
     "server/config_store.py": {
       "sha256": "952f83a91a50a56affdbc35f56207524a5b2dc8a2ea80a42dd2c0a59bef9593b",
@@ -32,7 +32,7 @@
       "size": 24901
     },
     "server/version.py": {
-      "sha256": "79a8612dc4afef652c77e29a6402202a21631f487ca4393176a41d53c28e47fd",
+      "sha256": "24c6da1d2cdf3e906bb04942503739dd27f56175846f6057c12040cc39c5794d",
       "size": 240
     },
     "server/backend/__init__.py": {
@@ -52,16 +52,16 @@
       "size": 1962
     },
     "server/backend/runtime.py": {
-      "sha256": "9dd3a2433a72376af50fe02f90f75a5af5186e6cb3a6311342647c8c6f23c450",
-      "size": 4992
+      "sha256": "25649b683e4b5b2a61af3743f90caac0118782afd39fa7884b730fdfa8557d4d",
+      "size": 5839
     },
     "server/backend/api/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "size": 0
     },
     "server/backend/api/compat.py": {
-      "sha256": "6f70604cdeb27f8c32f2a6beac637471e5c3bfe72a42293e6c2556a885da5b8d",
-      "size": 114480
+      "sha256": "ca62c5bf12ada0bfaa16a339797e649f98c82c01aab18cecbead35316febf42c",
+      "size": 116222
     },
     "server/backend/clients/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -108,8 +108,8 @@
       "size": 11551
     },
     "server/backend/core/rule_defaults.py": {
-      "sha256": "2bf80dc5d9093f8470c270e3bc94329081501bc2bea96fa4c5989a09e2410f2a",
-      "size": 4549
+      "sha256": "ceedee818e05a88f37234cdf942fc442a5aefffe783ccd12b741217a0290338b",
+      "size": 4930
     },
     "server/backend/core/scoring.py": {
       "sha256": "5574a1452a697f901f9b0feadf0db5a9f26770c181d8bfe0b13325ce09fcd4fc",
@@ -196,8 +196,8 @@
       "size": 25940
     },
     "server/backend/services/cache.py": {
-      "sha256": "2b5d1489340ef5f6b950b03e376db29c30ef7b4fe2f99a8bf68dd4feee4489a5",
-      "size": 14070
+      "sha256": "83683e6902ddc8acdd226f95f06bd6834446b204103d6157c459be330bcf4a9e",
+      "size": 16258
     },
     "server/backend/services/download.py": {
       "sha256": "229b35137be94ed8e4c7876683823138ffd7dca22ad064ce93f79cad36ae73e1",
@@ -252,8 +252,8 @@
       "size": 10610
     },
     "www/index.html": {
-      "sha256": "74ae1ea1cfb4a120d7bf646aba8cce56cedb173c57ad627e7d1496f33dfdd9de",
-      "size": 375156
+      "sha256": "92784e2c3b6118d350864eef2778c52aa35438fceb12cca9dcdd41fca9c50428",
+      "size": 375950
     }
   }
 }

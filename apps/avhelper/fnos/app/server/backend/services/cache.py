@@ -51,7 +51,7 @@ import shutil
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +68,12 @@ MIN_MAX_GB = 0.1
 #: 体积统计的内存缓存时长（秒）。热路径不重复扫盘。
 SIZE_TTL = 60
 
+#: 图片缓存根目录的默认值（Docker compose 挂到 /cache）。
+DEFAULT_CACHE_ROOT = "/cache"
+
+#: 进程启动时的 CACHE_ROOT，用于「留空恢复默认」时还原部署环境的值。
+_BOOT_CACHE_ROOT = (os.getenv("CACHE_ROOT") or "").strip()
+
 #: 单飞锁：同一时刻只允许一个体积扫描在跑
 _SIZE_LOCK = threading.Lock()
 _SIZE_SCANNING: Set[str] = set()
@@ -82,9 +88,66 @@ def data_root() -> Path:
     return Path(os.getenv("AVHELPER_DATA_DIR") or os.getenv("DATA_DIR") or "/app/data")
 
 
+def configured_root() -> Path:
+    """当前生效的图片缓存根目录（不含 images 子目录）。"""
+    return Path((os.getenv("CACHE_ROOT") or "").strip() or DEFAULT_CACHE_ROOT)
+
+
+def effective_root_text() -> str:
+    """给前端展示的当前缓存根目录。"""
+    return str(configured_root())
+
+
+def validate_cache_root(value: Any) -> str:
+    """
+    校验并归一用户设置的缓存根目录。
+
+    约定：
+      · 空 / None = 恢复默认（部署环境里的 CACHE_ROOT 或 /cache）
+      · 必须是绝对路径，且不能是根目录
+      · 路径存在时必须是文件夹；不存在则自动创建
+      · 必须可写（真建一个临时文件再删，不用 os.access 猜）
+
+    只校验「根目录」，实际写入仍固定追加 images 子目录，避免误删其它数据。
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        raise ValueError("缓存目录必须是绝对路径")
+    if path == Path("/"):
+        raise ValueError("不能把缓存目录设为系统根目录")
+    if path.exists() and not path.is_dir():
+        raise ValueError("该路径已经存在，但不是文件夹")
+
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        probe = path / f".avhelper-cache-probe-{os.getpid()}"
+        probe.write_bytes(b"")
+        probe.unlink()
+    except OSError as exc:
+        raise ValueError(f"缓存目录不可写：{exc.strerror or exc}") from exc
+
+    return str(path)
+
+
+def set_configured_root(value: Any) -> str:
+    """应用缓存根目录设置（空值恢复进程启动时的部署默认）。"""
+    normalized = validate_cache_root(value)
+    if normalized:
+        os.environ["CACHE_ROOT"] = normalized
+    elif _BOOT_CACHE_ROOT:
+        os.environ["CACHE_ROOT"] = _BOOT_CACHE_ROOT
+    else:
+        os.environ.pop("CACHE_ROOT", None)
+    return effective_root_text()
+
+
 def image_root() -> Path:
     """
-    图片缓存根目录（容器内 /cache/images，挂到 Docker缓存/avhelper-standalone）。
+    图片缓存根目录（默认 /cache/images，可在设置页改）。
 
     ⚠️ 2026-12-15：图片缓存从 data/images 迁到这里
     ------------------------------------------------------------
@@ -95,7 +158,7 @@ def image_root() -> Path:
 
     设置页的缓存统计仍然把两边都算上，用户看到的数字是完整的。
     """
-    return Path(os.getenv("CACHE_ROOT", "/cache")) / "images"
+    return configured_root() / "images"
 
 
 def cache_roots() -> List[Path]:

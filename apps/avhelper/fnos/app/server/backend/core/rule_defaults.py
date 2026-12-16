@@ -48,6 +48,9 @@ DEFAULT_RULE: Dict[str, Any] = {
     # ⚠️ 2026-12-09 新增，对齐原插件 cache_max_gb（默认 1.0）。
     # 归一化在 services/cache.py::limit_gb（<0.1 按 0.1、非法值按 1.0）。
     "cache_max_gb": 1.0,
+    # 图片缓存根目录；留空 = 部署默认（CACHE_ROOT 或 /cache）。
+    # ⚠️ 2026-12-16 新增，设置页可改；只影响 images 子目录，不动数据库/元数据。
+    "cache_root": "",
 }
 
 #: 列表型字段（前端需要知道哪些是数组，提交时要做成逗号分隔或多选）
@@ -69,7 +72,7 @@ INT_FIELDS: List[str] = ["minSeeders", "maxPerDay", "minIntervalMin"]
 
 def normalize_rule(raw: Any) -> Dict[str, Any]:
     """
-    把任意来源的规则归一成完整 17 字段。
+    把任意来源的规则归一成完整 18 字段。
 
     处理三类脏数据：
       - 缺键（老数据 / 首次运行）→ 默认值
@@ -119,6 +122,10 @@ def normalize_rule(raw: Any) -> Dict[str, Any]:
         elif k == "trigger":
             s = str(v or "").strip().lower()
             out[k] = s if s in ("notify", "auto") else default
+
+        elif k == "cache_root":
+            # 路径允许为空（恢复默认），但不允许把空白当有效路径。
+            out[k] = str(v or "").strip()
 
         else:
             out[k] = v if v is not None else default

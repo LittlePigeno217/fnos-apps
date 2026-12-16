@@ -30,6 +30,7 @@ from pydantic import BaseModel
 from ..auth import require_auth
 from ..clients import javdb
 from ..services import pt_square
+from ..services import cache as cache_service
 
 logger = logging.getLogger(__name__)
 
@@ -2044,42 +2045,75 @@ async def api_memory() -> Dict[str, Any]:
 @router.get("/cache")
 async def api_cache() -> Dict[str, Any]:
     """
-    缓存状态 + 上限配置。
+    缓存状态 + 上限配置 + 当前缓存目录。
 
     size 是**上次扫描的值**（不阻塞），force=1 时才同步扫盘。
     前端首屏拿旧值显示，后台线程会重算，下次轮询就准了。
     """
     from ..runtime import db
-    from ..services import cache
 
     rule = db.get_rule()
     max_gb = rule.get("cache_max_gb")
 
+    # 规则里若存了路径（比如刚保存还没重启），补应用一次，
+    # 保证 roots 展示的就是下次图片会写进去的位置。
+    saved_root = str(rule.get("cache_root") or "").strip()
+    if saved_root:
+        try:
+            cache_service.set_configured_root(saved_root)
+        except Exception:  # noqa: BLE001 - 坏路径不阻断读取，展示当前生效值即可
+            logger.warning("缓存目录设置无法应用", exc_info=True)
+
     return ok(
         {
-            "max_gb": cache.limit_gb(max_gb),
-            "status": cache.stats(max_gb),
-            "roots": cache.CACHE_SUBDIRS,
-            "default_gb": cache.DEFAULT_MAX_GB,
-            "min_gb": cache.MIN_MAX_GB,
+            "max_gb": cache_service.limit_gb(max_gb),
+            "status": cache_service.stats(max_gb),
+            "roots": [str(p) for p in cache_service.cache_roots()],
+            "cache_root": cache_service.effective_root_text(),
+            "default_cache_root": cache_service.DEFAULT_CACHE_ROOT,
+            "default_gb": cache_service.DEFAULT_MAX_GB,
+            "min_gb": cache_service.MIN_MAX_GB,
         }
     )
 
 
 @router.post("/cache")
 async def api_cache_save(body: Dict[str, Any]) -> Dict[str, Any]:
-    """保存缓存上限（GB）。"""
+    """保存缓存上限（GB）与图片缓存目录。"""
     from ..runtime import db
-    from ..services import cache
 
-    raw = body.get("max_gb", body.get("cache_max_gb"))
-    gb = cache.limit_gb(raw)
+    patch: Dict[str, Any] = {}
+    messages: List[str] = []
 
-    db.patch_rule({"cache_max_gb": gb})
+    if "max_gb" in body or "cache_max_gb" in body:
+        raw = body.get("max_gb", body.get("cache_max_gb"))
+        gb = cache_service.limit_gb(raw)
+        patch["cache_max_gb"] = gb
+        messages.append(f"缓存上限已设为 {gb:g} GB")
 
+    if "cache_root" in body:
+        try:
+            root = cache_service.validate_cache_root(body.get("cache_root"))
+        except ValueError as exc:
+            return fail(str(exc))
+        # 空值 = 恢复部署默认；写空串进规则，重启后也不会覆盖环境默认。
+        patch["cache_root"] = root
+        effective = cache_service.set_configured_root(root)
+        messages.append(f"缓存目录已设为 {effective}")
+
+    if not patch:
+        return ok({"max_gb": cache_service.limit_gb(None)}, "没有需要保存的缓存设置")
+
+    db.patch_rule(patch)
+    gb = patch.get("cache_max_gb", cache_service.limit_gb(db.get_rule().get("cache_max_gb")))
     return ok(
-        {"max_gb": gb, "status": cache.stats(gb)},
-        f"缓存上限已设为 {gb:g} GB",
+        {
+            "max_gb": gb,
+            "status": cache_service.stats(gb),
+            "cache_root": cache_service.effective_root_text(),
+            "roots": [str(p) for p in cache_service.cache_roots()],
+        },
+        "；".join(messages) or "缓存设置已保存",
     )
 
 

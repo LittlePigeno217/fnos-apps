@@ -23,6 +23,8 @@ const maxGb = ref(1)
 const status = ref({ size: 0, size_text: '—', limit: 0, limit_text: '—', used_pct: 0 })
 const roots = ref([])
 const minGb = ref(0.1)
+const cacheRoot = ref('')
+const defaultCacheRoot = ref('/cache')
 const confirmPurge = ref(false)
 
 /** 占用百分比条：超 80% 变黄，超 95% 变红 */
@@ -47,6 +49,8 @@ async function load() {
     status.value = d.status || status.value
     roots.value = d.roots || []
     minGb.value = d.min_gb ?? 0.1
+    cacheRoot.value = String(d.cache_root || '')
+    defaultCacheRoot.value = String(d.default_cache_root || '/cache')
   } catch (e) {
     toast(e.message || '读取缓存状态失败')
   } finally {
@@ -67,9 +71,11 @@ async function save() {
 
   saving.value = true
   try {
-    const d = await api.saveCache(gb)
+    const d = await api.saveCache(gb, cacheRoot.value.trim())
     maxGb.value = d.max_gb
     status.value = d.status || status.value
+    if (d.cache_root !== undefined) cacheRoot.value = String(d.cache_root || '')
+    if (d.roots) roots.value = d.roots
     toast(d.message || '已保存')
   } catch (e) {
     toast(e.message || '保存失败')
@@ -148,6 +154,25 @@ onMounted(load)
         <div class="sec-title">上限</div>
 
         <div class="card">
+          <div class="field">
+            <label class="field-label">图片缓存目录</label>
+            <div class="input-row">
+              <input
+                v-model="cacheRoot"
+                type="text"
+                class="input"
+                :placeholder="defaultCacheRoot"
+                autocomplete="off"
+                spellcheck="false"
+              />
+            </div>
+            <span class="field-hint">
+              留空使用默认 {{ defaultCacheRoot }}。只影响新下载的封面，
+              旧缓存不会自动搬过去；要删旧文件请点下面的「清空全部缓存」。
+              重启应用后设置依然有效。
+            </span>
+          </div>
+
           <div class="field">
             <label class="field-label">缓存上限（GB）</label>
             <div class="input-row">

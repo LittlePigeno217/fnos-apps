@@ -164,5 +164,54 @@ class HttpTests(TempDirMixin):
         self.assertNotIn("tokenEnc", str(data))
 
 
+    def test_cache_root_can_be_changed_and_reset(self):
+        from backend.services import cache as cache_service
+
+        saved_env = os.environ.get("CACHE_ROOT")
+        headers = {"x-avhelper-ui": "1"}
+        try:
+            before = self.client.get(f"{PREFIX}/api/cache", headers=headers)
+            self.assertEqual(before.status_code, 200)
+            data = before.json()["data"]
+            self.assertIn("cache_root", data)
+            self.assertEqual(data["default_cache_root"], cache_service.DEFAULT_CACHE_ROOT)
+            self.assertTrue(all(os.path.isabs(p) for p in data["roots"]))
+
+            target = os.path.join(self.tmp, "my-cache")
+            resp = self.client.post(
+                f"{PREFIX}/api/cache",
+                headers=headers,
+                json={"max_gb": 2, "cache_root": target},
+            )
+            self.assertEqual(resp.status_code, 200)
+            self.assertTrue(resp.json()["success"])
+            data = resp.json()["data"]
+            self.assertEqual(data["cache_root"], target)
+            self.assertEqual(data["max_gb"], 2.0)
+            self.assertTrue(os.path.isdir(target))
+
+            # 相对路径必须被拒绝，且不能改动已保存的设置
+            bad = self.client.post(
+                f"{PREFIX}/api/cache",
+                headers=headers,
+                json={"cache_root": "relative/cache"},
+            )
+            self.assertFalse(bad.json()["success"])
+            self.assertEqual(
+                self.client.get(f"{PREFIX}/api/cache", headers=headers).json()["data"]["cache_root"],
+                target,
+            )
+
+            reset = self.client.post(f"{PREFIX}/api/cache", headers=headers, json={"cache_root": ""})
+            self.assertTrue(reset.json()["success"])
+            expected = saved_env or cache_service.DEFAULT_CACHE_ROOT
+            self.assertEqual(reset.json()["data"]["cache_root"], expected)
+        finally:
+            if saved_env is None:
+                os.environ.pop("CACHE_ROOT", None)
+            else:
+                os.environ["CACHE_ROOT"] = saved_env
+
+
 if __name__ == "__main__":
     unittest.main()

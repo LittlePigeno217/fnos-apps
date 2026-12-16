@@ -328,7 +328,8 @@ export const api = {
   saveSubsConf: (patch) => req('/subs/conf', { method: 'POST', body: patch }),
   // 缓存
   cache: () => req('/cache'),
-  saveCache: (maxGb) => req('/cache', { method: 'POST', body: { max_gb: maxGb } }),
+  saveCache: (maxGb, cacheRoot) =>
+      req('/cache', { method: 'POST', body: { max_gb: maxGb, cache_root: cacheRoot } }),
   purgeCache: () => req('/cache/purge', { method: 'POST' }),
   cleanCache: () => req('/cache/clean', { method: 'POST' }),
 

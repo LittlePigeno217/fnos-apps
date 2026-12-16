@@ -282,16 +282,16 @@ class AppDisplayNameTests(unittest.TestCase):
 
 
 class FunctionVersionLineTests(unittest.TestCase):
-    """功能版本固定为 0.0.1，且每段数字只能是 0-9。"""
+    """功能版本固定为 0.0.2，且每段数字只能是 0-9。"""
 
     def setUp(self):
         self.root = Path(__file__).resolve().parents[2]
 
     def test_current_version(self):
         version = (self.root / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertEqual(version, "0.0.1")
+        self.assertEqual(version, "0.0.2")
         server = (self.root / "fnos/app/server/version.py").read_text(encoding='utf-8')
-        self.assertIn('VERSION = "0.0.1"', server)
+        self.assertIn('VERSION = "0.0.2"', server)
 
     def test_generator_rejects_two_digit_segments(self):
         import importlib.util
@@ -299,9 +299,33 @@ class FunctionVersionLineTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("gen_runtime_manifest", script)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        self.assertIsNone(mod.validate_version_line("0.0.1"))
+        self.assertIsNone(mod.validate_version_line("0.0.2"))
         for bad in ("0.0.10", "0.10.0", "10.0.0"):
             self.assertIsNotNone(mod.validate_version_line(bad), bad)
+
+
+class CacheRootSettingTests(unittest.TestCase):
+    """图片缓存目录设置：只接受可写的绝对路径，拒绝根目录和相对路径。"""
+
+    def test_relative_path_rejected(self):
+        from backend.services import cache as cache_service
+        with self.assertRaises(ValueError):
+            cache_service.validate_cache_root("relative/cache")
+
+    def test_root_path_rejected(self):
+        from backend.services import cache as cache_service
+        with self.assertRaises(ValueError):
+            cache_service.validate_cache_root("/")
+
+    def test_creates_and_accepts_writable_dir(self):
+        import tempfile
+        from backend.services import cache as cache_service
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "nested" / "cache"
+            self.assertEqual(cache_service.validate_cache_root(str(target)), str(target))
+            self.assertTrue(target.is_dir())
+            # 空值代表恢复默认，不报错
+            self.assertEqual(cache_service.validate_cache_root("  "), "")
 
 
 if __name__ == "__main__":
