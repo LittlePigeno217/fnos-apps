@@ -29,6 +29,7 @@
 | [`p115assistant-strm-play-chain.md`](p115assistant-strm-play-chain.md) | STRM 播放链权威说明：生成、验签、302、缓存、事故教训 |
 | [`p115assistant-strm-remote-guide.md`](p115assistant-strm-remote-guide.md) | 外网自建反代播放指引 |
 | [`fnnas-app-requirements.md`](fnnas-app-requirements.md) | fnOS 官方开发要求归纳（冲突时以官方为准） |
+| [`fnnas-developer-platform.md`](fnnas-developer-platform.md) | 官方开发者平台首页原文（平台介绍 / 学习路径 / 工具入口；来源 developer.fnnas.com/docs/guide） |
 | [`add-app.md`](add-app.md) | 新增应用的脚手架与接入步骤 |
 
 ## 当前待办
