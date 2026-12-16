@@ -6,7 +6,7 @@
 ## 1. 前提
 
 - 具备应用的可运行 Node 后端（`fnos/app/server/`）与前端（`fnos/app/ui/`）。
-- 了解双版本体系：FPK 版本（`fnos/manifest` `version`，当前 1.0.1，随 fpk 发布递增；当前发布模型=纯热更不走 fpk 升级）；功能版本（`VERSION` 文件）走热更递增。
+- 了解双版本体系：FPK 版本（`fnos/manifest` `version`，当前 p115assistant/checkin 为 1.0.1、avhelper 固定 1.0.0，随 fpk 发布递增；当前发布模型=纯热更不走 fpk 升级）；功能版本（`VERSION` 文件）走热更递增。
 - 仓库已配置远程 `origin`（`https://github.com/LittlePigeno217/fnos-apps`），日常发布走 commit + push 到 `main`；发布通道约定见 architecture.md §6.2。
 
 ## 2. 脚手架
@@ -58,7 +58,7 @@ scripts/apps/<slug>/
 | 字段 | 值 |
 |---|---|
 | `appname` | = slug |
-| `version` | FPK 版本（取 manifest 实值，随 fpk 发布递增；当前发布模型=纯热更，维持 1.0.1 勿降级） |
+| `version` | FPK 版本（取 manifest 实值，随 fpk 发布递增；当前发布模型=纯热更，维持 manifest 实值（p115assistant/checkin 1.0.1、avhelper 1.0.0）勿降级） |
 | `platform` | `all` |
 | `distributor_url` | `https://github.com/LittlePigeno217/fnos-apps`（当前统一仓库远端） |
 | `desktop_applaunchname` | `<slug>.main`（须与后端微应用名一致） |

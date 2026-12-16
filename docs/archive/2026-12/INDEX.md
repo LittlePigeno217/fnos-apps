@@ -1,6 +1,6 @@
 # 2026-12 归档索引
 
-> 2026-12-10 从 `generated/` 归档 47 篇 p115assistant 文档。
+> 2026-12-10 从 `generated/` 首批归档 47 篇 p115assistant 文档；后续陆续增补，本目录现含 55 篇（以实际文件为准）。
 > 归档=原样保留，不改内容；需要时按本索引取回。
 > `115pan-sync-conflict-analysis.md` 按用户要求留在 `generated/`，未归档。
 

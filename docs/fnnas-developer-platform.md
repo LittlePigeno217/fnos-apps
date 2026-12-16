@@ -60,6 +60,6 @@
 
 ## 开始飞牛 fnOS 开发之旅
 
-- 阅读 [快速开始](./quick-started/prerequisites.md) 掌握开发测试流程
-- 查看 [开发指南](./core-concepts/framework.md) 理解应用架构
-- 学习 [CLI 工具](./cli/fnpack.md) 提升开发效率
+- 阅读 [快速开始](https://developer.fnnas.com/docs/quick-started/prerequisites) 掌握开发测试流程
+- 查看 [开发指南](https://developer.fnnas.com/docs/core-concepts/framework) 理解应用架构
+- 学习 [CLI 工具](https://developer.fnnas.com/docs/cli/fnpack) 提升开发效率

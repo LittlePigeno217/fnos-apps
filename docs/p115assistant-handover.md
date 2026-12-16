@@ -4,6 +4,8 @@
 > 本文 `server/…`、`ui/…` 均相对源码根；`www/…` 为部署后路径。
 >
 > 更新于 2026-12-10，当前功能版本以 `apps/p115assistant/VERSION` 为准。此前版本缺整层任务链，本版重写。
+>
+> **时效提示**：本文「五证据自动删除」（§ 多处）描述的是 2026-12-14 **之前**的机制；`_autoDeleteVerdict` 已移除，当前删除路径不再经过证据判定（以 [`architecture.md`](architecture.md) §8.6 为准）。「两份待办文档打架」也已并入 `docs/open-items.md`。
 
 ---
 
@@ -187,7 +189,7 @@ strmSync（手动 / 配置变更 2s / 上传后 5s 防抖）
 
 1. **目录遍历（部分修）**：全量同步侧已消除（整树 readdir + 密钥缓存 + 异步分批，单次停顿 <500ms）；**剩余**：上传源轮询（30s）与反向删除轮询（10s）仍是同步递归。设计见 `docs/archive/2026-12/listener-redesign.md`（历史出处）。
 3. **两份待办文档打架**（`open-defects` 与 `audit-open-items`），合并前以 `audit-open-items.md` 为准。
-4. **`docs/archive/2026-12/` 下 55 篇旧文档**大量停留在 1.6.x（2026-12-14 从 `generated/` 归档），查阅时先看本文与 `docs/architecture.md`。
+4. **`docs/archive/2026-12/` 下 55 篇旧文档**（2026-12 从 `generated/` 分批归档，首批 47 篇）大量停留在 1.6.x，查阅时先看本文与 `docs/architecture.md`。
 
 ---
 

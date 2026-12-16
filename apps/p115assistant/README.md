@@ -23,7 +23,7 @@ STRM 同目录（开关「复制字幕和海报」，配置项 `strm_copy_sideca
 
 | 版本 | 位置 | 含义 |
 |---|---|---|
-| **功能版本** | `apps/p115assistant/VERSION`（单一事实源）→ 同步到 `runtime-manifest.json` 与 `store.js` 字面量 | 应用内功能热更新版本；前端左下角版本徽标与「检查功能更新」使用 |
+| **功能版本** | `apps/p115assistant/VERSION`（单一事实源）→ 同步到 `runtime-manifest.json` 与 `store.js` 字面量 | 应用内功能热更新版本；设置页「关于」组的版本徽标与「检查功能更新」按钮使用 |
 | **FPK 版本** | `fnos/manifest` `version` → 构建注入 `config/bootstrap/p115assistant-version.env` | 安装包版本；当前 `1.0.1`。发布模型=纯热更，不走 fpk 升级（FPK 版本不随功能热更递增） |
 
 **规则**：日常功能开发只升功能版本（改代码 → `--bump` 生成清单 → 推送 → NAS `apply_hotfix`），无需频繁发 fpk；FPK 版本在纯热更模型下保持 `1.0.1`，若未来启用 fpk 升级通道按官方语义随发布递增。
@@ -36,8 +36,8 @@ STRM 同目录（开关「复制字幕和海报」，配置项 `strm_copy_sideca
   - 安装 `www/*` ← 仓库 `apps/p115assistant/fnos/app/ui/*`
 - **下载源**：raw.githubusercontent.com 直连，失败自动回退 ghproxy.net / ghproxy.com 镜像（公开只读代码，无敏感）
 - **安全**：路径白名单（仅 server/ www/）+ 拒绝路径穿越；下载后 SHA-256 校验（与清单不符不落盘）
-- **备份与失败处理**：替换前备份到 `patches/backup/<时间戳>/`（应用数据目录）；SHA-256 校验失败时不覆盖旧文件——删除刚创建的备份并抛错，没有回滚动作
-- **生效**：应用功能文件后自动重启（后端）或刷新（前端）；UI 左下角「检查功能更新」入口
+- **备份与失败处理**：替换前备份到 `patches/backup/<时间戳>/`（应用数据目录）；任一步失败（含 SHA-256 校验失败）时从备份回滚已替换文件，并写 `patches/rollback.json` 记录原因与回滚清单，避免新旧版本混合（K1）
+- **生效**：应用功能文件后自动重启（后端）或刷新（前端）；设置页「关于」组的「检查功能更新」入口
 
 ## 发布流程（功能热更，统一引擎）
 

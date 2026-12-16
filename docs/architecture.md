@@ -147,7 +147,7 @@ fnos-apps/
 |---|---|---|
 | `appname` | 安装包应用名 | = slug，`^[a-z0-9-]+$` |
 | `display_name` | 桌面显示名 | 人类可读中文名 |
-| `version` | **FPK 版本**（安装包维度） | 随 fpk 发布递增，**非强制 `1.0.0`**（fpk 升级只认「版本号高于已安装」）；功能热更走功能版本，不走 fpk 升级。**纯热更模型下当前保持 `1.0.1` 不递增**（不随功能热更变更为 VERSION，避免 fpk 版本漂移）；若启用 fpk 升级通道则按官方语义递增 |
+| `version` | **FPK 版本**（安装包维度） | 随 fpk 发布递增，**非强制 `1.0.0`**（fpk 升级只认「版本号高于已安装」）；功能热更走功能版本，不走 fpk 升级。**纯热更模型下当前保持 manifest 实值不递增**（p115assistant/checkin `1.0.1`、`avhelper` `1.0.0`；不随功能热更变更为 VERSION，避免 fpk 版本漂移）；若启用 fpk 升级通道则按官方语义递增 |
 | `platform` | 目标平台 | `all` |
 | `distributor_url` | 分发渠道 | `https://github.com/LittlePigeno217/fnos-apps`（当前统一仓库远端） |
 | `maintainer_url` | 维护者主页 | `https://github.com/LittlePigeno217`（保留） |
@@ -405,7 +405,7 @@ fnOS 应用中心
 - `Server` 构造里实例化：`_retransferJournal`、`_uploadDirty`、`_uploadDirState`、`_strmDirState`、`_rebuildPendingStore`。
 - 上传成功/失败：`_uploadDirty.remove` / `markAttempt`。
 - 反向删除前置：`_retransferBusyPaths()`、`_isRebuildPending()`。
-- 自动删除判定：`_autoDeleteVerdict`（五证据）、`_autoDeleteEffective`（总开关条件）。
+- 自动删除判定：`_autoDeleteEffective`（总开关条件）。注：原五证据判定 `_autoDeleteVerdict` 已于 2026-12-14 移除（见 §8.6），当前删除不经过证据判定。
 - 状态接口：`strmDeleteStatus` 返回 `rebuild_pending`、`auto_delete`、`auto_delete_runs`。
 
 ### 8.4 数据文件地图

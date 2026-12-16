@@ -30,6 +30,7 @@
 | [`p115assistant-strm-remote-guide.md`](p115assistant-strm-remote-guide.md) | 外网自建反代播放指引 |
 | [`fnnas-app-requirements.md`](fnnas-app-requirements.md) | fnOS 官方开发要求归纳（冲突时以官方为准） |
 | [`fnnas-developer-platform.md`](fnnas-developer-platform.md) | 官方开发者平台首页原文（平台介绍 / 学习路径 / 工具入口；来源 developer.fnnas.com/docs/guide） |
+| [`fnnas-app-framework.md`](fnnas-app-framework.md) | 官方应用框架页原文（包结构 / 目录 / 生命周期脚本 / 运行控制；来源 developer.fnnas.com/docs/core-concepts/framework） |
 | [`add-app.md`](add-app.md) | 新增应用的脚手架与接入步骤 |
 
 ## 当前待办
@@ -46,7 +47,7 @@
 
 | 文件 | 状态 |
 | --- | --- |
-| [`archive/2026-12/INDEX.md`](archive/2026-12/INDEX.md) | 2026-12 批量归档（47 篇）：旧部署单、验证卡、清理方案、配置专题、UI 设计、缺陷记录、P0 记录、旧交接 |
+| [`archive/2026-12/INDEX.md`](archive/2026-12/INDEX.md) | 2026-12 归档（首批 47 篇，目录现含 55 篇）：旧部署单、验证卡、清理方案、配置专题、UI 设计、缺陷记录、P0 记录、旧交接 |
 | [`archive/audit-open-items-20261208.md`](archive/audit-open-items-20261208.md) | 2026-12-08 的未修清单，已并入 `open-items.md`；保留作证据 |
 | [`archive/audit-20260921.md`](archive/audit-20260921.md) | 2026-09-21 全量审计快照（只读证据） |
 | [`archive/checkin-center-redesign.md`](archive/checkin-center-redesign.md) | 2026-09-22 签到中心重构方案，主体已落地；`auth.js` 已放弃 |

@@ -25,8 +25,12 @@ python3 scripts/gen_runtime_manifest.py --app <slug> --bump   # 递增功能版�
 python3 scripts/gen_runtime_manifest.py --app <slug> --check  # 校验
 ```
 
-改完代码先跑该应用目录下的测试文件：`scripts/apps/<slug>/*.test.js`（当前 p115assistant 5 个、
-checkin 4 个，共 9 个应用级测试），再进发布流程。
+改完代码先跑该应用的测试，再进发布流程。测试分两类：
+
+- 构建合约测试：`scripts/apps/<slug>/*.test.js`（当前 p115assistant 5 个、checkin 4 个）。
+- 应用功能测试：`apps/<slug>/tests/`（Python `unittest` 为主；如 avhelper 一次全量约 180+ 用例）。
+
+以各应用目录实际文件为准，上文数量仅为参考。
 
 ## 行为准则
 

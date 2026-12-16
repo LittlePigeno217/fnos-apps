@@ -1,6 +1,6 @@
 # fnos-apps 仓库规范（AI 协作）
 
-本仓库是 115网盘助手（p115assistant）与 签到工具（checkin）的 fnOS 应用统一维护仓库，
+本仓库是 115网盘助手（p115assistant）、签到工具（checkin）与 媒体管理器（9KG）（avhelper）的 fnOS 应用统一维护仓库，
 由 `scripts/update.sh` 统一引擎驱动。结构权威文档见 `docs/architecture.md`。
 受 WorkSpace 根项目规则（`~/WorkSpace/AGENTS.md`）约束。
 
@@ -8,7 +8,7 @@
 
 本仓库所有应用开发/打包/发布/升级必须符合飞牛官方应用开发要求：
 `docs/fnnas-app-requirements.md`（归纳自官方文档镜像 `~/WorkSpace/Projects/fnnas-docs`，每日自动同步）。
-本文件或 architecture.md 与之冲突时，**以官方要求归纳为准**。
+本文件或 `docs/architecture.md` 与之冲突时，**以官方要求归纳为准**。
 
 ## 界面设计规范（唯一，强制）
 
@@ -23,7 +23,7 @@
 
 ## 仓库边界
 
-- **本仓库是活跃统一开发仓库**（115网盘助手 p115assistant + 签到工具 checkin 的统一维护点），可正常修改、提交、推送。
+- **本仓库是活跃统一开发仓库**（115网盘助手 p115assistant、签到工具 checkin、媒体管理器 9KG avhelper 的统一维护点），可正常修改、提交、推送。
 - 旧仓归档已清理；如需追溯旧版本，见 git 历史。
 - GitHub 远端：`LittlePigeno217/fnos-apps`（默认分支 main）。发布需用户显式确认。
 
@@ -35,7 +35,7 @@ fnos-apps/
 │   ├── VERSION             # 功能版本单一事实源（--bump 递增）
 │   ├── runtime-manifest.json # 热更清单（gen_runtime_manifest.py 生成，不手工改）
 │   └── fnos/
-│       ├── manifest        # appname/display_name/version(=FPK 版本，当前 1.0.1；纯热更模型稳定不递增，见下)/...
+│       ├── manifest        # appname/display_name/version(=FPK 版本，取 manifest 实值：p115assistant/checkin 1.0.1、avhelper 1.0.0；纯热更模型稳定不递增，见下)/...
 │       ├── app/server/     # 后端运行时（打包进 app.tgz → server/）
 │       ├── app/ui/         # 前端运行时（打包进 app.tgz → www/）
 │       ├── ui/             # 桌面入口配置（config + images）
@@ -68,7 +68,7 @@ fnos-apps/
 | 版本 | 位置 | 语义 | 变化时机 |
 |---|---|---|---|
 | FPK 版本 | `fnos/manifest` `version` | fnOS 安装/升级包版本 | `p115assistant`/`checkin` 为 1.0.1；`avhelper` 固定 1.0.0；发布模型=纯热更（不走 fpk 升级）。若未来启用 fpk 升级通道，按官方语义随发布递增（勿降级） |
-| 功能版本 | `apps/<app>/VERSION` + 热更清单 `version` | 前端左下角显示的功能版本 | **每次功能热更发布递增** |
+| 功能版本 | `apps/<app>/VERSION` + 热更清单 `version` | 应用「关于」页显示的功能版本 | **每次功能热更发布递增** |
 
 - 版本号不接受 `.10+` 段：`gen_runtime_manifest.py` 直接拒绝 patch ≥10；超标时应进位到
   下一个 minor（如 1.6.9 之后是 1.7.0，而非 1.6.10）。历史上曾出现 `1.6.12`，正是靠跳到
