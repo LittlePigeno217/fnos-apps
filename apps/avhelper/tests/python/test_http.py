@@ -141,7 +141,7 @@ class HttpTests(TempDirMixin):
         )
         seen = {}
 
-        def fake_check(app_dir, data_dir, token=""):
+        def fake_check(app_dir, data_dir, token="", use_cache=False):
             seen["check"] = token
             return {"current_version": "0.1.0", "remote_version": "0.1.0", "changed": [], "up_to_date": True}
 

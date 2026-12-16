@@ -50,6 +50,9 @@ SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 _UA = f"{APP_NAME}-hotfix/1.0"
 
 _apply_lock = threading.Lock()
+_check_lock = threading.Lock()
+_check_cache: dict[tuple[str, str, str], tuple[float, dict]] = {}
+CHECK_CACHE_TTL = 30
 
 
 class HotfixError(Exception):
@@ -277,8 +280,8 @@ def _diff(manifest: dict, app_dir: str) -> list[dict]:
     return changed
 
 
-def check_hotfix(app_dir: str, data_dir: str, token: str = "") -> dict:
-    """比对本地文件与远程清单。"""
+def _check_hotfix_uncached(app_dir: str, data_dir: str, token: str = "") -> dict:
+    """真正执行远程清单比对；不做缓存。"""
     manifest = fetch_manifest(token)
     changed = _diff(manifest, app_dir)
     current = _local_version(data_dir)
@@ -289,6 +292,25 @@ def check_hotfix(app_dir: str, data_dir: str, token: str = "") -> dict:
         "up_to_date": len(changed) == 0,
         "pending_restart": pending_restart(data_dir),
     }
+
+
+def check_hotfix(app_dir: str, data_dir: str, token: str = "", use_cache: bool = False) -> dict:
+    """比对本地文件与远程清单。
+
+    use_cache=True 供 API 使用：30 秒内复用结果，且并发请求串行化，
+    避免 GitHub raw 变慢时多个请求同时阻塞线程池。
+    """
+    if not use_cache:
+        return _check_hotfix_uncached(app_dir, data_dir, token)
+    key = (str(app_dir), str(data_dir), hashlib.sha256(token.encode()).hexdigest())
+    now = time.monotonic()
+    with _check_lock:
+        cached = _check_cache.get(key)
+        if cached and now - cached[0] < CHECK_CACHE_TTL:
+            return cached[1]
+        result = _check_hotfix_uncached(app_dir, data_dir, token)
+        _check_cache[key] = (time.monotonic(), result)
+        return result
 
 
 def _atomic_replace(path: str, data: bytes) -> None:

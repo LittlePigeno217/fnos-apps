@@ -420,12 +420,22 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
     @app.get("/api/update/check")
     async def update_check():
         token = config_store.github_token(store.load())
-        # 热更检查要拉远端清单（urllib 同步），丢线程池
-        return ok(
-            await asyncio.to_thread(
-                hotfix.check_hotfix, str(app_dir), str(data_path), token=token
+        # 热更检查要拉远端清单（urllib 同步），丢线程池；
+        # 缓存 + 串行化避免外网变慢时并发请求堆满线程池；超时直接返回，不长期挂起。
+        try:
+            result = await asyncio.wait_for(
+                asyncio.to_thread(
+                    hotfix.check_hotfix,
+                    str(app_dir),
+                    str(data_path),
+                    token=token,
+                    use_cache=True,
+                ),
+                timeout=30,
             )
-        )
+        except asyncio.TimeoutError:
+            return err(504, "hotfix_check_timeout", "检查更新超时，请稍后重试")
+        return ok(result)
 
     @app.post("/api/update/apply")
     async def update_apply(request: Request):

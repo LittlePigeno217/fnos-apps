@@ -400,5 +400,21 @@ class RestartStateTests(TempDirMixin):
         fetch.assert_not_called()
 
 
+class CheckCacheTests(unittest.TestCase):
+    def test_check_cache_reuses_result(self):
+        calls = []
+
+        def fake(*args, **kwargs):
+            calls.append(1)
+            return {"current_version": "1.0.0", "remote_version": "1.0.0"}
+
+        hotfix._check_cache.clear()
+        with mock.patch.object(hotfix, "_check_hotfix_uncached", side_effect=fake):
+            first = hotfix.check_hotfix("app", "data", use_cache=True)
+            second = hotfix.check_hotfix("app", "data", use_cache=True)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(first, second)
+
+
 if __name__ == "__main__":
     unittest.main()
