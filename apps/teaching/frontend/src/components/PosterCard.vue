@@ -297,4 +297,22 @@ const dlOff = computed(() => dlDisabled(props.dlState))
     animation-duration: 2s;
   }
 }
+
+/* 触屏命中区 ≥44px：视觉保持小胶囊，用透明伪元素向外扩展点击区，
+   不影响卡片排版（伪元素 absolute，不占文档流）。 */
+@media (pointer: coarse) {
+  .pcard-dl {
+    position: relative;
+  }
+  .pcard-dl::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 100%;
+    min-width: 44px;
+    height: 44px;
+    transform: translate(-50%, -50%);
+  }
+}
 </style>

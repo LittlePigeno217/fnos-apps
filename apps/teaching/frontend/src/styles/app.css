@@ -10,13 +10,23 @@
       铜绿 = 已完成/激活，琥珀 = 待办/促销，朱 = 危险。
    3. 番号是这套界面的「字」：窄体 + 等宽数字，构成目录行的节奏。
 
-   断点：
-     <768px    手机 / 飞牛内置小窗口 —— 底部索引条
-     768–1023  平板 —— 左侧图标栏
-     ≥1024     桌面 —— 左侧索引栏 + 限宽内容
+   断点表（全局布局只在 md/lg 切换；页内 xs/sm/xl/xxl 是局部列数微调，
+   粒度更细属正常。新增断点请先对照下表归入语义档，勿散落新魔数）：
+     档位     宽度         用途                              全局/页内
+     xs       <420        超窄手机，封面卡片再收一档           页内 360/400/420
+     sm       420–767     手机单栏，卡片 2–3 列               页内 560
+     md       768–1023    平板：底部条→左侧图标栏，卡片 3 列   全局 768 ✓
+     lg       1024–1279   桌面：左侧索引栏 + 限宽内容         全局 1024 ✓
+     xl       1280–1439   大屏：卡片 4 列                    页内 1300/1100
+     xxl      ≥1440       超大屏：卡片 5 列封顶，内容封顶 1680  ✓
+   注：CSS @media 条件不支持变量，断点值为固定数字；统一靠此表约束，
+       不强行把页内列数档并到全局断点，避免破坏已验证的多端布局。
    ============================================================================ */
 
 :root {
+  /* 默认深色：原生控件（滚动条 / 表单 / 下拉）跟随 */
+  color-scheme: dark;
+
   /* ---------- 层级（z-index）：统一在这里，避免「弹窗被盖住」 ---------- */
   --z-sticky: 100;
   --z-overlay: 200;
@@ -80,6 +90,11 @@
   --sh-2: 0 8px 24px rgba(0, 0, 0, 0.55);
   --sh-3: 0 24px 64px rgba(0, 0, 0, 0.7);
 
+  /* ---------- 玻璃层 / 遮罩：带透明度，不参与色板反转 ---------- */
+  --glass-1: rgba(14, 17, 20, 0.94);   /* 底部索引条 */
+  --glass-2: rgba(14, 17, 20, 0.92);   /* 顶栏 */
+  --scrim: rgba(6, 8, 10, 0.62);       /* 抽屉遮罩 */
+
   /* ---------- 字体 ---------- */
   /* 中文人文无衬线：正文、标题 */
   --font-ui: 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC',
@@ -118,6 +133,135 @@
 }
 
 /* ============================================================================
+   主题：深色为默认（上面的 :root 就是深色），浅色只在语义令牌层换值。
+   优先级：:root[data-theme] 手动覆盖 > 系统 prefers-color-scheme。
+   下面两块浅色令牌必须保持一致；改一处记得同步另一处。
+   ============================================================================ */
+
+/* 浅色令牌（系统浅色 + 未手动指定深色时生效） */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) {
+    color-scheme: light;
+
+    /* 色板：纸白底 + 墨色字 */
+    --ink: #efeae0;
+    --slate: #f9f6ef;
+    --paper: #1b1e21;
+    --verd: #2f7d6c;
+    --lamp: #a86a1f;
+    --signal: #ce5f66;
+
+    /* 背景层次：纸面 → 卡面 → 按钮面 */
+    --bg-0: var(--ink);
+    --bg-1: #f4f0e8;
+    --bg-2: var(--slate);
+    --bg-3: #ece6da;
+    --bg-4: #e2dccd;
+    --bg-hover: #e2dccd;
+
+    /* 文字 */
+    --tx-1: var(--paper);
+    --tx-2: #3f464b;
+    --tx-3: #6a7176;
+    --tx-4: #8b9298;
+
+    /* 强调 / 语义 */
+    --ac: var(--verd);
+    --ac-2: #3a9382;
+    --ac-dim: rgba(47, 125, 108, 0.14);
+    --ac-glow: rgba(47, 125, 108, 0.3);
+
+    --ok: #3f8a56;
+    --ok-dim: rgba(63, 138, 86, 0.14);
+    --warn: var(--lamp);
+    --warn-dim: rgba(168, 106, 31, 0.14);
+    --err: var(--signal);
+    --err-dim: rgba(206, 95, 102, 0.14);
+    --hot: var(--lamp);
+    --purple: #6f5fc0;
+
+    /* 分隔线 */
+    --bd: rgba(27, 30, 33, 0.12);
+    --bd-2: rgba(27, 30, 33, 0.24);
+    --line: rgba(27, 30, 33, 0.12);
+    --line-1: rgba(27, 30, 33, 0.18);
+
+    /* 阴影：纸面上的浅投影 */
+    --sh-1: 0 1px 2px rgba(40, 33, 20, 0.14);
+    --sh-2: 0 8px 24px rgba(40, 33, 20, 0.16);
+    --sh-3: 0 24px 64px rgba(40, 33, 20, 0.22);
+
+    /* 玻璃层 / 遮罩 */
+    --glass-1: rgba(239, 234, 224, 0.94);
+    --glass-2: rgba(239, 234, 224, 0.92);
+    --scrim: rgba(28, 24, 17, 0.38);
+  }
+}
+
+/* 手动指定浅色：任何系统偏好下都生效 */
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  /* 色板：纸白底 + 墨色字 */
+  --ink: #efeae0;
+  --slate: #f9f6ef;
+  --paper: #1b1e21;
+  --verd: #2f7d6c;
+  --lamp: #a86a1f;
+  --signal: #ce5f66;
+
+  /* 背景层次：纸面 → 卡面 → 按钮面 */
+  --bg-0: var(--ink);
+  --bg-1: #f4f0e8;
+  --bg-2: var(--slate);
+  --bg-3: #ece6da;
+  --bg-4: #e2dccd;
+  --bg-hover: #e2dccd;
+
+  /* 文字 */
+  --tx-1: var(--paper);
+  --tx-2: #3f464b;
+  --tx-3: #6a7176;
+  --tx-4: #8b9298;
+
+  /* 强调 / 语义 */
+  --ac: var(--verd);
+  --ac-2: #3a9382;
+  --ac-dim: rgba(47, 125, 108, 0.14);
+  --ac-glow: rgba(47, 125, 108, 0.3);
+
+  --ok: #3f8a56;
+  --ok-dim: rgba(63, 138, 86, 0.14);
+  --warn: var(--lamp);
+  --warn-dim: rgba(168, 106, 31, 0.14);
+  --err: var(--signal);
+  --err-dim: rgba(206, 95, 102, 0.14);
+  --hot: var(--lamp);
+  --purple: #6f5fc0;
+
+  /* 分隔线 */
+  --bd: rgba(27, 30, 33, 0.12);
+  --bd-2: rgba(27, 30, 33, 0.24);
+  --line: rgba(27, 30, 33, 0.12);
+  --line-1: rgba(27, 30, 33, 0.18);
+
+  /* 阴影：纸面上的浅投影 */
+  --sh-1: 0 1px 2px rgba(40, 33, 20, 0.14);
+  --sh-2: 0 8px 24px rgba(40, 33, 20, 0.16);
+  --sh-3: 0 24px 64px rgba(40, 33, 20, 0.22);
+
+  /* 玻璃层 / 遮罩 */
+  --glass-1: rgba(239, 234, 224, 0.94);
+  --glass-2: rgba(239, 234, 224, 0.92);
+  --scrim: rgba(28, 24, 17, 0.38);
+}
+
+/* 手动指定深色：显式声明，覆盖系统浅色 */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+/* ============================================================================
    基础
    ============================================================================ */
 
@@ -150,6 +294,24 @@ body {
   text-wrap: pretty;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* 主题切换过渡：只在关键大面积背景上启用。
+   首屏加载时 CSS transition 不触发，天然无闪烁；
+   跟随系统/手动切换时不留残色、不跳变。 */
+body,
+.tabbar,
+.topbar,
+.sheet-mask {
+  transition: background-color var(--t-mid) var(--ease), color var(--t-mid) var(--ease);
+}
+@media (prefers-reduced-motion: reduce) {
+  body,
+  .tabbar,
+  .topbar,
+  .sheet-mask {
+    transition: none;
+  }
 }
 
 #app {
@@ -270,7 +432,7 @@ img {
   padding-bottom: var(--safe-b);
   display: flex;
   align-items: stretch;
-  background: rgba(14, 17, 20, 0.94);
+  background: var(--glass-1);
   backdrop-filter: saturate(140%) blur(16px);
   -webkit-backdrop-filter: saturate(140%) blur(16px);
   border-top: 1px solid var(--bd);
@@ -343,7 +505,7 @@ img {
   align-items: center;
   gap: 10px;
   padding-inline: 16px;
-  background: rgba(14, 17, 20, 0.92);
+  background: var(--glass-2);
   backdrop-filter: saturate(140%) blur(16px);
   -webkit-backdrop-filter: saturate(140%) blur(16px);
   border-bottom: 1px solid var(--bd);
@@ -453,6 +615,13 @@ img {
   padding: 0 12px;
   font-size: var(--fs-footnote);
   border-radius: var(--r-s);
+}
+/* 触屏下命中区达标：桌面保持 32px 紧凑，coarse 抬到 44px */
+@media (pointer: coarse) {
+  .btn-sm {
+    height: var(--touch-min);
+    min-height: var(--touch-min);
+  }
 }
 
 /* ---------- 目录选择（输入框 + 浏览按钮） ---------- */
@@ -745,7 +914,7 @@ img {
 .sheet-mask {
   position: fixed;
   inset: 0;
-  background: rgba(6, 8, 10, 0.62);
+  background: var(--scrim);
   z-index: var(--z-popup);
   animation: fade-in var(--t-mid) var(--ease);
 }

@@ -1000,20 +1000,30 @@ function openFilm(m) {
 }
 .pk-kind {
   flex: 1;
-  min-height: 30px;
-  border: 1px solid var(--bd-2);
+  min-height: 32px;
+  border: 1px solid var(--bd);
   border-radius: var(--r-s);
   font-size: var(--fs-footnote);
-  color: var(--tx-2);
+  font-weight: 500;
+  color: var(--tx-3);
   background: transparent;
+  transition: color var(--t-fast), border-color var(--t-fast), background var(--t-fast);
 }
 .pk-kind.on {
-  border-color: var(--verd);
+  background: var(--ac-dim);
+  border-color: rgba(95, 179, 161, 0.5);
   color: var(--verd);
-  background: rgba(95, 179, 161, 0.1);
+  font-weight: 600;
 }
 .pk-kind:disabled {
   opacity: 0.5;
+}
+/* 触屏命中区达标：桌面保持 32px，coarse 抬到 44px */
+@media (pointer: coarse) {
+  .pk-kind {
+    min-height: var(--touch-min);
+    box-sizing: border-box;
+  }
 }
 .pk-search {
   padding: 12px 16px;
