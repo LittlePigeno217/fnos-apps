@@ -179,26 +179,26 @@ class P2VersionSplitTests(unittest.TestCase):
         c = config_store.default_config()
         self.assertEqual(c["version"], 1)
         self.assertEqual(c["schema_version"], 1)
-        self.assertEqual(c["release_version"], "1.0.0")
+        self.assertEqual(c["release_version"], "1.0.1")
         self.assertEqual(c["version"], c["schema_version"])
 
     def test_normalize_keeps_versions(self):
         out = config_store.normalize_config({"mediaRoot": "/x"})
         self.assertEqual(out["schema_version"], 1)
-        self.assertEqual(out["release_version"], "1.0.0")
+        self.assertEqual(out["release_version"], "1.0.1")
         self.assertEqual(out["version"], 1)
 
     def test_public_view_exposes_both(self):
         pub = config_store.public_config(config_store.default_config())
         self.assertEqual(pub["version"], 1)
         self.assertEqual(pub["schema_version"], 1)
-        self.assertEqual(pub["release_version"], "1.0.0")
+        self.assertEqual(pub["release_version"], "1.0.1")
 
     def test_lenient_read_backfills_versions(self):
         # 旧格式 config.json（只有 version=1）读入后应补齐新字段。
         out = config_store.normalize_config_lenient({"version": 1, "sites": []})
         self.assertEqual(out["schema_version"], 1)
-        self.assertEqual(out["release_version"], "1.0.0")
+        self.assertEqual(out["release_version"], "1.0.1")
 
 
 if __name__ == "__main__":

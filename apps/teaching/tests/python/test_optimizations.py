@@ -283,16 +283,16 @@ class AppDisplayNameTests(unittest.TestCase):
 
 
 class FunctionVersionLineTests(unittest.TestCase):
-    """功能版本固定为 1.0.0，且每段数字只能是 0-9。"""
+    """功能版本跟随 VERSION 单一事实源，且每段数字只能是 0-9。"""
 
     def setUp(self):
         self.root = Path(__file__).resolve().parents[2]
 
     def test_current_version(self):
         version = (self.root / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertEqual(version, "1.0.0")
+        self.assertEqual(version, "1.0.1")
         server = (self.root / "fnos/app/server/version.py").read_text(encoding='utf-8')
-        self.assertIn('VERSION = "1.0.0"', server)
+        self.assertIn('VERSION = "1.0.1"', server)
 
     def test_generator_rejects_two_digit_segments(self):
         import importlib.util

@@ -90,7 +90,7 @@ TIMEOUT = (6, 25)
 
 #: 榜单周期 / 分类的官网取值
 _PERIODS = {"day": "daily", "week": "weekly", "month": "monthly"}
-_KINDS = {"censored", "uncensored", "fc2"}
+_KINDS = {"censored", "uncensored", "western", "fc2"}
 
 #: 登录态文件（与 cli 的 auth.json 分开，互不干扰）
 _SESSION_FILE = "javdb-web.json"
