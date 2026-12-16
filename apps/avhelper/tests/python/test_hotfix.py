@@ -416,5 +416,31 @@ class CheckCacheTests(unittest.TestCase):
         self.assertEqual(first, second)
 
 
+    def test_check_falls_back_to_stale_cache_on_error(self):
+        calls = []
+        good = {"current_version": "1.0.0", "remote_version": "1.0.1"}
+
+        def fake(*args, **kwargs):
+            calls.append(1)
+            if len(calls) == 1:
+                return good
+            raise TimeoutError("read timed out")
+
+        hotfix._check_cache.clear()
+        with mock.patch.object(hotfix, "_check_hotfix_uncached", side_effect=fake), \
+                mock.patch.object(hotfix, "CHECK_CACHE_TTL", 0):
+            first = hotfix.check_hotfix("app", "data", use_cache=True)
+            second = hotfix.check_hotfix("app", "data", use_cache=True)
+        self.assertEqual(first, good)
+        self.assertEqual(second, good, "网络抖动时应回退到上次成功结果，而不是报错")
+        self.assertEqual(len(calls), 2)
+
+    def test_check_raises_when_no_cache_and_error(self):
+        hotfix._check_cache.clear()
+        with mock.patch.object(hotfix, "_check_hotfix_uncached", side_effect=TimeoutError("read timed out")):
+            with self.assertRaises(TimeoutError):
+                hotfix.check_hotfix("app", "data", use_cache=True)
+
+
 if __name__ == "__main__":
     unittest.main()

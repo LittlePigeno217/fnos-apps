@@ -308,7 +308,14 @@ def check_hotfix(app_dir: str, data_dir: str, token: str = "", use_cache: bool =
         cached = _check_cache.get(key)
         if cached and now - cached[0] < CHECK_CACHE_TTL:
             return cached[1]
-        result = _check_hotfix_uncached(app_dir, data_dir, token)
+        try:
+            result = _check_hotfix_uncached(app_dir, data_dir, token)
+        except Exception:
+            # 网络偶发抖动（GitHub raw 超时）时，宁可回退到最近一次成功结果，
+            # 也不要让用户在设置页看到「检查失败」。缓存只在内存里，进程重启即失效。
+            if cached:
+                return cached[1]
+            raise
         _check_cache[key] = (time.monotonic(), result)
         return result
 

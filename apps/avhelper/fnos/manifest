@@ -16,5 +16,5 @@ ctl_stop        = true
 micro_app       = true
 desc            = 媒体管理（9KG）是面向 fnOS 的自用工程资料与媒体任务管理应用，提供多源检索、元数据整理、下载任务推送与归档管理；后端 Python/FastAPI，前端 Vue3，支持应用内功能热更与自动重启。
 source          = thirdparty
-changelog = v0.0.4：检查更新遇网络超时/重启 502 自动重试；FPK 版本固定为 1.0.0。
+changelog = v0.0.5：检查更新拉取失败时回退上次结果 + 前端自动重试；FPK 版本固定为 1.0.0。
 checksum        =
