@@ -282,16 +282,16 @@ class AppDisplayNameTests(unittest.TestCase):
 
 
 class FunctionVersionLineTests(unittest.TestCase):
-    """功能版本固定为 0.0.3，且每段数字只能是 0-9。"""
+    """功能版本固定为 0.0.4，且每段数字只能是 0-9。"""
 
     def setUp(self):
         self.root = Path(__file__).resolve().parents[2]
 
     def test_current_version(self):
         version = (self.root / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertEqual(version, "0.0.3")
+        self.assertEqual(version, "0.0.4")
         server = (self.root / "fnos/app/server/version.py").read_text(encoding='utf-8')
-        self.assertIn('VERSION = "0.0.3"', server)
+        self.assertIn('VERSION = "0.0.4"', server)
 
     def test_generator_rejects_two_digit_segments(self):
         import importlib.util
@@ -299,7 +299,7 @@ class FunctionVersionLineTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("gen_runtime_manifest", script)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        self.assertIsNone(mod.validate_version_line("0.0.3"))
+        self.assertIsNone(mod.validate_version_line("0.0.4"))
         for bad in ("0.0.10", "0.10.0", "10.0.0"):
             self.assertIsNotNone(mod.validate_version_line(bad), bad)
 

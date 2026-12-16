@@ -415,7 +415,7 @@ async function reqRaw(path, { method = 'GET', body, timeout = 60000 } = {}) {
       throw new ApiError(`响应异常 (HTTP ${r.status})`, r.status)
     }
     if (!d || d.ok === false) {
-      throw new ApiError(d?.error?.message || d?.message || '请求失败', r.status)
+      throw new ApiError(d?.error?.message || d?.message || '请求失败', r.status, d?.error?.code || '')
     }
     return d.data
   } catch (e) {
@@ -432,7 +432,17 @@ function isTransientUpdateError(e) {
   const s = e?.status
   if (s === 0 || s === 502 || s === 503 || s === 504) return true
   const msg = String(e?.message || '')
-  return /HTTP 50\d|响应异常|请求超时|failed to fetch|networkerror/i.test(msg)
+  if (/HTTP 50\d|响应异常|请求超时|failed to fetch|networkerror/i.test(msg)) return true
+  // 后端偶发网络抖动：清单拉取超时 / 检查整体超时。这类重试一次通常就好。
+  // 但「清单格式错误」「令牌仅限主源」等确定性错误不重试。
+  const code = String(e?.code || '')
+  if (
+    (code === 'hotfix_failed' || code === 'hotfix_check_timeout') &&
+    /拉取.*清单|清单.*失败|timed?\s?out|超时|timeout/i.test(msg)
+  ) {
+    return true
+  }
+  return false
 }
 
 /** 检查更新专用：遇到临时故障自动退避重试，避免重启瞬间误报失败。 */
