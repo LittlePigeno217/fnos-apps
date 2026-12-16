@@ -6,7 +6,7 @@
 ## 1. 前提
 
 - 具备应用的可运行 Node 后端（`fnos/app/server/`）与前端（`fnos/app/ui/`）。
-- 了解双版本体系：FPK 版本（`fnos/manifest` `version`，当前 p115assistant/checkin 为 1.0.1、avhelper 固定 1.0.0，随 fpk 发布递增；当前发布模型=纯热更不走 fpk 升级）；功能版本（`VERSION` 文件）走热更递增。
+- 了解双版本体系：FPK 版本（`fnos/manifest` `version`，当前 p115assistant/checkin 为 1.0.1、teaching 固定 1.0.0，随 fpk 发布递增；当前发布模型=纯热更不走 fpk 升级）；功能版本（`VERSION` 文件）走热更递增。
 - 仓库已配置远程 `origin`（`https://github.com/LittlePigeno217/fnos-apps`），日常发布走 commit + push 到 `main`；发布通道约定见 architecture.md §6.2。
 
 ## 2. 脚手架
@@ -58,7 +58,7 @@ scripts/apps/<slug>/
 | 字段 | 值 |
 |---|---|
 | `appname` | = slug |
-| `version` | FPK 版本（取 manifest 实值，随 fpk 发布递增；当前发布模型=纯热更，维持 manifest 实值（p115assistant/checkin 1.0.1、avhelper 1.0.0）勿降级） |
+| `version` | FPK 版本（取 manifest 实值，随 fpk 发布递增；当前发布模型=纯热更，维持 manifest 实值（p115assistant/checkin 1.0.1、teaching 1.0.0）勿降级） |
 | `platform` | `all` |
 | `distributor_url` | `https://github.com/LittlePigeno217/fnos-apps`（当前统一仓库远端） |
 | `desktop_applaunchname` | `<slug>.main`（须与后端微应用名一致） |
@@ -113,9 +113,6 @@ git add -A && git commit
 
 ## 8. 界面设计
 
-- 新应用前端从脚手架生成的 Momo 风模板起步（`scripts/new-app.sh` 会把
-  `scripts/templates/momo-ui/` 下的 `index.html` 与 `momo-tokens.css` 复制到
-  `apps/<slug>/fnos/app/ui/`），在此基础上填充业务即可。
-- 设计 token 来源是 `shared/ui/momo-tokens.css`（脚手架副本在 `scripts/templates/momo-ui/`），
-  全项目只有这一份设计规范，严禁另起一套配色 / 圆角 / 字体 / 组件风格。
-- 权威规范见 [`apps/p115assistant/docs/momo-frontend-spec.md`](../apps/p115assistant/docs/momo-frontend-spec.md)。
+- 各应用前端可自主设计界面，不受统一风格约束。脚手架 `scripts/new-app.sh` 提供一套可选的 Momo 风起始模板（`index.html` + `momo-tokens.css`，源 `scripts/templates/momo-ui/`），可选用也可不用、可随意改。
+- 如需从模板起步，设计 token 在 `shared/ui/momo-tokens.css`（脚手架副本在 `scripts/templates/momo-ui/`），按需取用。
+- Momo 风仅作历史风格参考，见 [`apps/p115assistant/docs/momo-frontend-spec.md`](../apps/p115assistant/docs/momo-frontend-spec.md)（非强制）。

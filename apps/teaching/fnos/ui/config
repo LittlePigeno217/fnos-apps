@@ -1,0 +1,14 @@
+{
+    ".url": {
+        "teaching.main": {
+            "title": "教材管理",
+            "icon": "images/icon_{0}.png",
+            "type": "iframe",
+            "protocol": "",
+            "gatewayPrefix": "/app/teaching",
+            "gatewaySocket": "app.sock",
+            "url": "/app/teaching",
+            "allUsers": true
+        }
+    }
+}

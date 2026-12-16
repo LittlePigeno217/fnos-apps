@@ -9,12 +9,14 @@ app.tgz
 !*.env.example
 # meta.env 是构建合约/应用注册文件（非敏感），必须入库
 !**/meta.env
-# avhelper 运行时数据库/图片缓存不入库
-apps/avhelper/fnos/app/server/data/
+# teaching 运行时数据库/图片缓存不入库
+apps/teaching/fnos/app/server/data/
 
 # 备份
 Backups/
 backups/
+# OPS-1：编辑/部署时产生的定点备份文件不入库（回滚点仅留真机）
+*.bak-*
 
 # 系统/IDE
 .DS_Store

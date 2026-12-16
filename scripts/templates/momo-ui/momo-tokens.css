@@ -1,8 +1,8 @@
 /* ==========================================================================
- * momo-tokens.css —— fnos-apps 全项目唯一的基础设计 token 源（Momo 风）
+ * momo-tokens.css —— 一套基础设计 token（Momo 风），可选参考，非强制
  *
- * 权威规范：apps/p115assistant/docs/momo-frontend-spec.md（第 2 节配色表 / 第 3 节字体）
- * 地位：新应用前端必须引用本文件，全项目只此一份设计 token，严禁另起一套配色/圆角/字体。
+ * 风格参考：apps/p115assistant/docs/momo-frontend-spec.md（第 2 节配色表 / 第 3 节字体）
+ * 地位：全项目不设统一强制风格，本文件仅供参考，各应用可自主设计配色/圆角/字体。
  *
  * 约定：
  *   - 颜色一律写成 rgb 通道三元组（如 11 11 11），使用时以 rgb(var(--x) / alpha) 取用；

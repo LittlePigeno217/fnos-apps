@@ -1,0 +1,673 @@
+"""教材管理 功能热更新（不更新 FPK）。
+
+原理：运行时文件（server/、www/）属主为应用用户，进程可自行改写安装目录；
+配合 appcenter-cli（root 免凭据）或 trim-cli 会话触发系统级 stop/start，即可
+在不动应用中心安装通道的前提下完成功能更新。
+
+清单来源（信任根，无签名）：GitHub raw 的 runtime-manifest.json，固定主源，
+不接受镜像提供的清单；文件内容可走镜像，但一律用清单里的 sha256 校验。
+
+安全约束：
+- 清单路径白名单：仅 server/ 与 www/ 下的相对路径，禁止 .. / 绝对路径 / NUL。
+- 每个下载文件 sha256 必须匹配；不匹配换镜像重试一次，仍失败则整体回滚。
+- 重启命令全部为固定字符串 + 常量，不拼接任何用户输入。
+- creds 仅本次调用内存传递，绝不落盘、不写日志。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import urllib.parse
+import urllib.request
+
+import version
+
+REPO_OWNER = "LittlePigeno217"
+REPO_NAME = "fnos-apps"
+APP_NAME = "teaching"
+
+_DEFAULT_MANIFEST_URL = (
+    f"https://raw.githubusercontent.com/{REPO_OWNER}/{REPO_NAME}/main/apps/{APP_NAME}/runtime-manifest.json"
+)
+RAW_BASE = f"https://raw.githubusercontent.com/{REPO_OWNER}/{REPO_NAME}/main/apps/{APP_NAME}/fnos"
+
+MIRRORS = ("https://ghproxy.net/", "https://ghproxy.com/")
+ALLOWED_TOKEN_HOSTS = ("raw.githubusercontent.com",)
+RESTART_STATE_FILE = "hotfix-restart.json"
+FETCH_TIMEOUT = 10
+MANIFEST_MAX_BYTES = 2 * 1024 * 1024
+FILE_MAX_BYTES = 8 * 1024 * 1024
+VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
+SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+_UA = f"{APP_NAME}-hotfix/1.0"
+
+_apply_lock = threading.Lock()
+_check_lock = threading.Lock()
+_check_cache: dict[tuple[str, str, str], tuple[float, dict]] = {}
+CHECK_CACHE_TTL = 30
+
+
+class HotfixError(Exception):
+    pass
+
+
+def manifest_url() -> str:
+    return os.environ.get("TEACHING_MANIFEST_URL") or _DEFAULT_MANIFEST_URL
+
+
+def safe_rel(rel) -> str:
+    """白名单校验：仅 server/ 或 www/ 下的相对路径。"""
+    r = str(rel or "")
+    if not r.startswith("server/") and not r.startswith("www/"):
+        raise HotfixError(f"非法热更路径（不在白名单内）：{r}")
+    if os.path.isabs(r) or "\\" in r:
+        raise HotfixError(f"非法热更路径（绝对路径）：{r}")
+    for seg in r.split("/"):
+        if seg in ("..", ".", "") or "\x00" in seg:
+            raise HotfixError(f"非法热更路径（含危险片段）：{r}")
+    return r
+
+
+def raw_rel(install_rel: str) -> str:
+    """安装路径 → 仓库路径（server/ → app/server/，www/ → app/ui/）。"""
+    if install_rel.startswith("server/"):
+        return "app/server/" + install_rel[len("server/"):]
+    if install_rel.startswith("www/"):
+        return "app/ui/" + install_rel[len("www/"):]
+    return install_rel
+
+
+def is_sha256_hex(value) -> bool:
+    return isinstance(value, str) and bool(SHA_RE.match(value))
+
+
+def is_version(value) -> bool:
+    return isinstance(value, str) and bool(VERSION_RE.match(value))
+
+
+def _version_tuple(value: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in str(value).split("."))
+
+
+#: 单次请求允许的最大跳转次数（同主机 + 跨主机合计）。
+MAX_REDIRECTS = 5
+_REDIRECT_CODES = (301, 302, 303, 307, 308)
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """受限重定向：同主机跟随；跨主机剥离凭据后跟随；协议/次数受限。
+
+    为什么需要：urllib 默认的 HTTPRedirectHandler 会把原请求头（含
+    Authorization）原样带到跳转目标。GitHub raw 一旦被劫持/误配跳转到
+    别的主机，Bearer Token 就会明文送给第三方。这里在跳转时按主机判断，
+    跨主机一律丢掉 Authorization / Accept。
+    """
+
+    def __init__(self, max_redirects: int = MAX_REDIRECTS):
+        super().__init__()
+        self.max_redirects = max_redirects
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # 只接受 http(s)；file:/ftp:/data: 等直接拒绝
+        scheme = urllib.parse.urlsplit(newurl).scheme.lower()
+        if scheme not in ("http", "https"):
+            raise HotfixError("拒绝跳转到非 http(s) 地址")
+
+        # urllib 用 req.redirect_dict 记录跳转；累计超过上限直接拒绝
+        seen = getattr(req, "redirect_dict", {}) or {}
+        if sum(seen.values()) >= self.max_redirects:
+            raise HotfixError("跳转次数超限")
+
+        old_host = urllib.parse.urlsplit(req.full_url).hostname
+        new_host = urllib.parse.urlsplit(newurl).hostname
+        same_host = bool(old_host) and old_host == new_host
+
+        # 复制原头，跨主机时剔除敏感头
+        new_headers = dict(req.headers or {})
+        if not same_host:
+            new_headers.pop("Authorization", None)
+            new_headers.pop("Accept", None)
+
+        return urllib.request.Request(
+            newurl,
+            headers=new_headers,
+            origin_req_host=req.origin_req_host,
+            unverifiable=True,
+        )
+
+
+def _build_opener() -> urllib.request.OpenerDirector:
+    """build_opener + 受限重定向处理器（替换默认 HTTPRedirectHandler）。"""
+    return urllib.request.build_opener(_SafeRedirectHandler())
+
+
+def _open(req: urllib.request.Request, timeout: int = FETCH_TIMEOUT):
+    """发起请求；独立函数便于测试替换，不影响其它调用方的 urlopen。"""
+    return _build_opener().open(req, timeout=timeout)
+
+
+def _fetch(url: str, max_bytes: int, token: str = "") -> bytes:
+    """有界下载：超时 + 字节上限。token 非空时走 GitHub 私人仓库鉴权头。
+
+    跳转走 _SafeRedirectHandler：跨主机不携带令牌，非法协议/超次数直接失败。
+    """
+    headers = {"User-Agent": _UA, "Cache-Control": "no-cache"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+        headers["Accept"] = "application/vnd.github.raw+json"
+    req = urllib.request.Request(url, headers=headers)
+    with _open(req, FETCH_TIMEOUT) as resp:
+        if getattr(resp, "status", 200) >= 400:
+            raise HotfixError(f"HTTP {resp.status}")
+        data = resp.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise HotfixError("响应体超出上限")
+    return data
+
+
+def _bust(url: str) -> str:
+    return url + ("&" if "?" in url else "?") + f"t={int(time.time() * 1000)}"
+
+
+def _fetch_with_mirror(url: str, max_bytes: int, token: str = "") -> bytes:
+    """主源优先；失败才依次尝试镜像（串行，镜像不能抢先）。
+
+    token 非空时只请求主源：令牌绝不发给任何镜像（镜像会看到明文凭据）。
+    """
+    if token:
+        try:
+            return _fetch(url, max_bytes, token)
+        except Exception as exc:  # noqa: BLE001
+            raise HotfixError(f"下载失败：{exc}") from exc
+    last: Exception | None = None
+    for base in (None, *MIRRORS):
+        try:
+            return _fetch((base + url) if base else url, max_bytes)
+        except Exception as exc:  # noqa: BLE001 - 记录最后一次错误后继续
+            last = exc
+    raise HotfixError(f"下载失败：{last}")
+
+
+def _fetch_from_mirrors(url: str, max_bytes: int) -> bytes:
+    """仅走镜像：主源 sha 不匹配时用，避免反复命中 CDN 旧缓存。"""
+    last: Exception | None = None
+    for base in MIRRORS:
+        try:
+            return _fetch(base + url, max_bytes)
+        except Exception as exc:  # noqa: BLE001
+            last = exc
+    raise HotfixError(f"镜像下载失败：{last}")
+
+
+def fetch_manifest(token: str = "") -> dict:
+    """拉取并严格校验远程清单（仅主源，不走镜像）。"""
+    url = _bust(manifest_url())
+    if token and (urllib.parse.urlsplit(url).hostname or "") not in ALLOWED_TOKEN_HOSTS:
+        raise HotfixError("令牌仅允许发送至 GitHub raw 主源")
+    try:
+        buf = _fetch(url, MANIFEST_MAX_BYTES, token)
+    except HotfixError:
+        raise
+    except Exception as first_exc:  # noqa: BLE001 - 清单仍只走主源，超时重试一次
+        try:
+            buf = _fetch(_bust(manifest_url()), MANIFEST_MAX_BYTES, token)
+        except Exception as second_exc:  # noqa: BLE001
+            raise HotfixError(f"拉取热更清单失败：{first_exc}") from second_exc
+    try:
+        manifest = json.loads(buf.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HotfixError("清单解析失败") from exc
+    if not isinstance(manifest, dict):
+        raise HotfixError("清单格式错误（根节点）")
+    if not is_version(manifest.get("version")):
+        raise HotfixError("清单格式错误（version 需为 x.y.z）")
+    files = manifest.get("files")
+    if not isinstance(files, dict) or not files:
+        raise HotfixError("清单格式错误（files）")
+    for rel, info in files.items():
+        safe_rel(rel)
+        if not isinstance(info, dict) or not is_sha256_hex(info.get("sha256")):
+            raise HotfixError(f"清单字段非法（sha256）：{rel}")
+        size = info.get("size")
+        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+            raise HotfixError(f"清单字段非法（size）：{rel}")
+    return manifest
+
+
+def sha256_file(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _local_version(data_dir: str) -> str:
+    """本地已应用的功能版本：优先数据目录 runtime-manifest.json，回退运行中常量。"""
+    try:
+        with open(os.path.join(data_dir, "runtime-manifest.json"), "r", encoding="utf-8") as fh:
+            saved = json.load(fh)
+        if isinstance(saved, dict) and is_version(saved.get("version")):
+            return saved["version"]
+    except (OSError, ValueError):
+        pass
+    return version.VERSION
+
+
+def _diff(manifest: dict, app_dir: str) -> list[dict]:
+    changed = []
+    for rel, info in manifest["files"].items():
+        rel = safe_rel(rel)
+        path = os.path.join(app_dir, rel)
+        try:
+            current = sha256_file(path)
+        except OSError:
+            current = ""
+        if current != info["sha256"]:
+            changed.append({"rel": rel, "size": info["size"], "sha256": info["sha256"]})
+    return changed
+
+
+def _check_hotfix_uncached(app_dir: str, data_dir: str, token: str = "") -> dict:
+    """真正执行远程清单比对；不做缓存。"""
+    manifest = fetch_manifest(token)
+    changed = _diff(manifest, app_dir)
+    current = _local_version(data_dir)
+    return {
+        "current_version": current,
+        "remote_version": manifest["version"],
+        "changed": changed,
+        "up_to_date": len(changed) == 0,
+        "pending_restart": pending_restart(data_dir),
+    }
+
+
+def check_hotfix(app_dir: str, data_dir: str, token: str = "", use_cache: bool = False) -> dict:
+    """比对本地文件与远程清单。
+
+    use_cache=True 供 API 使用：30 秒内复用结果，且并发请求串行化，
+    避免 GitHub raw 变慢时多个请求同时阻塞线程池。
+    """
+    if not use_cache:
+        return _check_hotfix_uncached(app_dir, data_dir, token)
+    key = (str(app_dir), str(data_dir), hashlib.sha256(token.encode()).hexdigest())
+    now = time.monotonic()
+    with _check_lock:
+        cached = _check_cache.get(key)
+        if cached and now - cached[0] < CHECK_CACHE_TTL:
+            return cached[1]
+        try:
+            result = _check_hotfix_uncached(app_dir, data_dir, token)
+        except Exception:
+            # 网络偶发抖动（GitHub raw 超时）时回退到最近一次成功结果，但打上
+            # stale 标记，让界面能提示"检查失败，显示的是上次结果"，不再把
+            # 兜底结果伪装成"已是最新"掩盖失败（P2-10）。缓存仅内存，进程重启即失效。
+            if cached:
+                stale = dict(cached[1])  # 复制，避免污染缓存中的正常结果
+                stale["stale"] = True
+                return stale
+            raise
+        _check_cache[key] = (time.monotonic(), result)
+        return result
+
+
+def _atomic_replace(path: str, data: bytes) -> None:
+    directory = os.path.dirname(path) or "."
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".hotfix-", suffix=".tmp", dir=directory)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _backup(app_dir: str, data_dir: str, rels: list[str]) -> str:
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup_dir = os.path.join(data_dir, "patches", "backup", stamp)
+    for rel in rels:
+        src = os.path.join(app_dir, rel)
+        if not os.path.isfile(src):
+            continue
+        dst = os.path.join(backup_dir, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(src, dst)
+    return backup_dir
+
+
+def _rollback(app_dir: str, backup_dir: str, rels: list[str]) -> list[str]:
+    rolled = []
+    for rel in rels:
+        dst = os.path.join(app_dir, rel)
+        bak = os.path.join(backup_dir, rel)
+        try:
+            if os.path.isfile(bak):
+                shutil.copy2(bak, dst)
+            elif os.path.exists(dst):
+                os.unlink(dst)
+            rolled.append(rel)
+        except OSError:
+            pass
+    return rolled
+
+
+def _download_verified(rel: str, expected_sha: str, token: str = "") -> bytes:
+    if token and (urllib.parse.urlsplit(RAW_BASE).hostname or "") not in ALLOWED_TOKEN_HOSTS:
+        raise HotfixError("令牌仅允许发送至 GitHub raw 主源")
+    url = _bust(f"{RAW_BASE}/{raw_rel(rel)}")
+    data = _fetch_with_mirror(url, FILE_MAX_BYTES, token)
+    if _sha256_bytes(data) != expected_sha:
+        # CDN 传播窗口：清单与文件异步传播时可能短暂不一致 → 这次只走镜像，不重试旧主源
+        data = _fetch_from_mirrors(url, FILE_MAX_BYTES)
+    if _sha256_bytes(data) != expected_sha:
+        raise HotfixError(f"SHA-256 校验失败：{rel}（CDN 缓存未同步，请稍后重试）")
+    return data
+
+
+def apply_hotfix(app_dir: str, data_dir: str, creds: dict | None = None, token: str = "") -> dict:
+    """下载变更文件并原子替换，然后触发自动重启。"""
+    if not _apply_lock.acquire(timeout=5):
+        return {"success": False, "applied": [], "message": "已有热更任务在执行", "restarting": False, "version": ""}
+    try:
+        manifest = fetch_manifest(token)
+        # 版本单调性：远端版本低于本地 = 降级，拒绝（防止清单被回滚/误发）
+        remote_version = manifest["version"]
+        local_version = _local_version(data_dir)
+        if _version_tuple(remote_version) < _version_tuple(local_version):
+            raise HotfixError(
+                f"远端版本低于本地，拒绝降级（本地 v{local_version}，远端 v{remote_version}）"
+            )
+        changed = _diff(manifest, app_dir)
+        if not changed:
+            return {
+                "success": True,
+                "applied": [],
+                "message": "已是最新功能版本",
+                "restarting": False,
+                "version": manifest["version"],
+            }
+        backup_dir = _backup(app_dir, data_dir, [item["rel"] for item in changed])
+        applied: list[str] = []
+        try:
+            for item in changed:
+                data = _download_verified(item["rel"], item["sha256"], token)
+                _atomic_replace(os.path.join(app_dir, item["rel"]), data)
+                applied.append(item["rel"])
+        except Exception as exc:  # noqa: BLE001 - 失败回滚后统一报错
+            rolled = _rollback(app_dir, backup_dir, applied)
+            raise HotfixError(f"热更失败，已回滚 {len(rolled)} 个文件：{exc}") from exc
+
+        try:
+            _atomic_replace(
+                os.path.join(data_dir, "runtime-manifest.json"),
+                json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"),
+            )
+        except Exception as exc:  # noqa: BLE001 - 清单写失败也要回滚已替换文件
+            rolled = _rollback(app_dir, backup_dir, applied)
+            raise HotfixError(f"写入版本清单失败，已回滚 {len(rolled)} 个文件：{exc}") from exc
+
+        restart_ok, restart_reason = _restart(data_dir, creds, version=manifest["version"])
+        if restart_ok:
+            return {
+                "success": True,
+                "applied": applied,
+                "message": f"功能已更新并自动重启（v{manifest['version']}，{len(applied)} 文件）",
+                "restarting": True,
+                "version": manifest["version"],
+            }
+        return {
+            "success": True,
+            "applied": applied,
+            "message": f"功能已更新，但自动重启未生效（{restart_reason}）；可稍后在关于页点「重试重启」",
+            "restarting": False,
+            "version": manifest["version"],
+        }
+    finally:
+        _apply_lock.release()
+
+
+def _appcenter_cli() -> str:
+    for path in ("/usr/local/bin/appcenter-cli", "/usr/trim/bin/appcenter-cli"):
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return ""
+
+
+def _trim_cli() -> str:
+    for path in ("/usr/local/bin/trim-cli", "/usr/bin/trim-cli"):
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return ""
+
+
+def _secure_unlink(path: str) -> None:
+    """覆盖后删除临时文件（凭据文件用）。"""
+    try:
+        size = os.path.getsize(path)
+        with open(path, "r+b", buffering=0) as fh:
+            fh.write(b"\x00" * size)
+            fh.flush()
+            os.fsync(fh.fileno())
+    except OSError:
+        pass
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def _trim_cli_login(trim: str, base_args: list[str], run, data_dir: str, creds: dict) -> bool:
+    """用 fnOS 凭据建立 trim-cli 会话。
+
+    密码绝不出现在 argv / env 值 / 日志 / 异常文案里：
+      1. 写 0600 临时凭据文件，经环境变量 TRIM_CLI_CREDENTIALS_FILE 传给子进程；
+         优先尝试 `--credentials-file <path>` 参数。
+      2. 该参数不被支持时，退回 stdin 交互（input="用户名\\n密码\\n"）。
+      3. 无论成败，凭据文件立即覆盖并删除。
+    """
+    username = str(creds.get("username") or "")
+    password = str(creds.get("password") or "")
+    if not username or not password:
+        return False
+
+    cred_dir = os.path.join(data_dir, "trimclip")
+    os.makedirs(cred_dir, mode=0o700, exist_ok=True)
+    fd, cred_path = tempfile.mkstemp(prefix=".cred-", suffix=".json", dir=cred_dir)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({"username": username, "password": password}, fh)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(cred_path, 0o600)
+
+        # 方案一：--credentials-file（凭据只在文件里，argv 不含密码）
+        with_file = run(
+            base_args + ["login", "--credentials-file", cred_path],
+            env_extra={"TRIM_CLI_CREDENTIALS_FILE": cred_path},
+        )
+        if with_file.returncode == 0:
+            return True
+
+        # 方案二：stdin 交互输入（密码只在管道里）
+        stdin_input = f"{username}\n{password}\n"
+        with_stdin = run(
+            base_args + ["login"],
+            env_extra={"TRIM_CLI_CREDENTIALS_FILE": cred_path},
+            stdin_input=stdin_input,
+        )
+        return with_stdin.returncode == 0
+    except (subprocess.SubprocessError, OSError):
+        return False
+    finally:
+        _secure_unlink(cred_path)
+
+
+def _restart_state_path(data_dir: str) -> str:
+    return os.path.join(data_dir, RESTART_STATE_FILE)
+
+
+def _write_restart_state(data_dir: str, state: str, version: str = "", reason: str = "") -> None:
+    payload = {
+        "state": state,
+        "version": version,
+        "reason": reason,
+        "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    }
+    _atomic_replace(
+        _restart_state_path(data_dir),
+        json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+    )
+
+
+def pending_restart(data_dir: str) -> dict | None:
+    """读取上次自动重启未完成的状态，供 check 接口回显。"""
+    try:
+        with open(_restart_state_path(data_dir), encoding="utf-8") as fh:
+            obj = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if isinstance(obj, dict) and obj.get("state") in ("pending", "failed") and is_version(str(obj.get("version", ""))):
+        return obj
+    return None
+
+
+def _restart(data_dir: str, creds: dict | None, version: str = "") -> tuple[bool, str]:
+    """优先 appcenter-cli，回退 trim-cli；结果写入状态文件供下次检查读取。"""
+    _write_restart_state(data_dir, "pending", version)
+    cli = _appcenter_cli()
+    if cli:
+        state_path = _restart_state_path(data_dir)
+        sock = f"/vol1/@appcenter/{APP_NAME}/app.sock"
+        probe = f'curl -sf --unix-socket {sock} -H "X-Teaching-UI: 1" http://localhost/api/health >/dev/null 2>&1'
+        script = (
+            f'"{cli}" stop {APP_NAME} >/dev/null 2>&1; sleep 2; '
+            f'"{cli}" start {APP_NAME} >/dev/null 2>&1; '
+            f'ok=0; for i in 1 2 3 4 5 6; do if {probe}; then ok=1; break; fi; sleep 2; done; '
+            f'if [ "$ok" -eq 0 ]; then s=$("{cli}" status {APP_NAME} 2>/dev/null | tr -d "\r"); '
+            f'[ "$s" = "running" ] && ok=1; fi; '
+            f'if [ "$ok" -eq 1 ]; then printf \'{{"state":"ok","version":"%s"}}\n\' "{version}" > "{state_path}"; '
+            f'else printf \'{{"state":"failed","version":"%s","reason":"health-check-failed"}}\n\' "{version}" > "{state_path}"; fi'
+        )
+        try:
+            # detached：stop 会杀掉本进程，脚本由 appcenter 后台服务保留；子进程独立于进程组
+            subprocess.Popen(
+                ["/bin/sh", "-c", script],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
+        except OSError as exc:
+            _write_restart_state(data_dir, "failed", version, "appcenter-cli 启动失败")
+            return False, f"appcenter-cli 启动失败：{exc}"
+        # 在 asyncio.to_thread 里等待，不阻塞事件循环
+        deadline = time.time() + 22
+        while time.time() < deadline:
+            try:
+                with open(state_path, encoding="utf-8") as fh:
+                    obj = json.load(fh)
+                if obj.get("state") == "ok":
+                    return True, "appcenter-cli"
+                if obj.get("state") == "failed":
+                    return False, "appcenter-cli 重启后健康检查未通过"
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.5)
+        return False, "appcenter-cli 重启结果未确认"
+
+    trim = _trim_cli()
+    if not trim:
+        _write_restart_state(data_dir, "failed", version, "未找到 appcenter-cli / trim-cli")
+        return False, "未找到 appcenter-cli / trim-cli"
+
+    env = dict(os.environ)
+    session_dir = os.path.join(data_dir, "trimclip")
+    os.makedirs(session_dir, mode=0o700, exist_ok=True)
+    env.update({"HOME": env.get("HOME", f"/vol1/@apphome/{APP_NAME}"), "TRIM_CLI_CONFIG_DIR": session_dir, "TRIM_CLI_SESSION_STORAGE": "file"})
+    base_args = [trim, "--host", "127.0.0.1", "--port", "53892", "--scheme", "ws", "--allow-insecure-ws", "--profile", "app"]
+
+    def run(
+        args: list[str],
+        timeout: int = 25,
+        env_extra: dict | None = None,
+        stdin_input: str | None = None,
+    ) -> subprocess.CompletedProcess:
+        run_env = dict(env)
+        if env_extra:
+            run_env.update(env_extra)
+        return subprocess.run(
+            args,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=run_env,
+            input=stdin_input,
+            check=False,
+        )
+
+    session_ok = False
+    try:
+        probe = run(base_args + ["app", "list"])
+        session_ok = probe.returncode == 0 and "saved session is required" not in (probe.stderr or "")
+    except (subprocess.SubprocessError, OSError):
+        session_ok = False
+
+    if not session_ok:
+        if not creds or not creds.get("username") or not creds.get("password"):
+            _write_restart_state(data_dir, "failed", version, "trim-cli 会话不可用且未提供 fnOS 凭据")
+            return False, "trim-cli 会话不可用且未提供 fnOS 凭据"
+        session_ok = _trim_cli_login(trim, base_args, run, data_dir, creds)
+        creds = None  # 仅本次内存使用，不保留
+    if not session_ok:
+        _write_restart_state(data_dir, "failed", version, "trim-cli 登录失败")
+        return False, "trim-cli 登录失败：会话不可用或 fnOS 凭据校验失败，请检查后重试"
+
+    try:
+        result = run(base_args + ["app", "restart", APP_NAME, "--yes"])
+    except (subprocess.SubprocessError, OSError) as exc:
+        _write_restart_state(data_dir, "failed", version, "trim-cli 重启失败")
+        return False, f"trim-cli 重启失败：{exc}"
+    ok = result.returncode == 0
+    _write_restart_state(data_dir, "ok" if ok else "failed", version, "" if ok else "trim-cli 返回非零")
+    return ok, ("trim-cli" if ok else f"trim-cli 重启返回 {result.returncode}")
+
+
+def restart_apply(data_dir: str, creds: dict | None = None) -> dict:
+    """仅重试自动重启（上次更新已完成但重启失败时使用）。"""
+    if not _apply_lock.acquire(timeout=5):
+        return {"success": False, "restarting": False, "message": "已有热更任务在执行"}
+    try:
+        state = pending_restart(data_dir)
+        if not state:
+            return {"success": False, "restarting": False, "message": "没有待重启的更新"}
+        version = str(state.get("version", ""))
+        ok, reason = _restart(data_dir, creds, version=version)
+        return {
+            "success": ok,
+            "restarting": ok,
+            "version": version,
+            "message": "已重新触发重启" if ok else f"重启重试失败：{reason}",
+        }
+    finally:
+        _apply_lock.release()

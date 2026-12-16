@@ -1,6 +1,6 @@
 # fnos-apps 仓库规范（AI 协作）
 
-本仓库是 115网盘助手（p115assistant）、签到工具（checkin）与 媒体管理器（9KG）（avhelper）的 fnOS 应用统一维护仓库，
+本仓库是 115网盘助手（p115assistant）、签到工具（checkin）与 教材管理（teaching）的 fnOS 应用统一维护仓库，
 由 `scripts/update.sh` 统一引擎驱动。结构权威文档见 `docs/architecture.md`。
 受 WorkSpace 根项目规则（`~/WorkSpace/AGENTS.md`）约束。
 
@@ -10,20 +10,17 @@
 `docs/fnnas-app-requirements.md`（归纳自官方文档镜像 `~/WorkSpace/Projects/fnnas-docs`，每日自动同步）。
 本文件或 `docs/architecture.md` 与之冲突时，**以官方要求归纳为准**。
 
-## 界面设计规范（唯一，强制）
+## 界面设计
 
-全项目所有应用的界面设计**只有一份规范**：Momo 风，权威文档为
-`apps/p115assistant/docs/momo-frontend-spec.md`（深色优先、克制的信息密度、等宽数据、
-细分隔线、4px 栅格、低对比层次；配色 / 字体 / 间距 / 组件外观一律以此为准）。
+全项目**不设统一的强制界面风格**，各应用可按自身定位自主设计配色、圆角、字号与组件风格。
 
-- **新开发的应用界面必须对齐 Momo 风**，严格遵循这份规范，从设计 token、组件样式到交互层级都不得另起一套。
-- **严禁再使用另外的设计**：不得为新应用新建独立的设计规范 / 设计系统，不得引入其他 UI 风格体系（另一套配色、圆角、阴影、字号梯度或第三方组件风格）去覆盖或偏离 Momo 风。
-- 既有 `apps/p115assistant/docs/design-system.md` 只是 Momo 风在 p115assistant 上的**落地细则与术语 / 测试契约**，不是第二套设计；新应用不得照它复制出独立规范。
-- 规范未覆盖的场景，按 Momo 的设计语言推导，而不是引入新模式；拿不准时以 Momo 规范原文为准。
+- `apps/p115assistant/docs/momo-frontend-spec.md` 记录了一套 Momo 风设计语言，现作为**可选的历史风格参考**，不再强制；既有 Momo 风应用可继续沿用，新应用也可完全不采用。
+- 各应用自身的设计规范（如 `apps/p115assistant/docs/design-system.md`）由该应用自行维护，只约束该应用自身，不构成全项目统一规范。
+- 已有应用若要重构界面，不受 Momo 风限制，可按目标场景（不同分辨率、人性化交互）自由设计。
 
 ## 仓库边界
 
-- **本仓库是活跃统一开发仓库**（115网盘助手 p115assistant、签到工具 checkin、媒体管理器 9KG avhelper 的统一维护点），可正常修改、提交、推送。
+- **本仓库是活跃统一开发仓库**（115网盘助手 p115assistant、签到工具 checkin、教材管理 teaching 的统一维护点），可正常修改、提交、推送。
 - 旧仓归档已清理；如需追溯旧版本，见 git 历史。
 - GitHub 远端：`LittlePigeno217/fnos-apps`（默认分支 main）。发布需用户显式确认。
 
@@ -35,7 +32,7 @@ fnos-apps/
 │   ├── VERSION             # 功能版本单一事实源（--bump 递增）
 │   ├── runtime-manifest.json # 热更清单（gen_runtime_manifest.py 生成，不手工改）
 │   └── fnos/
-│       ├── manifest        # appname/display_name/version(=FPK 版本，取 manifest 实值：p115assistant/checkin 1.0.1、avhelper 1.0.0；纯热更模型稳定不递增，见下)/...
+│       ├── manifest        # appname/display_name/version(=FPK 版本，取 manifest 实值：p115assistant/checkin 1.0.1、teaching 1.0.0；纯热更模型稳定不递增，见下)/...
 │       ├── app/server/     # 后端运行时（打包进 app.tgz → server/）
 │       ├── app/ui/         # 前端运行时（打包进 app.tgz → www/）
 │       ├── ui/             # 桌面入口配置（config + images）
@@ -67,7 +64,7 @@ fnos-apps/
 
 | 版本 | 位置 | 语义 | 变化时机 |
 |---|---|---|---|
-| FPK 版本 | `fnos/manifest` `version` | fnOS 安装/升级包版本 | `p115assistant`/`checkin` 为 1.0.1；`avhelper` 固定 1.0.0；发布模型=纯热更（不走 fpk 升级）。若未来启用 fpk 升级通道，按官方语义随发布递增（勿降级） |
+| FPK 版本 | `fnos/manifest` `version` | fnOS 安装/升级包版本 | `p115assistant`/`checkin` 为 1.0.1；`teaching` 固定 1.0.0；发布模型=纯热更（不走 fpk 升级）。若未来启用 fpk 升级通道，按官方语义随发布递增（勿降级） |
 | 功能版本 | `apps/<app>/VERSION` + 热更清单 `version` | 应用「关于」页显示的功能版本 | **每次功能热更发布递增** |
 
 - 版本号不接受 `.10+` 段：`gen_runtime_manifest.py` 直接拒绝 patch ≥10；超标时应进位到
@@ -118,23 +115,16 @@ git push origin main
 - UI 资源：`/vol1/@appcenter/<app>/ui/`；后端 API：Unix socket `/vol1/@appcenter/<app>/app.sock`
 - 打开应用 404 排查：网关以 `/app/<app>` 前缀转发，后端须剥离前缀（main.js handle）
 
-## 代码改动默认委托 claude
+## 代码改动
 
-本仓库（含 `.git`）的**代码改动**默认委托 claude 执行，不直接编辑文件。
+本仓库（含 `.git`）的代码改动**不强制委托**，由 Hermes **自主判断**处理方式，无需逐次询问用户：
 
-```bash
-claude --title "<一句话简述>" "<完整任务描述>"
-```
+- 简单、局部、需精确控制的改动（文档、单行小修、配置、方案已明确的小改）：Hermes 直接编辑文件。
+- 体量大、可整体交接的任务（如前端整体重构、批量改造）：Hermes 可自主决定把任务**直接交给本机 claude（Claude Code CLI）**执行；不经 paseo，也不必先征得用户同意。
 
-**例外（自己做，不委托）**：只读操作（查看、搜索、`git status/log/diff/show`）；单行小修；本仓库之外的文件。
+本机 claude 调用：`claude "<完整任务描述>"`（当前版本无 `--title` 参数，`--title` 会报 unknown option）；需要异步时放后台运行、完成后回收结果。委派前写清验收标准。
 
-**委托要点**：
-
-- 异步：命令立即返回，任务在 paseo 后台跑；完成后结果作为新一轮消息回报，期间自动推送进度
-- 要当场拿结果：`PASEO_DELEGATE_WAIT=1 claude --title X --timeout 150 "…"`
-- 任务落点 = 当前工作目录（`$PWD`），不用传 `--cwd`
-- 提示词写清**验收标准**，并要求子代理按 `===DELEGATE-REPORT===` 契约输出结论
-- 查看任务：`paseo ls --json` / `paseo logs <id> -f`
+README、规范文档、单行小修等也都可以直接改。涉及 NAS 运行文件的改动仍遵守下方「纪律与安全」。
 
 ## 纪律与安全
 

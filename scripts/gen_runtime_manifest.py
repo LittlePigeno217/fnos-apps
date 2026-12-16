@@ -98,7 +98,7 @@ def sync_source_literals(version, slug, version_env):
             re.compile(r'id="appVersion">v[0-9.]*</span>'),
             f'id="appVersion">v{version}</span>',
         ),
-        # Python 后端应用（如 avhelper）：VERSION = "x.y.z"；文件不存在则跳过，不影响旧应用
+        # Python 后端应用（如 teaching）：VERSION = "x.y.z"；文件不存在则跳过，不影响旧应用
         ("app/server/version.py", re.compile(r'VERSION = "[0-9.]*"'), f'VERSION = "{version}"'),
     ]
     for rel, rule, repl in targets:

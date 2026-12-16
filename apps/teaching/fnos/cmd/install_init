@@ -1,0 +1,20 @@
+#!/bin/sh
+# 教材管理 安装初始化：安装应用文件前执行。
+# 只校验 python3 是否存在（依赖 python312），缺失仅告警不阻断安装。
+set -u
+
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
+
+if ! command -v python3 >/dev/null 2>&1; then
+  for cand in \
+    "$TRIM_APPDEST/.runtime/python312/bin/python3" \
+    /vol*/@appcenter/python312/bin/python3 \
+    /opt/python312/bin/python3; do
+    if [ -x "$cand" ]; then
+      exit 0
+    fi
+  done
+  echo "未检测到 python3（依赖 python312），Teaching 可能无法运行。" > "${TRIM_TEMP_LOGFILE:-/tmp/teaching-install.err}"
+  # 仅告警，不阻断安装（start 阶段 cmd/main 会再校验并报错）
+fi
+exit 0

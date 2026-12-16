@@ -1,7 +1,7 @@
 # fnos-apps
 
 面向飞牛 fnOS 的第三方应用统一维护仓库。本仓库为 115网盘助手（p115assistant）、签到工具（checkin）
-与 媒体管理器（9KG）（avhelper，内部 slug 保持兼容）的统一维护落点（原 FnOS-APP 仓库已并入；旧仓归档已清理，如需追溯见 git 历史），
+与 教材管理（teaching，内部 slug 保持兼容）的统一维护落点（原 FnOS-APP 仓库已并入；旧仓归档已清理，如需追溯见 git 历史），
 由**一份统一更新引擎** `scripts/update.sh` 维护所有应用的构建与热更清单。
 
 > **重要免责声明**：本项目基于逆向方式实现，仅供学习、研究、个人实验和内部验证使用，不提供任何商业授权或可用性保证。完整条款见 [`docs/DISCLAIMER.md`](docs/DISCLAIMER.md)（使用前必读）。
@@ -18,10 +18,10 @@
 |---|---|---|---|---|
 | [115网盘助手](apps/p115assistant/) | `p115assistant` | 以 `VERSION` 为准 | micro_app（原生） | 115 网盘浏览/上传/STRM/签到/302取链 |
 | [自用签到](apps/checkin/) | `checkin` | 以 `VERSION` 为准 | micro_app（原生） | 多站点自动签到工具 |
-| [媒体管理器（9KG）](apps/avhelper/) | `avhelper` | 以 `VERSION` 为准 | micro_app / Python+Vue3 | 工程资料与媒体任务管理、多源检索、下载推送与刮削归档 |
+| [教材管理](apps/teaching/) | `teaching` | 以 `VERSION` 为准 | micro_app / Python+Vue3 | 工程资料与媒体任务管理、多源检索、下载推送与刮削归档 |
 
 功能版本单一事实源 = `apps/<slug>/VERSION`。FPK 安装包版本以各应用 `fnos/manifest` 为准：
-`p115assistant`、`checkin` 当前为 `1.0.1`，`avhelper` 固定为 `1.0.0`。功能更新优先走应用内热更，
+`p115assistant`、`checkin` 当前为 `1.0.1`，`teaching` 固定为 `1.0.0`。功能更新优先走应用内热更，
 FPK 仅在需要变更安装骨架或运行时依赖时递增。
 
 ## 目录布局
@@ -52,7 +52,7 @@ fnos-apps/
 ./scripts/update.sh list          # 列出应用
 ./scripts/update.sh p115assistant # 构建单个应用 → dist/p115assistant_<fpk_version>_all.fpk
 ./scripts/update.sh checkin       # 构建单个应用 → dist/checkin_<fpk_version>_all.fpk
-./scripts/update.sh avhelper      # 构建单个应用 → dist/avhelper_<fpk_version>_all.fpk
+./scripts/update.sh teaching      # 构建单个应用 → dist/teaching_<fpk_version>_all.fpk
 ./scripts/update.sh all           # 构建全部
 ```
 

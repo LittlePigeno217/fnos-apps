@@ -1,0 +1,423 @@
+<script setup>
+/**
+ * 应用根组件。
+ *
+ * 导航结构随窗口宽度变化（同一份 DOM，纯 CSS 切换）：
+ *   <768px    底部索引条
+ *   768–1023  左侧图标栏
+ *   ≥1024     左侧索引栏（品牌 + 两字标签）
+ *
+ * ⚠️ 导航必须是 .app-body 的唯一兄弟节点，且排在它前面 ——
+ *    桌面 row 布局下，三个平级节点会被当成三列，内容区被挤没。
+ */
+import { ref, computed, onMounted, nextTick } from 'vue'
+import { store, bootstrap, toasts, toast, isErrorToast } from './store'
+import { saveSectionScroll, restoreSectionScroll } from './sectionScroll'
+import { api, setToken, apiUrl, UI_HEADER } from './api'
+import DiscoverView from './views/DiscoverView.vue'
+import PtSquareView from './views/PtSquareView.vue'
+import SearchView from './views/SearchView.vue'
+import DownloadsView from './views/DownloadsView.vue'
+import MineView from './views/MineView.vue'
+import ActorsView from './views/ActorsView.vue'
+import SubsView from './views/SubsView.vue'
+import DetailSheet from './components/DetailSheet.vue'
+import ConfirmHost from './components/ConfirmHost.vue'
+import TabIcon from './components/TabIcon.vue'
+
+const tab = ref('downloads')
+/** 从详情点演员后，待演员页消费的名字（ActorsView 的 focus prop） */
+const focusActor = ref('')
+
+/**
+ * 详情里点演员：先关掉详情抽屉，再切到「演员」栏并定位到那个人。
+ * 照原插件 closeAll() + openActor(name) 的行为。
+ */
+function onOpenActor(actor) {
+  const name = String(actor?.name || '').trim()
+  // 详情页的演员对象自带 avatar_url：记下来，演员页首帧就能画头像
+  if (name) lastActor.value = { name, avatar: String(actor?.avatar_url || '') }
+  detailOpen.value = false
+  tab.value = 'actors'
+  if (name) focusActor.value = name
+}
+
+/** 最近一次从详情点进来的演员（首帧头像用） */
+const lastActor = ref(null)
+
+/** 当前 Tab 对应的视图组件（配合 KeepAlive 使用）。 */
+const currentView = computed(() => {
+  switch (tab.value) {
+    case 'discover':
+      return DiscoverView
+    case 'ptsquare':
+      return PtSquareView
+    case 'actors':
+      return ActorsView
+    case 'search':
+      return SearchView
+    case 'subs':
+      return SubsView
+    case 'downloads':
+      return DownloadsView
+    case 'mine':
+      return MineView
+    default:
+      return DiscoverView
+  }
+})
+const detailOpen = ref(false)
+const detailMovie = ref({})
+
+const TABS = [
+  { k: 'discover', label: '发现' },
+  { k: 'ptsquare', label: '广场' },
+  { k: 'actors', label: '演员' },
+  { k: 'search', label: '搜索' },
+  { k: 'subs', label: '订阅' },
+  { k: 'downloads', label: '下载' },
+  { k: 'mine', label: '设置' },
+]
+
+const currentTitle = computed(
+  () => TABS.find((t) => t.k === tab.value)?.label || '下载',
+)
+
+/**
+ * 顶栏右侧的上下文数字。
+ * 只显示「此刻真的知道」的东西，取不到就不显示，不占位。
+ */
+const topMeta = computed(() => {
+  const s = store.stats || {}
+  if (tab.value === 'downloads') {
+    return s.downloads ? `${s.downloads} 部` : ''
+  }
+  if (tab.value === 'mine' && store.version) return `v${store.version}`
+  return ''
+})
+
+/* 登录 */
+const loginToken = ref('')
+const loginBusy = ref(false)
+const loginErr = ref('')
+
+async function doLogin() {
+  const t = loginToken.value.trim()
+  if (!t) {
+    loginErr.value = '请输入访问令牌'
+    return
+  }
+
+  loginBusy.value = true
+  loginErr.value = ''
+
+  try {
+    const r = await fetch(apiUrl('/bootstrap'), {
+      headers: { Authorization: `Bearer ${t}`, [UI_HEADER]: '1' },
+    })
+    if (r.status === 401) {
+      loginErr.value = '令牌无效，请检查后重试'
+      return
+    }
+    const d = await r.json()
+    if (!d || d.success === false) {
+      loginErr.value = d?.message || '登录失败，请稍后重试'
+      return
+    }
+    setToken(t)
+    store.authed = true
+    await bootstrap(true)
+  } catch (e) {
+    loginErr.value = e.message || '网络错误，请检查与 NAS 的连接'
+  } finally {
+    loginBusy.value = false
+  }
+}
+
+/* 详情 */
+/**
+ * 打开详情抽屉。
+ *
+ * 各视图传进来的形状不统一（广场/演员传 { number, id, seed }，
+ * 发现/搜索传整个影片对象）。这里统一兜一次：卡片上现成的
+ * title/cover/date/actor 直接当首帧种子，详情接口 5~6 秒期间
+ * 抽屉不会只剩一个番号。
+ */
+function openDetail(movie) {
+  const m = movie || {}
+  let seed = m.seed
+
+  if (!seed) {
+    seed = {}
+    if (m.title) seed.title = m.title
+    if (m.title_zh) seed.title_zh = m.title_zh
+    if (m.cover) seed.cover = m.cover
+    else if (m.cover_url) seed.cover = m.cover_url
+    if (m.thumb) seed.thumb = m.thumb
+    if (m.date) seed.date = m.date
+    if (m.actor) seed.actor = m.actor
+    if (m.lib) seed.lib = m.lib
+    if (!Object.keys(seed).length) seed = null
+  }
+
+  detailMovie.value = { ...m, seed }
+  detailOpen.value = true
+}
+
+/*
+ * 切换 Tab：记住每个栏目各自的滚动位置，不是一律回顶部。
+ * KeepAlive 只保留组件实例，滚动容器的 scrollTop 会丢，必须自己存取。
+ */
+const mainEl = ref(null)
+
+function switchTab(k) {
+  if (tab.value === k) return
+  saveSectionScroll(tab.value, mainEl.value)
+  tab.value = k
+  nextTick(() => {
+    restoreSectionScroll(k, mainEl.value)
+  })
+}
+
+onMounted(async () => {
+  if (store.authed) {
+    await bootstrap()
+    /*
+     * 只有明确的鉴权失败才退回登录页。
+     * booted 在加载期间本来就是 false，拿它判断会先闪一下登录页；
+     * 网络错误也不该被当成登出。
+     */
+    if (store.authFailed) {
+      store.authed = false
+    }
+  }
+})
+</script>
+
+<template>
+  <!-- 登录页 -->
+  <div v-if="!store.authed" class="login">
+    <main class="login-card">
+      <div class="login-mark" aria-hidden="true">教</div>
+      <h1 class="login-title">教材管理</h1>
+      <p class="login-sub">
+        独立版{{ store.version ? ' v' + store.version : '' }}
+      </p>
+
+      <form class="login-form" @submit.prevent="doLogin">
+        <label class="login-label" for="login-token">访问令牌</label>
+        <input
+          id="login-token"
+          v-model="loginToken"
+          type="password"
+          class="input login-input"
+          placeholder="粘贴访问令牌"
+          autocomplete="current-password"
+          :aria-invalid="!!loginErr"
+          aria-describedby="login-hint"
+        />
+
+        <p v-if="loginErr" class="login-err" role="alert">{{ loginErr }}</p>
+
+        <button class="btn btn-primary login-btn" type="submit" :disabled="loginBusy">
+          <span v-if="loginBusy" class="spinner spinner-sm" />
+          {{ loginBusy ? '验证中…' : '进入' }}
+        </button>
+      </form>
+
+      <p id="login-hint" class="login-hint">
+        令牌在 NAS 的 /app/data/auth_token.txt。从飞牛桌面打开应用时通常无需输入。
+      </p>
+    </main>
+  </div>
+
+  <!-- 主应用 -->
+  <div v-else class="app">
+    <a class="skip-link" href="#main-content">跳到内容</a>
+
+    <!-- 导航：手机底部索引条 / 平板图标栏 / 桌面索引栏 -->
+    <nav class="tabbar" aria-label="主导航">
+      <div class="brand" aria-hidden="true"></div>
+      <button
+        v-for="t in TABS"
+        :key="t.k"
+        class="tab-item"
+        :class="{ active: tab === t.k }"
+        :aria-label="t.label"
+        :aria-current="tab === t.k ? 'page' : undefined"
+        @click="switchTab(t.k)"
+      >
+        <span class="tab-item-icon">
+          <TabIcon :name="t.k" :filled="tab === t.k" />
+        </span>
+        <span class="tab-label">{{ t.label }}</span>
+      </button>
+    </nav>
+
+    <!-- 内容区：顶栏 + 主内容 -->
+    <div class="app-body">
+      <header class="topbar">
+        <h1 class="topbar-title">{{ currentTitle }}</h1>
+        <span v-if="topMeta" class="topbar-meta">{{ topMeta }}</span>
+      </header>
+
+      <main id="main-content" class="app-main" ref="mainEl">
+        <!--
+          keep-alive 必须包住：否则每次切 Tab 都重新挂载视图，
+          已加载的列表和滚动位置全部丢失。
+        -->
+        <KeepAlive>
+          <component
+            :is="currentView"
+            :focus="focusActor"
+            :focus-avatar="lastActor?.name === focusActor ? lastActor?.avatar || '' : ''"
+            @open="openDetail"
+            @open-actor="onOpenActor"
+          />
+        </KeepAlive>
+      </main>
+    </div>
+
+    <!-- 详情抽屉 -->
+    <DetailSheet
+      v-model="detailOpen"
+      :number="detailMovie.number || ''"
+      :mid="detailMovie.id || ''"
+      :seed="detailMovie.seed || null"
+      @open-actor="onOpenActor"
+    />
+
+    <!-- 命令式确认弹窗宿主（confirmDialog() 用） -->
+    <ConfirmHost />
+
+    <!-- Toast -->
+    <!--
+      可达性：错误 toast 用 role="alert" 让读屏立即播报，容器语气随之切 assertive；
+      普通提示保持 polite，不打断用户正在听的内容。
+    -->
+    <div
+      class="toast-wrap"
+      :aria-live="toasts.some((t) => isErrorToast(t.kind)) ? 'assertive' : 'polite'"
+    >
+      <div
+        v-for="t in toasts"
+        :key="t.id"
+        class="toast"
+        :class="t.kind"
+        :role="isErrorToast(t.kind) ? 'alert' : undefined"
+      >
+        {{ t.text }}
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+/* ---------- 跳到内容（键盘用户） ---------- */
+.skip-link {
+  position: absolute;
+  left: 12px;
+  top: -60px;
+  z-index: var(--z-toast);
+  padding: 10px 16px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: var(--fs-footnote);
+  font-weight: 600;
+  border-radius: var(--r-m);
+  transition: top var(--t-fast);
+}
+.skip-link:focus {
+  top: calc(12px + var(--safe-t));
+}
+
+/* ---------- 登录 ---------- */
+.login {
+  height: 100%;
+  height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background:
+    radial-gradient(ellipse 70% 50% at 50% -10%, rgba(95, 179, 161, 0.1), transparent 70%),
+    var(--ink);
+}
+
+.login-card {
+  width: 100%;
+  max-width: 320px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.login-mark {
+  width: 52px;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--bd-2);
+  border-radius: var(--r-m);
+  font-family: var(--font-code);
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--paper);
+  margin-bottom: 22px;
+}
+
+.login-title {
+  font-size: var(--fs-title1);
+  font-weight: 650;
+  letter-spacing: 0;
+  margin-bottom: 4px;
+}
+
+.login-sub {
+  font-size: var(--fs-footnote);
+  color: var(--tx-4);
+  margin-bottom: 28px;
+  font-family: var(--font-code);
+}
+
+.login-form {
+  display: flex;
+  flex-direction: column;
+}
+
+.login-label {
+  font-size: var(--fs-caption1);
+  color: var(--tx-3);
+  margin-bottom: 7px;
+}
+
+.login-input {
+  height: 46px;
+}
+
+.login-err {
+  margin-top: 9px;
+  padding: 8px 11px;
+  border-radius: var(--r-s);
+  background: var(--err-dim);
+  border-left: 2px solid var(--err);
+  color: var(--tx-2);
+  font-size: var(--fs-caption1);
+  line-height: 1.5;
+}
+
+.login-btn {
+  height: 46px;
+  margin-top: 14px;
+  font-size: var(--fs-subhead);
+}
+
+.login-hint {
+  margin-top: 22px;
+  font-size: var(--fs-caption1);
+  color: var(--tx-4);
+  line-height: 1.65;
+  max-width: 34ch;
+}
+</style>

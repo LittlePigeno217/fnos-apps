@@ -1,0 +1,874 @@
+<script setup>
+/**
+ * PT 站点管理 — 本地配置。
+ *
+ * 契约：
+ *   GET    /api/sites/manage        列表（凭证脱敏，只回 has_cookie / *_hint）
+ *   POST   /api/sites               新增
+ *   PUT    /api/sites/{id}          更新（缺省字段不改，空串显式清空）
+ *   DELETE /api/sites/{id}          删除
+ *
+ * ⚠️ 凭证安全：任何情况下都不把明文 cookie/apikey 拿回前端。
+ *    编辑时只显示脱敏提示（TEST...9xyz），用户想改就整个重填。
+ *    这样即使前端被 XSS，也拿不到凭证。
+ */
+import { ref, computed, onMounted } from 'vue'
+import { api } from '../api'
+import { store, toast } from '../store'
+import Sheet from '../components/Sheet.vue'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
+
+const emit = defineEmits(['back'])
+const loading = ref(true)
+const sites = ref([])
+const keyword = ref('')
+const saving = ref(false)
+
+// 编辑弹窗
+const showEdit = ref(false)
+// 删除确认（居中弹窗，不用浏览器原生 confirm）
+const showDel = ref(false)
+const delTarget = ref(null)
+const deleting = ref(false)
+const editing = ref(null)      // null = 新增
+const form = ref({})
+const showSecret = ref({ cookie: false, apikey: false, token: false })
+
+onMounted(load)
+
+async function load() {
+  loading.value = true
+  try {
+    const d = await api.sitesManage()
+    sites.value = d.sites || []
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    loading.value = false
+  }
+}
+
+const filtered = computed(() => {
+  const kw = keyword.value.trim().toLowerCase()
+  if (!kw) return sites.value
+  return sites.value.filter(
+    (s) =>
+      (s.name || '').toLowerCase().includes(kw) ||
+      (s.domain || '').toLowerCase().includes(kw),
+  )
+})
+
+const activeCount = computed(() => sites.value.filter((s) => s.active).length)
+const usableCount = computed(
+  () => sites.value.filter((s) => s.active && s.adapter).length,
+)
+
+const ADAPTER_LABEL = {
+  mteam: '馒头 API',
+  rousi: 'Rousi API',
+  nexusphp: 'NexusPHP',
+}
+
+/** 凭证状态文案 */
+function hasCred(s) {
+  return !!(s.has_apikey || s.has_cookie || s.has_token)
+}
+
+function credText(s) {
+  const parts = []
+  if (s.has_apikey) parts.push('API Key')
+  if (s.has_cookie) parts.push('Cookie')
+  if (s.has_token) parts.push('Token')
+  return parts.length ? parts.join(' + ') : '未配置凭证'
+}
+
+/**
+ * 行点击 —— 用 pointer 事件而不是 click。
+ *
+ * 为什么不用 @click：
+ *   移动端在可滚动容器里，手指轻微移动（哪怕 2-3px）会被浏览器判定为
+ *   「滚动意图」，click 就不触发了。用户感觉「点了没反应」。
+ *   用 pointerdown/pointerup 自己算位移，超过阈值视为滚动，不触发编辑。
+ */
+const TAP_MOVE_LIMIT = 10   // px，超过就算滑动
+let _tap = null
+let _lastTap = null         // 防止 pointerup 与 click 重复触发
+
+function onRowDown(s, e) {
+  _tap = { id: s.id, x: e.clientX, y: e.clientY }
+}
+
+function onRowUp(s, e) {
+  if (!_tap || _tap.id !== s.id) return
+  const dx = Math.abs(e.clientX - _tap.x)
+  const dy = Math.abs(e.clientY - _tap.y)
+  const wasTap = dx <= TAP_MOVE_LIMIT && dy <= TAP_MOVE_LIMIT
+  _tap = null
+  if (wasTap) {
+    // 记一下已处理，避免随后的 click 重复触发
+    _lastTap = { id: s.id, t: Date.now() }
+    openEdit(s)
+  }
+}
+
+function onRowCancel() {
+  _tap = null
+}
+
+/**
+ * click 兜底 —— 老版 iOS Safari 对 pointer 事件支持不全。
+ * 如果 pointerup 已经处理过（500ms 内同一行），这里就不再重复打开。
+ */
+function onRowClick(s) {
+  if (_lastTap && _lastTap.id === s.id && Date.now() - _lastTap.t < 500) return
+  openEdit(s)
+}
+
+function openCreate() {
+  editing.value = null
+  form.value = {
+    name: '',
+    domain: '',
+    url: '',
+    adapter: '',
+    proxy: false,
+    timeout: 15,
+    active: true,
+    pri: 0,
+    public: false,
+    render: false,
+    rss: '',
+    filter: '',
+    limit_interval: 0,
+    limit_count: 0,
+    limit_seconds: 0,
+    downloader: '',
+    note: '',
+    cookie: '',
+    apikey: '',
+    token: '',
+  }
+  showSecret.value = { cookie: false, apikey: false, token: false }
+  showEdit.value = true
+}
+
+function openEdit(s) {
+  editing.value = s
+  // 凭证不回填明文，留空表示「不改」
+  form.value = {
+    name: s.name,
+    domain: s.domain,
+    url: s.url || '',
+    adapter: s.adapter || '',
+    proxy: !!s.proxy,
+    timeout: s.timeout || 15,
+    active: !!s.active,
+    pri: s.pri || 0,
+    public: !!s.public,
+    render: !!s.render,
+    proxy_url: s.proxy_url || '',
+    rss: s.rss || '',
+    filter: s.filter || '',
+    limit_interval: s.limit_interval || 0,
+    limit_count: s.limit_count || 0,
+    limit_seconds: s.limit_seconds || 0,
+    downloader: s.downloader || '',
+    note: s.note || '',
+    cookie: '',
+    apikey: '',
+    token: '',
+  }
+  showSecret.value = { cookie: false, apikey: false, token: false }
+  showEdit.value = true
+}
+
+async function save() {
+  const f = form.value
+  if (!f.name.trim()) return toast('站点名称不能为空', 'err')
+  if (!f.domain.trim()) return toast('域名不能为空', 'err')
+
+  // ---------------------------------------------------------------
+  // 只提交**真正生效**的字段。
+  // ---------------------------------------------------------------
+  // ⚠️ 2026-12-12 用户确认 A 方案：界面已隐藏 9 个「只存不用」的字段
+  //    （adapter / pri / public / render / rss / filter / limit_* / downloader），
+  //   payload 里也一并去掉，避免把隐藏字段的历史值意外覆盖成空。
+  //
+  //   注意 upsert_site 的语义：字段**不出现** = 保持原值不动。
+  //   所以这里不传它们，数据库里原来的值会原样保留，将来若接上逻辑还能用。
+  const payload = {
+    name: f.name.trim(),
+    domain: f.domain.trim(),
+    url: (f.url || '').trim(),
+    proxy: f.proxy ? 1 : 0,
+    timeout: Number(f.timeout) || 15,
+    active: !!f.active,
+    note: (f.note || '').trim(),
+  }
+  // 代理地址只在勾了代理时提交
+  if (f.proxy) payload.proxy_url = (f.proxy_url || '').trim()
+  for (const k of ['cookie', 'apikey', 'token']) {
+    const v = (f[k] || '').trim()
+    if (v) payload[k] = v      // 有值才提交
+  }
+
+  saving.value = true
+  try {
+    if (editing.value) {
+      await api.siteUpdate(editing.value.id, payload)
+      toast('已保存', 'ok')
+    } else {
+      await api.siteCreate(payload)
+      toast('已新增', 'ok')
+    }
+    showEdit.value = false
+    await load()
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    saving.value = false
+  }
+}
+
+/** 点删除 → 打开居中确认框（不直接删） */
+function askRemove(s) {
+  delTarget.value = s
+  showDel.value = true
+}
+
+/** 确认删除 */
+async function doRemove() {
+  const s = delTarget.value
+  if (!s) return
+  deleting.value = true
+  try {
+    await api.siteDelete(s.id)
+    toast('已删除', 'ok')
+    showDel.value = false
+    delTarget.value = null
+    await load()
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    deleting.value = false
+  }
+}
+
+/** 取消删除 —— 不触发任何编辑行为 */
+function cancelRemove() {
+  showDel.value = false
+  delTarget.value = null
+}
+
+async function toggleActive(s) {
+  try {
+    await api.siteUpdate(s.id, { active: !s.active })
+    await load()
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+}
+</script>
+
+<template>
+  <div class="panel">
+    <div v-if="loading" class="loading-row"><span class="spinner"></span></div>
+
+    <template v-else>
+      <div class="stat-bar">
+        <span>共 {{ sites.length }} 个站点</span>
+        <span class="stat-on">{{ activeCount }} 启用 · {{ usableCount }} 可用</span>
+      </div>
+
+      <div class="toolbar">
+        <input v-model="keyword" class="search" placeholder="搜索站点名或域名" />
+        <button class="add-btn" @click="openCreate">+ 新增</button>
+      </div>
+
+      <div v-if="!filtered.length" class="empty">
+        {{ sites.length ? '没有匹配的站点' : '还没有站点，点「+ 新增」添加' }}
+      </div>
+
+      <div v-else class="card">
+        <div
+          v-for="s in filtered"
+          :key="s.id"
+          class="site-row"
+          :class="{ 'is-off': !s.active }"
+          role="button"
+          tabindex="0"
+          @pointerdown="onRowDown(s, $event)"
+          @pointerup="onRowUp(s, $event)"
+          @pointercancel="onRowCancel"
+          @click="onRowClick(s)"
+          @keydown.enter="openEdit(s)"
+        >
+          <!-- 状态点：绿色启用 / 灰色停用 -->
+          <span class="dot" :class="s.active ? 'dot-on' : 'dot-off'"></span>
+
+          <div class="site-main">
+            <div class="site-line">
+              <span class="site-name">{{ s.name }}</span>
+              <!--
+                adapter 标签 = 后端 detect_adapter() 按域名自动推断的结果，
+                不是用户配置项（编辑表单里已不提供选择）。
+                显示出来方便判断这个站会被哪套逻辑解析。
+              -->
+              <span v-if="s.adapter" class="site-tag" :title="'按域名自动识别为 ' + ADAPTER_LABEL[s.adapter]">
+                {{ ADAPTER_LABEL[s.adapter] }}
+              </span>
+              <span v-if="s.proxy" class="site-tag tag-dim">代理</span>
+            </div>
+            <div class="site-sub">
+              <span class="site-domain">{{ s.domain }}</span>
+              <span class="sep">·</span>
+              <span :class="hasCred(s) ? 'cred-ok' : 'cred-no'">{{ credText(s) }}</span>
+            </div>
+          </div>
+
+          <div class="site-actions">
+            <button
+              class="mini-btn"
+              :class="s.active ? 'is-on' : 'is-off'"
+              @pointerdown.stop
+              @pointerup.stop
+              @click.stop="toggleActive(s)"
+            >
+              {{ s.active ? '启用' : '停用' }}
+            </button>
+            <button
+              class="mini-btn is-danger"
+              @pointerdown.stop
+              @pointerup.stop
+              @click.stop="askRemove(s)"
+            >
+              删除
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="note">
+        凭证（Cookie / API Key）加密存储，界面只显示是否已配置。<br />
+        点任意一行可编辑；凭证留空表示不修改。
+      </div>
+    </template>
+
+    <!-- 编辑弹窗 -->
+    <Sheet
+      :model-value="showEdit"
+      :title="editing ? '编辑站点' : '新增站点'"
+      @update:model-value="showEdit = $event"
+    >
+      <div class="form">
+        <!-- ===== 基本信息 ===== -->
+        <div class="fgroup">基本信息</div>
+
+        <label class="field">
+          <span class="field-label">站点名称 <i class="req">*</i></span>
+          <input v-model="form.name" class="input" placeholder="如：馒头" />
+        </label>
+
+        <label class="field">
+          <span class="field-label">域名</span>
+          <input v-model="form.domain" class="input" placeholder="m-team.cc" />
+          <span class="hint">只填域名，不含 https:// 和路径</span>
+        </label>
+
+        <label class="field">
+          <span class="field-label">访问地址</span>
+          <input v-model="form.url" class="input" placeholder="https://kp.m-team.cc/" />
+          <span class="hint">完整地址，留空则用 https://域名</span>
+        </label>
+
+        <!--
+          ⚠️ 2026-12-12 用户确认「A 方案」：删掉配了不生效的字段。
+          逐字段审计结果（backend 全仓 grep，排除 db/conn.py 定义处）：
+
+            真正生效：name domain url proxy proxy_url timeout is_active
+                      cookie apikey token ua note
+            只存不用：adapter pri public render rss filter
+                      limit_interval limit_count limit_seconds downloader
+
+          「只存不用」的意思：写进 sites 表、再原样回给前端显示，
+          但搜索/浏览流程一次都没读过。
+
+            adapter   → 后端用 detect_adapter() 按域名自动推断，
+                        用户在界面上选什么都没用，留着只会让人以为选错了
+            pri       → 没有任何排序代码读它
+            public    → 无代码引用
+            render    → 无代码引用（本服务不用浏览器渲染抓站）
+            rss       → 无 RSS 轮询机制
+            filter    → 无过滤执行器
+            limit_*   → 无限流执行器（限流靠后端内置的固定间隔）
+            downloader→ 下载器按默认账号走，没有按站点分流
+
+          这些字段是早期遗留的，当前版本没有对应机制。
+          按用户要求隐藏掉，不再误导。表单里仍保留字段值（不删数据），
+          只是不再展示、不再提交 —— 万一以后接上逻辑，历史配置还在。
+        -->
+
+        <!-- ===== 凭证 ===== -->
+        <div class="fgroup">凭证</div>
+
+        <label class="field">
+          <span class="field-label">API Key</span>
+          <div class="secret-wrap">
+            <input
+              v-model="form.apikey"
+              class="input"
+              :type="showSecret.apikey ? 'text' : 'password'"
+              :placeholder="editing?.has_apikey ? '已配置，留空不改' : '未配置'"
+            />
+            <button class="eye" @click="showSecret.apikey = !showSecret.apikey">
+              {{ showSecret.apikey ? '隐藏' : '显示' }}
+            </button>
+          </div>
+          <span class="hint">馒头等 API 站用这个</span>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Cookie</span>
+          <div class="secret-wrap">
+            <input
+              v-model="form.cookie"
+              class="input"
+              :type="showSecret.cookie ? 'text' : 'password'"
+              :placeholder="editing?.has_cookie ? '已配置，留空不改' : '未配置'"
+            />
+            <button class="eye" @click="showSecret.cookie = !showSecret.cookie">
+              {{ showSecret.cookie ? '隐藏' : '显示' }}
+            </button>
+          </div>
+          <span class="hint">NexusPHP 等需要登录的站用这个</span>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Token</span>
+          <input
+            v-model="form.token"
+            class="input"
+            :type="showSecret.token ? 'text' : 'password'"
+            :placeholder="editing?.has_token ? '已配置，留空不改' : '未配置'"
+          />
+        </label>
+
+        <label class="field">
+          <span class="field-label">User-Agent</span>
+          <input v-model="form.ua" class="input" placeholder="留空用默认浏览器 UA" />
+        </label>
+
+        <!-- ===== 访问设置 ===== -->
+        <div class="fgroup">访问设置</div>
+
+        <div class="switches">
+          <!--
+            只保留真正生效的两个开关：启用、走代理。
+            「公开站（无需登录）」「需要浏览器渲染（JS 站点）」已删除 ——
+            后端无对应逻辑，勾了也不影响任何行为。
+          -->
+          <label class="switch-row">
+            <input v-model="form.active" type="checkbox" />
+            <span>启用此站点</span>
+          </label>
+          <label class="switch-row">
+            <input v-model="form.proxy" type="checkbox" />
+            <span>走代理访问</span>
+          </label>
+          <div v-if="form.proxy" class="field field-nested">
+            <label class="field-label">代理地址（留空用全局）</label>
+            <input
+              v-model="form.proxy_url"
+              class="inp"
+              type="text"
+              placeholder="http://192.168.1.100:7890"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+            />
+            <span class="field-hint">
+              多数情况留空即可，走「网络代理」里的全局代理。只有这个站要走另一条线时才填。
+            </span>
+          </div>
+        </div>
+
+        <!-- 超时：唯一生效的数值项。「优先级」已删（无排序代码读它） -->
+        <label class="field">
+          <span class="field-label">超时（秒）</span>
+          <input v-model.number="form.timeout" class="input" type="number" min="5" max="120" />
+          <span class="hint">单次请求最多等多久，默认 15 秒</span>
+        </label>
+
+        <!-- ===== 备注 ===== -->
+        <label class="field">
+          <span class="field-label">备注</span>
+          <input v-model="form.note" class="input" placeholder="给自己看的说明（会显示在广场的站点提示里）" />
+        </label>
+      </div>
+
+      <div class="sheet-actions">
+        <button class="btn btn-ghost" @click="showEdit = false">取消</button>
+        <button class="btn btn-primary" :disabled="saving" @click="save">
+          <span v-if="saving" class="dl-spin" />
+          {{ saving ? '保存中…' : '保存' }}
+        </button>
+      </div>
+    </Sheet>
+
+    <!-- 删除确认（居中） -->
+    <ConfirmDialog
+      :model-value="showDel"
+      title="删除站点"
+      :message="delTarget ? `确定删除「${delTarget.name}」？` : ''"
+      detail="删除后该站点配置将从本机移除，此操作不可撤销。"
+      confirm-text="删除"
+      danger
+      :loading="deleting"
+      @update:model-value="showDel = $event"
+      @confirm="doRemove"
+      @cancel="cancelRemove"
+    />
+  </div>
+</template>
+
+<style scoped>
+.panel {
+  padding: 4px 0 24px;
+}
+
+.stat-bar {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 4px 10px;
+  font-size: var(--fs-footnote);
+  color: var(--tx-3);
+}
+.stat-on {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.toolbar {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.search {
+  flex: 1;
+  min-height: 42px;
+  padding: 10px 13px;
+  border-radius: var(--r-m);
+  background: var(--bg-2);
+  color: var(--tx-1);
+  font-size: var(--fs-callout);
+  border: 1px solid transparent;
+  box-sizing: border-box;
+}
+.search:focus {
+  border-color: var(--ac);
+  outline: none;
+}
+.add-btn {
+  flex: none;
+  min-height: 42px;
+  padding: 0 14px;
+  border-radius: var(--r-m);
+  background: var(--ac);
+  color: #fff;
+  font-size: var(--fs-callout);
+  font-weight: 600;
+  border: none;
+  white-space: nowrap;
+}
+
+.empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--tx-4);
+  font-size: var(--fs-footnote);
+}
+
+.card {
+  background: var(--bg-2);
+  border-radius: var(--r-l);
+  overflow: hidden;
+}
+
+.site-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--bd);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: pan-y;
+  transition: background 0.12s ease;
+}
+.site-row:last-child {
+  border-bottom: none;
+}
+.site-row:active {
+  background: rgba(255, 255, 255, 0.05);
+}
+.site-row.is-off {
+  opacity: 0.55;
+}
+
+/* 状态点 */
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-top: 1px;
+}
+.dot-on {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px rgba(48, 209, 88, 0.16);
+}
+.dot-off {
+  background: var(--tx-4);
+}
+
+.site-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.site-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.site-name {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--tx-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.site-tag {
+  flex: none;
+  font-size: var(--fs-caption2);
+  font-weight: 500;
+  color: var(--ac-2);
+  background: var(--ac-dim);
+  padding: 1px 6px;
+  border-radius: var(--r-full);
+  white-space: nowrap;
+}
+.site-tag.tag-dim {
+  color: var(--tx-3);
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.site-sub {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-caption1);
+  color: var(--tx-4);
+  min-width: 0;
+}
+.site-domain {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.sep {
+  flex: none;
+  color: var(--tx-4);
+  opacity: 0.5;
+}
+.cred-ok {
+  flex: none;
+  color: var(--ok);
+}
+.cred-no {
+  flex: none;
+  color: var(--warn, #ff9f0a);
+}
+
+.site-actions {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+
+.mini-btn {
+  min-width: 46px;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: var(--r-s);
+  font-size: var(--fs-caption2);
+  border: 1px solid var(--bd);
+  background: transparent;
+  color: var(--tx-3);
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.mini-btn:active {
+  background: rgba(255, 255, 255, 0.07);
+}
+.mini-btn.is-on {
+  color: var(--ok);
+  border-color: rgba(48, 209, 88, 0.35);
+}
+.mini-btn.is-off {
+  color: var(--tx-4);
+}
+.mini-btn.is-danger {
+  color: var(--err);
+  border-color: rgba(255, 69, 58, 0.3);
+}
+
+.note {
+  margin-top: 14px;
+  padding: 11px 13px;
+  border-radius: var(--r-m);
+  background: var(--bg-2);
+  font-size: var(--fs-caption1);
+  line-height: 1.55;
+  color: var(--tx-3);
+}
+.note b {
+  color: var(--tx-2);
+}
+
+/* 弹窗表单 */
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.field-label {
+  font-size: var(--fs-caption1);
+  color: var(--tx-3);
+}
+.req {
+  color: var(--err);
+  font-style: normal;
+}
+.hint {
+  font-size: var(--fs-caption2);
+  color: var(--tx-4);
+  line-height: 1.4;
+}
+
+/* 分组标题 */
+.fgroup {
+  margin-top: 6px;
+  padding: 8px 2px 2px;
+  font-size: var(--fs-caption1);
+  font-weight: 600;
+  color: var(--tx-3);
+  letter-spacing: 0.02em;
+}
+.fgroup:first-child {
+  margin-top: 0;
+  padding-top: 0;
+}
+
+/* 折叠区 */
+/* ---------- 已删除的样式（2026-12-12 A 方案） ----------
+ * .adv     折叠面板 —— 限流设置 / 其他两组已移除，无引用
+ * .row3    三列行   —— 限流三个输入框已移除，无引用
+ * .row2    两列行   —— 优先级已移除，超时改成独占一行，无引用
+ * 保留在注释里说明来历，避免以后有人照着旧代码又加回来。
+ */
+.input {
+  width: 100%;
+  min-height: var(--touch-min, 44px);
+  padding: 0 12px;
+  border-radius: var(--r-m);
+  border: 1px solid var(--bd);
+  background: var(--bg-2);
+  color: var(--tx-1);
+  font-size: var(--fs-body);
+  box-sizing: border-box;
+}
+.input:focus {
+  outline: none;
+  border-color: var(--ac);
+}
+
+.secret-wrap {
+  display: flex;
+  gap: 6px;
+}
+.secret-wrap .input {
+  flex: 1;
+  min-width: 0;
+}
+.eye {
+  flex: none;
+  padding: 0 10px;
+  min-height: var(--touch-min, 44px);
+  border-radius: var(--r-m);
+  border: 1px solid var(--bd);
+  background: transparent;
+  color: var(--tx-3);
+  font-size: var(--fs-caption1);
+  white-space: nowrap;
+}
+
+.switches {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+.switch-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-callout);
+  color: var(--tx-2);
+}
+.switch-row input {
+  width: 18px;
+  height: 18px;
+}
+
+.sheet-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 18px;
+}
+.sheet-actions .btn {
+  flex: 1;
+  min-height: var(--touch-min, 44px);
+}
+
+.dl-spin {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  border: 1.5px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: dl-rotate 0.7s linear infinite;
+}
+@keyframes dl-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+</style>

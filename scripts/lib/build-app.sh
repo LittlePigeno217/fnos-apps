@@ -8,7 +8,7 @@
 #   app_dir         应用目录（apps/<slug>）
 #   slug            应用 slug
 #   version_env_name bootstrap env 变量名（如 P115ASSISTANT_VERSION）
-#   fpk_version     FPK 版本（manifest 实值，由引擎读取后传入；纯热更模型下 avhelper 固定 1.0.0）
+#   fpk_version     FPK 版本（manifest 实值，由引擎读取后传入；纯热更模型下 teaching 固定 1.0.0）
 #   out_tgz         输出的 app.tgz 路径
 
 [ -n "${_BUILD_APP_LIB_LOADED:-}" ] && return 0
@@ -63,7 +63,7 @@ EOF
         #   热更检查永远提示「有更新」，无法收敛。故此处保持源码原样打包。
 
         # 运行时语法自检（部署前发现低级错误）
-        # Python 后端应用（如 avhelper）：用 py_compile 检查 server/*.py；
+        # Python 后端应用（如 teaching）：用 py_compile 检查 server/*.py；
         # Node 后端应用沿用原 node --check，互不影响。
         if compgen -G "${work_dir}/server/*.py" >/dev/null 2>&1; then
             if command -v python3 >/dev/null 2>&1; then

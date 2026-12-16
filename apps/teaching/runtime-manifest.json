@@ -1,0 +1,263 @@
+{
+  "version": "1.0.0",
+  "commit": "9659043",
+  "generated_at": "2026-12-16T14:42:45Z",
+  "files": {
+    "server/config_store.py": {
+      "sha256": "b31d1f0c87ecc62d3314add412ed998bcbae9dbc8f96f4bc7e601fb0624027b9",
+      "size": 23745
+    },
+    "server/crypto.py": {
+      "sha256": "a11c509782464422d12f013623c5924cc2ac300d7a2fccef47c6b27c24566cb3",
+      "size": 4516
+    },
+    "server/hotfix.py": {
+      "sha256": "cded208aa0852d0bc1eee68f3fc4006d6ec4e943ea81c5e0f3afa1b1c70f3a45",
+      "size": 26996
+    },
+    "server/main.py": {
+      "sha256": "5b3c58b0aae014d871c28ac3723b03e359f5d0e18bb08714641a471d16bca8c3",
+      "size": 26995
+    },
+    "server/ptsearch.py": {
+      "sha256": "1b7f3df363e73ef82a4bc8d6d25171fd1e7f574cd4a5895f111fc809e509754f",
+      "size": 15887
+    },
+    "server/qbclient.py": {
+      "sha256": "6136e47acd2034222d964bd1a41e69e50aa5083e186dde60a0393d3c3534832c",
+      "size": 5510
+    },
+    "server/scraper.py": {
+      "sha256": "2dec2f1bc306db2bb74a18739ee52453fe964171e9f093adbf60ee9efb04a8a4",
+      "size": 24901
+    },
+    "server/version.py": {
+      "sha256": "25dbb0566a9aa3215d193dbab1394889a1a60915b152f731e9d64ad4eaa84cfc",
+      "size": 231
+    },
+    "server/backend/__init__.py": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    "server/backend/auth.py": {
+      "sha256": "cdcb4e7e16778fc0de30ed880894a50ecb8f6c87255d054b94334557b800bf4d",
+      "size": 3824
+    },
+    "server/backend/config.py": {
+      "sha256": "bfbbcfe2f4fe7e96d48d9b21d474d715fc736ed0f09ebeb4f2d5a259ada71236",
+      "size": 3466
+    },
+    "server/backend/fnos_api.py": {
+      "sha256": "0386f6456495bf42c91fde25d19275f237ae732c100c75359df2aafa8981b98d",
+      "size": 2795
+    },
+    "server/backend/netprefer.py": {
+      "sha256": "2c1439ee7288ad8176e5bf612548200b22b1af9fd947b8f061103f722b6696e4",
+      "size": 1962
+    },
+    "server/backend/runtime.py": {
+      "sha256": "68c6e2467fdb6aa9da4eaf3226203710c1e589c00d60cee8024e8a3b764a3629",
+      "size": 5839
+    },
+    "server/backend/api/__init__.py": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    "server/backend/api/compat.py": {
+      "sha256": "f54b9cae528c14dbad7a9d9769ddc222621dd664e3f7e58461a7766ff523efc2",
+      "size": 118997
+    },
+    "server/backend/clients/__init__.py": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    "server/backend/clients/browse.py": {
+      "sha256": "a543253e80052be6e2805968e6f1957575a448ffd78b717e1a4b8f41d4aac693",
+      "size": 16000
+    },
+    "server/backend/clients/javdb.py": {
+      "sha256": "3b6f9e4d4c83813a8ec497627561087f8b371328a3fa46b95cda52ca2d82660c",
+      "size": 47016
+    },
+    "server/backend/clients/javdb_web.py": {
+      "sha256": "63453572d6552edb5101d6322b288f31495cc9630804326ff83e0b66fe55f40c",
+      "size": 37435
+    },
+    "server/backend/clients/qbittorrent.py": {
+      "sha256": "2b63ece2a7fd942ade84ff509a4f9ccf16a3c077fb2348ecd7dfb7e6c030d6e0",
+      "size": 22399
+    },
+    "server/backend/clients/site_rules.py": {
+      "sha256": "98c18ec6e78e2fbc1b1dfed2bd00cc93805d4c1367b1f5452693f74ce1b471e4",
+      "size": 30358
+    },
+    "server/backend/clients/sites.py": {
+      "sha256": "5da73ac1b54bdbede9a7decb4b939594f89657dfc0e408bcf1c879578a2c9218",
+      "size": 23528
+    },
+    "server/backend/core/__init__.py": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    "server/backend/core/bt_sources.py": {
+      "sha256": "e9f32aa14af64cbed85713bcc73e4ccd80db462c7193d4b97f837037ce8f41bd",
+      "size": 3916
+    },
+    "server/backend/core/filters.py": {
+      "sha256": "7e41274b2c78bdaaf55e86625434ee467036f237b29a92e0129af418f654dcd9",
+      "size": 5307
+    },
+    "server/backend/core/recognize.py": {
+      "sha256": "0f9dab5768c722f94538f23f1ec971afa42685ea6402af36c46d63f177c07ff2",
+      "size": 11551
+    },
+    "server/backend/core/rule_defaults.py": {
+      "sha256": "ceedee818e05a88f37234cdf942fc442a5aefffe783ccd12b741217a0290338b",
+      "size": 4930
+    },
+    "server/backend/core/scoring.py": {
+      "sha256": "f70d14fb3d7f6941169814f8fe6b25f3b4b6b10fe401eec174bf738dfa7beb7f",
+      "size": 12343
+    },
+    "server/backend/core/secretbox.py": {
+      "sha256": "d7ae59a7becb4d865e078b4b998a584d9d35af5f6e3d59e7cefa876930506b4f",
+      "size": 5244
+    },
+    "server/backend/db/__init__.py": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    "server/backend/db/conn.py": {
+      "sha256": "95a70fbbe10bd502a00db257ce35901eb7980bff90108b3b1dc2cec4419fb639",
+      "size": 41913
+    },
+    "server/backend/scrapers/__init__.py": {
+      "sha256": "bab4d81aca69e33616cd2eceb6bd1bd278904b908a053107bcbfe1857f5dbb19",
+      "size": 18479
+    },
+    "server/backend/scrapers/_avh_config.py": {
+      "sha256": "fed65ca24365d1873c43902cfe6b10fa26ce9035830573e5ec494625bb598fba",
+      "size": 2844
+    },
+    "server/backend/scrapers/_detailcache.py": {
+      "sha256": "200000a850b8fd3c26cb6a3bca73683e8b893af40bc46075930930596133fc97",
+      "size": 2543
+    },
+    "server/backend/scrapers/_fsgate.py": {
+      "sha256": "4ee83eeb5064a724772293ba786cf0428066f9c5956504b49dc5cd3eea7e3a0e",
+      "size": 26548
+    },
+    "server/backend/scrapers/_javbus_base.py": {
+      "sha256": "7890d651d15a47f0b660c9482c48155ac5f5cbba6a928700299e74a1d447287a",
+      "size": 16911
+    },
+    "server/backend/scrapers/_javu_base.py": {
+      "sha256": "79918715f899732131951b1097c938a0ab73f076d0557c1a2e6ed699c15e125d",
+      "size": 10900
+    },
+    "server/backend/scrapers/_missav.py": {
+      "sha256": "3b80780a206e021c3f94056f949ca652244b44bf77ac7060bb865e27b889bfd2",
+      "size": 8291
+    },
+    "server/backend/scrapers/_sukebei.py": {
+      "sha256": "afe9165d82cb0ca0902136af9cacfb2445578dd5e5e23fe10027b47b1a8443b0",
+      "size": 10295
+    },
+    "server/backend/scrapers/avmoo.py": {
+      "sha256": "ee9ce17a62d5cdaa4e1331f13a397f8d3fb3c574bf919d4ea54ef320be5c4161",
+      "size": 1219
+    },
+    "server/backend/scrapers/avsox.py": {
+      "sha256": "f6ecdcd959ebade91db0e2ab6581884a0eca61ab09652691e628e1fec801c004",
+      "size": 1382
+    },
+    "server/backend/scrapers/dmm.py": {
+      "sha256": "027d6efeb843cde12f37aa41b1d6dc59094ab860fb9d3386f333ac8b15d9e36a",
+      "size": 9134
+    },
+    "server/backend/scrapers/fc2.py": {
+      "sha256": "220cfe8d1a708bddf8f18a36b6c6e181d3a1f68890a34be6e4d05bce41dfed75",
+      "size": 40873
+    },
+    "server/backend/scrapers/jav321.py": {
+      "sha256": "4430b93acdcb8b056155b6c19cb13f65f3210debc1fd87dcbd08df96d3689d7a",
+      "size": 5957
+    },
+    "server/backend/scrapers/javbus.py": {
+      "sha256": "f7be53080e781ce6eba647d83341b2b23f8751e0d1e17ae60c36e6f00db27847",
+      "size": 2857
+    },
+    "server/backend/scrapers/javdb.py": {
+      "sha256": "96ed368cf7945a33d96d12a096c590ea6e117fef0bc5b5d2fa48c079b255b926",
+      "size": 40019
+    },
+    "server/backend/services/__init__.py": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    "server/backend/services/btsources.py": {
+      "sha256": "6f3e3a373699eb2892f582df3c6bdd29e52701068aa1f708b25758bf80ffc2b9",
+      "size": 25940
+    },
+    "server/backend/services/cache.py": {
+      "sha256": "f353bafccf0196a6b9be3687d87a688a4cfd8fb07b594ac7396381cd96b78af9",
+      "size": 16258
+    },
+    "server/backend/services/download.py": {
+      "sha256": "aafa13b79dcfea7438211c59b3293de564b9ebe12ffc46eed0ee9bb9a2d952dd",
+      "size": 40661
+    },
+    "server/backend/services/downloader_sync.py": {
+      "sha256": "9944c3a3f4f10c0bbd944b8870cd36152f75f0158f3ab05b4fd4c84ad6048bd4",
+      "size": 4571
+    },
+    "server/backend/services/imgproxy.py": {
+      "sha256": "5a5d1ad0db850d0484270cbc94414639df1ddc5908aa30b5bcb3167925380a3e",
+      "size": 37425
+    },
+    "server/backend/services/longimage.py": {
+      "sha256": "5e29319a865579eed848251228552c4728c209bfc85a143fa9ef81acf0150e71",
+      "size": 4787
+    },
+    "server/backend/services/longshot.py": {
+      "sha256": "4311432d49afc9ab46548c065951e66e1a5fc90b6c312e5928251f5bcbaf2e62",
+      "size": 9001
+    },
+    "server/backend/services/pt_square.py": {
+      "sha256": "5514728157e77797891a0bc245d7f1fef60dac662bff04a24e8f65056f82ffcf",
+      "size": 63009
+    },
+    "server/backend/services/push_queue.py": {
+      "sha256": "4cb2531c3842cc646efb27b5a95847937f4f1155ba2e122cfb13c451d03fe4b2",
+      "size": 22310
+    },
+    "server/backend/services/scrape.py": {
+      "sha256": "dbcd252ab004dd778cfbe2a58f230b22ad20ad66f4a06c72a9b589f659519bbf",
+      "size": 50841
+    },
+    "server/backend/services/scrape_monitor.py": {
+      "sha256": "cb85d7b703be7808b66b6b2f63a3dfeeb03e1cb5d3b565a1c9afda29f7accb5a",
+      "size": 20980
+    },
+    "server/backend/services/search.py": {
+      "sha256": "2c5a84e0e36887c2c1aad94b9157ed53cfc8e099f74bb23a8172080868bee32a",
+      "size": 9928
+    },
+    "server/backend/services/siteconfig.py": {
+      "sha256": "75c9f2c266707f3acdae7778e3b14fb76ecd821623cd69fbbbc6c4c74e636c35",
+      "size": 6339
+    },
+    "server/backend/services/sub_scheduler.py": {
+      "sha256": "b3154cd265cfe91a14f0618a7bf26f64b8cfbb12f1cf7d245f2fa37f847909fa",
+      "size": 12354
+    },
+    "server/backend/services/title_translate.py": {
+      "sha256": "8335d7d3e95b548c73cedb05c8f284fe3ce1da6ab3efff7ac916f4315dce85c2",
+      "size": 10610
+    },
+    "www/index.html": {
+      "sha256": "94b4f12290f5bb425cedaa4b24dca2dc5f74b0c05882ebc8911497aba85b3d3f",
+      "size": 445992
+    }
+  }
+}

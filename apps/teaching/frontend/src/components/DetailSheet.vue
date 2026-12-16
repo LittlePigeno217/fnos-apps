@@ -1,0 +1,1625 @@
+<script setup>
+/**
+ * 影片详情抽屉。
+ *
+ * 数据来源 /api/detail（javdb 网页通道），含封面、剧照、演员、磁力。
+ *
+ * 两个和窗口高度有关的设计决定：
+ * 1. 主操作（订阅 / 一键下载）吸在抽屉底部，不随内容滚走 ——
+ *    飞牛内置窗口比浏览器矮，滚到剧情长图时按钮就找不到了。
+ * 2. 长图默认折叠到 380px，点击展开；不展开时整页高度可控。
+ */
+import { ref, computed, watch } from 'vue'
+import { api, mediaUrl, imgProxyUrl } from '../api'
+import { toast } from '../store'
+import { getDetail, putDetail } from '../composables/detailCache'
+import { DL_STATES as DL_META } from '../dlState'
+import Sheet from './Sheet.vue'
+import Lightbox from './Lightbox.vue'
+
+const props = defineProps({
+  modelValue: { type: Boolean, default: false },
+  number: { type: String, default: '' },
+  mid: { type: String, default: '' },
+  /**
+   * 首帧种子：从列表卡片带过来的现成字段（封面/标题）。
+   * 详情接口要 1.6~2.3 秒，期间抽屉只剩一个番号很难看。
+   */
+  seed: { type: Object, default: null },
+})
+const emit = defineEmits(['update:modelValue', 'download', 'openActor'])
+
+const loading = ref(false)
+const error = ref('')
+const detail = ref(null)
+const showAllPreviews = ref(false)
+const acquiring = ref(false)
+
+/* ---------------------------------------------------------------
+ * 订阅
+ * --------------------------------------------------------------- */
+const subBusy = ref(false)
+
+const subscribed = computed(() => !!detail.value?.subscribed)
+
+/**
+ * 一键下载按钮状态。
+ *   1. 全程没有任何可用下载源 → 灰掉
+ *   2. 台账状态 completed / downloading → 按状态显示并禁用
+ *   3. 其余 → 可点
+ * 下载源要等二次请求（PT 实时搜 / BT 源），判断必须带上 loading，
+ * 否则刚打开时按钮会先灰一下再亮，像坏了。
+ */
+const noSource = computed(() => {
+  if (ptLoading.value || btLoading.value) return false
+  return !magnets.value.length && !ptTorrents.value.length && !btTorrents.value.length
+})
+
+const dlState = computed(() => String(detail.value?.dl_state || ''))
+const dlMeta = computed(() => {
+  if (noSource.value) {
+    return {
+      label: '无下载链接',
+      tone: 'muted',
+      hint: '这个番号在 javdb / PT 站 / BT 源都没有可用链接',
+      canDownload: false,
+    }
+  }
+  return DL_META[dlState.value] || DL_META['']
+})
+
+/* ---------------------------------------------------------------
+ * 长缩略图（剧情长条图）
+ * --------------------------------------------------------------- */
+/*
+ * longSrc 只在预载成功后才赋值：直接设 src 的话，图还没到的那 5~20 秒
+ * 会「既没图也没提示」，一片空白。先 new Image() 预载，onload 才写。
+ */
+const longSrc = ref('')
+const longError = ref('')
+const longLoading = ref(false)
+const longFailedUrl = ref('')
+const longExpanded = ref(false)
+/** 换片令牌：旧图 onerror 可能在途，令牌不匹配就丢弃 */
+let longLoadId = 0
+
+const title = computed(
+  () =>
+    detail.value?.title_zh ||
+    props.seed?.title_zh ||
+    detail.value?.title ||
+    detail.value?.origin_title ||
+    props.seed?.title ||
+    '',
+)
+
+/** 待翻译的原文 —— 必须是日文原名，不能是 title。 */
+const sourceTitle = computed(
+  () =>
+    detail.value?.title_ja ||
+    detail.value?.origin_title ||
+    detail.value?.title ||
+    props.seed?.title ||
+    '',
+)
+
+/** 纯英文/数字的标题翻成中文没有意义，干脆不显示按钮 */
+const canTranslate = computed(() => /[぀-ヿ一-鿿]/.test(sourceTitle.value))
+
+const zhText = ref('')
+const zhBusy = ref(false)
+const zhErr = ref('')
+
+async function doTranslate() {
+  const src = sourceTitle.value
+  if (!src || zhBusy.value) return
+
+  zhBusy.value = true
+  zhErr.value = ''
+  try {
+    // 已经有译文 = 用户想重译，绕过缓存重新生成
+    const d = await api.translateTitle(src, !!zhText.value)
+    zhText.value = d.zh || ''
+    if (!zhText.value) zhErr.value = '未取到译文，稍后可重试'
+  } catch (e) {
+    zhErr.value = e.message || '翻译失败'
+  } finally {
+    zhBusy.value = false
+  }
+}
+
+const number = computed(() => detail.value?.number || props.number)
+const cover = computed(() => mediaUrl(detail.value?.cover || props.seed?.cover || ''))
+const previews = computed(() => detail.value?.preview_images || [])
+const actors = computed(() => detail.value?.actors || [])
+const magnets = computed(() => detail.value?.magnets || [])
+
+/* ---------------------------------------------------------------
+ * PT 种子（二次请求补）
+ * --------------------------------------------------------------- */
+const ptSearched = ref([])
+const ptLoading = ref(false)
+const ptTorrents = computed(() => {
+  const cached = detail.value?.pt_torrents || []
+  const extra = ptSearched.value || []
+  if (!extra.length) return cached
+  if (!cached.length) return extra
+  const seen = new Set(cached.map((t) => `${t.site_id || ''}::${t.torrent_id || ''}`))
+  return [
+    ...cached,
+    ...extra.filter((t) => !seen.has(`${t.site_id || ''}::${t.torrent_id || ''}`)),
+  ]
+})
+
+/* ---------------------------------------------------------------
+ * 外部 BT 源（二次请求补）
+ * --------------------------------------------------------------- */
+const btTorrents = ref([])
+const btLoading = ref(false)
+const btError = ref('')
+
+/** 正在换票的 PT 种子下标，防重复点击 */
+const ptBusy = ref(-1)
+
+function resLabel(r) {
+  const s = String(r || '').toLowerCase()
+  if (s === '4k') return '4K'
+  if (s === '1080p') return '1080P'
+  if (s === '720p') return '720P'
+  return String(r || '')
+}
+
+function fmtBytes(bytes) {
+  const n = Number(bytes) || 0
+  if (!n) return '—'
+  const gb = n / 1024 ** 3
+  if (gb >= 1024) return (gb / 1024).toFixed(2) + ' TB'
+  if (gb >= 1) return gb.toFixed(2) + ' GB'
+  return (n / 1024 ** 2).toFixed(0) + ' MB'
+}
+
+/** 下载 PT 种子 —— 直接推送到下载器，和磁力行为一致 */
+async function downloadTorrent(t, i) {
+  if (ptBusy.value >= 0) return
+  ptBusy.value = i
+  try {
+    await api.ptSquareDownload({
+      site_id: t.site_id,
+      torrent_id: t.torrent_id,
+      title: t.title || '',
+      number: number.value || '',
+      size: t.size || 0,
+    })
+    toast('已加入下载队列，可关闭页面', 'ok', 2600)
+  } catch (e) {
+    toast(e.message || '加入队列失败', 'err', 4000)
+  } finally {
+    ptBusy.value = -1
+  }
+}
+
+const btBusy = ref(-1)
+
+/** 推送外部 BT 源的种子（后端按 site_id 前缀分发） */
+async function downloadBt(t, i) {
+  if (btBusy.value >= 0) return
+  btBusy.value = i
+  try {
+    await api.ptSquareDownload({
+      site_id: t.site_id,
+      torrent_id: t.download_url || t.torrent_id,
+      title: t.title || '',
+      number: number.value || '',
+      size: t.size || 0,
+    })
+    toast('已加入下载队列，可关闭页面', 'ok', 2600)
+  } catch (e) {
+    toast(e.message || '加入队列失败', 'err', 4000)
+  } finally {
+    btBusy.value = -1
+  }
+}
+
+function openPage(url) {
+  if (!url) return
+  window.open(url, '_blank', 'noopener')
+}
+
+/** 标签 —— 后端给 [{id, name}]，模板直接画会变成 [object Object] */
+const tags = computed(() => {
+  const raw = detail.value?.tags || []
+  return raw.map((t) => (typeof t === 'string' ? t : t?.name || '')).filter(Boolean)
+})
+const cnsub = computed(() => !!detail.value?.cnsub)
+
+const shownPreviews = computed(() =>
+  showAllPreviews.value ? previews.value : previews.value.slice(0, 4),
+)
+
+/* ---------- 图片灯箱 ---------- */
+/*
+ * 灯箱列表 = [封面, ...剧照]。
+ * 剧照必须用 large_url（800px 实拍图），thumb_url 只有 200px 宽，
+ * 放大后全是马赛克。
+ */
+const lbOpen = ref(false)
+const lbStart = ref(0)
+
+const lbImages = computed(() => {
+  const list = []
+  const c = cover.value
+  if (c) list.push(c)
+  for (const p of previews.value) {
+    const u = p?.large_url || p?.thumb_url || ''
+    if (u) list.push(u)
+  }
+  return list
+})
+
+/** 长图需要单独看，用覆盖层：平时为 null，走 lbImages。 */
+const lbOverride = ref(null)
+const lbList = computed(() => lbOverride.value || lbImages.value)
+
+/** 封面大图下标偏移：有封面时剧照从 1 开始 */
+const previewOffset = computed(() => (cover.value ? 1 : 0))
+
+function openPreview(i) {
+  lbStart.value = i + previewOffset.value
+  lbOpen.value = true
+}
+
+function openCover() {
+  if (!cover.value) return
+  lbStart.value = 0
+  lbOpen.value = true
+}
+
+async function load() {
+  if (!props.number && !props.mid) return
+
+  const num = props.number || ''
+  const mid = num ? '' : props.mid || ''
+
+  // 先读缓存，命中就立刻画（详情冷查询要 5~6 秒），后台静默刷新
+  const cached = getDetail(num, mid)
+  const hadCache = !!cached
+
+  if (hadCache) {
+    detail.value = cached
+    loading.value = false
+    error.value = ''
+  } else {
+    loading.value = true
+    error.value = ''
+    detail.value = null
+  }
+
+  try {
+    const fresh = await api.detail(num, mid, true)
+    detail.value = fresh
+    putDetail(num, mid, fresh)
+  } catch (e) {
+    // 有缓存时刷新失败不要弹错 —— 用户看到的是缓存内容
+    if (!hadCache) error.value = e.message
+  } finally {
+    loading.value = false
+  }
+
+  // 详情已渲染，再异步补 PT 实时搜索 + BT 源 + 长缩略图（都不 await）
+  if (props.number) {
+    loadPt(props.number)
+    loadBt(props.number)
+    loadLong(props.number)
+  }
+}
+
+/** 异步补「按番号实时搜到的 PT 种子」。失败静默。 */
+async function loadPt(num) {
+  ptSearched.value = []
+  ptLoading.value = true
+  try {
+    const d = await api.detailPt(num)
+    ptSearched.value = (d && d.items) || []
+  } catch (e) {
+    ptSearched.value = []
+  } finally {
+    ptLoading.value = false
+  }
+}
+
+/** 异步补外部 BT 源。失败静默。 */
+async function loadBt(num) {
+  btTorrents.value = []
+  btError.value = ''
+  btLoading.value = true
+  try {
+    const d = await api.detailBt(num)
+    btTorrents.value = (d && d.items) || []
+  } catch (e) {
+    btError.value = 'BT 源暂时搜不到，稍后再试'
+  } finally {
+    btLoading.value = false
+  }
+}
+
+/* ---------------------------------------------------------------
+ * 长缩略图
+ * --------------------------------------------------------------- */
+
+/** 重置长图状态（换片/重试时用）。令牌 +1 让在途回调作废。 */
+function resetLong() {
+  longLoadId++
+  longSrc.value = ''
+  longError.value = ''
+  longLoading.value = false
+  longFailedUrl.value = ''
+  longExpanded.value = false
+}
+
+/**
+ * 预载长图：拿到像素才画。
+ * 直连失败 → 换图片代理再试一次；代理也失败才判失败。
+ */
+function paintLong(url, useProxy = false) {
+  const raw = String(url || '')
+  if (!raw) return
+
+  const token = ++longLoadId
+  longFailedUrl.value = raw
+  longSrc.value = ''
+  longError.value = ''
+  longLoading.value = true
+
+  // 后端 /api/longimage 返回的已是 /api/img?... 代理地址（站点根相对路径）。
+  // 真机网关只在 /app/teaching 前缀下转发：直接当 src 会打到站点根 /api（别的服务）→ 裂图。
+  // 这类地址只需 mediaUrl 补前缀；绝不能再套一层图片代理（内层变相对路径，被白名单拒）。
+  // 只有外链图床才需要「直连失败→代理重试」那套逻辑。
+  const isLocalProxy = /^\/(?:api|app)\//.test(raw)
+  const needsProxy =
+    !isLocalProxy &&
+    !useProxy &&
+    /(^https?:\/\/)?(images\.projectjav\.com|cf\.javfree\.me)\//i.test(raw)
+  const viaProxy = useProxy || needsProxy
+
+  const target = isLocalProxy ? mediaUrl(raw) : viaProxy ? proxySrcOf(raw) : raw
+  if (!target) {
+    longLoading.value = false
+    longFail('长缩略图加载失败：直连与图片代理都没取到')
+    return
+  }
+
+  const probe = new Image()
+  probe.decoding = 'async'
+  // 图床校验 Referer，带 Referer 一律 403
+  probe.referrerPolicy = 'no-referrer'
+
+  probe.onload = () => {
+    if (token !== longLoadId) return
+    longLoading.value = false
+    longFailedUrl.value = ''
+    // 必须存 target（本次真正预载成功的地址），存 raw 会导致渲染时又裂
+    longSrc.value = target
+  }
+
+  probe.onerror = () => {
+    if (token !== longLoadId) return
+    // 本地代理地址已补前缀、本身就是代理，失败也不能再套一层；只有外链才重试代理
+    if (!isLocalProxy && !viaProxy && proxySrcOf(raw)) {
+      paintLong(raw, true)
+      return
+    }
+    longLoading.value = false
+    longFail('长缩略图加载失败：直连与图片代理都没取到')
+  }
+
+  probe.src = target
+}
+
+function longFail(text) {
+  longError.value = text
+  if (!longFailedUrl.value) longFailedUrl.value = longSrc.value
+  longSrc.value = ''
+}
+
+/** 图片代理地址（<img> 无法带 Authorization，走匿名 /api/img） */
+function proxySrcOf(url) {
+  const raw = String(url || '')
+  if (!raw) return ''
+  return imgProxyUrl(raw)
+}
+
+/**
+ * 加载长图：先问后端要 URL（有 7 天缓存），再预载。
+ * 令牌在 await 前捕获，回来后先比对，防长图串号。
+ */
+async function loadLong(num, force = false) {
+  if (!num) return
+
+  resetLong()
+  const myToken = longLoadId
+  const wantNum = String(num).trim().toUpperCase()
+  longLoading.value = true
+
+  try {
+    const d = await api.longImage(num, force)
+
+    if (myToken !== longLoadId) return
+    const nowNum = String(props.number || '').trim().toUpperCase()
+    if (nowNum && nowNum !== wantNum) return
+
+    const url = (d && d.url) || ''
+    if (!url) {
+      // 两个源都没找到 —— 不是错误，只是这部片没有长图。静默不显示。
+      longLoading.value = false
+      return
+    }
+    paintLong(url)
+  } catch (e) {
+    if (myToken !== longLoadId) return
+    longLoading.value = false
+    longFail(e.message || '长缩略图获取失败')
+  }
+}
+
+function onLongClick() {
+  if (!longExpanded.value) {
+    longExpanded.value = true
+    return
+  }
+  openLongLightbox()
+}
+
+function openLongLightbox() {
+  if (!longSrc.value) return
+  lbOverride.value = [longSrc.value]
+  lbStart.value = 0
+  lbOpen.value = true
+}
+
+watch(
+  () => [props.modelValue, props.number, props.mid],
+  ([v]) => {
+    if (v) {
+      showAllPreviews.value = false
+      // 换片要清掉上一部的数据，否则会短暂显示上一部的内容。
+      // 有缓存时 load() 会立刻填回来。
+      detail.value = null
+      btTorrents.value = []
+      btError.value = ''
+      btLoading.value = false
+      ptSearched.value = []
+      ptLoading.value = false
+      zhText.value = ''
+      zhErr.value = ''
+      resetLong()
+      lbOverride.value = null
+      load()
+    }
+  },
+  { immediate: true },
+)
+
+function close() {
+  emit('update:modelValue', false)
+}
+
+/** 一键最优下载：搜 PT 站 → 选最优 → 推下载器 */
+async function acquire() {
+  const num = number.value
+  if (!num) return
+
+  acquiring.value = true
+  try {
+    const r = await api.acquire(num)
+    toast(`已推送：${r.picked?.site_name || '下载器'}`, 'ok')
+    emit('download', r)
+    // 推完立刻切成「下载中/已提交」，不然用户会连点
+    if (detail.value) detail.value.dl_state = 'downloading'
+  } catch (e) {
+    toast(e.message, 'err', 4000)
+  } finally {
+    acquiring.value = false
+  }
+}
+
+/**
+ * 订阅 / 取消订阅当前番号。半自动：订阅只是加入定期检查，不会自动下载。
+ * 订阅成功后立刻拉一次快照，否则订阅页卡片墙是空的。
+ */
+async function toggleSub() {
+  const num = number.value
+  if (!num || subBusy.value) return
+
+  subBusy.value = true
+  const wasSubscribed = subscribed.value
+  try {
+    if (wasSubscribed) {
+      const sid = detail.value?.sub_id || ''
+      if (sid) await api.delSub(sid)
+      if (detail.value) {
+        detail.value.subscribed = false
+        detail.value.sub_id = ''
+      }
+      toast(`已取消订阅 ${num}`, 'ok')
+    } else {
+      const r = await api.addSub(num)
+      const sub = r.sub || r
+      if (detail.value) {
+        detail.value.subscribed = true
+        detail.value.sub_id = sub.id || ''
+      }
+      toast(`已订阅 ${num}，正在拉取种子…`, 'ok')
+
+      if (sub.id) {
+        api
+          .checkSub(sub.id)
+          .then(() => toast(`${num} 已加入订阅`, 'ok'))
+          .catch(() => {
+            // 拉取失败不影响订阅本身，订阅页点「全部检查」还能补
+          })
+      }
+    }
+  } catch (e) {
+    // 失败回滚，别让按钮停在与实际不符的状态
+    if (detail.value) detail.value.subscribed = wasSubscribed
+    toast(e.message || '操作失败', 'err', 4000)
+  } finally {
+    subBusy.value = false
+  }
+}
+
+/** 推送中的磁力 index，防重复点击 */
+const pushing = ref(-1)
+
+async function pushMagnet(m, i) {
+  const link = m.magnet || m.link || ''
+  if (!link) {
+    toast('这条磁力缺少链接', 'err')
+    return
+  }
+  if (pushing.value >= 0) return
+  pushing.value = i
+  try {
+    await api.magnetDownload({
+      magnet: link,
+      hash: m.hash || '',
+      title: m.name || number.value,
+      number: number.value,
+      size_mb: m.size_mb || 0,
+    })
+    toast('已推送到下载器', 'ok')
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    pushing.value = -1
+  }
+}
+
+async function copyMagnet(m) {
+  const link = m.magnet || m.link || ''
+  if (!link) return
+  try {
+    await navigator.clipboard.writeText(link)
+    toast('磁力已复制', 'ok')
+  } catch {
+    toast('复制失败，请手动选中链接', 'err')
+  }
+}
+
+/**
+ * 演员头像加载失败 → 记下来，芯片退回纯名字。
+ * 推导出来的头像地址对「没有头像的演员」会 403，这是预期内的，
+ * 不能显示成裂图。
+ */
+const badAvatars = ref({})
+function onActorImgError(name) {
+  badAvatars.value = { ...badAvatars.value, [String(name || '')]: true }
+}
+function actorAvatar(a) {
+  const url = String(a?.avatar_url || '')
+  if (!url) return ''
+  if (badAvatars.value[String(a?.name || '')]) return ''
+  return mediaUrl(url)
+}
+</script>
+
+<template>
+  <Sheet :model-value="modelValue" full @update:model-value="close">
+    <template #head>
+      <span class="d-num">{{ number }}</span>
+    </template>
+
+    <!-- 纯 loading（没有种子） -->
+    <div v-if="loading && !props.seed" class="loading-row">
+      <span class="spinner"></span>
+      <span>读取详情…</span>
+    </div>
+
+    <div v-else-if="error" class="errbar">
+      <span>{{ error }}</span>
+      <button class="btn btn-sm btn-ghost" @click="load">重试</button>
+    </div>
+
+    <!-- 加载中 + 有种子：先画骨架 -->
+    <div v-else-if="loading" class="d-wrap">
+      <div class="d-top">
+        <div class="d-cover">
+          <img v-if="cover" :src="cover" :alt="number" referrerpolicy="no-referrer" />
+          <div v-else class="d-noimg">{{ number }}</div>
+        </div>
+        <div class="d-info">
+          <h2 class="d-title clamp-3">{{ title }}</h2>
+          <dl v-if="props.seed?.date || props.seed?.actor" class="d-facts">
+            <div v-if="props.seed?.date" class="d-fact">
+              <dt>发行日</dt>
+              <dd>{{ props.seed.date }}</dd>
+            </div>
+            <div v-if="props.seed?.actor" class="d-fact">
+              <dt>演员</dt>
+              <dd>{{ props.seed.actor }}</dd>
+            </div>
+          </dl>
+          <div class="loading-row" style="padding: 10px 0 0">
+            <span class="spinner"></span>
+            <span>读取详情…</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div v-else-if="detail" class="d-wrap">
+      <!-- 降级提示：javdb 查不到这个番号，只用 PT 站信息拼出来 -->
+      <p v-if="detail.degraded" class="d-degraded">
+        {{ detail.degraded_reason || 'javdb 无此条目，仅显示 PT 站信息' }}
+      </p>
+
+      <!-- 封面 + 基本信息 -->
+      <div class="d-top">
+        <button
+          class="d-cover"
+          type="button"
+          :aria-label="cover ? '查看封面大图' : '无封面'"
+          :disabled="!cover"
+          @click="openCover"
+        >
+          <img v-if="cover" :src="cover" :alt="number" referrerpolicy="no-referrer" />
+          <span v-else class="d-noimg">{{ number }}</span>
+        </button>
+
+        <div class="d-info">
+          <h2 class="d-title clamp-3">{{ title }}</h2>
+
+          <!-- 译文行：只有用户点了「译」才出现，不自动翻（详情页要秒开） -->
+          <div v-if="zhText || zhErr" class="d-zh">
+            <p v-if="zhText" class="d-zh-text">{{ zhText }}</p>
+            <p v-if="zhErr" class="d-zh-err">{{ zhErr }}</p>
+            <button v-if="zhText" class="d-zh-retry" :disabled="zhBusy" @click="doTranslate">
+              {{ zhBusy ? '重译中…' : '重译' }}
+            </button>
+          </div>
+
+          <!-- 译按钮：只在标题含日文/汉字时出现 -->
+          <button
+            v-else-if="canTranslate"
+            class="d-zh-btn"
+            :disabled="zhBusy"
+            @click="doTranslate"
+          >
+            {{ zhBusy ? '翻译中…' : '译成中文' }}
+          </button>
+
+          <!-- 徽标：中字 / 破解 / 日期 / 时长 -->
+          <ul v-if="cnsub || detail.crack || detail.date || detail.duration" class="d-badges">
+            <li v-if="cnsub" class="badge badge-cnsub">中字</li>
+            <li v-if="detail.crack" class="badge badge-crack">{{ detail.crack }}</li>
+            <li v-if="detail.date" class="badge badge-site">{{ detail.date }}</li>
+            <li v-if="detail.duration" class="badge badge-site">{{ detail.duration }} 分钟</li>
+          </ul>
+
+          <!--
+            演员芯片：头像 + 中文名。头像加载失败（演员本身没有头像）时
+            退回纯名字，不显示裂图。
+          -->
+          <ul v-if="actors.length" class="d-actors">
+            <li v-for="(a, i) in actors.slice(0, 6)" :key="a.id || a.name || i">
+              <button class="d-actor" type="button" @click="emit('openActor', a)">
+                <img
+                  v-if="actorAvatar(a)"
+                  class="d-actor-av"
+                  :src="actorAvatar(a)"
+                  :alt="''"
+                  referrerpolicy="no-referrer"
+                  loading="lazy"
+                  @error="onActorImgError(a.name)"
+                />
+                <span class="d-actor-nm">{{ a.name }}</span>
+              </button>
+            </li>
+          </ul>
+
+          <dl v-if="detail.studio || detail.series" class="d-facts">
+            <div v-if="detail.studio" class="d-fact">
+              <dt>片商</dt>
+              <dd>{{ detail.studio }}</dd>
+            </div>
+            <div v-if="detail.series" class="d-fact">
+              <dt>系列</dt>
+              <dd>{{ detail.series }}</dd>
+            </div>
+          </dl>
+        </div>
+      </div>
+
+      <!-- 剧照 -->
+      <section v-if="previews.length" class="d-section">
+        <header class="d-sec-head">
+          <h3 class="d-sec-title">剧照</h3>
+          <span class="d-sec-count">{{ previews.length }}</span>
+          <button
+            v-if="previews.length > 4"
+            class="d-sec-more"
+            @click="showAllPreviews = !showAllPreviews"
+          >
+            {{ showAllPreviews ? '收起' : '看全部' }}
+          </button>
+        </header>
+        <div class="d-previews">
+          <button
+            v-for="(p, i) in shownPreviews"
+            :key="i"
+            class="d-preview"
+            type="button"
+            :aria-label="`查看第 ${i + 1} 张剧照`"
+            @click="openPreview(i)"
+          >
+            <img
+              :src="mediaUrl(p.thumb_url || p.large_url)"
+              referrerpolicy="no-referrer"
+              loading="lazy"
+              alt=""
+            />
+          </button>
+        </div>
+      </section>
+
+      <!-- 标签 -->
+      <section v-if="tags.length" class="d-section">
+        <header class="d-sec-head"><h3 class="d-sec-title">标签</h3></header>
+        <ul class="d-tags">
+          <li v-for="t in tags" :key="t" class="d-tag">{{ t }}</li>
+        </ul>
+      </section>
+
+      <!-- 剧情长图：默认折叠，点击展开 -->
+      <section v-if="longSrc || longLoading || longError" class="d-section">
+        <header class="d-sec-head">
+          <h3 class="d-sec-title">剧情长图</h3>
+          <button v-if="longSrc" class="d-sec-more" @click="onLongClick">
+            {{ longExpanded ? '看大图' : '展开' }}
+          </button>
+        </header>
+
+        <div v-if="longError" class="d-longerr">
+          <p>{{ longError }}</p>
+          <p v-if="longFailedUrl" class="d-longerr-url">{{ longFailedUrl }}</p>
+          <button class="btn btn-sm btn-ghost" @click="loadLong(number, true)">重试</button>
+        </div>
+
+        <p v-else-if="longLoading && !longSrc" class="d-note">正在获取剧情长图…</p>
+
+        <div
+          v-if="longSrc"
+          class="d-longwrap"
+          :class="{ 'is-collapsed': !longExpanded }"
+          @click="onLongClick"
+        >
+          <img
+            :src="longSrc"
+            class="d-longimg"
+            alt="剧情长图"
+            referrerpolicy="no-referrer"
+            decoding="async"
+          />
+          <span v-if="!longExpanded" class="d-longfade"></span>
+          <span v-if="!longExpanded" class="d-longhint">点击展开完整剧情图</span>
+        </div>
+      </section>
+
+      <!-- 下载链接：PT 种子在前，BT 源其次，磁力最后 -->
+      <section class="d-section">
+        <header class="d-sec-head">
+          <h3 class="d-sec-title">下载链接</h3>
+          <span class="d-sec-count">{{ ptTorrents.length + magnets.length + btTorrents.length }}</span>
+        </header>
+
+        <p
+          v-if="!ptTorrents.length && !magnets.length && !btTorrents.length && !btLoading && !ptLoading"
+          class="d-note"
+        >暂无下载链接。PT 站和 BT 源都没搜到，可以稍后点上面的重试。</p>
+
+        <p v-else-if="ptLoading && !ptTorrents.length" class="d-note">正在搜索 PT 站点…</p>
+
+        <div v-else class="d-magnets">
+          <!-- ① PT 站种子 -->
+          <article v-for="(t, i) in ptTorrents" :key="'pt' + i" class="d-mag d-mag--pt">
+            <div class="d-mag-main">
+              <p class="d-mag-name clamp-2">{{ t.title || number }}</p>
+              <ul class="d-mag-meta">
+                <li class="d-tag d-tag--pt">{{ t.site_name }}</li>
+                <li v-if="t.resolution" class="d-tag">{{ resLabel(t.resolution) }}</li>
+                <li v-if="t.has_sub" class="d-tag d-tag--on">中字</li>
+                <li v-if="t.is_uncensored" class="d-tag">无码</li>
+                <li v-if="t.is_ai" class="d-tag">AI破解</li>
+                <li v-if="t.discount_label" class="d-tag d-tag--promo">{{ t.discount_label }}</li>
+                <li class="mono t3">{{ fmtBytes(t.size) }}</li>
+                <li class="t3">↑{{ t.seeders || 0 }}</li>
+              </ul>
+            </div>
+            <div class="d-mag-actions">
+              <button
+                class="btn btn-sm btn-primary"
+                :disabled="ptBusy >= 0"
+                @click="downloadTorrent(t, i)"
+              >
+                {{ ptBusy === i ? '排队中…' : '下载' }}
+              </button>
+              <button v-if="t.page_url" class="btn btn-sm btn-ghost" @click="openPage(t.page_url)">
+                站点
+              </button>
+            </div>
+          </article>
+
+          <!-- ③ 外部 BT 源 -->
+          <p v-if="btLoading" class="d-note d-note--inline">
+            <span class="d-bt-spin" />BT 源搜索中…
+          </p>
+          <p v-else-if="btError" class="d-note d-note--inline">{{ btError }}</p>
+          <header v-else-if="btTorrents.length" class="d-bt-head">
+            <span class="d-tag d-tag--bt">BT 源</span>
+            <span class="t3">{{ btTorrents.length }} 条</span>
+          </header>
+          <article
+            v-for="(t, i) in btTorrents"
+            :key="'bt' + i"
+            class="d-mag d-mag--bt"
+          >
+            <div class="d-mag-main">
+              <p class="d-mag-name clamp-2">{{ t.title || number }}</p>
+              <ul class="d-mag-meta">
+                <li class="d-tag d-tag--bt">{{ t.site_name }}</li>
+                <li v-if="t.size" class="mono t3">{{ fmtBytes(t.size) }}</li>
+                <li class="t3">↑{{ t.seeders || 0 }}</li>
+              </ul>
+            </div>
+            <div class="d-mag-actions">
+              <button
+                class="btn btn-sm btn-primary"
+                :disabled="btBusy >= 0"
+                @click="downloadBt(t, i)"
+              >
+                {{ btBusy === i ? '排队中…' : '下载' }}
+              </button>
+              <button v-if="t.page_url" class="btn btn-sm btn-ghost" @click="openPage(t.page_url)">
+                站点
+              </button>
+            </div>
+          </article>
+
+          <!-- ② 磁力 -->
+          <article v-for="(m, i) in magnets" :key="'mg' + i" class="d-mag">
+            <div class="d-mag-main">
+              <p class="d-mag-name clamp-2">{{ m.name || m.title || '磁力' }}</p>
+              <ul class="d-mag-meta">
+                <li v-if="m.cnsub" class="d-tag d-tag--on">中字</li>
+                <li v-if="m.hd" class="d-tag">高清</li>
+                <li v-if="m.size" class="mono t3">{{ m.size }}</li>
+                <li v-if="m.date" class="t3">{{ m.date }}</li>
+              </ul>
+            </div>
+            <div class="d-mag-actions">
+              <button
+                class="btn btn-sm btn-primary"
+                :disabled="pushing >= 0"
+                @click="pushMagnet(m, i)"
+              >
+                {{ pushing === i ? '推送中…' : '下载' }}
+              </button>
+              <button class="btn btn-sm btn-ghost" @click="copyMagnet(m)">复制</button>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!--
+        主操作条：sticky 吸在抽屉底部，不随内容滚走。
+        飞牛内置窗口比浏览器矮，滚到长图时按钮还在原地。
+      -->
+      <div class="d-actions" role="group" aria-label="主操作">
+        <button
+          class="btn d-sub"
+          :class="{ 'is-sub': subscribed }"
+          :disabled="subBusy"
+          :title="subscribed ? '点击取消订阅' : '订阅后定期检查是否有新资源'"
+          @click="toggleSub"
+        >
+          {{ subBusy ? '处理中…' : subscribed ? '已订阅' : '订阅' }}
+        </button>
+
+        <button
+          class="btn btn-primary d-acquire"
+          :class="'tone-' + (dlMeta.tone || 'idle')"
+          :disabled="acquiring || !dlMeta.canDownload"
+          :title="dlMeta.hint"
+          @click="acquire"
+        >
+          <span v-if="acquiring" class="spinner spinner-sm" />
+          {{ acquiring ? '搜索中…' : dlState ? dlMeta.label : '一键下载' }}
+        </button>
+      </div>
+    </div>
+  </Sheet>
+
+  <!-- 图片灯箱：封面 + 全部剧照，支持缩放/平移/切换 -->
+  <Lightbox v-model="lbOpen" :images="lbList" :start="lbStart" />
+</template>
+
+<style scoped>
+.d-num {
+  font-family: var(--font-code);
+  font-size: var(--fs-subhead);
+  font-weight: 600;
+  color: var(--verd);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+.d-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* ---------- 顶部：封面 + 资料 ---------- */
+.d-top {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+/*
+ * 封面：不锁比例、不 cover —— 图源是 DVD 封套展开图，
+ * 套固定比例会裁掉大半，看起来像「不是这个番号的图」。
+ * 只设宽度，高度随图。
+ */
+.d-cover {
+  width: min(360px, 44vw);
+  flex-shrink: 0;
+  align-self: flex-start;
+  padding: 0;
+  min-height: 0;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-m);
+  overflow: hidden;
+  background: var(--bg-2);
+  cursor: zoom-in;
+}
+.d-cover:disabled {
+  cursor: default;
+}
+.d-cover img {
+  display: block;
+  width: 100%;
+}
+.d-noimg {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  font-family: var(--font-code);
+  font-size: var(--fs-footnote);
+  color: var(--tx-4);
+  padding: 16px;
+}
+
+.d-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.d-title {
+  font-size: var(--fs-title3);
+  line-height: 1.45;
+  font-weight: 600;
+  color: var(--tx-1);
+  letter-spacing: 0;
+}
+
+/* ---------- 译文 ---------- */
+.d-zh {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px;
+}
+.d-zh-text {
+  flex: 1 1 100%;
+  font-size: var(--fs-footnote);
+  line-height: 1.6;
+  color: var(--tx-2);
+}
+.d-zh-err {
+  flex: 1;
+  font-size: var(--fs-caption1);
+  line-height: 1.5;
+  color: var(--err);
+  word-break: break-word;
+}
+.d-zh-retry {
+  flex: none;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--bd-2);
+  border-radius: var(--r-s);
+  background: transparent;
+  font-size: var(--fs-caption1);
+  color: var(--tx-3);
+}
+
+.d-zh-btn {
+  align-self: flex-start;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--bd-2);
+  border-radius: var(--r-s);
+  background: transparent;
+  font-size: var(--fs-caption1);
+  color: var(--verd);
+}
+.d-zh-btn:disabled {
+  opacity: 0.5;
+}
+
+.d-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+/* ---------- 演员芯片 ---------- */
+.d-actors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.d-actor {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 2px 11px 2px 3px;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-full);
+  background: var(--bg-2);
+  font-size: var(--fs-caption1);
+  color: var(--tx-1);
+  cursor: pointer;
+  max-width: 100%;
+}
+.d-actor:active {
+  background: var(--bg-3);
+}
+/* 没有头像时左侧不留空 */
+.d-actor:not(:has(.d-actor-av)) {
+  padding-left: 11px;
+}
+.d-actor-av {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex: none;
+  background: var(--bg-3);
+}
+.d-actor-nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 事实行 ---------- */
+.d-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+}
+.d-fact {
+  display: flex;
+  gap: 10px;
+  font-size: var(--fs-caption1);
+  line-height: 1.5;
+}
+.d-fact dt {
+  flex: none;
+  width: 3em;
+  color: var(--tx-4);
+}
+.d-fact dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--tx-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 区块 ---------- */
+.d-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.d-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.d-sec-title {
+  font-size: var(--fs-subhead);
+  font-weight: 600;
+  color: var(--tx-1);
+}
+.d-sec-count {
+  font-family: var(--font-code);
+  font-size: var(--fs-caption2);
+  color: var(--tx-4);
+}
+.d-sec-more {
+  margin-left: auto;
+  min-height: 26px;
+  font-size: var(--fs-caption1);
+  color: var(--verd);
+}
+
+/* ---------- 剧照 ---------- */
+.d-previews {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+}
+.d-preview {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  padding: 0;
+  min-height: 0;
+  overflow: hidden;
+  cursor: zoom-in;
+  border-radius: var(--r-s);
+  background: var(--bg-2);
+  border: 1px solid var(--bd);
+}
+.d-preview img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  /* contain：横图竖图都完整显示，不裁切 */
+  object-fit: contain;
+}
+
+/* ---------- 标签 ---------- */
+.d-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.d-tag {
+  display: inline-block;
+  padding: 1px 6px;
+  font-size: var(--fs-caption2);
+  line-height: 1.6;
+  border-radius: var(--r-s);
+  border: 1px solid var(--bd);
+  color: var(--tx-3);
+  background: transparent;
+  white-space: nowrap;
+}
+.d-tag--on {
+  border-color: rgba(95, 179, 161, 0.45);
+  color: var(--verd);
+}
+.d-tag--pt {
+  border-color: rgba(95, 179, 161, 0.5);
+  color: var(--verd);
+  font-weight: 600;
+}
+.d-tag--promo {
+  border-color: rgba(224, 164, 88, 0.5);
+  color: var(--lamp);
+  font-weight: 600;
+}
+.d-tag--bt {
+  border-color: rgba(156, 143, 214, 0.45);
+  color: var(--purple);
+}
+
+/* ---------- 长图 ---------- */
+.d-longwrap {
+  position: relative;
+  cursor: zoom-in;
+  border-radius: var(--r-s);
+  overflow: hidden;
+  background: var(--bg-2);
+}
+.d-longwrap.is-collapsed {
+  max-height: 380px;
+}
+.d-longimg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.d-longfade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 90px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--bg-1) 88%);
+}
+.d-longhint {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 8px;
+  text-align: center;
+  font-size: var(--fs-caption1);
+  color: var(--tx-3);
+  pointer-events: none;
+}
+.d-longerr {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--r-s);
+  background: var(--bg-2);
+  font-size: var(--fs-caption1);
+  color: var(--tx-2);
+}
+.d-longerr-url {
+  font-size: 11px;
+  color: var(--tx-4);
+  word-break: break-all;
+  line-height: 1.5;
+}
+
+/* ---------- 说明行 ---------- */
+.d-note {
+  padding: 10px 0;
+  font-size: var(--fs-caption1);
+  color: var(--tx-3);
+  line-height: 1.6;
+}
+.d-note--inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+}
+
+/* ---------- 种子行 ---------- */
+.d-magnets {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.d-mag {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--bg-2);
+  border: 1px solid var(--bd);
+  border-radius: var(--r-s);
+}
+.d-mag--pt {
+  border-left: 2px solid var(--verd);
+}
+.d-mag--bt {
+  border-left: 2px solid rgba(156, 143, 214, 0.6);
+}
+.d-mag-main {
+  /* min-width: 0 是关键：flex 子项默认 min-width:auto，
+     长标签/长标题会把容器撑破，内容溢出到按钮上。 */
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.d-mag-actions {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  align-self: flex-start;
+}
+.d-mag-name {
+  font-size: var(--fs-caption1);
+  color: var(--tx-2);
+  line-height: 1.45;
+}
+.d-mag-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 7px;
+  margin: 5px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-caption2);
+  color: var(--tx-4);
+  min-width: 0;
+}
+.d-bt-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0 2px;
+  font-size: var(--fs-caption1);
+}
+.d-bt-spin {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--bd);
+  border-top-color: var(--purple);
+  border-radius: 50%;
+  animation: d-bt-rot 0.7s linear infinite;
+  flex-shrink: 0;
+}
+@keyframes d-bt-rot {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 窄屏：种子标签多时按钮整行落到下方 */
+@media (max-width: 400px) {
+  .d-mag {
+    flex-wrap: wrap;
+  }
+  .d-mag-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+/* ---------- 降级提示 ---------- */
+.d-degraded {
+  padding: 9px 11px;
+  border-radius: var(--r-s);
+  background: var(--warn-dim);
+  border-left: 2px solid var(--lamp);
+  color: var(--tx-2);
+  font-size: var(--fs-caption1);
+  line-height: 1.55;
+}
+
+/* ---------- 底部主操作（sticky） ---------- */
+/*
+ * 吸在滚动容器底部：内容滚到哪都看得见。
+ * 负外边距让底色铺满抽屉两侧，不露出一条缝。
+ */
+.d-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  gap: 8px;
+  margin: 4px -16px calc(-20px - var(--safe-b));
+  padding: 12px 16px calc(12px + var(--safe-b));
+  background: var(--bg-1);
+  border-top: 1px solid var(--bd);
+}
+.d-sub {
+  flex: 0 0 auto;
+  min-width: 92px;
+  padding: 0 16px;
+  background: transparent;
+  color: var(--tx-2);
+  border: 1px solid var(--bd-2);
+}
+/*
+ * 已订阅：描边 + 灰字（视觉上「已完成」），但**仍然可点** ——
+ * 点它就是取消订阅。真 disabled 的话用户只能跑去订阅页删。
+ */
+.d-sub.is-sub {
+  color: var(--verd);
+  border-color: rgba(95, 179, 161, 0.5);
+  background: var(--ac-dim);
+}
+.d-sub:disabled {
+  opacity: 0.55;
+}
+.d-acquire {
+  flex: 1;
+  height: var(--touch-min);
+  font-size: var(--fs-subhead);
+  font-weight: 650;
+}
+
+/*
+ * 一键下载按台账状态配色（与广场同一套语义）：
+ *   tone-ok 绿 已下载 / 已提交 · tone-warn 黄 已暂停
+ *   tone-muted 灰 曾下载 · tone-busy 铜绿 下载中
+ */
+.d-acquire.tone-ok {
+  background: var(--ok-dim);
+  color: var(--ok);
+}
+.d-acquire.tone-warn {
+  background: var(--warn-dim);
+  color: var(--warn);
+}
+.d-acquire.tone-muted {
+  background: transparent;
+  color: var(--tx-3);
+  border: 1px solid var(--bd-2);
+}
+.d-acquire.tone-busy {
+  background: var(--ac-dim);
+  color: var(--verd);
+}
+.d-acquire:disabled {
+  opacity: 0.55;
+}
+
+/* ---------- 手机：封面独占整行 ---------- */
+@media (max-width: 559px) {
+  .d-top {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .d-cover {
+    width: 100%;
+    align-self: stretch;
+  }
+  .d-info {
+    width: 100%;
+  }
+  .d-title {
+    font-size: var(--fs-headline);
+  }
+}
+
+  /* ===== 卡片式重设计（2026-12-16）=====
+   * 纯叠加样式、不动 DOM：桌面铺满后内容限宽居中，
+   * 每个区块成卡片，长图为主视觉，操作条悬浮。 */
+  .d-wrap {
+    width: 100%;
+    max-width: 1180px;
+    margin-inline: auto;
+    gap: 14px;
+  }
+  .d-top,
+  .d-section {
+    background: var(--bg-2);
+    border: 1px solid var(--bd);
+    border-radius: var(--r-l);
+    padding: 14px;
+    box-shadow: var(--sh-1);
+  }
+  /* 区块标题左侧主色竖条：分区更清晰、更有辨识度 */
+  .d-sec-title::before {
+    content: '';
+    display: inline-block;
+    width: 3px;
+    height: 0.95em;
+    margin-right: 7px;
+    border-radius: 2px;
+    background: var(--verd);
+    vertical-align: -1px;
+  }
+  /* 长图主视觉：更高折叠上限 + 顺滑展开/收起动画 */
+  .d-longwrap {
+    transition: max-height 0.42s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .d-longwrap.is-collapsed {
+    max-height: 520px;
+  }
+  .d-longfade {
+    transition: opacity var(--t-mid) var(--ease);
+  }
+  /* 剧照：悬停微抬 + 图片轻放大 */
+  .d-preview {
+    transition: transform var(--t-fast) var(--ease),
+      border-color var(--t-fast) var(--ease);
+  }
+  .d-preview:hover {
+    transform: translateY(-2px);
+    border-color: var(--ac-glow);
+  }
+  .d-preview img {
+    transition: transform 0.3s var(--ease);
+  }
+  .d-preview:hover img {
+    transform: scale(1.045);
+  }
+  /* 演员芯片：可点的手感 */
+  .d-actor {
+    transition: border-color var(--t-fast), background var(--t-fast),
+      transform var(--t-fast) var(--ease);
+  }
+  .d-actor:hover {
+    border-color: var(--verd);
+    transform: translateY(-1px);
+  }
+  /* 桌面：主操作条做成悬浮胶囊 */
+  @media (min-width: 768px) {
+    .d-actions {
+      width: min(440px, 62%);
+      margin: 4px auto calc(-20px - var(--safe-b));
+      border: 1px solid var(--bd-2);
+      border-radius: var(--r-xl);
+      box-shadow: var(--sh-2);
+      background: var(--bg-1);
+      background: color-mix(in srgb, var(--bg-1) 90%, transparent);
+      backdrop-filter: blur(12px);
+    }
+  }
+  /* 减少动态偏好：关掉装饰动画 */
+  @media (prefers-reduced-motion: reduce) {
+    .d-longwrap, .d-longfade, .d-preview, .d-preview img, .d-actor {
+      transition: none;
+    }
+  }
+
+  /* ===== 响应式双栏（2026-12-16）=====
+   * 宽屏（≥1100px）：左列=封面/信息/剧照/标签/长图，右列=下载链接。
+   *   下载区独立滚动，不再把整页撑成几屏长。窄屏保持原单栏抽屉。 */
+  @media (min-width: 1100px) {
+    .d-wrap {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      column-gap: 16px;
+      row-gap: 14px;
+      align-content: start;
+      max-width: 1500px;
+    }
+    /* 左列：顶部信息 + 剧照/标签/长图，按文档流逐行排列 */
+    .d-wrap > .d-top,
+    .d-wrap > .d-section:not(:last-of-type) {
+      grid-column: 1;
+    }
+    /* 右列：下载链接从首行起跨多行，自身内部滚动，不撑长整页 */
+    .d-wrap > .d-section:last-of-type {
+      grid-column: 2;
+      grid-row: 1 / span 20;
+      min-height: 0;
+      max-height: calc(100dvh - 96px);
+      overflow-y: auto;
+      align-self: start;
+    }
+    /* 主操作条放左列底部，取消 sticky（否则横跨两列吸底会挡住右列下载列表） */
+    .d-wrap > .d-actions {
+      grid-column: 1;
+      position: static;
+      width: min(440px, 100%);
+      margin: 4px 0 0;
+      padding: 12px 16px;
+    }
+  }
+</style>

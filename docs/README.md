@@ -38,6 +38,7 @@
 | 文件 | 内容 |
 | --- | --- |
 | [`open-items.md`](open-items.md) | 未完成事项合并版：p115assistant 3 项 + checkin 10 项；已修项集中在文末，只留结论与出处 |
+| [`audit-teaching-20261216.md`](audit-teaching-20261216.md) | teaching 全面审计（2026-12-16，只读）：部署链路健康；7 项 P1（鉴权信任头、热更兜底崩溃、设置丢改等）+ 20 项 P2；含应用真实技术栈用词对照，待整改 |
 
 > 旧的两份待办（`audit-open-items.md` 与 `generated/115pan-open-defects.md`）已合并进 `open-items.md`：
 > 前者归档为 [`archive/audit-open-items-20261208.md`](archive/audit-open-items-20261208.md)，

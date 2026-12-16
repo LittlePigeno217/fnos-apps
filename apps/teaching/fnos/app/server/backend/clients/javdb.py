@@ -1,0 +1,1199 @@
+"""
+JavDB CLI 客户端。
+
+元数据全部来自 javdb-cli（Go 二进制），本模块用 subprocess 调用它，
+解析 JSON 输出。
+
+⚠️ 这是性能关键：javdb-cli 约 760ms 出榜单，而走 PT 站点搜索要 50+ 秒。
+所有视图的「发现」「演员」「详情」都必须走这里，不能走站点搜索。
+
+二进制位置：镜像内 /app/bin/javdb（由 JAVDB_BIN 指定）
+登录态目录：/app/javdb-home（由 JAVDB_CONFIG_DIR 指定）
+"""
+
+import json
+import logging
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
+
+# 缓存 TTL（秒）—— 与原插件一致
+TTL_RANK = 600          # 榜单 10 分钟
+TTL_ACTOR = 1800        # 演员 30 分钟
+TTL_DETAIL = 3600       # 详情 1 小时
+TTL_SEARCH = 300        # 搜索 5 分钟
+
+# ---------------------------------------------------------------------------
+# JavDB 全局限流
+#
+# 2026-12-04 实测：连续请求约 40 次（并发/快速）后账号被封 24 小时：
+#   BannedUser: Your account has been temporarily suspended:
+#   it was browsing far faster than a normal user,
+#   which was identified as abnormal data scraping.
+#
+# 所以所有 javdb 调用必须：串行 + 间隔。原插件也是这个节奏。
+# ---------------------------------------------------------------------------
+
+#: 全局串行锁：整个进程同时只跑一个 javdb 子进程
+_JAVDB_LOCK = threading.Lock()
+
+#: 上次调用结束时间（单元素列表便于在函数内修改）
+_LAST_CALL_AT = [0.0]
+
+#: 两次调用最小间隔（秒）。1.5s ≈ 每分钟 40 次，远低于触发封禁的速率
+#: 两次 javdb 调用之间的最小间隔（秒）。
+#:
+#: 2026-12-05 从 1.5 提到 2.2：实测 1.5 秒仍然被封
+#: （BannedUser，封了 8 小时，报错原文 "restored automatically at ..."）。
+#: JavDB 的风控看的是**短时间内的请求密度**，不是单纯的平均间隔，
+#: 所以宁可慢一点 —— 封一次 8 小时，比每次多等 0.7 秒代价大得多。
+MIN_INTERVAL = 2.2
+
+#: 检测到封禁后的冷却时间（秒）。期间直接拒绝调用，不打服务器
+BAN_COOLDOWN = 1800
+
+#: 熔断到期时间戳（单元素列表便于修改）
+_BAN_UNTIL = [0.0]
+
+#: 封禁状态持久化文件（容器重启后仍生效，避免反复触发）
+def _ban_state_file() -> Path:
+    """封禁状态文件。每次现读环境变量，跟随主入口的数据目录。"""
+    return Path(os.environ.get("DATA_DIR", "/app/data")) / "javdb_ban.json"
+
+
+def _load_ban_state() -> None:
+    """启动时读取封禁状态。"""
+    try:
+        f = _ban_state_file()
+        if f.exists():
+            d = json.loads(f.read_text())
+            until = float(d.get("until") or 0)
+            if until > time.time():
+                _BAN_UNTIL[0] = until
+                logger.warning(
+                    f"JavDB 封禁状态恢复：还有 {int((until - time.time()) // 60)} 分钟"
+                )
+    except Exception:
+        pass
+
+
+def _save_ban_state() -> None:
+    """写入封禁状态（失败不影响主流程）。"""
+    try:
+        f = _ban_state_file()
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"until": _BAN_UNTIL[0]}))
+    except Exception:
+        pass
+
+
+def _parse_ban_seconds(text: str) -> int:
+    """
+    从封禁错误里解析解封时间，返回剩余秒数。
+
+    错误样例：
+      It will be restored automatically at 12/05/2026 22:04 (UTC+08:00).
+
+    解析失败返回 BAN_COOLDOWN（默认 30 分钟）。
+    """
+    import re
+    from datetime import datetime, timezone, timedelta
+
+    m = re.search(
+        r"restored automatically at (\d{2})/(\d{2})/(\d{4}) (\d{2}):(\d{2})",
+        text,
+    )
+    if not m:
+        return BAN_COOLDOWN
+
+    try:
+        mo, d, y, hh, mm = (int(x) for x in m.groups())
+        # 报错里给的是 UTC+08:00
+        tz = timezone(timedelta(hours=8))
+        when = datetime(y, mo, d, hh, mm, tzinfo=tz)
+        left = (when - datetime.now(tz)).total_seconds()
+        # 加 2 分钟余量，避免边界时刻立刻又撞
+        return max(int(left) + 120, 60)
+    except Exception:
+        return BAN_COOLDOWN
+
+
+class _Cache:
+    """线程安全的 TTL 缓存。"""
+
+    def __init__(self):
+        self._data: Dict[str, tuple] = {}
+        self._lock = threading.Lock()
+
+    def get(self, key: str) -> Optional[Any]:
+        with self._lock:
+            item = self._data.get(key)
+            if not item:
+                return None
+            value, expire_at = item
+            if time.time() > expire_at:
+                self._data.pop(key, None)
+                return None
+            return value
+
+    def set(self, key: str, value: Any, ttl: int) -> None:
+        with self._lock:
+            self._data[key] = (value, time.time() + ttl)
+
+    def clean(self) -> int:
+        with self._lock:
+            now = time.time()
+            dead = [k for k, (_, exp) in self._data.items() if now > exp]
+            for k in dead:
+                self._data.pop(k, None)
+            return len(dead)
+
+    def size(self) -> int:
+        with self._lock:
+            return len(self._data)
+
+
+def _proxy_from_config() -> str:
+    """
+    JavDB 是否走代理，由设置项决定（「系统 → JavDB 与运行」里的开关）。
+
+    为什么不复用站点的代理逻辑：JavDB 不是 PT 站点，
+    它经常需要梯子而 PT 站往往直连更快，所以单独给一个开关。
+    """
+    try:
+        from ..runtime import db
+
+        cfg = db.get_setting("javdb") or {}
+        if isinstance(cfg, dict) and cfg.get("proxy"):
+            from ..services import siteconfig
+
+            return str(siteconfig.global_proxy().get("url") or "")
+    except Exception:
+        pass
+    return ""
+
+
+def _friendly_auth_message(raw: str) -> str:
+    """把 javdb-cli 的原始报错压成一句可展示的中文，不泄露命令行细节。"""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    # 去掉 [时间] [模块] [ERROR] [文件:行]: 这类日志前缀，只留正文第一行
+    text = re.sub(r"^\[[^\]]+\]\s*", "", text)
+    text = re.sub(r"\[[^\]]+\]\s*:\s*", "", text)
+    text = text.lstrip(":\s")
+    first = (text.splitlines() or [""])[0].strip()
+    low = first.lower()
+    if "account not found" in low or "no accounts" in low or "need to sign in" in low:
+        return "未登录：请到「设置 → JavDB 登录」用账号密码+验证码登录，无需命令行登录"
+    if "upgraderequired" in low or "upgrade required" in low:
+        return "JavDB 接口要求升级，请使用网页登录通道"
+    if "banneduser" in low or "suspended" in low:
+        return "账号被临时封禁，等解封后再试；期间不要反复重试"
+    return first[:200]
+
+
+class JavDBClient:
+    """javdb-cli 的封装。"""
+
+    def __init__(
+        self,
+        binary: str = "",
+        proxy: str = "",
+        config_dir: str = "",
+        timeout: int = 45,
+    ):
+        self.binary = binary or os.environ.get("JAVDB_BIN", "") or shutil.which("javdb") or ""
+        self.proxy = proxy or _proxy_from_config() or os.environ.get("JAVDB_PROXY", "")
+        self.config_dir = config_dir or os.environ.get("JAVDB_CONFIG_DIR", "")
+        self.timeout = timeout
+        self.cache = _Cache()
+        self._last_error = ""
+        #: cli 报 UpgradeRequired 的时间戳（0 表示没遇到过）。
+        #: 用于「cli 暂时失效 → 顶网页通道」的自动降级，见 _upgrade_active()。
+        self._upgrade_required_at = 0.0
+        # 调用间隔可被环境变量覆盖（测试时可设 0）
+        try:
+            self._min_interval = float(os.environ.get("JAVDB_MIN_INTERVAL", MIN_INTERVAL))
+        except ValueError:
+            self._min_interval = MIN_INTERVAL
+
+    # ---------------------------------------------------------------- 基础设施
+
+    def available(self) -> bool:
+        """能否工作。网页通道只要装了 bs4 就可用，不依赖二进制。"""
+        return bool(self.binary) and Path(self.binary).is_file()
+
+    def web_available(self) -> bool:
+        """网页通道是否可用（不依赖 javdb-cli 二进制）。"""
+        try:
+            from . import javdb_web  # noqa: F401
+            return True
+        except Exception:
+            return False
+
+    @property
+    def web_mode(self) -> bool:
+        """
+        是否处于「网页优先」模式。
+
+        ⚠️ 2026-12-15 二次修正（重要）：
+        上一版我误判「App API 已被整体封禁」，于是把网页通道设成了默认。
+        实际查 javdb-cli 的 issue #114 后确认：
+
+            UpgradeRequired 不是「App API 死了」，而是**登录端点要求图形验证码**。
+            带上 captcha_key/captcha 就正常。javdb-cli v0.8.6+ 已经支持，
+            v0.9.0 更支持本地 OCR 自动填码。
+
+        所以现在 **cli 重新作为主线**（协议对齐、字段最全、有缓存、上游维护），
+        网页通道降级为**备用**：cli 失败时才切（例如上游又来一次协议改动，
+        cli 还没跟上时，网页能先顶着用）。
+
+        环境变量：
+            JAVDB_WEB_MODE=only   强制只用网页（cli 出问题时的应急开关）
+            JAVDB_WEB_MODE=1/0    1=网页优先（旧行为），0=只用 cli
+        """
+        flag = os.environ.get("JAVDB_WEB_MODE", "").strip().lower()
+        if flag == "only":
+            return self.web_available()
+        if flag in ("1", "true", "yes", "on"):
+            return self.web_available()
+        return False
+
+    @property
+    def last_error(self) -> str:
+        return self._last_error
+
+    #: UpgradeRequired 自动降级的有效期：cli 报错后这么多秒内直接走网页。
+    #: 之后会再试一次 cli（万一 cli 升级了或上游恢复了）。
+    UPGRADE_HOLD = 1800
+
+    def _upgrade_active(self) -> bool:
+        """cli 是否处于 UpgradeRequired 降级窗口内。"""
+        if not self._upgrade_required_at:
+            return False
+        if time.time() - self._upgrade_required_at > self.UPGRADE_HOLD:
+            self._upgrade_required_at = 0.0   # 窗口过了，重新试 cli
+            return False
+        return True
+
+    def _try_web(self) -> bool:
+        """
+        这次读请求该不该先走网页通道。
+
+        = 强制网页模式（env only）
+          或 cli 刚从 UpgradeRequired 里跌下来（自动降级）
+        """
+        if self.web_mode:
+            return True
+        return self._upgrade_active() and self.web_available()
+
+    def _web_mode_failed(self, label: str) -> bool:
+        """网页优先模式下网页通道失败：不再回落 CLI（App 接口已升级，回落只会打 ERROR）。"""
+        if not self.web_mode:
+            return False
+        self._last_error = (
+            f"{label}暂时不可用：JavDB 官网访问失败，请稍后重试"
+            "（App 接口已升级，已跳过 CLI 兜底）"
+        )
+        logger.debug("JavDB 网页通道失败，web 模式不再回落 CLI：%s", label)
+        return True
+
+    def _run(self, args: List[str], timeout: int = 0) -> Optional[Any]:
+        """
+        执行 javdb 命令，返回解析后的 JSON。
+
+        失败返回 None，原因写入 self._last_error。
+
+        ⚠️ 全局限流（2026-12-04 加）：
+        JavDB 把过快的访问判定为「abnormal data scraping」并封号。
+        实测封禁 24 小时，报错 BannedUser。所以这里必须：
+          1. 全局串行（避免并发打爆）
+          2. 两次调用之间至少间隔 MIN_INTERVAL 秒
+        """
+        if not self.available():
+            self._last_error = f"javdb 二进制不可用：{self.binary or '(未配置)'}"
+            return None
+
+        # 熔断：检测到封禁后直接拒绝，不再打服务器
+        if _BAN_UNTIL[0] > time.time():
+            left = int(_BAN_UNTIL[0] - time.time())
+            self._last_error = f"JavDB 账号封禁冷却中，还需 {left // 60} 分钟"
+            return None
+
+        # 全局限流：同一时刻只允许一个 javdb 进程，且间隔不小于 MIN_INTERVAL
+        with _JAVDB_LOCK:
+            wait = self._min_interval - (time.time() - _LAST_CALL_AT[0])
+            if wait > 0:
+                time.sleep(wait)
+
+            try:
+                return self._run_locked(args, timeout)
+            finally:
+                _LAST_CALL_AT[0] = time.time()
+
+    def _run_locked(self, args: List[str], timeout: int = 0) -> Optional[Any]:
+        """真正执行（调用方必须已持有 _JAVDB_LOCK）。"""
+        cmd = [self.binary] + args
+        env = os.environ.copy()
+        if self.proxy:
+            env["HTTPS_PROXY"] = self.proxy
+            env["HTTP_PROXY"] = self.proxy
+            env["ALL_PROXY"] = self.proxy
+        if self.config_dir:
+            # javdb 用 XDG 风格目录存登录态
+            env["XDG_CONFIG_HOME"] = self.config_dir
+            env["HOME"] = self.config_dir
+
+        t0 = time.time()
+        try:
+            r = subprocess.run(
+                cmd,
+                capture_output=True,
+                timeout=timeout or self.timeout,
+                env=env,
+            )
+        except subprocess.TimeoutExpired:
+            self._last_error = f"javdb 超时（{timeout or self.timeout}s）：{' '.join(args[:3])}"
+            logger.warning(self._last_error)
+            return None
+        except Exception as e:
+            self._last_error = f"javdb 执行失败：{type(e).__name__}: {e}"
+            logger.warning(self._last_error)
+            return None
+
+        elapsed = time.time() - t0
+        out = (r.stdout or b"").decode("utf-8", "replace").strip()
+        err_text = (r.stderr or b"").decode("utf-8", "replace").strip()
+
+        # 账号被封：立刻熔断，避免继续请求把封禁时间延长
+        combined = out + " " + err_text
+        if "BannedUser" in combined or "temporarily suspended" in combined:
+            # 从错误里解析解封时间，拿不到就用默认冷却
+            _BAN_UNTIL[0] = time.time() + _parse_ban_seconds(combined)
+            _save_ban_state()
+            self._last_error = (
+                "JavDB 账号已被临时封禁（访问过于频繁，被判为异常抓取）。"
+                "已停止所有请求以避免加重封禁。"
+                "解封后会自动恢复；也可在「我的 → 设置」查看状态。"
+            )
+            logger.error(f"JavDB BANNED：{combined[:300]}")
+            return None
+
+        # ⚠️ 2026-12-15：上游协议变动时 cli 会报 UpgradeRequired
+        #    （登录端点要求 App 版本/验证码）。这不是封禁，但 cli 这条腿暂时废了。
+        #    标记一下，让读接口自动切网页通道顶上，避免整个功能瘫掉。
+        if "UpgradeRequired" in combined:
+            self._upgrade_required_at = time.time()
+            self._last_error = (
+                "JavDB App 接口已升级，命令行通道暂不可用；"
+                "网页通道也失败时请稍后重试，不要反复点。"
+            )
+            logger.debug("JavDB UpgradeRequired，回落网页通道：%s", combined[:200])
+            return None
+
+        if r.returncode != 0 and not out:
+            # 保留完整 stderr：真正原因常在最后一行，截断会误导排查
+            tail = err_text.strip().splitlines()[-3:] if err_text else []
+            self._last_error = f"javdb 退出码 {r.returncode}：{' | '.join(tail)}"
+            logger.warning(self._last_error)
+            return None
+
+        if not out:
+            self._last_error = "javdb 无输出"
+            return None
+
+        try:
+            data = json.loads(out)
+        except json.JSONDecodeError:
+            # 有时前面有日志行，取第一个 { 到最后一个 }
+            start = out.find("{")
+            end = out.rfind("}")
+            if start >= 0 and end > start:
+                try:
+                    data = json.loads(out[start : end + 1])
+                except Exception:
+                    self._last_error = f"javdb 输出不是 JSON：{out[:150]}"
+                    return None
+            else:
+                self._last_error = f"javdb 输出不是 JSON：{out[:150]}"
+                return None
+
+        self._last_error = ""
+        logger.debug(f"javdb {' '.join(args[:2])} → {elapsed:.2f}s")
+        return data
+
+    # ---------------------------------------------------------------- 榜单
+
+    def rankings(self, period: str = "week", kind: str = "censored") -> Optional[Dict]:
+        """
+        榜单。period=day/week/month，kind=censored/uncensored/western/fc2
+
+        ⚠️ 2026-12-15：App API 全端点返回 UpgradeRequired，网页优先。
+        """
+        key = f"rank:{period}:{kind}"
+        hit = self.cache.get(key)
+        if hit is not None:
+            return hit
+
+        # ---- 网页通道（当前唯一可用）----
+        if self._try_web():
+            try:
+                from . import javdb_web
+
+                data = javdb_web.rankings(period, kind)
+                if data and data.get("movies"):
+                    self.cache.set(key, data, TTL_RANK)
+                    return data
+            except Exception:
+                logger.debug("网页榜单失败", exc_info=True)
+            if self._web_mode_failed("榜单"):
+                return None
+
+        data = self._run(
+            ["rankings", "movies", "--period", period, "--type", kind, "--json"],
+            timeout=30,
+        )
+        if data:
+            self.cache.set(key, data, TTL_RANK)
+        return data
+
+    def actors_rank(self) -> Optional[Dict]:
+        """演员榜。"""
+        key = "actors_rank"
+        hit = self.cache.get(key)
+        if hit is not None:
+            return hit
+
+        if self._try_web():
+            try:
+                from . import javdb_web
+
+                data = javdb_web.actors_rank()
+                if data and data.get("actors"):
+                    self.cache.set(key, data, TTL_ACTOR)
+                    return data
+            except Exception:
+                logger.debug("网页演员榜失败", exc_info=True)
+            if self._web_mode_failed("演员榜"):
+                return None
+
+        data = self._run(["rankings", "actors", "--json"], timeout=40)
+        if data:
+            self.cache.set(key, data, TTL_ACTOR)
+        return data
+
+    def actors_library(self, page: int = 1, kind: str = "censored") -> Optional[Dict]:
+        """演员库分页榜（/actors/<kind>?page=N），供挑选弹窗翻页。
+
+        缓存按 page+kind 分键。网页模式为主（CLI 无分页演员库命令），
+        web 失败时明确返回 None，不拿月榜冒充分页榜。
+        """
+        try:
+            page = max(1, int(page))
+        except (TypeError, ValueError):
+            page = 1
+        kind = str(kind or "censored").strip().lower()
+        if kind not in ("censored", "uncensored", "western"):
+            kind = "censored"
+        key = "actors_library:%s:p%d" % (kind, page)
+        hit = self.cache.get(key)
+        if hit is not None:
+            return hit
+
+        if self._try_web():
+            try:
+                from . import javdb_web
+
+                data = javdb_web.actors_library(page, kind)
+                if data and data.get("actors"):
+                    self.cache.set(key, data, TTL_ACTOR)
+                    return data
+            except Exception:
+                logger.debug("网页演员库榜失败", exc_info=True)
+            self._web_mode_failed("演员库榜")
+        return None
+
+    # ---------------------------------------------------------------- 演员 / 搜索 / 详情
+
+    def actor(self, name: str, page: int = 1, limit: int = 30) -> Optional[Dict]:
+        """演员档案 + 作品史。"""
+        key = f"actor:{name}:p{page}:l{limit}"
+        hit = self.cache.get(key)
+        if hit is not None:
+            return hit
+
+        if self._try_web():
+            try:
+                from . import javdb_web
+
+                data = javdb_web.actor(name, page, limit)
+                if data and data.get("movies"):
+                    self.cache.set(key, data, TTL_ACTOR)
+                    return data
+            except Exception:
+                logger.debug("网页演员作品失败", exc_info=True)
+            if self._web_mode_failed("演员作品"):
+                return None
+
+        data = self._run(
+            ["actor", name, "--page", str(page), "--limit", str(limit), "--json"],
+            timeout=40,
+        )
+        if data:
+            self.cache.set(key, data, TTL_ACTOR)
+        return data
+
+    def search(self, keyword: str) -> Optional[Dict]:
+        """番号搜索。"""
+        key = f"search:{keyword}"
+        hit = self.cache.get(key)
+        if hit is not None:
+            return hit
+
+        if self._try_web():
+            try:
+                from . import javdb_web
+
+                data = javdb_web.search(keyword)
+                if data and (data.get("movies") or data.get("actors")):
+                    self.cache.set(key, data, TTL_SEARCH)
+                    return data
+            except Exception:
+                logger.debug("网页搜索失败", exc_info=True)
+            if self._web_mode_failed("搜索"):
+                return None
+
+        data = self._run(["search", keyword, "--json"], timeout=35)
+        if data:
+            self.cache.set(key, data, TTL_SEARCH)
+        return data
+
+    def detail(self, number: str, mid: str = "", with_magnets: bool = False) -> Optional[Dict]:
+        """
+        番号详情，可选带磁力。
+
+        参数语义（javdb-cli 的约定）：
+          - number: 番号（如 SSIS-001）或内部 id（如 0ex2dE）
+          - mid:    非空时表示 number 其实是内部 id，加 --id 切换查询方式
+
+        2026-12-04 修：原代码 `if mid: args += ["--id"]` 把 mid 的值丢弃了，
+        且没有把「用 id 查」的信息传给 CLI，导致前端传 id 时 404。
+        """
+        key = f"detail:{number}:{mid}:{int(with_magnets)}"
+        hit = self.cache.get(key)
+        if hit is not None:
+            return hit
+
+        # mid 非空 → 按内部 id 查；否则按番号查
+        target = mid or number
+        by_id = bool(mid)
+
+        # ---- 网页通道（当前唯一可用）----
+        # 2026-12-15：App API 全端点 UpgradeRequired，cli detail 必失败。
+        # 网页通道同时支持「按 id」和「按番号」两种查法。
+        if self._try_web():
+            try:
+                from . import javdb_web
+
+                if by_id:
+                    w = javdb_web.detail_by_id(target, with_magnets=with_magnets)
+                else:
+                    w = javdb_web.detail_by_number(target, with_magnets=with_magnets)
+                if w and w.get("number"):
+                    data = self._normalize_web_detail(w, with_magnets=with_magnets)
+                    self.cache.set(key, data, TTL_DETAIL)
+                    return data
+            except Exception:
+                logger.debug("网页详情失败", exc_info=True)
+            if self._web_mode_failed("详情"):
+                return None
+
+        args = ["detail", target]
+        if by_id:
+            args += ["--id"]
+        if with_magnets:
+            args += ["--magnets"]
+        args += ["--json"]
+
+        # 封禁期间不走 cli —— _run 会直接返回 None，白等。
+        # 直接落到下面的网页兜底。
+        data = None if is_banned() else self._run(args, timeout=40)
+
+        # 按 id 查失败时回落按番号查（前端偶尔把 id 传到 number 上）
+        if data is None and by_id and number and number != target:
+            args2 = ["detail", number]
+            if with_magnets:
+                args2 += ["--magnets"]
+            args2 += ["--json"]
+            data = self._run(args2, timeout=40)
+
+        if data:
+            self.cache.set(key, data, TTL_DETAIL)
+            return data
+
+        # ---- 网页兜底 ----
+        # cli 在两种情况下拿不到：① 账号被封 ② 登录态失效。
+        # 而 javdb 网页**匿名可读**（实测封号期间仍返回 200 + 18 条磁力），
+        # 所以切网页再试一次。限速由 javdb_web 内部管（4s/次 + 每日 300 次）。
+        if not by_id and number:
+            data = self._web_detail(number, with_magnets=with_magnets)
+            if data:
+                self.cache.set(key, data, TTL_DETAIL)
+        return data
+
+    def _normalize_web_detail(self, w: Dict, with_magnets: bool = False) -> Dict[str, Any]:
+        """
+        把 javdb_web 的详情结构转成 cli 的契约字段（上层无感）。
+
+        ⚠️ javdb_web 重写后 actors 是 [{name,id,avatar_url}]，旧版是纯字符串列表。
+        这里两种都接住，避免上层拿到 {"name": {"name":..., "id":...}} 这种畸形结构。
+
+        ⚠️ 2026-12-16 修「演员头像获取不到」：原来这里只透传 name/jp/id，
+           **把 avatar_url 丢掉了**。上层 _proxy_images 读 a.get("avatar_url")
+           拿不到，于是详情页演员芯片全空 —— 这正是用户看到的现象。
+           现在原样带上 avatar_url。
+        """
+        out: Dict[str, Any] = {
+            "source": "web",
+            "number": w.get("number") or "",
+            "title": w.get("title") or "",
+            "cover_url": w.get("cover_url") or "",
+            "actors": [
+                {
+                    "name": (a.get("name") if isinstance(a, dict) else str(a)),
+                    "jp": "",
+                    "id": (a.get("id") if isinstance(a, dict) else ""),
+                    "avatar_url": (a.get("avatar_url") if isinstance(a, dict) else "") or "",
+                }
+                for a in (w.get("actors") or [])
+                if (a.get("name") if isinstance(a, dict) else a)
+            ],
+            "release_date": w.get("release_date") or "",
+            "duration": w.get("duration") or 0,
+            "maker_name": w.get("maker_name") or "",
+            "score": w.get("score") or "",
+            "preview_images": w.get("preview_images") or [],
+        }
+        if with_magnets:
+            ms = w.get("magnets") or []
+            out["magnets"] = ms
+            out["magnets_count"] = len(ms)
+            out["has_cnsub"] = any(m.get("cnsub") for m in ms)
+        return out
+
+    def _web_detail(self, number: str, with_magnets: bool = False) -> Optional[Dict]:
+        """
+        网页兜底取详情。返回的字典字段名对齐 cli 的输出，上层无感。
+
+        失败返回 None —— 宁可没数据，不要返回半成品。
+        """
+        try:
+            from . import javdb_web
+        except Exception:
+            return None
+
+        try:
+            w = javdb_web.detail_by_number(number, with_magnets=with_magnets)
+        except Exception:
+            logger.debug(f"网页兜底取 {number} 失败", exc_info=True)
+            return None
+
+        if not w:
+            return None
+
+        out = self._normalize_web_detail(w, with_magnets=with_magnets)
+
+        logger.info(f"网页兜底成功：{number}（{out.get('magnets_count', 0)} 条磁力）")
+        return out
+
+    def magnets(self, number: str, cnsub: bool = True) -> Optional[Dict]:
+        """磁力列表。"""
+        key = f"magnets:{number}:{int(cnsub)}"
+        hit = self.cache.get(key)
+        if hit is not None:
+            return hit
+
+        # ---- 网页通道（当前唯一可用）----
+        if self._try_web():
+            try:
+                from . import javdb_web
+
+                w = javdb_web.detail_by_number(number, with_magnets=True)
+                if w and w.get("magnets"):
+                    ms = w["magnets"]
+                    if cnsub:
+                        # cnsub=True 时优先中字，但没有也不强求（原插件也是这个语义）
+                        ms = sorted(ms, key=lambda x: (not x.get("cnsub"), not x.get("hd")))
+                    data = {"magnets": ms, "magnets_count": len(ms), "source": "web"}
+                    self.cache.set(key, data, TTL_DETAIL)
+                    return data
+            except Exception:
+                logger.debug("网页磁力失败", exc_info=True)
+            if self._web_mode_failed("磁力"):
+                return None
+
+        args = ["magnets", number, "--json"]
+        if cnsub:
+            args += ["--cnsub"]
+        # 封禁期间跳过 cli，直接网页兜底
+        data = None if is_banned() else self._run(args, timeout=40)
+        if data:
+            self.cache.set(key, data, TTL_DETAIL)
+            return data
+
+        # ---- 网页兜底 ----
+        # 只取网页的磁力列表，结构对齐 cli 的 magnets 输出。
+        try:
+            from . import javdb_web
+
+            w = javdb_web.detail_by_number(number)
+            if w and w.get("magnets"):
+                ms = w["magnets"]
+                if cnsub:
+                    # cnsub=True 时优先中字，但没有也不强求（原插件也是这个语义）
+                    ms = sorted(ms, key=lambda x: (not x.get("cnsub"), not x.get("hd")))
+                data = {"magnets": ms, "magnets_count": len(ms), "source": "web"}
+                self.cache.set(key, data, TTL_DETAIL)
+                logger.info(f"网页兜底磁力：{number} → {len(ms)} 条")
+                return data
+        except Exception:
+            logger.debug(f"网页兜底磁力 {number} 失败", exc_info=True)
+
+        return data
+
+    # ---------------------------------------------------------------- 认证
+
+    def web_captcha(self) -> Dict[str, Any]:
+        """
+        取一张网页登录验证码。
+
+        App API 已封（UpgradeRequired），登录必须走官网 Web 会话 + 图形验证码。
+        返回 {ok, captchaKey, image(dataURL), expiresIn}。
+        """
+        try:
+            from . import javdb_web
+
+            return javdb_web.captcha()
+        except Exception as e:
+            logger.warning("取 JavDB 网页验证码失败：%s", e)
+            return {"ok": False, "message": "取验证码失败：%s" % type(e).__name__}
+
+    def web_login(self, username: str, password: str, captcha_key: str, code: str) -> Dict[str, Any]:
+        """
+        用验证码完成网页登录。
+
+        ⚠️ 密码只在内存里传给 javdb_web.login，绝不写日志 / 落盘 / 回传。
+        """
+        try:
+            from . import javdb_web
+
+            res = javdb_web.login(username, password, captcha_key, code)
+        except Exception as e:
+            logger.warning("JavDB 网页登录异常：%s", type(e).__name__)
+            return {"ok": False, "logged_in": False, "message": "登录异常：%s" % type(e).__name__}
+
+        if res.get("ok"):
+            # 登录成功顺手清封禁熔断：能登录说明账号可用
+            clear_ban()
+            # 清缓存：旧缓存可能来自失效会话
+            self.cache = _Cache()
+            logger.info("JavDB 网页登录成功，已清除封禁熔断与缓存")
+        else:
+            logger.warning("JavDB 网页登录失败：%s", res.get("message") or res.get("reason"))
+        return res
+
+    def auth_login(self, username: str, password: str, timeout: int = 40) -> Dict[str, Any]:
+        """
+        登录 —— 两阶段验证码流程（javdb-cli v0.8.6+ 的 App captcha）。
+
+        ⚠️ 2026-12-15 二次修正：
+        之前我以为 App API 被封、改走网页。实际是 **登录端点新增了图形验证码**，
+        不带验证码就报 UpgradeRequired。javdb-cli v0.8.6+ 已支持，v0.9.0 还支持
+        本地 OCR 自动填码（不需要人看图）。
+
+        流程（照 cli 的契约）：
+            阶段 1  javdb auth login -u U -p P --json
+                    → {image_path, challenge_id, expires_at, ...}
+                    这里把 image_path 读成 base64 返回给前端显示
+            阶段 2  javdb auth login --challenge ID --captcha CODE --json
+                    → 登录成功，写 auth.json
+
+        本方法只做阶段 1（返回验证码图）。阶段 2 见 auth_login_captcha()。
+
+        ⚠️ 密码只通过 --credentials-file 传给子进程（临时 0600 文件，用完即删），
+           不走命令行参数 —— 避免出现在 ps / 进程列表里。
+        """
+        user = str(username or "").strip()
+        pwd = str(password or "")
+        if not user or not pwd:
+            return {"ok": False, "logged_in": False, "message": "请填写账号和密码"}
+        if not self.available():
+            return {"ok": False, "logged_in": False,
+                    "message": f"javdb 二进制不可用：{self.binary or '(未配置)'}"}
+
+        cred_file = self._write_cred_file(user, pwd)
+        if not cred_file:
+            return {"ok": False, "logged_in": False, "message": "无法创建临时凭据文件"}
+
+        try:
+            data = self._run(
+                ["auth", "login", "--credentials-file", cred_file, "--json"],
+                timeout=timeout,
+            )
+        finally:
+            # 无论成败立刻删掉含密码的临时文件
+            try:
+                os.unlink(cred_file)
+            except OSError:
+                pass
+
+        if not isinstance(data, dict):
+            return {"ok": False, "logged_in": False,
+                    "message": self._last_error or "登录请求失败（未返回可解析结果）"}
+
+        # 情况 A：一步到位成功（需要 OCR 已装好，或服务端这次没要验证码）
+        if data.get("ok") or data.get("status") == "ok" or data.get("logged_in"):
+            return {"ok": True, "logged_in": True,
+                    "message": f"登录成功（{data.get('account') or user}）",
+                    "source": "cli"}
+
+        # 情况 B：要验证码 —— 返回图片给前端
+        img_path = str(data.get("image_path") or data.get("imagePath") or "")
+        challenge = str(data.get("challenge_id") or data.get("challengeId") or "")
+        if img_path and challenge:
+            b64 = self._read_image_b64(img_path)
+            if not b64:
+                return {"ok": False, "logged_in": False,
+                        "message": "拿到验证码但读取图片失败", "reason": "protocol"}
+            return {
+                "ok": False,
+                "need_captcha": True,
+                "reason": "need_captcha",
+                "message": "请输入验证码",
+                "challenge": challenge,
+                "expiresAt": data.get("expires_at") or data.get("expiresAt") or "",
+                "image": b64,
+                "source": "cli",
+            }
+
+        msg = str(data.get("message") or data.get("error") or self._last_error or "").strip()
+        return {"ok": False, "logged_in": False,
+                "message": (msg[:300] or "登录失败，请检查账号密码")}
+
+    def auth_login_captcha(self, challenge: str, code: str,
+                           username: str = "", password: str = "",
+                           timeout: int = 60) -> Dict[str, Any]:
+        """
+        登录阶段 2：提交验证码。
+
+        ⚠️ 2026-12-15 实测踩坑：
+        阶段 2 是**独立的 cli 进程**，cli 不会保留阶段 1 的密码。只传
+        `--challenge` + `--captcha` 会报：
+
+            Supply account credentials when completing the challenge;
+            'auth login --json' first retrieves the captcha.
+
+        所以阶段 2 必须**再给一次账号密码**（仍走临时 0600 文件，不走命令行）。
+
+        :param challenge: 阶段 1 返回的 challenge_id
+        :param code:      用户填的验证码
+        :param username:  账号（阶段 1 用过的同一个）
+        :param password:  密码（阶段 1 用过的同一个）
+        """
+        ch = str(challenge or "").strip()
+        cd = str(code or "").strip()
+        user = str(username or "").strip()
+        pwd = str(password or "")
+        if not ch or not cd:
+            return {"ok": False, "logged_in": False,
+                    "reason": "invalid_input", "message": "验证码或挑战 ID 为空"}
+        if not self.available():
+            return {"ok": False, "logged_in": False,
+                    "message": f"javdb 二进制不可用：{self.binary or '(未配置)'}"}
+
+        args = ["auth", "login", "--challenge", ch, "--captcha", cd, "--json"]
+        cred_file = ""
+        if user and pwd:
+            cred_file = self._write_cred_file(user, pwd)
+            if not cred_file:
+                return {"ok": False, "logged_in": False,
+                        "message": "无法创建临时凭据文件"}
+            args = ["auth", "login", "--credentials-file", cred_file,
+                    "--challenge", ch, "--captcha", cd, "--json"]
+
+        try:
+            data = self._run(args, timeout=timeout)
+        finally:
+            if cred_file:
+                try:
+                    os.unlink(cred_file)
+                except OSError:
+                    pass
+        if not isinstance(data, dict):
+            return {"ok": False, "logged_in": False,
+                    "reason": "invalid_captcha",
+                    "message": self._last_error or "验证码无效或已过期，请重新获取"}
+
+        ok = bool(data.get("ok") or data.get("status") == "ok" or data.get("logged_in"))
+        if not ok:
+            msg = str(data.get("message") or data.get("error") or "").strip()
+            return {"ok": False, "logged_in": False,
+                    "reason": "invalid_captcha",
+                    "message": msg[:200] or "验证码错误或已过期，请重新获取"}
+
+        # 登录成功：清封禁熔断 + 清缓存（旧缓存可能来自失效会话）
+        clear_ban()
+        self.cache = _Cache()
+        self._last_error = ""
+        logger.info("JavDB 登录成功（cli 验证码流程）")
+        return {"ok": True, "logged_in": True, "source": "cli",
+                "message": f"登录成功（{data.get('account') or ''}）".strip("（）") or "登录成功"}
+
+    def auth_login_ocr(self, username: str, password: str, timeout: int = 120) -> Dict[str, Any]:
+        """
+        一步登录：cli 本地 OCR 自动识别验证码。
+
+        需要先装好 OCR 模型（javdb model install ddddocr/common-old@r1）。
+        失败时返回 reason=need_captcha，调用方退回两阶段流程让用户手填。
+        """
+        user = str(username or "").strip()
+        pwd = str(password or "")
+        if not user or not pwd:
+            return {"ok": False, "logged_in": False, "message": "请填写账号和密码"}
+        if not self.available():
+            return {"ok": False, "logged_in": False,
+                    "message": f"javdb 二进制不可用：{self.binary or '(未配置)'}"}
+
+        cred_file = self._write_cred_file(user, pwd)
+        if not cred_file:
+            return {"ok": False, "logged_in": False, "message": "无法创建临时凭据文件"}
+        try:
+            data = self._run(
+                ["auth", "login", "--credentials-file", cred_file, "--ocr", "--json"],
+                timeout=timeout,
+            )
+        finally:
+            try:
+                os.unlink(cred_file)
+            except OSError:
+                pass
+
+        if isinstance(data, dict) and (data.get("ok") or data.get("status") == "ok"
+                                       or data.get("logged_in")):
+            clear_ban()
+            self.cache = _Cache()
+            return {"ok": True, "logged_in": True, "source": "cli",
+                    "message": f"登录成功（{data.get('account') or user}）"}
+
+        msg = ""
+        if isinstance(data, dict):
+            msg = str(data.get("message") or data.get("error") or "")
+        return {"ok": False, "logged_in": False, "reason": "need_captcha",
+                "message": (msg[:240] or "自动识别验证码失败，请手动输入")}
+
+    # ---------------------------------------------------------------- 内部工具
+
+    def _write_cred_file(self, user: str, pwd: str) -> str:
+        """
+        把账号密码写成临时 0600 JSON，交给 cli 的 --credentials-file。
+
+        ⚠️ 绝不走命令行参数：`-p` 会出现在 ps/进程列表里，同机其他用户可见。
+        """
+        try:
+            import json
+            import tempfile
+
+            fd, path = tempfile.mkstemp(prefix=".jvcred-", suffix=".json")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump({"username": user, "password": pwd}, f, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+            os.chmod(path, 0o600)
+            return path
+        except Exception as e:
+            logger.warning("创建临时凭据文件失败：%s", type(e).__name__)
+            return ""
+
+    def _read_image_b64(self, path: str) -> str:
+        """读验证码图片转 dataURL。cli 给的是本地临时文件路径。"""
+        try:
+            import base64 as _b64
+
+            p = Path(path)
+            if not p.is_file():
+                return ""
+            raw = p.read_bytes()
+            if len(raw) < 100 or len(raw) > 2 * 1024 * 1024:
+                return ""
+            # 按魔数判断类型
+            if raw.startswith(b"GIF8"):
+                mime = "image/gif"
+            elif raw.startswith(b"\x89PNG"):
+                mime = "image/png"
+            elif raw.startswith(b"\xff\xd8"):
+                mime = "image/jpeg"
+            else:
+                mime = "image/png"
+            return "data:%s;base64,%s" % (mime, _b64.b64encode(raw).decode("ascii"))
+        except Exception as e:
+            logger.debug("读取验证码图片失败：%s", e)
+            return ""
+
+    def auth_check(self) -> Dict[str, Any]:
+        """
+        检查登录态。返回 {ok, account, message}。
+
+        ⚠️ 2026-12-15 二次修正：cli 重新作为主线（v0.9.0 已支持验证码登录）。
+        只有 JAVDB_WEB_MODE=only 时才优先看网页会话。
+        """
+        if self.web_mode:
+            try:
+                from . import javdb_web
+
+                if javdb_web.has_session():
+                    r = javdb_web.check()
+                    if r.get("logged_in"):
+                        return {"ok": True, "account": r.get("username") or "",
+                                "message": "", "source": "web"}
+                    return {"ok": False, "account": r.get("username") or "",
+                            "message": r.get("message") or "网页会话已失效，请重新登录",
+                            "source": "web"}
+            except Exception as e:
+                logger.debug("网页登录态检查失败：%s", e)
+
+        if not self.available():
+            return {"ok": False, "account": "", "message": "javdb 二进制不可用"}
+
+        env = os.environ.copy()
+        if self.proxy:
+            env["HTTPS_PROXY"] = self.proxy
+            env["ALL_PROXY"] = self.proxy
+        if self.config_dir:
+            env["XDG_CONFIG_HOME"] = self.config_dir
+            env["HOME"] = self.config_dir
+
+        # 先用 `auth list` 判断有没有保存账号。
+        # 直接跑 `auth check` 在没有账号时会往 stderr 打一整行英文 ERROR，
+        # 前端会把这行原样展示，用户误以为程序坏了。
+        try:
+            listed = subprocess.run(
+                [self.binary, "auth", "list"],
+                capture_output=True,
+                timeout=10,
+                env=env,
+            )
+            list_text = ((listed.stdout or b"") + (listed.stderr or b"")).decode(
+                "utf-8", "replace"
+            ).strip()
+            if listed.returncode == 0 and "no accounts" in list_text.lower():
+                return {
+                    "ok": False,
+                    "account": "",
+                    "message": "未登录：请到「设置 → JavDB 登录」用账号密码+验证码登录",
+                    "source": "cli",
+                }
+        except Exception:
+            # list 探测失败不阻断，继续走 check 并友好化报错
+            pass
+
+        try:
+            r = subprocess.run(
+                [self.binary, "auth", "check"],
+                capture_output=True,
+                timeout=20,
+                env=env,
+            )
+            out = (r.stdout or b"").decode("utf-8", "replace").strip()
+            ok = r.returncode == 0 and out.startswith("ok")
+            raw = ((r.stderr or b"").decode("utf-8", "replace") + " " + out).strip()
+            return {
+                "ok": ok,
+                "account": out.replace("ok", "").strip() if ok else "",
+                "message": "" if ok else _friendly_auth_message(raw),
+                "source": "cli",
+            }
+        except Exception as e:
+            return {
+                "ok": False,
+                "account": "",
+                "message": "登录态检测失败：%s" % type(e).__name__,
+                "source": "cli",
+            }
+
+
+# 启动时恢复封禁状态（容器重启后仍生效）
+_load_ban_state()
+
+
+# 单例
+_client: Optional[JavDBClient] = None
+_lock = threading.Lock()
+
+
+def get_client() -> JavDBClient:
+    """取全局客户端（懒初始化）。"""
+    global _client
+    if _client is None:
+        with _lock:
+            if _client is None:
+                _client = JavDBClient()
+    return _client
+
+
+def reset_client() -> None:
+    """
+    丢弃缓存的客户端，下次 get_client() 重新读配置。
+
+    必须在改代理开关 / 登录态后调用 —— 否则单例还拿着旧的 proxy，
+    用户改了设置看起来没反应。
+    """
+    global _client
+    with _lock:
+        _client = None
+
+
+def is_banned() -> bool:
+    """账号是否处于封禁冷却中。"""
+    return _BAN_UNTIL[0] > time.time()
+
+
+def ban_seconds_left() -> int:
+    """封禁剩余秒数（未封禁时返回 0）。"""
+    left = _BAN_UNTIL[0] - time.time()
+    return int(left) if left > 0 else 0
+
+
+def ban_until_text() -> str:
+    """解封时刻的可读文案（本地时区），未封禁返回空串。"""
+    if not is_banned():
+        return ""
+    try:
+        from datetime import datetime
+
+        return datetime.fromtimestamp(_BAN_UNTIL[0]).strftime("%m-%d %H:%M")
+    except Exception:
+        return ""
+
+
+def clear_ban() -> None:
+    """手动清除熔断（用户确认已解封后调用）。"""
+    _BAN_UNTIL[0] = 0.0
+    _save_ban_state()
+
+
+def ban_reason_code() -> str:
+    """
+    给前端的状态码，便于显示不同提示。
+
+    banned   = 冷却中（我方熔断）
+    ok       = 正常
+    """
+    return "banned" if is_banned() else "ok"

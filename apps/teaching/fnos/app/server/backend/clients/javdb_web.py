@@ -1,0 +1,986 @@
+"""
+JavDB 官网 Web 会话通道 —— 完整替代 javdb-cli。
+
+为什么要这个模块
+================
+javdb-cli（v0.8.5，最新版）内部走的是 JavDB **App API**
+（`/api/v1/users?...&app_version=1.9.28`）。2026-12-15 起该接口对所有请求
+返回：
+
+    UpgradeRequired: Please update the app to the latest version and try again
+
+实测结论（见 workspace/diag_sn_* 与 verify_appver.py）：
+
+    · 不是版本号问题 —— 把 app_version 改成 1.9.44 / 1.9.50 一样报
+    · 不是签名问题 —— 签名算法按 javdb-cli 常量实现后，服务端从
+      「參數不能爲空: jdsignature」变成「UpgradeRequired」，
+      说明签名已通过、是端点整体被封
+    · 不是网络/代理问题 —— 同样的代理下 curl 官网 200 正常
+    · 换 host 无效 —— 4 个镜像 host 行为完全一致
+
+所以 **App API 这条路已死**，必须改走官网 Web 会话。本模块就是那条路。
+
+架构
+====
+    登录：GET /login → 取 csrf-token + 会话 cookie
+          GET /rucaptcha/ → GIF 验证码（人填，绝不 OCR/自动猜）
+          POST /auth/signin → 表单登录，拿 _jdb_session
+          GET / → 验证登录态（找 /logout 链接）
+
+    读取：/search          搜索（影片 + 演员）
+          /v/<id>          详情（含磁力）
+          /rankings/movies 榜单
+          /actors          演员榜
+
+会话与限速
+==========
+· 会话存 `data/javdb-web.json`（0600），与 javdb-cli 的 auth.json 分开
+· **限速沿用本模块原有的铁律**：网页抓取和 cli 打的是同一站点，
+  账号封禁是账号级的，但爬虫判定是 **IP 级**的 —— 被判定爬虫要换出口 IP，
+  比封号麻烦得多。所以 WEB_MIN_INTERVAL 比 cli 更慢，且有每日预算。
+· 登录/取验证码**不计入**每日预算（否则用户重试几次就把额度吃光），
+  但仍走间隔闸。
+
+依赖
+====
+容器内没有 lxml，但有 beautifulsoup4 4.12.3 + httpx。
+所以用 **bs4 的 CSS 选择器**，不引入新依赖。
+所有选择器都已用真实页面验证过（见 workspace/_probe_bs4.py）。
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import os
+import re
+import secrets
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from bs4 import BeautifulSoup
+
+logger = logging.getLogger("backend.clients.javdb_web")
+
+# ---------------------------------------------------------------- 常量
+
+ORIGIN = "https://javdb.com"
+
+UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
+#: 网页抓取最小间隔（秒）。cli 是 2.2s，网页必须更慢 —— 见模块头「限速」。
+WEB_MIN_INTERVAL = 4.0
+#: 每天最多抓多少次。超了当天不再抓，宁可少补几张图，不可被封 IP。
+WEB_DAILY_BUDGET = 300
+
+#: 验证码有效期（秒）。官网自己也是 5 分钟。
+CAPTCHA_TTL = 300
+
+#: 单次 HTTP 超时（连接, 读取）
+TIMEOUT = (6, 25)
+
+#: 榜单周期 / 分类的官网取值
+_PERIODS = {"day": "daily", "week": "weekly", "month": "monthly"}
+_KINDS = {"censored", "uncensored", "fc2"}
+
+#: 登录态文件（与 cli 的 auth.json 分开，互不干扰）
+_SESSION_FILE = "javdb-web.json"
+
+
+# ---------------------------------------------------------------- 限速
+
+_lock = threading.Lock()
+_last_call = [0.0]
+_day = [""]
+_day_count = [0]
+
+
+def _rl(count_budget: bool = True) -> Tuple[bool, str]:
+    """
+    限速闸门。返回 (是否放行, 拒绝原因)。
+
+    `count_budget=False` 用于登录/取验证码 —— 它们不该吃掉抓取预算，
+    否则用户多试几次验证码当天就没法抓详情了。
+    """
+    now = time.time()
+    today = time.strftime("%Y-%m-%d")
+
+    with _lock:
+        if _day[0] != today:
+            _day[0] = today
+            _day_count[0] = 0
+
+        if count_budget and _day_count[0] >= WEB_DAILY_BUDGET:
+            return False, "今日网页抓取额度已用完（%d 次），明天恢复" % WEB_DAILY_BUDGET
+
+        gap = now - _last_call[0]
+        need_wait = WEB_MIN_INTERVAL - gap
+
+    # ⚠️ 等待必须放在锁外，否则会把所有并发请求一起卡住。
+    #    这里选择「等」而不是「拒绝」：4 秒对一次详情请求可接受，
+    #    而拒绝会让用户看到「点了没反应」，体验更差。
+    if need_wait > 0:
+        time.sleep(need_wait)
+
+    with _lock:
+        _last_call[0] = time.time()
+        if count_budget:
+            _day_count[0] += 1
+    return True, ""
+
+
+def _proxy() -> str:
+    """全局代理地址。javdb 国内直连不通（实测超时），必须走代理。"""
+    try:
+        from ..services import siteconfig
+
+        return str(siteconfig.global_proxy().get("url") or "")
+    except Exception:
+        return ""
+
+
+def _opener(proxy: str) -> urllib.request.OpenerDirector:
+    value = str(proxy or "").strip()
+    if not value:
+        return urllib.request.build_opener()
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler({"http": value, "https": value})
+    )
+
+
+# ---------------------------------------------------------------- 会话存储
+
+
+def _data_dir() -> Path:
+    """数据目录。容器里是 /app/data，与 auth_token.txt / teaching.db 同级。"""
+    # fnOS 由 main.py 设置 TEACHING_DATA_DIR；容器独立版用 TEACHING_DATA；
+    # 再兼容只设置 DATA_DIR 的部署（与 backend/config.py 同源）。
+    # 都没有时再回落，避免把网页会话写进会被升级覆盖的应用目录。
+    root = (
+        os.environ.get("TEACHING_DATA")
+        or os.environ.get("TEACHING_DATA_DIR")
+        or os.environ.get("DATA_DIR")
+        or "/app/data"
+    )
+    p = Path(root)
+    if not p.exists():
+        # 兜底：跟着本文件的父目录往上找 data/
+        cand = Path(__file__).resolve().parents[2] / "data"
+        if cand.exists():
+            return cand
+    return p
+
+
+def _session_path() -> Path:
+    return _data_dir() / _SESSION_FILE
+
+
+def _load() -> Dict[str, Any]:
+    p = _session_path()
+    try:
+        if p.exists():
+            d = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(d, dict):
+                return d
+    except Exception as e:
+        logger.debug("读取网页会话失败：%s", e)
+    return {}
+
+
+def _save(username: str, cookies: Dict[str, str]) -> None:
+    """原子写，0600。只存账号名 + cookie，绝不存密码。"""
+    target = _session_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(".tmp")
+    payload = {"username": username, "cookies": cookies, "saved_at": int(time.time())}
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, target)
+
+
+def has_session() -> bool:
+    d = _load()
+    return bool((d.get("cookies") or {}).get("_jdb_session"))
+
+
+def session_username() -> str:
+    return str(_load().get("username") or "")
+
+
+def _cookies() -> Dict[str, str]:
+    return dict(_load().get("cookies") or {})
+
+
+def _cookie_header(cookies: Dict[str, str]) -> str:
+    return "; ".join("%s=%s" % (k, v) for k, v in cookies.items() if v)
+
+
+# ---------------------------------------------------------------- HTTP
+
+
+class WebError(Exception):
+    """仅含可直接展示的文案，不传递请求体、Cookie 或上游原文。"""
+
+    def __init__(self, message: str, reason: str = "protocol"):
+        super().__init__(message)
+        self.reason = reason
+        self.message = message
+
+    def result(self) -> Dict[str, Any]:
+        return {"ok": False, "reason": self.reason, "message": self.message}
+
+
+class _Resp:
+    """urllib 响应的小包装：状态码 + 头 + body。"""
+
+    def __init__(self, status: int, headers: Dict[str, str], body: bytes, set_cookies: List[str]):
+        self.status = status
+        self.headers = headers
+        self.body = body
+        self.set_cookies = set_cookies
+
+    @property
+    def text(self) -> str:
+        return self.body.decode("utf-8", "replace").lstrip("\ufeff")
+
+    def json(self) -> Any:
+        return json.loads(self.body.decode("utf-8", "replace"))
+
+
+def _request(
+    path_or_url: str,
+    *,
+    params: Optional[Dict[str, Any]] = None,
+    form: Optional[Dict[str, str]] = None,
+    cookies: Optional[Dict[str, str]] = None,
+    csrf: str = "",
+    timeout: Tuple[int, int] = TIMEOUT,
+    count_budget: bool = True,
+    extra_headers: Optional[Dict[str, str]] = None,
+) -> _Resp:
+    """
+    发一次请求。GET（form 为空）或 POST urlencoded（form 非空）。
+
+    ⚠️ 登录接口 `/auth/signin` 要求 `multipart/form-data`（官网前端用的
+       FormData），但实测 urlencoded + X-CSRF-Token 也能过；这里跟插件保持一致
+       用 multipart，避免服务端哪天收紧。
+    """
+    url = path_or_url if path_or_url.startswith("http") else ORIGIN + path_or_url
+    if params:
+        url += ("&" if "?" in url else "?") + urllib.parse.urlencode(params)
+
+    ok, why = _rl(count_budget=count_budget)
+    if not ok:
+        raise WebError(why, "rate_limited")
+
+    headers = {
+        "User-Agent": UA,
+        "Accept-Language": "zh-CN,zh;q=0.9,ja;q=0.8",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    }
+    if cookies:
+        headers["Cookie"] = _cookie_header(cookies)
+    if extra_headers:
+        headers.update(extra_headers)
+
+    body: Optional[bytes] = None
+    method = "GET"
+    if form is not None:
+        method = "POST"
+        boundary = "----WebKitFormBoundary" + secrets.token_hex(8)
+        parts = []
+        for k, v in form.items():
+            parts.append("--" + boundary)
+            parts.append('Content-Disposition: form-data; name="%s"' % k)
+            parts.append("")
+            parts.append(str(v))
+        parts.append("--" + boundary + "--")
+        parts.append("")
+        body = "\r\n".join(parts).encode("utf-8")
+        headers["Content-Type"] = "multipart/form-data; boundary=" + boundary
+        headers["Origin"] = ORIGIN
+        headers["Referer"] = ORIGIN + "/login"
+        if csrf:
+            headers["X-CSRF-Token"] = csrf
+        headers["Accept"] = "application/json, text/javascript, */*; q=0.01"
+
+    req = urllib.request.Request(url, data=body, headers=headers, method=method)
+
+    proxy = _proxy()
+    try:
+        with _opener(proxy).open(req, timeout=timeout[1] if isinstance(timeout, tuple) else timeout) as r:
+            raw = r.read()
+            hdrs = {k.lower(): v for k, v in r.headers.items()}
+            sc = r.headers.get_all("Set-Cookie") or []
+            return _Resp(r.status, hdrs, raw, list(sc))
+    except urllib.error.HTTPError as e:
+        raw = b""
+        try:
+            raw = e.read()
+        except Exception:
+            pass
+        hdrs = {k.lower(): v for k, v in (e.headers or {}).items()}
+        sc = (e.headers.get_all("Set-Cookie") if e.headers else None) or []
+        # 4xx 带 JSON 正文时要让调用方读到 action/errors（登录失败靠它分档）
+        if "json" in hdrs.get("content-type", "") or (form is not None and e.code in (400, 401, 403, 422)):
+            return _Resp(e.code, hdrs, raw, list(sc))
+        if e.code == 429:
+            raise WebError("JavDB 官网请求过于频繁，请稍后再试。", "rate_limited") from None
+        if e.code in (401, 403):
+            raise WebError("JavDB 官网限制访问此内容，请确认网页登录状态和账号权限。", "web_denied") from None
+        raise WebError("JavDB 官网暂时无法响应（HTTP %s）。" % e.code, "network") from None
+    except Exception as e:
+        raise WebError("无法连接 JavDB 官网，请检查代理和网络：%s" % type(e).__name__, "network") from None
+
+
+def _doc(path: str, **params) -> BeautifulSoup:
+    """GET 一个页面并解析成 soup。"""
+    r = _request(path, params=params or None, cookies=_cookies())
+    if r.status != 200:
+        raise WebError("JavDB 官网暂时无法响应（HTTP %s）。" % r.status, "network")
+    return BeautifulSoup(r.text, "html.parser")
+
+
+def _parse_set_cookie(set_cookies: List[str]) -> Dict[str, str]:
+    """从 Set-Cookie 头里抠出 cookie 键值（跳过删除型 Max-Age=0）。"""
+    out: Dict[str, str] = {}
+    for line in set_cookies:
+        first = line.split(";", 1)[0]
+        if "=" not in first:
+            continue
+        k, v = first.split("=", 1)
+        k, v = k.strip(), v.strip()
+        if not k:
+            continue
+        if re.search(r"max-age\s*=\s*0\b", line, re.I):
+            continue
+        out[k] = v
+    return out
+
+
+# ---------------------------------------------------------------- 登录
+
+
+_pending: Dict[str, Tuple[float, Dict[str, str], str]] = {}
+_pending_lock = threading.Lock()
+_login_lock = threading.Lock()
+
+
+def captcha() -> Dict[str, Any]:
+    """
+    取一张登录验证码。
+
+    返回 {ok, captchaKey, image(dataURL), expiresIn}。
+    **不缓存图片、不 OCR、不自动猜码** —— 验证码必须由人填。
+    """
+    if not _login_lock.acquire(blocking=False):
+        return WebError("正在处理上一次登录，请稍候。", "busy").result()
+    try:
+        r = _request("/login", count_budget=False)
+        if r.status != 200:
+            raise WebError("JavDB 官网未返回登录页（HTTP %s）。" % r.status, "network")
+        soup = BeautifulSoup(r.text, "html.parser")
+
+        csrf = ""
+        meta = soup.select_one('meta[name="csrf-token"]')
+        if meta:
+            csrf = meta.get("content") or ""
+
+        has_form = bool(soup.select('form[action="/auth/signin"]'))
+        has_captcha = bool(soup.select('form[action="/auth/signin"] input[name="_rucaptcha"]'))
+        if not has_form or not has_captcha:
+            raise WebError("JavDB 官网未返回图形验证码登录表单（页面结构可能已变）。", "protocol")
+
+        cookies = _parse_set_cookie(r.set_cookies)
+
+        # 取图必须带同一批 cookie，否则验证码和会话对不上
+        img = _request(
+            "/rucaptcha/",
+            params={"t": int(time.time() * 1000)},
+            cookies=cookies,
+            count_budget=False,
+            extra_headers={"Referer": ORIGIN + "/login"},
+        )
+        if img.status != 200:
+            raise WebError("JavDB 官网未返回验证码图片（HTTP %s）。" % img.status, "network")
+        if not img.body.startswith((b"GIF87a", b"GIF89a")):
+            raise WebError("JavDB 官网返回的不是有效验证码图片。", "protocol")
+
+        cookies.update(_parse_set_cookie(img.set_cookies))
+        if not cookies.get("_jdb_session") or not cookies.get("_rucaptcha_session_id"):
+            raise WebError("JavDB 官网未建立验证码会话。", "protocol")
+
+        key = "web:" + secrets.token_urlsafe(24)
+        with _pending_lock:
+            now = time.monotonic()
+            for old, (end, *_rest) in list(_pending.items()):
+                if end <= now:
+                    _pending.pop(old, None)
+            if len(_pending) >= 16:
+                _pending.pop(next(iter(_pending)))
+            _pending[key] = (now + CAPTCHA_TTL, cookies, csrf)
+
+        return {
+            "ok": True,
+            "captchaKey": key,
+            "expiresIn": CAPTCHA_TTL,
+            "host": ORIGIN,
+            "source": "web",
+            "image": "data:image/gif;base64," + base64.b64encode(img.body).decode("ascii"),
+        }
+    except WebError as e:
+        return e.result()
+    finally:
+        _login_lock.release()
+
+
+def login(username: str, password: str, key: str, code: str) -> Dict[str, Any]:
+    """
+    用验证码完成登录。
+
+    ⚠️ 密码只在本次调用的内存里出现，绝不写日志 / 落盘 / 回传。
+    成功后只保存 {username, cookies}。
+    """
+    if not str(username or "").strip() or not str(password or ""):
+        return WebError("请填写账号和密码。", "invalid_input").result()
+    if not str(code or "").strip():
+        return WebError("请填写验证码。", "invalid_input").result()
+
+    if not _login_lock.acquire(blocking=False):
+        return WebError("正在处理上一次登录，请稍候。", "busy").result()
+    try:
+        with _pending_lock:
+            item = _pending.pop(str(key or ""), None)
+        if not item:
+            return WebError("验证码已使用或已过期，请重新取图。", "invalid_captcha").result()
+        expire_at, cookies, csrf = item
+        if expire_at <= time.monotonic():
+            return WebError("验证码已过期，请重新取图。", "invalid_captcha").result()
+
+        r = _request(
+            "/auth/signin",
+            form={
+                "page": "1",
+                "email": str(username).strip(),
+                "password": str(password),
+                "_rucaptcha": str(code).strip(),
+                "remember": "1",
+            },
+            cookies=cookies,
+            csrf=csrf,
+            count_budget=False,
+        )
+
+        try:
+            result = r.json()
+        except Exception:
+            return WebError("JavDB 官网未返回有效登录结果，请重新取图后再试。", "protocol").result()
+
+        if not isinstance(result, dict) or not isinstance(result.get("ok"), bool):
+            return WebError("无法确认 JavDB 网页登录结果，原登录态未变更。", "protocol").result()
+
+        if not result.get("ok"):
+            errors = result.get("errors") if isinstance(result.get("errors"), dict) else {}
+            if "captcha" in errors or "_rucaptcha" in errors or result.get("code") == "session_expired":
+                return WebError("验证码错误或已过期，请重新取图。", "invalid_captcha").result()
+            if "password" in errors or "email" in errors:
+                return WebError("账号或密码不对，请核对后重试。", "bad_credentials").result()
+            msg = str(result.get("message") or result.get("error") or "").strip()
+            return WebError(
+                "JavDB 官网未接受本次登录%s" % (("：" + msg) if msg else "，请前往官网确认账号状态。"),
+                "login_failed",
+            ).result()
+
+        # 合并响应里的新 cookie（登录成功会刷新 _jdb_session）
+        merged = dict(cookies)
+        merged.update(_parse_set_cookie(r.set_cookies))
+        if not merged.get("_jdb_session"):
+            return WebError("JavDB 官网未返回可保存的登录会话，原登录态未变更。", "protocol").result()
+
+        # 用首页验证登录态真的生效了
+        try:
+            page = _request("/", cookies=merged, count_budget=False)
+            soup = BeautifulSoup(page.text, "html.parser")
+            logged_in = bool(soup.select('a[href="/logout"], a[href="/signout"], form[action="/logout"]'))
+            if not logged_in:
+                return WebError("登录接口返回成功，但官网首页仍未显示已登录，请重试。", "login_failed").result()
+        except WebError:
+            # 验证页拿不到不算登录失败 —— 会话已经拿到了
+            logger.debug("登录后验证首页失败，但已取得会话 cookie")
+
+        try:
+            _save(str(username).strip(), merged)
+        except OSError as e:
+            logger.warning("保存网页登录态失败：%s", e)
+            return WebError("已拿到登录态但写入失败，请检查数据目录权限。", "write_failed").result()
+
+        logger.info("JavDB 网页登录成功（账号 %s）", str(username).strip())
+        return {"ok": True, "logged_in": True, "source": "web", "username": str(username).strip()}
+    except WebError as e:
+        return e.result()
+    finally:
+        _login_lock.release()
+
+
+def check() -> Dict[str, Any]:
+    """检测当前网页会话是否仍然有效。"""
+    if not has_session():
+        return {"ok": True, "logged_in": False, "source": "web", "reason": "no_session"}
+    try:
+        page = _request("/", cookies=_cookies(), count_budget=False)
+        soup = BeautifulSoup(page.text, "html.parser")
+        if soup.select('a[href="/logout"], a[href="/signout"], form[action="/logout"]'):
+            return {"ok": True, "logged_in": True, "source": "web", "username": session_username()}
+        return {"ok": True, "logged_in": False, "source": "web", "reason": "auth_expired",
+                "message": "JavDB 网页会话已失效，请重新登录。"}
+    except WebError as e:
+        return {"ok": False, "logged_in": False, "source": "web",
+                "reason": e.reason, "message": e.message}
+
+
+def logout() -> Dict[str, Any]:
+    """清除本地网页会话（不请求官网）。"""
+    p = _session_path()
+    try:
+        if p.exists():
+            p.unlink()
+        return {"ok": True, "logged_in": False}
+    except OSError as e:
+        return {"ok": False, "message": "删除会话文件失败：%s" % e}
+
+
+# ---------------------------------------------------------------- 解析
+
+_RE_SIZE = re.compile(r"(\d+(?:\.\d+)?)\s*([KMGTP])i?B", re.I)
+_RE_SCORE = re.compile(r"(\d+(?:\.\d+)?)\s*分")
+_RE_HASH = re.compile(r"btih:([a-fA-F0-9]{40})", re.I)
+
+
+def _text(node) -> str:
+    return node.get_text(" ", strip=True) if node is not None else ""
+
+
+def _size_mb(text: str) -> Tuple[float, str]:
+    """'6.33GB' → (6481.92, '6.33 GB')。上层要数字 MB。"""
+    m = _RE_SIZE.search(text or "")
+    if not m:
+        return 0.0, ""
+    val = float(m.group(1))
+    unit = m.group(2).upper()
+    mult = {"K": 1 / 1024.0, "M": 1.0, "G": 1024.0, "T": 1024.0 * 1024, "P": 1024.0 ** 3}
+    return val * mult.get(unit, 1.0), "%s %s" % (m.group(1), unit + "B")
+
+
+def _movies(soup) -> List[Dict[str, Any]]:
+    """搜索/榜单页的影片列表。选择器已用真实页面验证。"""
+    out: List[Dict[str, Any]] = []
+    for a in soup.select('div.movie-list a[href^="/v/"]'):
+        href = a.get("href") or ""
+        mid = href[3:]
+        if not re.fullmatch(r"[A-Za-z0-9]+", mid or ""):
+            continue
+        strong = a.select_one("div.video-title strong")
+        number = _text(strong)
+        if not number:
+            continue
+        tags = _text(a.select_one("div.tags"))
+        # ⚠️ 官网列表页**不给磁力条数**，只给一个「含磁鏈」标签。
+        #    cli 的榜单接口返回 magnets 是个数字（如 3），前端 PosterCard 用
+        #    `v-if="magnets"` 判断，缺字段就显示「无磁力」。
+        #    所以这里用标签推断：有「含磁鏈」= 至少 1 条，标记成 1 而不是真实条数。
+        #    真实条数只有详情页才知道，点下载时前端会去 /api/detail 取。
+        has_magnet = ("含磁鏈" in tags) or ("含磁链" in tags)
+        cover = a.select_one("img")
+        # 标题 = video-title 里除 <strong> 之外的文本
+        title = ""
+        vt = a.select_one("div.video-title")
+        if vt:
+            full = _text(vt)
+            title = full.replace(number, "", 1).strip() if number in full else full
+        out.append({
+            "number": number,
+            "id": mid,
+            "title": title or (a.get("title") or ""),
+            "cover_url": (cover.get("src") or "") if cover else "",
+            "release_date": _text(a.select_one("div.meta")),
+            "score": (_RE_SCORE.search(_text(a.select_one("div.score"))) or [None, ""])[1]
+            if a.select_one("div.score") else "",
+            "has_cnsub": ("中字" in tags) or ("字幕" in tags),
+            # 列表页只能判断「有没有」，给不出真实条数（详情页才有）。
+            # 用 -1 表示「有磁力，条数未知」，0 表示官网没标含磁鏈。
+            # 前端据此显示「有磁力」而不是假的「🧲 1」。
+            "magnets": -1 if has_magnet else 0,
+            "source": "web",
+        })
+    return out
+
+
+#: 演员头像图床（官网演员卡与演员页都用它）。
+#: 2026-12-16 实测：官网没有给头像的独立字段，但 URL 是**可推导**的 ——
+#:   演员页 /actors/<id> 的 <span class="avatar" style="background-image: url(...)">
+#:   演员榜/搜索结果 <img class="avatar" src="...">
+#: 两者都恒等于 https://c0.jdbstatic.com/avatars/<id 前两位小写>/<id>.jpg
+#: （44 条月榜 + 50 条无码榜逐一比对，0 例外）。
+#: 推导失败的 id 请求会 403，前端 @error 落到占位，不会裂图。
+AVATAR_BASE = "https://c0.jdbstatic.com/avatars/"
+
+
+def _avatar_for(aid: str) -> str:
+    """按演员 id 推导头像地址。id 非法时返回空串。"""
+    s = str(aid or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9]+", s):
+        return ""
+    return AVATAR_BASE + s[:2].lower() + "/" + s + ".jpg"
+
+
+def _actors(soup) -> List[Dict[str, Any]]:
+    """
+    演员链接 → [{name, id, aliases, avatar_url}]。
+
+    ⚠️ 2026-12-16 修「演员头像获取不到」
+    ------------------------------------------------------------
+    这里原来只取 name / id / aliases，**没有 avatar_url**。
+    而 /api/actors（演员榜）与 /api/actor（作品史 entity）都直接读
+    avatar_url 字段，于是：
+
+      · 我的演员（收藏）  → favs.avatar 是空串 → 列表头像全空
+      · 详情页演员 chips → actors[].avatar_url 为空 → 芯片只剩名字
+      · 演员作品史       → entity.avatar_url 为空 → 大头像空
+
+    影片详情页（/v/<id>）的演员链接本身**不带 <img>**，只有名字和 id
+    （实测 nav.movie-panel-info a[href^="/actors/"] 内无子元素），
+    所以头像只能按 id 推导 —— 见 _avatar_for 的实测依据。
+    """
+    out: List[Dict[str, Any]] = []
+    seen = set()
+    # 优先只扫演员区块。整页扫会把导航下拉里的 /actors/censored、
+    # /actors/uncensored、/actors/western 当成演员（名字是「有碼」「無碼」），
+    # 污染搜索结果与演员匹配。
+    scope = soup.select("#actors a[href^='/actors/'], div.actors a[href^='/actors/']")
+    links = scope or soup.select('a[href^="/actors/"]')
+    for a in links:
+        href = a.get("href") or ""
+        aid = href[len("/actors/"):].strip("/")
+        name = _text(a)
+        if not name or not aid or aid in seen:
+            continue
+        if not re.fullmatch(r"[A-Za-z0-9]+", aid):
+            continue
+        seen.add(aid)
+        aliases = [s.strip() for s in (a.get("title") or "").split(",") if s.strip()]
+        # 优先用页面里真实出现的头像（演员榜卡片的 <img class="avatar">），
+        # 没有才按 id 推导。两种来源同源，结果一致。
+        img = a.select_one("img.avatar") or a.select_one("img")
+        avatar = (img.get("src") or "").strip() if img is not None else ""
+        if not avatar:
+            avatar = _avatar_for(aid)
+        out.append(
+            {"name": name, "id": aid, "aliases": aliases, "avatar_url": avatar}
+        )
+    return out
+
+
+def _magnets(soup) -> List[Dict[str, Any]]:
+    """详情页磁力列表。"""
+    out: List[Dict[str, Any]] = []
+    seen = set()
+    for a in soup.select('div.magnet-name a[href^="magnet:"]'):
+        href = a.get("href") or ""
+        m = _RE_HASH.search(href)
+        if not m:
+            continue
+        h = m.group(1).lower()
+        if h in seen:
+            continue
+        seen.add(h)
+        meta = _text(a.select_one("span.meta"))
+        tags = _text(a.select_one("div.tags"))
+        name = _text(a.select_one("span.name"))
+        size_mb, size_text = _size_mb(meta)
+        blob = meta + " " + tags + " " + name
+        out.append({
+            "magnet": href,
+            "hash": h,
+            "name": name or h[:12],
+            "size": size_mb,          # 数字 MB，对齐 cli 口径
+            "size_text": size_text,
+            "hd": "高清" in blob,
+            "cnsub": ("字幕" in blob) or ("中字" in blob),
+            "source": "web",
+        })
+    return out
+
+
+# ---------------------------------------------------------------- 读接口
+
+
+def search(keyword: str) -> Optional[Dict[str, Any]]:
+    """搜索影片（含中文关键词时附带演员结果）。"""
+    kw = str(keyword or "").strip()
+    if not kw:
+        return None
+    soup = _doc("/search", q=kw, f="all")
+    movies = _movies(soup)
+    actors: List[Dict[str, Any]] = []
+    if re.search(r"[\u3040-\u30ff\u3400-\u9fff]", kw):
+        try:
+            actors = _actors(_doc("/search", q=kw, f="actor"))
+        except WebError:
+            actors = []
+    if not movies and not actors:
+        logger.debug("网页搜索 %r 无结果", kw)
+        return None
+    return {"movies": movies, "actors": actors, "source": "web"}
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", str(s or "").upper())
+
+
+def detail_by_id(mid: str, with_magnets: bool = True) -> Optional[Dict[str, Any]]:
+    """影片 ID → 详情。"""
+    if not re.fullmatch(r"[A-Za-z0-9]+", str(mid or "")):
+        return None
+    soup = _doc("/v/" + mid)
+
+    fields: Dict[str, str] = {}
+    for row in soup.select("nav.movie-panel-info div.panel-block"):
+        k = _text(row.select_one("strong")).rstrip("：:")
+        v = _text(row.select_one("span.value"))
+        if k:
+            fields[k] = v
+
+    number = fields.get("番號") or fields.get("番号") or ""
+    if not number:
+        h2 = soup.select_one("h2 strong")
+        number = _text(h2)
+    if not number:
+        return None
+    # ⚠️ 官网 panel-block 里 `番號:` 与值之间是分开的两个节点，
+    #    _text() 用 " " 连接会得到 "SSIS -001"（多一个空格）。
+    #    番号结构是「字母-数字」，所以把字母与数字之间的空白去掉。
+    number = re.sub(r"\s*-\s*", "-", number.strip())
+    number = re.sub(r"\s+", "", number) if re.fullmatch(r"[A-Za-z]+\s*-?\s*\d+[A-Za-z]*", number) else number
+
+    cover = soup.select_one("img.video-cover")
+    title = _text(soup.select_one(".current-title"))
+
+    actors = []
+    for a in soup.select('nav.movie-panel-info a[href^="/actors/"]'):
+        aid = (a.get("href") or "")[len("/actors/"):].strip("/")
+        nm = _text(a)
+        if nm and aid:
+            # ⚠️ 影片页的演员链接只有名字 + id，没有 <img>（实测 2026-12-16），
+            #    头像必须按 id 推导，否则详情页演员芯片永远只有名字。
+            actors.append({"name": nm, "id": aid, "avatar_url": _avatar_for(aid)})
+
+    previews = []
+    for a in soup.select('div.preview-images a.tile-item'):
+        img = a.select_one("img")
+        previews.append({
+            "large_url": a.get("href") or "",
+            "thumb_url": (img.get("src") or "") if img else "",
+        })
+
+    dur = re.search(r"\d+", fields.get("時長") or fields.get("时长") or "")
+    score_txt = fields.get("評分") or fields.get("评分") or ""
+    score_m = _RE_SCORE.search(score_txt)
+
+    out: Dict[str, Any] = {
+        "number": number,
+        "id": mid,
+        "title": title,
+        "cover_url": (cover.get("src") or "") if cover else "",
+        "release_date": fields.get("日期", ""),
+        "duration": int(dur.group(0)) if dur else 0,
+        "maker_name": fields.get("片商", ""),
+        "score": score_m.group(1) if score_m else "",
+        "actors": actors,
+        "preview_images": previews,
+        "source": "web",
+    }
+    if with_magnets:
+        rows = _magnets(soup)
+        out["magnets"] = rows
+        out["magnets_count"] = len(rows)
+        out["has_cnsub"] = any(m["cnsub"] for m in rows)
+    return out
+
+
+def detail_by_number(number: str, with_magnets: bool = True) -> Optional[Dict[str, Any]]:
+    """番号 → 详情。先搜再抓详情（两次请求，各计一次额度）。"""
+    num = str(number or "").strip()
+    if not num:
+        return None
+    try:
+        soup = _doc("/search", q=num, f="all")
+    except WebError:
+        return None
+    target = None
+    for m in _movies(soup):
+        if _norm(m["number"]) == _norm(num):
+            target = m["id"]
+            break
+    if not target:
+        logger.debug("网页详情：未找到完全匹配的番号 %r", num)
+        return None
+    return detail_by_id(target, with_magnets=with_magnets)
+
+
+def magnets(number: str, cnsub: bool = False) -> Optional[Dict[str, Any]]:
+    """只要磁力。"""
+    d = detail_by_number(number, with_magnets=True)
+    if not d:
+        return None
+    rows = d.get("magnets") or []
+    if cnsub:
+        rows = [r for r in rows if r["cnsub"]]
+    return {"number": d["number"], "magnets": rows, "source": "web"}
+
+
+def rankings(period: str = "week", kind: str = "censored") -> Optional[Dict[str, Any]]:
+    """榜单。period: day/week/month，kind: censored/uncensored/fc2。"""
+    p = _PERIODS.get(str(period or "week"))
+    k = str(kind or "censored")
+    if not p or k not in _KINDS:
+        return None
+    soup = _doc("/rankings/movies", p=p, t=k)
+    movies = _movies(soup)
+    if not movies:
+        return None
+    return {"movies": movies, "source": "web", "period": period, "kind": kind}
+
+
+def actors_rank() -> Optional[Dict[str, Any]]:
+    """演员月榜（官网 /actors 页的「月榜」区块）。"""
+    soup = _doc("/actors")
+    # 找 h3 文本为「月榜」的兄弟 div
+    for h3 in soup.find_all("h3"):
+        if _text(h3) == "月榜":
+            box = h3.find_next_sibling()
+            if box is not None:
+                rows = _actors(box)
+                if rows:
+                    return {"actors": rows, "source": "web"}
+    return None
+
+
+#: 演员库分页允许的分类（对应官网 /actors/<kind>）。
+_ACTOR_KINDS = ("censored", "uncensored", "western")
+
+
+def actors_library(page: int = 1, kind: str = "censored") -> Optional[Dict[str, Any]]:
+    """
+    演员库分页榜（官网 /actors/<kind>?page=N）。
+
+    与 actors_rank（首页月榜固定 12 人）不同，这里是**完整演员库**，
+    每页约 53 人、支持翻页，供「从演员榜挑选」弹窗按源站分页浏览。
+
+    返回：
+        {actors, page, has_more, total_pages, kind, source}
+    其中 total_pages 从分页控件推断；官网用省略号折叠时取可见的最大页码，
+    has_more 以「下一页」链接为准（比页码更可靠）。
+    """
+    try:
+        page = max(1, int(page))
+    except (TypeError, ValueError):
+        page = 1
+    kind = str(kind or "censored").strip().lower()
+    if kind not in _ACTOR_KINDS:
+        kind = "censored"
+
+    path = "/actors/" + kind
+    params = {"page": page} if page > 1 else None
+    soup = _doc(path, **(params or {}))
+
+    # 全页扫演员卡（演员库整页都是演员，不存在导航下拉污染；
+    # 保留 _actors 的 scope 逻辑即可）。
+    rows = _actors(soup)
+    if not rows:
+        return None
+
+    # 解析分页：下一页链接 → has_more；可见页码最大值 → total_pages。
+    has_more = bool(soup.select_one('a[rel="next"], a.pagination-next'))
+    total = page
+    for a in soup.select("a.pagination-link"):
+        m = re.search(r"(\d+)", a.get_text(strip=True) or "")
+        if m:
+            try:
+                total = max(total, int(m.group(1)))
+            except ValueError:
+                pass
+    # 有下一页但可见页码没超过当前页（省略号折叠）→ 至少还有一页
+    if has_more:
+        total = max(total, page + 1)
+
+    return {
+        "actors": rows,
+        "page": page,
+        "has_more": has_more,
+        "total_pages": total,
+        "kind": kind,
+        "source": "web",
+    }
+
+
+def actor(name: str, page: int = 1, limit: int = 30) -> Optional[Dict[str, Any]]:
+    """演员作品列表。只接受官网明确列出的同名演员，避免相似姓名误命中。"""
+    nm = str(name or "").strip()
+    if not nm:
+        return None
+    try:
+        cands = _actors(_doc("/search", q=nm, f="actor"))
+    except WebError:
+        return None
+    matches = [a for a in cands if nm in [a["name"], *a["aliases"]]]
+    if len(matches) != 1:
+        return None
+    ent = matches[0]
+    start = max((int(page) - 1) * int(limit), 0)
+    first, skip = divmod(start, 40)
+    movies: List[Dict[str, Any]] = []
+    for idx in range(first + 1, (start + int(limit) - 1) // 40 + 2):
+        try:
+            doc = _doc("/actors/" + ent["id"], page=idx)
+        except WebError:
+            break
+        got = _movies(doc)
+        if not got:
+            break
+        movies.extend(got)
+        if not doc.select('a[rel="next"]'):
+            break
+    return {"movies": movies[skip:skip + int(limit)], "entity": ent, "source": "web"}
+
+
+# ---------------------------------------------------------------- 状态
+
+
+def status() -> Dict[str, Any]:
+    """给设置页看的运行状态。"""
+    today = time.strftime("%Y-%m-%d")
+    used = _day_count[0] if _day[0] == today else 0
+    d = _load()
+    return {
+        "mode": "web",
+        "has_session": has_session(),
+        "username": session_username(),
+        "saved_at": d.get("saved_at") or 0,
+        "daily_budget": WEB_DAILY_BUDGET,
+        "used_today": used,
+        "left_today": max(WEB_DAILY_BUDGET - used, 0),
+        "min_interval": WEB_MIN_INTERVAL,
+        "proxy": bool(_proxy()),
+    }

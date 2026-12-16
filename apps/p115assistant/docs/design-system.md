@@ -1,6 +1,7 @@
 # p115assistant 设计规范（2026-12-14 固化）
 
 > 本文是 p115assistant 前端视觉与交互的**强制规范**，由 `tests/design-system.test.js` 自动检查。
+> 本规范**仅约束 p115assistant 应用自身**，不构成全项目统一界面规范，其他应用不受其约束。
 > 改样式或加页面后跑 `node --test tests/design-system.test.js`，失败即视为跑偏。
 
 ## 1. 间距：四档 token

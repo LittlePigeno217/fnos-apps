@@ -1,9 +1,9 @@
-# Momo 前端设计规范（fnos-apps 全项目唯一界面设计规范）
+# Momo 前端设计规范（历史风格参考，非强制）
 
 > 来源：AlickH/Momo（`main` 分支），2026-12-15 读取整理。
 > 取自 `frontend/tailwind.config.js`、`frontend/src/index.css`、`frontend/src/components/ui.tsx`、`frontend/src/components/Layout.tsx`、`frontend/src/pages/LogsPage.tsx`。
-> 地位：**本文件是 fnos-apps 项目唯一的界面设计规范（权威）**。所有应用——尤其是新开发的应用——界面必须对齐 Momo 风、严格遵循本规范；严禁再新建或引入另外一套设计规范 / UI 风格体系。
-> `apps/p115assistant/docs/design-system.md` 只是本规范在 p115assistant 上的落地细则与术语 / 测试契约，不构成第二套规范；新应用不得照它复制出独立规范。
+> 地位：**本文记录一套 Momo 风设计语言，现为可选的历史风格参考，不再强制**。全项目已不设统一强制界面风格，各应用可自主设计，既有 Momo 风应用可继续沿用。
+> `apps/p115assistant/docs/design-system.md` 是 p115assistant 应用自身的设计规范，仅约束该应用，不构成全项目统一规范。
 
 ## 1. 设计语言
 
