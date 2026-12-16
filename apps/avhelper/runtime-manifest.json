@@ -1,7 +1,7 @@
 {
   "version": "0.3.6",
-  "commit": "a99207f",
-  "generated_at": "2026-12-16T04:43:40Z",
+  "commit": "d4f131a",
+  "generated_at": "2026-12-16T04:46:35Z",
   "files": {
     "server/config_store.py": {
       "sha256": "a19f0c4948ea8554dce296fb23fb998ae794796c4018eeb3866972742e1869f3",
@@ -12,8 +12,8 @@
       "size": 3265
     },
     "server/hotfix.py": {
-      "sha256": "fe412d94d5de1bff744af1793f8d199e5adf760553a2f029e7d30aeeedd08e58",
-      "size": 25449
+      "sha256": "83f3a8e3fc3bd75282f92d0b127758e07625974f7d1dcf43c7925f30105f66f3",
+      "size": 25465
     },
     "server/main.py": {
       "sha256": "2ecf4b6b1e2459b80124b4d4b88b9295105c20101b78d9510ac7fb01c15faeda",

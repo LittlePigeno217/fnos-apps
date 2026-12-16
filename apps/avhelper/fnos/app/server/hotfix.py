@@ -625,11 +625,11 @@ def restart_apply(data_dir: str, creds: dict | None = None) -> dict:
     """仅重试自动重启（上次更新已完成但重启失败时使用）。"""
     if not _apply_lock.acquire(timeout=5):
         return {"success": False, "restarting": False, "message": "已有热更任务在执行"}
-    state = pending_restart(data_dir)
-    if not state:
-        return {"success": False, "restarting": False, "message": "没有待重启的更新"}
-    version = str(state.get("version", ""))
     try:
+        state = pending_restart(data_dir)
+        if not state:
+            return {"success": False, "restarting": False, "message": "没有待重启的更新"}
+        version = str(state.get("version", ""))
         ok, reason = _restart(data_dir, creds, version=version)
         return {
             "success": ok,
