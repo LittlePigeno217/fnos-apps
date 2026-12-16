@@ -1,35 +1,18 @@
 #!/bin/sh
 # 教材管理 安装回调：应用文件就位后执行。
 #
-# 后端为 Python/FastAPI，依赖由 requirements.txt 声明。这里幂等创建 venv 并
-# 安装依赖（可配镜像）；任何失败仅告警、不阻断安装（start 阶段会再次尝试）。
+# Python 3.12 解释器与全部第三方依赖已随安装包自带（server/runtime/），
+# 不再依赖目标 NAS 的 python312 应用、系统 python3 或 PyPI 网络。
+# 这里仅做幂等校验：确认内置运行时与依赖就位，缺失时告警（安装不阻断）。
 set -u
 
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 
-find_python() {
-  if command -v python3 >/dev/null 2>&1; then
-    printf '%s' "python3"
-    return
-  fi
-  for cand in \
-    "$TRIM_APPDEST/.runtime/python312/bin/python3" \
-    /vol*/@appcenter/python312/bin/python3 \
-    /opt/python312/bin/python3; do
-    if [ -x "$cand" ]; then
-      printf '%s' "$cand"
-      return
-    fi
-  done
-  return 1
-}
-
 APP_DIR="${TRIM_APPDEST:-.}"
-# TRIM_PKGVAR 缺失时统一回落到持久化目录，绝不静默写 /tmp（重启即丢）。
 VAR_DIR="${TRIM_PKGVAR:-/vol1/@appdata/teaching}"
-VENV_DIR="$VAR_DIR/venv"
-REQ_FILE="$APP_DIR/server/requirements.txt"
-PIP_INDEX="${TEACHING_PIP_INDEX:-https://pypi.tuna.tsinghua.edu.cn/simple}"
+RUNTIME_DIR="$APP_DIR/server/runtime"
+BUNDLED_PY="$RUNTIME_DIR/python3.12"
+SITE_DIR="$RUNTIME_DIR/site-packages"
 
 mkdir -p "$VAR_DIR"
 
@@ -41,29 +24,22 @@ if [ -z "${TRIM_PKGVAR:-}" ]; then
   warn "TRIM_PKGVAR 未设置，数据目录回落到 $VAR_DIR"
 fi
 
-if [ ! -f "$REQ_FILE" ]; then
-  warn "未找到 $REQ_FILE，跳过依赖安装（start 阶段将失败）。"
+# 校验内置运行时完整性（异常仅告警，安装不阻断；start 阶段会再校验）
+if [ ! -x "$BUNDLED_PY" ]; then
+  warn "内置 Python 运行时缺失：$BUNDLED_PY"
+  exit 0
+fi
+if [ ! -d "$SITE_DIR/fastapi" ]; then
+  warn "内置依赖缺失：$SITE_DIR/fastapi"
   exit 0
 fi
 
-PY="$(find_python 2>/dev/null)" || PY=""
-if [ -z "$PY" ]; then
-  warn "未在 PATH 找到 python3（依赖 python312），跳过依赖安装。数据目录已准备：$VAR_DIR"
-  exit 0
-fi
-
-if [ ! -x "$VENV_DIR/bin/python" ]; then
-  warn "创建虚拟环境：$VENV_DIR"
-  "$PY" -m venv "$VENV_DIR" 2>>"$VAR_DIR/info.log" || warn "创建 venv 失败，继续尝试安装。"
-fi
-
-if [ -x "$VENV_DIR/bin/python" ]; then
-  warn "安装依赖（$REQ_FILE）"
-  "$VENV_DIR/bin/python" -m pip install --disable-pip-version-check -q \
-    -i "$PIP_INDEX" -r "$REQ_FILE" 2>>"$VAR_DIR/info.log" \
-    || warn "pip 安装失败（可稍后重试或手动安装），start 阶段将尝试回退系统 python。"
-else
-  warn "venv 不可用，跳过 pip 安装。"
-fi
+# 冒烟：确认内置运行时能加载核心依赖（ssl/cryptography/fastapi）
+LD_LIBRARY_PATH="$RUNTIME_DIR/lib" \
+PYTHONPATH="$RUNTIME_DIR/lib/python3.12:$SITE_DIR" \
+  "$BUNDLED_PY" -c "import ssl, fastapi, uvicorn, cryptography, pydantic" \
+  2>>"$VAR_DIR/info.log" \
+  && warn "内置运行时自检通过（Python 3.12 + 依赖齐全）" \
+  || warn "内置运行时自检失败，详见 $VAR_DIR/info.log"
 
 exit 0

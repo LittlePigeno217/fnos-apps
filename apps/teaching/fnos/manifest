@@ -1,13 +1,12 @@
 appname         = teaching
 version = 1.0.0
 display_name    = 教材管理
-platform        = all
+platform        = x86
 maintainer      = LittlePigeno
 maintainer_url  = https://github.com/LittlePigeno217
 distributor     = LittlePigeno
 distributor_url = https://github.com/LittlePigeno217/fnos-apps
 os_min_version  = 1.2.0401
-install_dep_apps = python312
 desktop_uidir   = ui
 desktop_applaunchname = teaching.main
 service_port    = 0
