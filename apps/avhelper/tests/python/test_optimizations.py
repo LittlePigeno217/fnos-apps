@@ -209,7 +209,11 @@ class HotfixVersionMonotonicityTests(TempDirMixin):
     def _manifest(self, version: str) -> dict:
         return {"version": version, "files": {"server/main.py": {"sha256": "a" * 64, "size": 1}}}
 
-    def test_reject_downgrade(self):
+    def test_downgrade_temporarily_allowed(self):
+        """临时放开降级检查：远端低于本地不再被「拒绝降级」拦截。
+
+        TODO(下个版本恢复): 恢复版本单调性检查后，这个测试要改回 test_reject_downgrade。
+        """
         import hotfix
 
         app_dir = os.path.join(self.tmp, "app")
@@ -217,10 +221,12 @@ class HotfixVersionMonotonicityTests(TempDirMixin):
         with open(os.path.join(self.tmp, "runtime-manifest.json"), "w", encoding="utf-8") as fh:
             json.dump({"version": "0.2.9", "files": {}}, fh)
 
-        with mock.patch.object(hotfix, "fetch_manifest", return_value=self._manifest("0.1.0")):
+        with mock.patch.object(hotfix, "fetch_manifest", return_value=self._manifest("0.1.0")), \
+             mock.patch.object(hotfix, "_restart", return_value=(False, "test")):
+            # 降级不再被拦，继续走 sha 差异（这里会因 sha 不符而下载失败）
             with self.assertRaises(hotfix.HotfixError) as ctx:
                 hotfix.apply_hotfix(app_dir, self.tmp)
-        self.assertIn("拒绝降级", str(ctx.exception))
+        self.assertNotIn("拒绝降级", str(ctx.exception))
 
     def test_equal_version_allowed(self):
         import hotfix
@@ -282,16 +288,16 @@ class AppDisplayNameTests(unittest.TestCase):
 
 
 class FunctionVersionLineTests(unittest.TestCase):
-    """功能版本固定为 0.0.5，且每段数字只能是 0-9。"""
+    """功能版本固定为 0.0.6，且每段数字只能是 0-9。"""
 
     def setUp(self):
         self.root = Path(__file__).resolve().parents[2]
 
     def test_current_version(self):
         version = (self.root / "VERSION").read_text(encoding="utf-8").strip()
-        self.assertEqual(version, "0.0.5")
+        self.assertEqual(version, "0.0.6")
         server = (self.root / "fnos/app/server/version.py").read_text(encoding='utf-8')
-        self.assertIn('VERSION = "0.0.5"', server)
+        self.assertIn('VERSION = "0.0.6"', server)
 
     def test_generator_rejects_two_digit_segments(self):
         import importlib.util
@@ -299,7 +305,7 @@ class FunctionVersionLineTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("gen_runtime_manifest", script)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        self.assertIsNone(mod.validate_version_line("0.0.5"))
+        self.assertIsNone(mod.validate_version_line("0.0.6"))
         for bad in ("0.0.10", "0.10.0", "10.0.0"):
             self.assertIsNotNone(mod.validate_version_line(bad), bad)
 

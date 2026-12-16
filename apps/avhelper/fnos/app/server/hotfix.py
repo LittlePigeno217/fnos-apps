@@ -387,13 +387,15 @@ def apply_hotfix(app_dir: str, data_dir: str, creds: dict | None = None, token: 
         return {"success": False, "applied": [], "message": "已有热更任务在执行", "restarting": False, "version": ""}
     try:
         manifest = fetch_manifest(token)
-        # 版本单调性：远端版本低于本地 = 降级，拒绝（防止清单被回滚/误发）
-        remote_version = manifest["version"]
-        local_version = _local_version(data_dir)
-        if _version_tuple(remote_version) < _version_tuple(local_version):
-            raise HotfixError(
-                f"远端版本低于本地，拒绝降级（本地 v{local_version}，远端 v{remote_version}）"
-            )
+        # TODO(下个版本恢复): 版本单调性检查临时放开，允许远端版本低于本地版本。
+        # 原因：GitHub raw CDN 传播窗口内远端清单可能短暂落后于本地，触发误拦。
+        # 恢复时直接取消下面 5 行注释即可：
+        # remote_version = manifest["version"]
+        # local_version = _local_version(data_dir)
+        # if _version_tuple(remote_version) < _version_tuple(local_version):
+        #     raise HotfixError(
+        #         f"远端版本低于本地，拒绝降级（本地 v{local_version}，远端 v{remote_version}）"
+        #     )
         changed = _diff(manifest, app_dir)
         if not changed:
             return {
