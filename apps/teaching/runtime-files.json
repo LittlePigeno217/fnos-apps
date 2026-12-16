@@ -2,7 +2,7 @@
   "server": {
     "recursive": true,
     "include": ["*.py"],
-    "exclude": ["*.test.py", "*.pyc", "__pycache__/*", "_orig_main.py"]
+    "exclude": ["*.test.py", "*.pyc", "__pycache__/*", "_orig_main.py", "runtime/*"]
   },
   "ui": {
     "recursive": true,
