@@ -421,5 +421,16 @@ class UpdateSectionQuietTests(unittest.TestCase):
         self.assertIn("min-height: 44px", src)
 
 
+class SettingsSheetTouchTests(unittest.TestCase):
+    """设置弹窗内分段按钮：桌面紧凑，触屏下必须放大到触控标准。"""
+
+    def test_segment_buttons_have_coarse_touch_fallback(self):
+        base = Path(__file__).resolve().parents[2] / "frontend/src/settings"
+        for name in ("RulePanel.vue", "DownloadPanel.vue", "BtPanel.vue", "ScrapePanel.vue"):
+            src = (base / name).read_text(encoding="utf-8")
+            self.assertIn("@media (pointer: coarse)", src, name)
+            self.assertIn("var(--touch-min)", src, name)
+
+
 if __name__ == "__main__":
     unittest.main()

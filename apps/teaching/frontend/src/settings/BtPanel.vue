@@ -380,4 +380,9 @@ async function test(src) {
 .sw:checked::after { transform: translateX(20px); }
 
 .actions { padding: 14px 0 4px; }
+
+/* 触屏下分段按钮放大到触控标准；桌面保持紧凑。 */
+@media (pointer: coarse) {
+  .seg-btn { min-height: var(--touch-min); box-sizing: border-box; }
+}
 </style>

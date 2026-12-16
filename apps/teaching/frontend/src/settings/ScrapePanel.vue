@@ -1062,4 +1062,9 @@ function shortPath(p) {
   justify-content: center;
   padding: 48px 0;
 }
+
+/* 触屏下分段按钮放大到触控标准；桌面保持紧凑。 */
+@media (pointer: coarse) {
+  .seg-btn { min-height: var(--touch-min); box-sizing: border-box; }
+}
 </style>

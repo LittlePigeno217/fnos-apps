@@ -333,4 +333,9 @@ function listOf(key) {
   width: 100%;
   min-height: 46px;
 }
+
+/* 触屏下 chip/segment 放大到触控标准；桌面保持紧凑。 */
+@media (pointer: coarse) {
+  .chip, .seg-btn { min-height: var(--touch-min); box-sizing: border-box; }
+}
 </style>

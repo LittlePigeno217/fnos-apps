@@ -312,4 +312,9 @@ async function save() {
 .actions {
   padding: 4px 0;
 }
+
+/* 触屏下分段按钮放大到触控标准；桌面保持紧凑。scoped 优先级需在此覆盖硬编码值。 */
+@media (pointer: coarse) {
+  .seg-btn { min-height: var(--touch-min); box-sizing: border-box; }
+}
 </style>
