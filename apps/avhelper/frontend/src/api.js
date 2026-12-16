@@ -382,6 +382,8 @@ export const api = {
   updateCheck: () => reqRaw('/update/check'),
   updateApply: (creds = null) =>
     reqRaw('/update/apply', { method: 'POST', body: creds || undefined }),
+  updateRestart: (creds = null) =>
+    reqRaw('/update/restart', { method: 'POST', body: creds || undefined }),
 }
 
 /**

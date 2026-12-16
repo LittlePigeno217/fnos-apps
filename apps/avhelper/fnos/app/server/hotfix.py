@@ -40,6 +40,8 @@ _DEFAULT_MANIFEST_URL = (
 RAW_BASE = f"https://raw.githubusercontent.com/{REPO_OWNER}/{REPO_NAME}/main/apps/{APP_NAME}/fnos"
 
 MIRRORS = ("https://ghproxy.net/", "https://ghproxy.com/")
+ALLOWED_TOKEN_HOSTS = ("raw.githubusercontent.com",)
+RESTART_STATE_FILE = "hotfix-restart.json"
 FETCH_TIMEOUT = 10
 MANIFEST_MAX_BYTES = 2 * 1024 * 1024
 FILE_MAX_BYTES = 8 * 1024 * 1024
@@ -191,10 +193,24 @@ def _fetch_with_mirror(url: str, max_bytes: int, token: str = "") -> bytes:
     raise HotfixError(f"下载失败：{last}")
 
 
+def _fetch_from_mirrors(url: str, max_bytes: int) -> bytes:
+    """仅走镜像：主源 sha 不匹配时用，避免反复命中 CDN 旧缓存。"""
+    last: Exception | None = None
+    for base in MIRRORS:
+        try:
+            return _fetch(base + url, max_bytes)
+        except Exception as exc:  # noqa: BLE001
+            last = exc
+    raise HotfixError(f"镜像下载失败：{last}")
+
+
 def fetch_manifest(token: str = "") -> dict:
     """拉取并严格校验远程清单（仅主源，不走镜像）。"""
+    url = _bust(manifest_url())
+    if token and (urllib.parse.urlsplit(url).hostname or "") not in ALLOWED_TOKEN_HOSTS:
+        raise HotfixError("令牌仅允许发送至 GitHub raw 主源")
     try:
-        buf = _fetch(_bust(manifest_url()), MANIFEST_MAX_BYTES, token)
+        buf = _fetch(url, MANIFEST_MAX_BYTES, token)
     except HotfixError:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -268,6 +284,7 @@ def check_hotfix(app_dir: str, data_dir: str, token: str = "") -> dict:
         "remote_version": manifest["version"],
         "changed": changed,
         "up_to_date": len(changed) == 0,
+        "pending_restart": pending_restart(data_dir),
     }
 
 
@@ -320,11 +337,13 @@ def _rollback(app_dir: str, backup_dir: str, rels: list[str]) -> list[str]:
 
 
 def _download_verified(rel: str, expected_sha: str, token: str = "") -> bytes:
+    if token and (urllib.parse.urlsplit(RAW_BASE).hostname or "") not in ALLOWED_TOKEN_HOSTS:
+        raise HotfixError("令牌仅允许发送至 GitHub raw 主源")
     url = _bust(f"{RAW_BASE}/{raw_rel(rel)}")
     data = _fetch_with_mirror(url, FILE_MAX_BYTES, token)
     if _sha256_bytes(data) != expected_sha:
-        # CDN 传播窗口：清单与文件异步传播时可能短暂不一致 → 换镜像再试一次
-        data = _fetch_with_mirror(_bust(f"{RAW_BASE}/{raw_rel(rel)}"), FILE_MAX_BYTES, token)
+        # CDN 传播窗口：清单与文件异步传播时可能短暂不一致 → 这次只走镜像，不重试旧主源
+        data = _fetch_from_mirrors(url, FILE_MAX_BYTES)
     if _sha256_bytes(data) != expected_sha:
         raise HotfixError(f"SHA-256 校验失败：{rel}（CDN 缓存未同步，请稍后重试）")
     return data
@@ -363,12 +382,16 @@ def apply_hotfix(app_dir: str, data_dir: str, creds: dict | None = None, token: 
             rolled = _rollback(app_dir, backup_dir, applied)
             raise HotfixError(f"热更失败，已回滚 {len(rolled)} 个文件：{exc}") from exc
 
-        _atomic_replace(
-            os.path.join(data_dir, "runtime-manifest.json"),
-            json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"),
-        )
+        try:
+            _atomic_replace(
+                os.path.join(data_dir, "runtime-manifest.json"),
+                json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"),
+            )
+        except Exception as exc:  # noqa: BLE001 - 清单写失败也要回滚已替换文件
+            rolled = _rollback(app_dir, backup_dir, applied)
+            raise HotfixError(f"写入版本清单失败，已回滚 {len(rolled)} 个文件：{exc}") from exc
 
-        restart_ok, restart_reason = _restart(data_dir, creds)
+        restart_ok, restart_reason = _restart(data_dir, creds, version=manifest["version"])
         if restart_ok:
             return {
                 "success": True,
@@ -380,7 +403,7 @@ def apply_hotfix(app_dir: str, data_dir: str, creds: dict | None = None, token: 
         return {
             "success": True,
             "applied": applied,
-            "message": f"功能已更新，自动重启未生效（{restart_reason}；请在应用中心重启应用）",
+            "message": f"功能已更新，但自动重启未生效（{restart_reason}）；可稍后在关于页点「重试重启」",
             "restarting": False,
             "version": manifest["version"],
         }
@@ -464,13 +487,54 @@ def _trim_cli_login(trim: str, base_args: list[str], run, data_dir: str, creds: 
         _secure_unlink(cred_path)
 
 
-def _restart(data_dir: str, creds: dict | None) -> tuple[bool, str]:
-    """优先 appcenter-cli（root 免凭据），回退 trim-cli 会话。"""
+def _restart_state_path(data_dir: str) -> str:
+    return os.path.join(data_dir, RESTART_STATE_FILE)
+
+
+def _write_restart_state(data_dir: str, state: str, version: str = "", reason: str = "") -> None:
+    payload = {
+        "state": state,
+        "version": version,
+        "reason": reason,
+        "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    }
+    _atomic_replace(
+        _restart_state_path(data_dir),
+        json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+    )
+
+
+def pending_restart(data_dir: str) -> dict | None:
+    """读取上次自动重启未完成的状态，供 check 接口回显。"""
+    try:
+        with open(_restart_state_path(data_dir), encoding="utf-8") as fh:
+            obj = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if isinstance(obj, dict) and obj.get("state") in ("pending", "failed") and is_version(str(obj.get("version", ""))):
+        return obj
+    return None
+
+
+def _restart(data_dir: str, creds: dict | None, version: str = "") -> tuple[bool, str]:
+    """优先 appcenter-cli，回退 trim-cli；结果写入状态文件供下次检查读取。"""
+    _write_restart_state(data_dir, "pending", version)
     cli = _appcenter_cli()
     if cli:
-        # detached：stop 会杀掉本进程，start 由 appcenter 后台服务拉起；脚本不受影响
-        script = f'"{cli}" stop {APP_NAME} >/dev/null 2>&1; sleep 2; "{cli}" start {APP_NAME} >/dev/null 2>&1'
+        state_path = _restart_state_path(data_dir)
+        sock = f"/vol1/@appcenter/{APP_NAME}/app.sock"
+        probe = f'curl -sf --unix-socket {sock} -H "X-AVHelper-UI: 1" http://localhost/api/health >/dev/null 2>&1'
+        script = (
+            f'"{cli}" stop {APP_NAME} >/dev/null 2>&1; sleep 2; '
+            f'"{cli}" start {APP_NAME} >/dev/null 2>&1; '
+            f'ok=0; for i in 1 2 3 4 5 6; do if {probe}; then ok=1; break; fi; sleep 2; done; '
+            f'if [ "$ok" -eq 0 ]; then s=$("{cli}" status {APP_NAME} 2>/dev/null | tr -d "\r"); '
+            f'[ "$s" = "running" ] && ok=1; fi; '
+            f'if [ "$ok" -eq 1 ]; then printf \'{{"state":"ok","version":"%s"}}\n\' "{version}" > "{state_path}"; '
+            f'else printf \'{{"state":"failed","version":"%s","reason":"health-check-failed"}}\n\' "{version}" > "{state_path}"; fi'
+        )
         try:
+            # detached：stop 会杀掉本进程，脚本由 appcenter 后台服务保留；子进程独立于进程组
             subprocess.Popen(
                 ["/bin/sh", "-c", script],
                 stdin=subprocess.DEVNULL,
@@ -479,12 +543,27 @@ def _restart(data_dir: str, creds: dict | None) -> tuple[bool, str]:
                 start_new_session=True,
                 close_fds=True,
             )
-            return True, "appcenter-cli"
         except OSError as exc:
+            _write_restart_state(data_dir, "failed", version, "appcenter-cli 启动失败")
             return False, f"appcenter-cli 启动失败：{exc}"
+        # 在 asyncio.to_thread 里等待，不阻塞事件循环
+        deadline = time.time() + 22
+        while time.time() < deadline:
+            try:
+                with open(state_path, encoding="utf-8") as fh:
+                    obj = json.load(fh)
+                if obj.get("state") == "ok":
+                    return True, "appcenter-cli"
+                if obj.get("state") == "failed":
+                    return False, "appcenter-cli 重启后健康检查未通过"
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.5)
+        return False, "appcenter-cli 重启结果未确认"
 
     trim = _trim_cli()
     if not trim:
+        _write_restart_state(data_dir, "failed", version, "未找到 appcenter-cli / trim-cli")
         return False, "未找到 appcenter-cli / trim-cli"
 
     env = dict(os.environ)
@@ -521,14 +600,37 @@ def _restart(data_dir: str, creds: dict | None) -> tuple[bool, str]:
 
     if not session_ok:
         if not creds or not creds.get("username") or not creds.get("password"):
+            _write_restart_state(data_dir, "failed", version, "trim-cli 会话不可用且未提供 fnOS 凭据")
             return False, "trim-cli 会话不可用且未提供 fnOS 凭据"
         session_ok = _trim_cli_login(trim, base_args, run, data_dir, creds)
         creds = None  # 仅本次内存使用，不保留
     if not session_ok:
-        return False, "trim-cli 登录失败"
+        _write_restart_state(data_dir, "failed", version, "trim-cli 登录失败")
+        return False, f"trim-cli 登录失败：{_trim_login_hint(result)}"
 
     try:
         result = run(base_args + ["app", "restart", APP_NAME, "--yes"])
     except (subprocess.SubprocessError, OSError) as exc:
+        _write_restart_state(data_dir, "failed", version, "trim-cli 重启失败")
         return False, f"trim-cli 重启失败：{exc}"
-    return (result.returncode == 0), ("trim-cli" if result.returncode == 0 else "trim-cli 重启返回非零")
+    ok = result.returncode == 0
+    _write_restart_state(data_dir, "ok" if ok else "failed", version, "" if ok else "trim-cli 返回非零")
+    return ok, ("trim-cli" if ok else f"trim-cli 重启返回 {result.returncode}")
+
+
+def restart_apply(data_dir: str, creds: dict | None = None) -> dict:
+    """仅重试自动重启（上次更新已完成但重启失败时使用）。"""
+    if not _apply_lock.acquire(timeout=5):
+        return {"success": False, "restarting": False, "message": "已有热更任务在执行"}
+    try:
+        state = pending_restart(data_dir) or {}
+        version = str(state.get("version", ""))
+        ok, reason = _restart(data_dir, creds, version=version)
+        return {
+            "success": ok,
+            "restarting": ok,
+            "version": version,
+            "message": "已重新触发重启" if ok else f"重启重试失败：{reason}",
+        }
+    finally:
+        _apply_lock.release()

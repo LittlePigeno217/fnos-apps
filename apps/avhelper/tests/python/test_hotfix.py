@@ -280,5 +280,110 @@ class TokenPassthroughTests(unittest.TestCase):
         self.assertEqual(seen, [("manifest", "tok-check"), ("manifest", "tok-apply")])
 
 
+
+class MirrorShaRetryTests(unittest.TestCase):
+    """主源 SHA 不匹配时只走镜像，不再反复命中旧主源。"""
+
+    def test_sha_mismatch_retries_mirrors_only(self):
+        good = b"good-content"
+        with mock.patch.object(hotfix, "_fetch_with_mirror", return_value=b"stale-content") as primary, \
+             mock.patch.object(hotfix, "_fetch_from_mirrors", return_value=good) as mirrors:
+            out = hotfix._download_verified("server/x.py", sha(good))
+        self.assertEqual(out, good)
+        primary.assert_called_once()
+        mirrors.assert_called_once()
+        self.assertNotIn("ghproxy", primary.call_args.args[0])
+
+
+class RestartStateTests(TempDirMixin):
+    """重启状态持久化、检查回显与重试。"""
+
+    def setUp(self):
+        super().setUp()
+        self.data = os.path.join(self.tmp, "data")
+        os.makedirs(self.data, exist_ok=True)
+
+    @staticmethod
+    def _route(rel, data):
+        return {rel: {"sha256": sha(data), "size": len(data)}}
+
+    @staticmethod
+    def _manifest(files, version="0.1.1"):
+        return {"version": version, "files": files, "commit": "test", "generated_at": "test"}
+
+    def _seed_app(self, files):
+        app_dir = os.path.join(self.tmp, "app")
+        for rel, data in files.items():
+            path = os.path.join(app_dir, *rel.split("/"))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as fh:
+                fh.write(data)
+        return app_dir
+
+    def _seed_data(self, manifest):
+        with open(os.path.join(self.data, "runtime-manifest.json"), "wb") as fh:
+            fh.write(json.dumps(manifest).encode())
+
+    def test_manifest_write_failure_rolls_back_files(self):
+        app_dir = os.path.join(self.tmp, "app")
+        self._seed_app({"server/a.py": b"old"})
+        self._seed_data(self._manifest({}, version="0.1.0"))
+        remote = self._manifest(self._route("server/a.py", b"new"), version="0.1.1")
+        manifest_url = "https://raw.githubusercontent.com/x/y/main/m.json"
+        routes = {
+            manifest_url: (json.dumps(remote).encode(), {}),
+            f"{hotfix.RAW_BASE}/{hotfix.raw_rel('server/a.py')}": (b"new", {}),
+        }
+        def fake_fetch(url, max_bytes=0, token=""):
+            return routes[url.split("?")[0]][0]
+
+        real_atomic = hotfix._atomic_replace
+
+        def flaky(path, data):
+            if path.endswith(os.path.join("data", "runtime-manifest.json")):
+                raise OSError("disk full")
+            return real_atomic(path, data)
+
+        with mock.patch.dict(os.environ, {"AVHELPER_MANIFEST_URL": manifest_url}, clear=False), \
+             mock.patch.object(hotfix, "_fetch", side_effect=fake_fetch), \
+             mock.patch.object(hotfix, "MIRRORS", ()), \
+             mock.patch.object(hotfix, "_atomic_replace", side_effect=flaky), \
+             mock.patch.object(hotfix, "_restart", return_value=(True, "appcenter-cli")):
+            with self.assertRaises(hotfix.HotfixError) as ctx:
+                hotfix.apply_hotfix(app_dir, self.data)
+        self.assertIn("写入版本清单失败", str(ctx.exception))
+        with open(os.path.join(app_dir, "server", "a.py"), "rb") as fh:
+            self.assertEqual(fh.read(), b"old")
+
+    def test_check_reports_pending_restart(self):
+        app_dir = os.path.join(self.tmp, "app")
+        self._seed_app({"server/a.py": b"v2"})
+        self._seed_data(self._manifest(self._route("server/a.py", b"v2"), version="0.1.1"))
+        hotfix._write_restart_state(self.data, "failed", "0.1.2", "health-check-failed")
+        remote = self._manifest(self._route("server/a.py", b"v2"), version="0.1.2")
+
+        with mock.patch.dict(os.environ, {"AVHELPER_MANIFEST_URL": "https://raw.githubusercontent.com/x/y/main/m.json"}, clear=False), \
+             mock.patch.object(hotfix, "fetch_manifest", return_value=remote):
+            result = hotfix.check_hotfix(app_dir, self.data)
+        self.assertTrue(result["up_to_date"])
+        self.assertEqual(result["pending_restart"]["state"], "failed")
+        self.assertEqual(result["pending_restart"]["version"], "0.1.2")
+
+    def test_restart_apply_uses_pending_version(self):
+        hotfix._write_restart_state(self.data, "failed", "0.1.2", "boom")
+        with mock.patch.object(hotfix, "_restart", return_value=(True, "appcenter-cli")) as restart:
+            result = hotfix.restart_apply(self.data)
+        self.assertTrue(result["success"])
+        self.assertEqual(result["version"], "0.1.2")
+        self.assertEqual(restart.call_args.kwargs["version"], "0.1.2")
+
+    def test_token_rejected_for_non_github_manifest_host(self):
+        with mock.patch.dict(os.environ, {"AVHELPER_MANIFEST_URL": "https://evil.example/manifest.json"}, clear=False), \
+             mock.patch.object(hotfix, "_fetch") as fetch:
+            with self.assertRaises(hotfix.HotfixError):
+                hotfix.fetch_manifest("secret-token")
+        fetch.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

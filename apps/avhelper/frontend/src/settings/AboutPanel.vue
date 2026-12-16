@@ -28,11 +28,11 @@ const downloaders = ref([])
 const downloads = ref([])
 
 /* ---------------- 功能热更 ---------------- */
-/** 检查结果：{ current_version, remote_version, changed, up_to_date } */
+/** 检查结果：{ current_version, remote_version, changed, up_to_date, pending_restart } */
 const upd = ref(null)
-const updBusy = ref('') // '' | 'check' | 'apply'
-const updMsg = ref('')
+const updBusy = ref('') // '' | 'check' | 'apply' | 'restart'
 const updErr = ref('')
+const pending = ref(null)
 
 async function checkUpdate() {
   updBusy.value = 'check'
@@ -40,6 +40,7 @@ async function checkUpdate() {
   updMsg.value = ''
   try {
     upd.value = await api.updateCheck()
+    pending.value = upd.value?.pending_restart || null
     if (upd.value?.up_to_date) {
       updMsg.value = '已是最新功能版本'
     } else {
@@ -67,9 +68,14 @@ async function applyUpdate() {
   try {
     const d = await api.updateApply()
     const n = (d?.applied || []).length
-    updMsg.value = d?.restarting
-      ? `已更新 ${n} 个文件，应用正在重启…`
-      : d?.message || `已更新 ${n} 个文件`
+    if (d?.restarting === false) {
+      // 代码已落盘但自动重启未生效：记录状态，允许在关于页重试
+      pending.value = { version: d?.version || '', reason: d?.message || '自动重启未生效' }
+      updMsg.value = d?.message || `已更新 ${n} 个文件，请手动重启应用`
+    } else {
+      pending.value = null
+      updMsg.value = d?.message || `已更新 ${n} 个文件，应用正在重启…`
+    }
     upd.value = null
   } catch (e) {
     updErr.value = e.message || '热更失败'
@@ -91,6 +97,21 @@ const downloaderNames = computed(() =>
 )
 
 /** 台账状态细分 */
+async function retryRestart() {
+  updBusy.value = 'restart'
+  updErr.value = ''
+  updMsg.value = ''
+  try {
+    const d = await api.updateRestart()
+    updMsg.value = d?.message || '已重新触发重启'
+    if (d?.restarting) pending.value = null
+  } catch (e) {
+    updErr.value = e.message || '重启失败'
+  } finally {
+    updBusy.value = ''
+  }
+}
+
 const dlStat = computed(() => {
   const c = { downloading: 0, completed: 0, deleted: 0, other: 0 }
   for (const x of downloads.value) {
@@ -211,6 +232,16 @@ onMounted(async () => {
             {{ updBusy === 'apply' ? '更新中…' : '立即热更' }}
           </button>
         </div>
+        <div v-if="pending" class="row upd-msg upd-msg-warning">
+          代码已更新，但自动重启未完成（v{{ pending.version || '?' }}）。
+          <button
+            class="upd-btn"
+            :disabled="!!updBusy"
+            @click="retryRestart"
+          >
+            {{ updBusy === 'restart' ? '重启中…' : '重试重启' }}
+          </button>
+        </div>
         <div v-if="updMsg" class="row upd-msg">{{ updMsg }}</div>
         <div v-if="updErr" class="row upd-msg upd-msg-err">{{ updErr }}</div>
       </div>
@@ -320,4 +351,6 @@ onMounted(async () => {
   color: var(--tx-3);
 }
 .upd-msg-err { color: var(--err, #ff453a); }
+.upd-msg-warning { color: var(--warning, #b26a00); }
+.upd-msg-warning .upd-btn { margin-left: 6px; }
 </style>

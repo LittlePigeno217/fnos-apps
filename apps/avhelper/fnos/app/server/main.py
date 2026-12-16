@@ -446,6 +446,19 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
             )
         )
 
+    @app.post("/api/update/restart")
+    async def update_restart(request: Request):
+        creds = None
+        raw = await request.body()
+        if raw.strip():
+            try:
+                body = json.loads(raw)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                return err(400, "bad_request", "请求体不是合法 JSON")
+            if isinstance(body, dict):
+                creds = {"username": body.get("username", ""), "password": body.get("password", "")}
+        return ok(await asyncio.to_thread(hotfix.restart_apply, str(data_path), creds))
+
     # ── 业务：PT 搜索 / 推送下载 / 任务列表 / 刮削归档 ────────────────────
 
     def _qb_client(config: dict):
