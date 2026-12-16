@@ -54,6 +54,25 @@ _check_lock = threading.Lock()
 _check_cache: dict[tuple[str, str, str], tuple[float, dict]] = {}
 CHECK_CACHE_TTL = 30
 
+# 应用全局代理（由 main.py 在 check/apply 前从「网络代理」设置注入）。
+# 热更拉清单/文件都走 _build_opener()，在这里统一挂 ProxyHandler，让热更
+# 优先复用用户已配置的代理，避免 NAS 直连 GitHub raw 慢/命中旧 CDN 缓存。
+# 代理只作传输通道：Bearer Token 仍按 ALLOWED_TOKEN_HOSTS 校验后才附加，
+# HTTPS 下代理看不到明文 Authorization，安全边界不变。
+_proxy_url: str = ""
+
+
+def set_proxy(url) -> None:
+    """注入应用全局代理地址；空/非字符串视为清除。不打印、不落日志（URL 可能含凭据）。"""
+    global _proxy_url
+    _proxy_url = str(url or "").strip() if isinstance(url, str) else ""
+
+
+def _resolve_proxy_url() -> str:
+    """环境变量优先（运维/测试可覆盖），其次为注入值。"""
+    env = os.environ.get("TEACHING_HOTFIX_PROXY", "").strip()
+    return env or _proxy_url
+
 
 class HotfixError(Exception):
     pass
@@ -145,8 +164,18 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 def _build_opener() -> urllib.request.OpenerDirector:
-    """build_opener + 受限重定向处理器（替换默认 HTTPRedirectHandler）。"""
-    return urllib.request.build_opener(_SafeRedirectHandler())
+    """build_opener + 受限重定向处理器；配置了全局代理时优先走代理。
+
+    代理来自应用「网络代理」设置（main.py 注入）或环境变量覆盖。无代理时行为
+    与原来完全一致（不挂 ProxyHandler，urllib 默认会读系统 http_proxy 环境，
+    这与原来相同）。挂代理时对所有 http/https 生效，热更请求目标固定为
+    GitHub raw / 可信镜像，Bearer Token 只发给 ALLOWED_TOKEN_HOSTS。
+    """
+    handlers: list = [_SafeRedirectHandler()]
+    proxy_url = _resolve_proxy_url()
+    if proxy_url:
+        handlers.append(urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url}))
+    return urllib.request.build_opener(*handlers)
 
 
 def _open(req: urllib.request.Request, timeout: int = FETCH_TIMEOUT):

@@ -428,9 +428,30 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
         result = await _test_downloader(picked, store.load())
         return ok(result)
 
+    def _inject_hotfix_proxy() -> None:
+        """把应用「网络代理」设置注入热更模块，让热更优先走代理。
+
+        读配置失败一律静默降级为空（不阻断检查/更新）。代理 URL 可能含凭据，
+        全程不打印、不写日志。
+        """
+        url = ""
+        try:
+            if legacy_runtime is not None:
+                raw = legacy_runtime.db.get_setting("proxy") or {}
+                if isinstance(raw, str):
+                    import json as _json
+
+                    raw = _json.loads(raw)
+                if isinstance(raw, dict):
+                    url = str(raw.get("url") or "").strip()
+        except Exception:  # noqa: BLE001
+            url = ""
+        hotfix.set_proxy(url)
+
     @app.get("/api/update/check")
     async def update_check():
         token = config_store.github_token(store.load())
+        _inject_hotfix_proxy()
         # 热更检查要拉远端清单（urllib 同步），丢线程池；
         # 缓存 + 串行化避免外网变慢时并发请求堆满线程池；超时直接返回，不长期挂起。
         try:
@@ -460,6 +481,7 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
             if isinstance(body, dict):
                 creds = {"username": body.get("username", ""), "password": body.get("password", "")}
         token = config_store.github_token(store.load())
+        _inject_hotfix_proxy()
         # 下载 + 落盘 + 重启（子进程）都是阻塞操作，丢线程池
         return ok(
             await asyncio.to_thread(

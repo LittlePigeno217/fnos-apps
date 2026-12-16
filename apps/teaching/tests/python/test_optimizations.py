@@ -432,5 +432,82 @@ class SettingsSheetTouchTests(unittest.TestCase):
             self.assertIn("var(--touch-min)", src, name)
 
 
+class HotfixProxyTests(unittest.TestCase):
+    """热更优先走应用「网络代理」：代理注入 + opener 挂载 + 安全边界。"""
+
+    def setUp(self):
+        import hotfix
+
+        self.hotfix = hotfix
+        self._saved = hotfix._proxy_url
+        self._env = __import__("os").environ.pop("TEACHING_HOTFIX_PROXY", None)
+
+    def tearDown(self):
+        self.hotfix.set_proxy(self._saved)
+        if self._env is not None:
+            __import__("os").environ["TEACHING_HOTFIX_PROXY"] = self._env
+        else:
+            __import__("os").environ.pop("TEACHING_HOTFIX_PROXY", None)
+
+    def test_set_proxy_accepts_url_and_clears_on_empty(self):
+        self.hotfix.set_proxy("  http://127.0.0.1:7890  ")
+        self.assertEqual(self.hotfix._resolve_proxy_url(), "http://127.0.0.1:7890")
+        self.hotfix.set_proxy("")
+        self.assertEqual(self.hotfix._resolve_proxy_url(), "")
+
+    def test_set_proxy_ignores_non_string(self):
+        self.hotfix.set_proxy(None)
+        self.assertEqual(self.hotfix._resolve_proxy_url(), "")
+        self.hotfix.set_proxy(12345)
+        self.assertEqual(self.hotfix._resolve_proxy_url(), "")
+
+    def test_env_overrides_injected_proxy(self):
+        self.hotfix.set_proxy("http://injected:7890")
+        __import__("os").environ["TEACHING_HOTFIX_PROXY"] = "http://from-env:7890"
+        self.assertEqual(self.hotfix._resolve_proxy_url(), "http://from-env:7890")
+
+    @staticmethod
+    def _proxy_map(opener):
+        for h in opener.handlers:
+            if type(h).__name__ == "ProxyHandler":
+                return dict(getattr(h, "proxies", {}) or {})
+        return {}
+
+    def test_build_opener_uses_injected_proxy(self):
+        self.hotfix.set_proxy("http://127.0.0.1:7890")
+        proxies = self._proxy_map(self.hotfix._build_opener())
+        self.assertEqual(proxies.get("http"), "http://127.0.0.1:7890")
+        self.assertEqual(proxies.get("https"), "http://127.0.0.1:7890")
+
+    def test_build_opener_ignores_proxy_when_unset(self):
+        import os
+
+        saved = {k: os.environ.pop(k) for k in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY") if k in os.environ}
+        try:
+            self.hotfix.set_proxy("")
+            proxies = self._proxy_map(self.hotfix._build_opener())
+            self.assertFalse(proxies.get("http"))
+            self.assertFalse(proxies.get("https"))
+        finally:
+            os.environ.update(saved)
+
+    def test_token_still_host_scoped_under_proxy(self):
+        """代理只作通道；把清单源指向非白名单主机时，携带 token 必须被拒绝。"""
+        self.hotfix.set_proxy("http://127.0.0.1:7890")
+        import os
+
+        saved = os.environ.get("TEACHING_MANIFEST_URL")
+        os.environ["TEACHING_MANIFEST_URL"] = "https://evil.example/manifest.json"
+        try:
+            with self.assertRaises(self.hotfix.HotfixError) as ctx:
+                self.hotfix.fetch_manifest(token="TKN")
+            self.assertIn("令牌仅允许发送至 GitHub raw 主源", str(ctx.exception))
+        finally:
+            if saved is None:
+                os.environ.pop("TEACHING_MANIFEST_URL", None)
+            else:
+                os.environ["TEACHING_MANIFEST_URL"] = saved
+
+
 if __name__ == "__main__":
     unittest.main()
