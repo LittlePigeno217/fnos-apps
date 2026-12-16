@@ -213,8 +213,11 @@ def fetch_manifest(token: str = "") -> dict:
         buf = _fetch(url, MANIFEST_MAX_BYTES, token)
     except HotfixError:
         raise
-    except Exception as exc:  # noqa: BLE001
-        raise HotfixError(f"拉取热更清单失败：{exc}") from exc
+    except Exception as first_exc:  # noqa: BLE001 - 清单仍只走主源，超时重试一次
+        try:
+            buf = _fetch(_bust(manifest_url()), MANIFEST_MAX_BYTES, token)
+        except Exception as second_exc:  # noqa: BLE001
+            raise HotfixError(f"拉取热更清单失败：{first_exc}") from second_exc
     try:
         manifest = json.loads(buf.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -622,9 +625,11 @@ def restart_apply(data_dir: str, creds: dict | None = None) -> dict:
     """仅重试自动重启（上次更新已完成但重启失败时使用）。"""
     if not _apply_lock.acquire(timeout=5):
         return {"success": False, "restarting": False, "message": "已有热更任务在执行"}
+    state = pending_restart(data_dir)
+    if not state:
+        return {"success": False, "restarting": False, "message": "没有待重启的更新"}
+    version = str(state.get("version", ""))
     try:
-        state = pending_restart(data_dir) or {}
-        version = str(state.get("version", ""))
         ok, reason = _restart(data_dir, creds, version=version)
         return {
             "success": ok,

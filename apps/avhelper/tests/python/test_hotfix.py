@@ -44,6 +44,14 @@ class ManifestValidationTests(TempDirMixin):
             got = hotfix.fetch_manifest()
         self.assertEqual(got["version"], "0.1.1")
 
+    def test_fetch_manifest_retries_once_on_timeout(self):
+        payload = {"version": "0.1.1", "files": {"server/x.py": {"sha256": "a" * 64, "size": 1}}}
+        with mock.patch.dict(os.environ, {"AVHELPER_MANIFEST_URL": "https://raw.githubusercontent.com/x/y/main/m.json"}, clear=False), \
+             mock.patch.object(hotfix, "_fetch", side_effect=[TimeoutError("timeout"), json.dumps(payload).encode()]) as fetch:
+            got = hotfix.fetch_manifest()
+        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(got["version"], "0.1.1")
+
     def test_fetch_manifest_rejects_bad_fields(self):
         cases = [
             {"version": "0.1", "files": {}},
@@ -354,6 +362,13 @@ class RestartStateTests(TempDirMixin):
         self.assertIn("写入版本清单失败", str(ctx.exception))
         with open(os.path.join(app_dir, "server", "a.py"), "rb") as fh:
             self.assertEqual(fh.read(), b"old")
+
+    def test_restart_apply_without_pending_does_not_restart(self):
+        with mock.patch.object(hotfix, "_restart") as restart:
+            result = hotfix.restart_apply(self.data)
+        self.assertFalse(result["success"])
+        self.assertIn("没有待重启", result["message"])
+        restart.assert_not_called()
 
     def test_check_reports_pending_restart(self):
         app_dir = os.path.join(self.tmp, "app")
