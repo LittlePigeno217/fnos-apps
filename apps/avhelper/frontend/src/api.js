@@ -394,7 +394,8 @@ export const api = {
 async function reqRaw(path, { method = 'GET', body, timeout = 60000 } = {}) {
   const headers = { Accept: 'application/json', [UI_HEADER]: '1' }
   const t = getToken()
-  if (t) headers.Authorization = `Bearer ${t}`
+  // 热更接口用同源 UI 标记头即可；带 Bearer 时部分网关会挂起请求，别带令牌。
+  if (t && !path.startsWith('/update/')) headers.Authorization = `Bearer ${t}`
   if (body) headers['Content-Type'] = 'application/json'
 
   const ctrl = new AbortController()
