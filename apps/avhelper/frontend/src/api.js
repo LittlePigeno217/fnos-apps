@@ -380,7 +380,7 @@ export const api = {
 
   // 功能热更（后端 main.py 路由，返回 {ok,data} 而非 {success,data}，
   // 所以这里单独处理，不走上面的信封解包）
-  updateCheck: () => reqRaw('/update/check'),
+  updateCheck: () => updateCheckWithRetry(),
   updateApply: (creds = null) =>
     reqRaw('/update/apply', { method: 'POST', body: creds || undefined }),
   updateRestart: (creds = null) =>
@@ -424,4 +424,28 @@ async function reqRaw(path, { method = 'GET', body, timeout = 60000 } = {}) {
   } finally {
     clearTimeout(timer)
   }
+}
+
+/** 检查更新时的「临时故障」：网关 502/503/504、网络断开、超时。
+ *  这些多数是应用正在自动重启造成的，等一下重试就能成功。 */
+function isTransientUpdateError(e) {
+  const s = e?.status
+  if (s === 0 || s === 502 || s === 503 || s === 504) return true
+  const msg = String(e?.message || '')
+  return /HTTP 50\d|响应异常|请求超时|failed to fetch|networkerror/i.test(msg)
+}
+
+/** 检查更新专用：遇到临时故障自动退避重试，避免重启瞬间误报失败。 */
+async function updateCheckWithRetry(maxAttempts = 3, timeout = 20000) {
+  let last = null
+  for (let i = 0; i < maxAttempts; i++) {
+    try {
+      return await reqRaw('/update/check', { timeout })
+    } catch (e) {
+      last = e
+      if (!isTransientUpdateError(e) || i === maxAttempts - 1) throw e
+      await new Promise((resolve) => setTimeout(resolve, 1200 * (i + 1)))
+    }
+  }
+  throw last
 }
