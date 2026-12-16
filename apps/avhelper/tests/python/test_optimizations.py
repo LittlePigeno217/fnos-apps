@@ -266,11 +266,11 @@ class FpkVersionTests(unittest.TestCase):
 
 
 class AppDisplayNameTests(unittest.TestCase):
-    """对外名称统一为「媒体管理（9KG）」，内部 slug 仍是 avhelper。"""
+    """对外名称统一为「媒体管理器（9KG）」，内部 slug 仍是 avhelper。"""
 
     def setUp(self):
         self.root = Path(__file__).resolve().parents[2]
-        self.name = "媒体管理（9KG）"
+        self.name = "媒体管理器（9KG）"
 
     def test_manifest_and_ui_config(self):
         manifest = (self.root / "fnos/manifest").read_text(encoding="utf-8")

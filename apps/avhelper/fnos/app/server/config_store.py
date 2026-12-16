@@ -1,4 +1,4 @@
-"""媒体管理（9KG） 配置读写（config.json，schema version 1）。
+"""媒体管理器（9KG） 配置读写（config.json，schema version 1）。
 
 设计要点：
 - 默认值安全：文件缺失、损坏、字段类型不对，一律回落默认值并自愈（坏文件改名

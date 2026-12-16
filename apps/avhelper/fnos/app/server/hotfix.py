@@ -1,4 +1,4 @@
-"""媒体管理（9KG） 功能热更新（不更新 FPK）。
+"""媒体管理器（9KG） 功能热更新（不更新 FPK）。
 
 原理：运行时文件（server/、www/）属主为应用用户，进程可自行改写安装目录；
 配合 appcenter-cli（root 免凭据）或 trim-cli 会话触发系统级 stop/start，即可

@@ -174,7 +174,7 @@ async function logout() {
       </button>
     </div>
 
-    <div class="foot">媒体管理（9KG）{{ store.version ? ' v' + store.version : '' }} · 独立版</div>
+    <div class="foot">媒体管理器（9KG）{{ store.version ? ' v' + store.version : '' }} · 独立版</div>
 
     <!-- 分组 / 面板 -->
     <SettingsSheet

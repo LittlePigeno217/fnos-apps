@@ -1,5 +1,5 @@
 #!/bin/sh
-# 媒体管理（9KG） 升级回调：新版本应用文件写入后执行。
+# 媒体管理器（9KG） 升级回调：新版本应用文件写入后执行。
 #
 # 策略：
 #   1. 读取随包部署的版本 env（config/bootstrap/avhelper-version.env，构建注入）。

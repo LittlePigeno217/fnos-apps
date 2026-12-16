@@ -197,7 +197,7 @@ onMounted(async () => {
   <div v-if="!store.authed" class="login">
     <div class="login-card">
       <div class="login-logo">9K</div>
-      <h1 class="login-title">媒体管理（9KG）</h1>
+      <h1 class="login-title">媒体管理器（9KG）</h1>
       <p class="login-sub">独立版{{ store.version ? ' v' + store.version : '' }}</p>
 
       <input

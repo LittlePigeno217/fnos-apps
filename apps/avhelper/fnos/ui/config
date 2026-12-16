@@ -2,7 +2,7 @@
     ".url": {
         "avhelper.main":
         {
-            "title": "媒体管理（9KG）",
+            "title": "媒体管理器（9KG）",
             "icon": "images/icon_{0}.png",
             "type": "iframe",
             "protocol": "",

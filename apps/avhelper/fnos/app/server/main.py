@@ -1,4 +1,4 @@
-"""媒体管理（9KG） 后端入口（FastAPI，Unix Socket 由 cmd/main 以 uvicorn --uds 启动）。
+"""媒体管理器（9KG） 后端入口（FastAPI，Unix Socket 由 cmd/main 以 uvicorn --uds 启动）。
 
 职责：
 - 统一网关把 /app/avhelper 前缀透传进来，中间件先剥掉；无前缀的本地直连兼容。
@@ -345,7 +345,7 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
                     logger.warning("原版后台任务停止失败（忽略）", exc_info=True)
 
     app = FastAPI(
-        title="媒体管理（9KG）",
+        title="媒体管理器（9KG）",
         docs_url=None,
         redoc_url=None,
         openapi_url=None,

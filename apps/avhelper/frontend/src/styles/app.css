@@ -1,5 +1,5 @@
 /* ============================================================================
-   媒体管理（9KG） — 设计系统 v2 (iOS HIG 合规版)
+   媒体管理器（9KG） — 设计系统 v2 (iOS HIG 合规版)
 
    依据 Apple Human Interface Guidelines：
    - typography.md：iOS 默认 17pt，最小 11pt；避免 Light 字重；用 Dynamic Type
@@ -781,7 +781,7 @@ img {
 
   /* 侧栏顶部品牌区 */
   .tabbar::before {
-    content: '媒体管理（9KG）';
+    content: '媒体管理器（9KG）';
     display: block;
     padding: 6px 12px 18px;
     font-size: var(--fs-footnote);

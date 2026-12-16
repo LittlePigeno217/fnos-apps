@@ -1,4 +1,4 @@
-"""媒体管理（9KG） 凭据加密（AES-256-GCM，cryptography AESGCM）。
+"""媒体管理器（9KG） 凭据加密（AES-256-GCM，cryptography AESGCM）。
 
 为什么必须加密：站点 apiKey / cookie 与下载器密码等同账号密码，配置文件被拷走
 就等于账号失守。GCM 自带完整性校验，密文被篡改会解密失败而不是返回垃圾。
