@@ -13,6 +13,8 @@ import { confirmDialog } from '../components/confirm'
 /** 检查结果：{ current_version, remote_version, changed, up_to_date, pending_restart } */
 const upd = ref(null)
 const updBusy = ref('') // '' | 'check' | 'apply' | 'restart'
+/** 静默检查独立标记：进页自动检查不占用主按钮，按钮始终显示「检查更新/立即更新」。 */
+const quietBusy = ref(false)
 const updErr = ref('')
 const updMsg = ref('')
 const pending = ref(null)
@@ -21,9 +23,11 @@ const pending = ref(null)
 const hasUpdate = ref(false)
 
 async function checkUpdate({ quiet = false } = {}) {
-  if (updBusy.value) return
-  updBusy.value = 'check'
-  if (!quiet) {
+  if (updBusy.value || quietBusy.value) return
+  // 静默检查用独立标记，不动主按钮状态——用户没点按钮，就不该看到「检查中…」卡住。
+  if (quiet) quietBusy.value = true
+  else {
+    updBusy.value = 'check'
     updErr.value = ''
     updMsg.value = ''
   }
@@ -41,7 +45,8 @@ async function checkUpdate({ quiet = false } = {}) {
   } catch (e) {
     if (!quiet) updErr.value = e.message || '检查失败'
   } finally {
-    updBusy.value = ''
+    if (quiet) quietBusy.value = false
+    else updBusy.value = ''
   }
 }
 
@@ -104,8 +109,10 @@ onMounted(() => checkUpdate({ quiet: true }))
 <template>
   <section class="update" aria-label="功能热更">
     <p class="group-title">
-      功能热更
+      <span class="gt-mark" aria-hidden="true"></span>
+      <span class="gt-name">功能热更</span>
       <span v-if="hasUpdate" class="upd-badge" title="发现新版本">有更新</span>
+      <span class="gt-line" aria-hidden="true"></span>
     </p>
     <div class="update-card">
       <div class="row">
@@ -159,8 +166,24 @@ onMounted(() => checkUpdate({ quiet: true }))
   align-items: center;
   gap: 8px;
   padding: 0 2px 8px;
+}
+.gt-mark {
+  width: 3px;
+  height: 12px;
+  border-radius: 1px;
+  background: var(--verd);
+  flex: none;
+}
+.gt-name {
   font-size: var(--fs-caption1);
-  color: var(--tx-4);
+  color: var(--tx-3);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.gt-line {
+  flex: 1;
+  height: 1px;
+  background: var(--bd);
 }
 .upd-badge {
   padding: 1px 7px;
@@ -207,7 +230,7 @@ onMounted(() => checkUpdate({ quiet: true }))
 }
 .upd-btn {
   flex: 1;
-  min-height: 38px;
+  min-height: 44px;
   padding: 0 12px;
   border-radius: var(--r-s);
   border: 1px solid var(--bd);

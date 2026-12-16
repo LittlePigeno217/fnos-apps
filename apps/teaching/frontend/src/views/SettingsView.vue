@@ -39,6 +39,11 @@ const banText = computed(() => {
   return t ? `${t}后解封` : ''
 })
 
+/** 连接状态色：登录=铜绿，封禁=琥珀，离线=中性。状态用色，不用于动作。 */
+const javdbTone = computed(() =>
+  overview.value.javdbOk ? 'is-ok' : overview.value.javdbBanned ? 'is-warn' : 'is-off'
+)
+
 const javdbLabel = computed(() => {
   const o = overview.value
   if (o.javdbOk) return 'JavDB 已登录'
@@ -169,32 +174,36 @@ async function logout() {
 
 <template>
   <div class="view">
-    <!-- 运行状态 -->
+    <!-- 运行状态：数字统计条 + 独立连接状态条。数字与连接状态语义不同，分行各得其所。 -->
     <section class="overview" aria-label="运行状态">
-      <div class="ov-item">
-        <span class="ov-num">{{ overview.downloads }}</span>
-        <span class="ov-label">已下载</span>
+      <div class="stat-strip">
+        <div class="stat">
+          <span class="stat-num">{{ overview.downloads }}</span>
+          <span class="stat-label">已下载</span>
+        </div>
+        <div class="stat">
+          <span class="stat-num">{{ overview.tasks }}</span>
+          <span class="stat-label">任务</span>
+        </div>
+        <div class="stat">
+          <span class="stat-num">{{ overview.queue }}</span>
+          <span class="stat-label">队列</span>
+        </div>
       </div>
-      <div class="ov-item">
-        <span class="ov-num">{{ overview.tasks }}</span>
-        <span class="ov-label">任务</span>
-      </div>
-      <div class="ov-item">
-        <span class="ov-num">{{ overview.queue }}</span>
-        <span class="ov-label">队列</span>
-      </div>
-      <div class="ov-item ov-status">
-        <span class="ov-javdb" :class="overview.javdbOk ? 'is-ok' : 'is-off'">
-          <span class="dot" aria-hidden="true" />
-          {{ javdbLabel }}
-        </span>
-        <span class="ov-label">{{ overview.javdbBanned && banText ? banText : '刮削来源' }}</span>
+      <div class="status-strip">
+        <span class="status-mark" :class="javdbTone" aria-hidden="true"></span>
+        <span class="status-name">{{ javdbLabel }}</span>
+        <span class="status-note">{{ overview.javdbBanned && banText ? banText : '刮削来源' }}</span>
       </div>
     </section>
 
     <!-- 设置项：按分组平铺，每一项点一下直达面板 -->
     <nav v-for="g in GROUPS" :key="g.slug" class="group" :aria-label="g.title">
-      <p class="group-title">{{ g.title }}</p>
+      <p class="group-title">
+        <span class="gt-mark" aria-hidden="true"></span>
+        <span class="gt-name">{{ g.title }}</span>
+        <span class="gt-line" aria-hidden="true"></span>
+      </p>
       <div class="group-card">
         <button
           v-for="it in g.items"
@@ -213,6 +222,11 @@ async function logout() {
     </nav>
 
     <!-- 账号操作 -->
+    <p class="group-title">
+      <span class="gt-mark" aria-hidden="true"></span>
+      <span class="gt-name">账户</span>
+      <span class="gt-line" aria-hidden="true"></span>
+    </p>
     <div class="menu">
       <button class="menu-item" @click="cleanCache">
         <span class="menu-label">清理缓存</span>
@@ -250,69 +264,82 @@ async function logout() {
   margin: 0 auto;
 }
 
-/* ---------- 运行状态 ---------- */
+/* ---------- 运行状态：档案柜统计条 + 连接状态条 ---------- */
 .overview {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 1px;
   margin-bottom: 24px;
-  background: var(--bd);
+  background: var(--bg-2);
   border: 1px solid var(--bd);
   border-radius: var(--r-m);
   overflow: hidden;
 }
-.ov-item {
+/* 三个数字是这套界面的「字」：窄体等宽，发丝线竖向分隔。 */
+.stat-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.stat {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  padding: 14px 6px;
-  background: var(--bg-2);
+  gap: 4px;
+  padding: 16px 6px;
   min-width: 0;
 }
-.ov-num {
+.stat + .stat {
+  border-left: 1px solid var(--bd);
+}
+.stat-num {
   font-family: var(--font-code);
   font-variant-numeric: tabular-nums;
-  font-size: var(--fs-title2);
+  font-size: var(--fs-title1);
   font-weight: 600;
   color: var(--tx-1);
-  line-height: 1.1;
+  line-height: 1;
 }
-.ov-label {
+.stat-label {
   font-size: var(--fs-caption2);
+  color: var(--tx-4);
+  white-space: nowrap;
+}
+/* 连接状态单独一行：状态用色（铜绿/琥珀/中性），不混进数字里。 */
+.status-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--bd);
+  background: var(--bg-1);
+}
+.status-mark {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--tx-4);
+}
+.status-mark.is-ok {
+  background: var(--verd);
+}
+.status-mark.is-warn {
+  background: var(--lamp);
+}
+.status-mark.is-off {
+  background: var(--tx-4);
+}
+.status-name {
+  font-size: var(--fs-footnote);
+  font-weight: 600;
+  color: var(--tx-2);
+  white-space: nowrap;
+}
+.status-note {
+  margin-left: auto;
+  font-size: var(--fs-caption1);
   color: var(--tx-4);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 100%;
-}
-.ov-status {
-  gap: 4px;
-}
-.ov-javdb {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: var(--fs-caption1);
-  font-weight: 600;
-  white-space: nowrap;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.ov-javdb .dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-  flex: none;
-}
-.ov-javdb.is-ok {
-  color: var(--verd);
-}
-.ov-javdb.is-off {
-  color: var(--lamp);
 }
 
 /* ---------- 分组 + 设置项 ---------- */
@@ -320,9 +347,29 @@ async function logout() {
   margin-bottom: 20px;
 }
 .group-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 0 2px 8px;
+}
+/* 档案索引感：竖条 marker + 分类名 + 右侧发丝线延伸到边缘。 */
+.gt-mark {
+  width: 3px;
+  height: 12px;
+  border-radius: 1px;
+  background: var(--verd);
+  flex: none;
+}
+.gt-name {
   font-size: var(--fs-caption1);
-  color: var(--tx-4);
+  color: var(--tx-3);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.gt-line {
+  flex: 1;
+  height: 1px;
+  background: var(--bd);
 }
 .group-card {
   background: var(--bg-2);
@@ -448,8 +495,14 @@ async function logout() {
 }
 
 @media (max-width: 560px) {
-  .overview {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .stat-num {
+    font-size: var(--fs-title2);
+  }
+  .stat {
+    padding: 12px 4px;
+  }
+  .status-note {
+    font-size: var(--fs-caption2);
   }
 }
 </style>

@@ -376,5 +376,50 @@ class SettingsViewPolishTests(unittest.TestCase):
         self.assertIn(".row:hover", src)
 
 
+class SettingsLayoutTests(unittest.TestCase):
+    """设置页层级重做：统计条/状态条分层 + 分组索引标题 + 账户区标题。"""
+
+    def setUp(self):
+        self.settings = (Path(__file__).resolve().parents[2] / "frontend/src/views/SettingsView.vue").read_text(encoding="utf-8")
+
+    def test_overview_split_into_stats_and_status(self):
+        self.assertIn('class="stat-strip"', self.settings)
+        self.assertIn('class="status-strip"', self.settings)
+        # 三个数字用统计条，不再有旧的 4 等分 grid
+        self.assertNotIn("grid-template-columns: repeat(4", self.settings)
+        self.assertIn("grid-template-columns: repeat(3, minmax(0, 1fr))", self.settings)
+
+    def test_javdb_tone_three_states(self):
+        self.assertIn("const javdbTone = computed(", self.settings)
+        self.assertIn("'is-ok'", self.settings)
+        self.assertIn("'is-warn'", self.settings)
+        self.assertIn("'is-off'", self.settings)
+
+    def test_group_titles_have_index_marker(self):
+        # 分组标题用竖条 marker + 发丝线，形成档案索引层级
+        self.assertIn('class="gt-mark"', self.settings)
+        self.assertIn('class="gt-name"', self.settings)
+        self.assertIn('class="gt-line"', self.settings)
+        # 分组标题是 v-for 模板（1 处）+ 账户区（1 处）共 2 处静态标记，运行时展开为 3 组
+        self.assertGreaterEqual(self.settings.count('class="gt-mark"'), 2)
+
+    def test_account_section_has_title(self):
+        self.assertIn(">账户<", self.settings)
+
+
+class UpdateSectionQuietTests(unittest.TestCase):
+    """静默检查不占用主按钮：避免一进设置页按钮卡在「检查中…」。"""
+
+    def test_quiet_uses_independent_flag(self):
+        src = (Path(__file__).resolve().parents[2] / "frontend/src/settings/UpdateSection.vue").read_text(encoding="utf-8")
+        self.assertIn("const quietBusy = ref(false)", src)
+        self.assertIn("if (quiet) quietBusy.value = true", src)
+        self.assertIn("if (quiet) quietBusy.value = false", src)
+        # 静默分支不再设置主按钮的 check 状态
+        self.assertIn("else {\n    updBusy.value = 'check'", src)
+        # 触控目标达标
+        self.assertIn("min-height: 44px", src)
+
+
 if __name__ == "__main__":
     unittest.main()
