@@ -7,6 +7,7 @@ trim-cli 凭据不外泄、热更拒绝降级。
 import json
 import os
 import stat
+from pathlib import Path
 import unittest
 from unittest import mock
 
@@ -235,6 +236,15 @@ class HotfixVersionMonotonicityTests(TempDirMixin):
             with self.assertRaises(hotfix.HotfixError) as ctx:
                 hotfix.apply_hotfix(app_dir, self.tmp)
         self.assertNotIn("拒绝降级", str(ctx.exception))
+
+
+class AboutPanelHotfixUiTests(unittest.TestCase):
+    """关于页热更区用到的响应式变量必须在 setup 里声明。"""
+
+    def test_upd_msg_declared(self):
+        src = Path(__file__).resolve().parents[2] / "frontend/src/settings/AboutPanel.vue"
+        text = src.read_text(encoding="utf-8")
+        self.assertIn("const updMsg = ref('')", text)
 
 
 if __name__ == "__main__":

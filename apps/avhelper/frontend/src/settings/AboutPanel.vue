@@ -32,6 +32,7 @@ const downloads = ref([])
 const upd = ref(null)
 const updBusy = ref('') // '' | 'check' | 'apply' | 'restart'
 const updErr = ref('')
+const updMsg = ref('')
 const pending = ref(null)
 
 async function checkUpdate() {
