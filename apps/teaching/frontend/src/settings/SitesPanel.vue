@@ -275,6 +275,8 @@ async function toggleActive(s) {
     <div v-if="loading" class="loading-row"><span class="spinner"></span></div>
 
     <template v-else>
+      <div class="sec-title">PT 站点</div>
+
       <div class="stat-bar">
         <span>共 {{ sites.length }} 个站点</span>
         <span class="stat-on">{{ activeCount }} 启用 · {{ usableCount }} 可用</span>
@@ -282,11 +284,12 @@ async function toggleActive(s) {
 
       <div class="toolbar">
         <input v-model="keyword" class="search" placeholder="搜索站点名或域名" />
-        <button class="add-btn" @click="openCreate">+ 新增</button>
+        <button class="add-btn" @click="openCreate">+ 新增站点</button>
       </div>
 
       <div v-if="!filtered.length" class="empty">
-        {{ sites.length ? '没有匹配的站点' : '还没有站点，点「+ 新增」添加' }}
+        <span>{{ sites.length ? '没有匹配的站点，换个关键词试试' : '还没有站点，添加一个就能开始搜索。' }}</span>
+        <button v-if="!sites.length" class="btn btn-ghost" @click="openCreate">+ 新增站点</button>
       </div>
 
       <div v-else class="card">
@@ -334,7 +337,7 @@ async function toggleActive(s) {
               @pointerup.stop
               @click.stop="toggleActive(s)"
             >
-              {{ s.active ? '启用' : '停用' }}
+              {{ s.active ? '停用' : '启用' }}
             </button>
             <button
               class="mini-btn is-danger"
@@ -349,8 +352,8 @@ async function toggleActive(s) {
       </div>
 
       <div class="note">
-        凭证（Cookie / API Key）加密存储，界面只显示是否已配置。<br />
-        点任意一行可编辑；凭证留空表示不修改。
+        凭证（Cookie / API Key）加密存储，这里只显示是否已配置。<br />
+        点一行可编辑；凭证留空表示不改。
       </div>
     </template>
 
@@ -366,19 +369,19 @@ async function toggleActive(s) {
 
         <label class="field">
           <span class="field-label">站点名称 <i class="req">*</i></span>
-          <input v-model="form.name" class="input" placeholder="如：馒头" />
+          <input v-model="form.name" class="input" placeholder="给自己看的站名，如：馒头" />
         </label>
 
         <label class="field">
           <span class="field-label">域名</span>
           <input v-model="form.domain" class="input" placeholder="m-team.cc" />
-          <span class="hint">只填域名，不含 https:// 和路径</span>
+          <span class="hint">只填域名，不带 https:// 和路径</span>
         </label>
 
         <label class="field">
           <span class="field-label">访问地址</span>
           <input v-model="form.url" class="input" placeholder="https://kp.m-team.cc/" />
-          <span class="hint">完整地址，留空则用 https://域名</span>
+          <span class="hint">填完整地址；留空就用 https://域名</span>
         </label>
 
         <!--
@@ -418,13 +421,13 @@ async function toggleActive(s) {
               v-model="form.apikey"
               class="input"
               :type="showSecret.apikey ? 'text' : 'password'"
-              :placeholder="editing?.has_apikey ? '已配置，留空不改' : '未配置'"
+              :placeholder="editing?.has_apikey ? '已配置，留空表示不改' : '未配置'"
             />
             <button class="eye" @click="showSecret.apikey = !showSecret.apikey">
               {{ showSecret.apikey ? '隐藏' : '显示' }}
             </button>
           </div>
-          <span class="hint">馒头等 API 站用这个</span>
+          <span class="hint">馒头这类 API 站用这个</span>
         </label>
 
         <label class="field">
@@ -440,7 +443,7 @@ async function toggleActive(s) {
               {{ showSecret.cookie ? '隐藏' : '显示' }}
             </button>
           </div>
-          <span class="hint">NexusPHP 等需要登录的站用这个</span>
+          <span class="hint">NexusPHP 这类要登录的站用这个</span>
         </label>
 
         <label class="field">
@@ -454,8 +457,8 @@ async function toggleActive(s) {
         </label>
 
         <label class="field">
-          <span class="field-label">User-Agent</span>
-          <input v-model="form.ua" class="input" placeholder="留空用默认浏览器 UA" />
+          <span class="field-label">浏览器标识（UA）</span>
+          <input v-model="form.ua" class="input" placeholder="留空用默认值" />
         </label>
 
         <!-- ===== 访问设置 ===== -->
@@ -469,14 +472,14 @@ async function toggleActive(s) {
           -->
           <label class="switch-row">
             <input v-model="form.active" type="checkbox" />
-            <span>启用此站点</span>
+            <span>启用这个站</span>
           </label>
           <label class="switch-row">
             <input v-model="form.proxy" type="checkbox" />
-            <span>走代理访问</span>
+            <span>这个站走代理</span>
           </label>
           <div v-if="form.proxy" class="field field-nested">
-            <label class="field-label">代理地址（留空用全局）</label>
+            <label class="field-label">这个站的代理地址</label>
             <input
               v-model="form.proxy_url"
               class="inp"
@@ -487,7 +490,7 @@ async function toggleActive(s) {
               spellcheck="false"
             />
             <span class="field-hint">
-              多数情况留空即可，走「网络代理」里的全局代理。只有这个站要走另一条线时才填。
+              留空就用「网络代理」里填的地址。只有这个站要走另一条线时才填。
             </span>
           </div>
         </div>
@@ -534,6 +537,30 @@ async function toggleActive(s) {
 <style scoped>
 .panel {
   padding: 4px 0 24px;
+}
+
+.sec-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px 6px;
+  font-size: var(--fs-caption1);
+  font-weight: 600;
+  color: var(--tx-3);
+}
+.sec-title::before {
+  content: "";
+  flex: none;
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--ac);
+}
+.sec-title::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--bd);
 }
 
 .stat-bar {
@@ -766,6 +793,11 @@ async function toggleActive(s) {
   color: var(--err);
   font-style: normal;
 }
+.field-hint {
+  font-size: var(--fs-caption2);
+  color: var(--tx-4);
+  line-height: 1.45;
+}
 .hint {
   font-size: var(--fs-caption2);
   color: var(--tx-4);
@@ -870,5 +902,10 @@ async function toggleActive(s) {
   to {
     transform: rotate(360deg);
   }
+}
+
+/* 触屏：行内开关/删除按钮放大到 44px */
+@media (pointer: coarse) {
+  .mini-btn, .add-btn, .empty .btn { min-height: var(--touch-min); box-sizing: border-box; }
 }
 </style>

@@ -81,7 +81,7 @@ async function test() {
 
     <template v-else>
       <section class="sec">
-        <div class="sec-title">全局代理</div>
+        <div class="sec-title">代理设置</div>
 
         <div class="card">
           <div class="field">
@@ -112,13 +112,13 @@ async function test() {
               spellcheck="false"
             />
             <span class="field-hint">
-              内网地址用逗号分隔，这些请求不经过代理。
+              多个地址用逗号分隔，这些请求直接连，不走代理。
             </span>
           </div>
 
           <div class="field">
             <button class="btn-test" :disabled="testing || !form.url" @click="test">
-              {{ testing ? '测试中…' : '测试连接' }}
+              {{ testing ? '连接中…' : '测试代理' }}
             </button>
             <div
               v-if="testResult"
@@ -131,8 +131,8 @@ async function test() {
         </div>
 
         <div class="note">
-          这里只提供地址，<strong>不会让所有站点都走代理</strong>。<br />
-          哪个站需要走代理，去「PT 站点」里给那个站勾上「走代理访问」。
+          这里只提供代理地址，不会让所有站点都走代理。<br />
+          哪个站需要，去「PT 站点」里给它勾上「走代理访问」。
         </div>
       </section>
 
@@ -154,10 +154,27 @@ async function test() {
   margin-bottom: 12px;
 }
 .sec-title {
-  padding: 0 2px 5px;
-  font-size: var(--fs-footnote);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px 6px;
+  font-size: var(--fs-caption1);
   font-weight: 600;
   color: var(--tx-3);
+}
+.sec-title::before {
+  content: "";
+  flex: none;
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--ac);
+}
+.sec-title::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--bd);
 }
 
 .card {

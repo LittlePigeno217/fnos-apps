@@ -1,12 +1,12 @@
 /**
  * 设置分组定义。
  *
- * 层级：设置 → [分组] → 具体面板
+ * 层级：设置 → 具体面板（分组名只作归类，卡片直接铺在设置页）
  *
- * 分组的划分依据是「回答不同的问题」：
- *   下载   —— 怎么挑片、下到哪
+ * 分组回答不同的问题：
+ *   下载   —— 怎么挑片、下到哪、下完怎么处理
  *   数据源 —— 去哪儿找资源
- *   系统   —— 运行状态、通知与维护
+ *   系统   —— 运行状态与维护
  *
  * ⚠️ 2026-12-08：原「媒体库」分组已整个移除
  * ------------------------------------------------------------
@@ -25,26 +25,17 @@ export const GROUPS = [
     items: [
       {
         k: 'rule',
-        label: '下载规则',
-        desc: '中字偏好、画质门槛、触发频率',
+        label: '订阅规则',
         icon: 'slider',
       },
       {
-        k: 'download',
-        label: '下载设置',
-        desc: '搜索范围、BT 兜底、投递目标',
-        icon: 'download',
-      },
-      {
         k: 'downloader',
-        label: '下载器',
-        desc: 'qBittorrent / Transmission 地址与账号',
+        label: '下载配置',
         icon: 'download',
       },
       {
         k: 'scrape',
-        label: '刮削',
-        desc: '自动生成 NFO + 封面、归档到媒体库',
+        label: '刮削设置',
         icon: 'film',
       },
     ],
@@ -56,19 +47,16 @@ export const GROUPS = [
       {
         k: 'sites',
         label: 'PT 站点',
-        desc: 'Cookie / API Key、启用、代理',
         icon: 'server',
       },
       {
         k: 'bt',
         label: 'BT 资源',
-        desc: 'Jackett / Prowlarr / 其它',
         icon: 'link',
       },
       {
         k: 'proxy',
-        label: '网络代理',
-        desc: '需要梯子的站点走这里',
+        label: '代理设置',
         icon: 'link',
       },
     ],
@@ -79,26 +67,27 @@ export const GROUPS = [
     items: [
       {
         k: 'general',
-        label: 'JavDB 与运行',
-        desc: '登录态、代理、缓存',
+        label: '运行状态',
         icon: 'gear',
       },
       {
         k: 'translate',
         label: '标题翻译',
-        desc: '日文片名译成中文（详情页「译成中文」按钮）',
         icon: 'text',
       },
       {
         k: 'cache',
-        label: '缓存',
-        desc: '占用上限、清理',
+        label: '缓存管理',
         icon: 'slider',
       },
       {
+        k: 'log',
+        label: '运行日志',
+        icon: 'info',
+      },
+      {
         k: 'about',
-        label: '关于',
-        desc: '版本、组件状态',
+        label: '关于应用',
         icon: 'info',
       },
     ],
@@ -114,13 +103,13 @@ export const RES_OPTIONS = [
 
 /** BT 源检索时机 */
 export const BT_MODE_OPTIONS = [
-  { v: 'off', label: '关闭' },
-  { v: 'fallback', label: 'PT 无候选时兜底' },
-  { v: 'always', label: '与 PT 同时搜索' },
+  { v: 'off', label: '不搜 BT' },
+  { v: 'fallback', label: 'PT 没找到再搜' },
+  { v: 'always', label: '和 PT 一起搜' },
 ]
 
 /** 触发方式 */
 export const TRIGGER_OPTIONS = [
-  { v: 'notify', label: '发现候选后待确认' },
-  { v: 'auto', label: '自动下单' },
+  { v: 'notify', label: '等我确认' },
+  { v: 'auto', label: '直接下载' },
 ]

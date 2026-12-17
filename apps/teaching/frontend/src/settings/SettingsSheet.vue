@@ -36,12 +36,12 @@ import SitesPanel from './SitesPanel.vue'
 import DownloaderPanel from './DownloaderPanel.vue'
 import ScrapePanel from './ScrapePanel.vue'
 import CachePanel from './CachePanel.vue'
-import DownloadPanel from './DownloadPanel.vue'
 import BtPanel from './BtPanel.vue'
 import ProxyPanel from './ProxyPanel.vue'
 import GeneralPanel from './GeneralPanel.vue'
 import TranslatePanel from './TranslatePanel.vue'
 import AboutPanel from './AboutPanel.vue'
+import LogsPanel from './LogsPanel.vue'
 import { GROUPS } from './meta'
 import { hasDirtyPanels } from './useDirty'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
@@ -51,7 +51,7 @@ const props = defineProps({
    * 直接打开某个位置：
    *   ''            → 设置首页
    *   'download'    → 「下载」分组
-   *   'rule'        → 「下载规则」面板
+   *   'rule'        → 「订阅规则」面板
    */
   initial: { type: String, default: '' },
 })
@@ -66,17 +66,17 @@ const emit = defineEmits(['close'])
  * 写简称会导致返回分组页时 GroupPage 找不到分组、显示「分组不存在」。
  */
 const PANELS = {
-  rule: { comp: RulePanel, title: '下载规则', group: 'g-download' },
-  download: { comp: DownloadPanel, title: '下载设置', group: 'g-download' },
-  downloader: { comp: DownloaderPanel, title: '下载器', group: 'g-download' },
-  scrape: { comp: ScrapePanel, title: '刮削', group: 'g-download' },
+  rule: { comp: RulePanel, title: '订阅规则', group: 'g-download' },
+  downloader: { comp: DownloaderPanel, title: '下载配置', group: 'g-download' },
+  scrape: { comp: ScrapePanel, title: '刮削设置', group: 'g-download' },
   sites: { comp: SitesPanel, title: 'PT 站点', group: 'g-source' },
   bt: { comp: BtPanel, title: 'BT 资源', group: 'g-source' },
-  proxy: { comp: ProxyPanel, title: '网络代理', group: 'g-source' },
-  general: { comp: GeneralPanel, title: 'JavDB 与运行', group: 'g-system' },
+  proxy: { comp: ProxyPanel, title: '代理设置', group: 'g-source' },
+  general: { comp: GeneralPanel, title: '运行状态', group: 'g-system' },
   translate: { comp: TranslatePanel, title: '标题翻译', group: 'g-system' },
-  cache: { comp: CachePanel, title: '缓存', group: 'g-system' },
-  about: { comp: AboutPanel, title: '关于', group: 'g-system' },
+  cache: { comp: CachePanel, title: '缓存管理', group: 'g-system' },
+  log: { comp: LogsPanel, title: '运行日志', group: 'g-system' },
+  about: { comp: AboutPanel, title: '关于应用', group: 'g-system' },
 }
 
 const GROUP_TITLES = Object.fromEntries(GROUPS.map((g) => [g.slug, g.title]))
@@ -261,7 +261,7 @@ onBeforeUnmount(() => {
 
         <span class="nav-title">{{ title }}</span>
 
-        <button class="nav-right" @click="requestClose">关闭</button>
+        <button class="nav-right" @click="requestClose">完成</button>
       </header>
 
       <!-- 内容 -->

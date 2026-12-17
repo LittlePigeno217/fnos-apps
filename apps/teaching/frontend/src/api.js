@@ -310,6 +310,7 @@ export const api = {
 
   // 订阅（2026-12-14：持久化 + 半自动定时检查）
   // ⚠️ subs 是列表；下面这些是增删改查，别混用
+  logs: (limit = 2000) => req('/logs', { params: { limit } }),
   listSubs: () => req('/subs'),
   addSub: (keyword, note = '') => req('/subs/add', { method: 'POST', body: { keyword, note } }),
   delSub: (id) => req('/subs/del', { method: 'POST', body: { id } }),

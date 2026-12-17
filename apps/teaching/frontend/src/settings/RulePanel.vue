@@ -1,9 +1,9 @@
 <script setup>
 /**
- * 下载规则 — 17 个字段，逐项对齐原插件 RulePanel。
+ * 订阅规则 — 只管「怎么挑片」。
  *
- * 只管「怎么挑片」：字幕偏好、画质门槛、触发方式、检查频率。
- * 站点范围 / BT 兜底 / 投递目标 属于「下载设置」，已拆到 DownloadPanel。
+ * 字幕与版本偏好、画质和做种门槛、找到候选后怎么处理、检查频率。
+ * 去哪找、下到哪 属于「下载器」页的下载偏好，这里不重复。
  *
  * HIG：布尔项用 Toggle（开关），枚举用 Segmented，数值用 Stepper。
  */
@@ -60,21 +60,34 @@ async function save() {
     <template v-else>
       <!-- 字幕与类型偏好 -->
       <div class="sec">
-        <div class="sec-title">字幕与版本偏好</div>
+        <div class="sec-title">挑片偏好</div>
         <div class="card">
           <label class="row">
-            <span class="row-label">必须中文字幕</span>
+            <span class="row-label">
+              只要中文字幕
+              <span class="row-hint">没字幕或不是中文的就不选</span>
+            </span>
             <input v-model="form.mustCnsub" type="checkbox" class="sw" />
           </label>
           <label class="row">
             <span class="row-label">
-              破解 / 无码版优先
-              <span class="row-hint">与「AI 破解（LTX）优先」同时开启时，AI 破解得分更高（计分互斥取一）</span>
+              只要免费种子
+              <span class="row-hint">订阅检查只认免费种，非免费直接跳过</span>
+            </span>
+            <input v-model="form.onlyFree" type="checkbox" class="sw" />
+          </label>
+          <label class="row">
+            <span class="row-label">
+              原生无码优先
+              <span class="row-hint">两个都开时，AI 破解排更前</span>
             </span>
             <input v-model="form.preferUncensored" type="checkbox" class="sw" />
           </label>
           <label class="row">
-            <span class="row-label">AI 破解（LTX）优先</span>
+            <span class="row-label">
+              AI 破解优先
+              <span class="row-hint">LTX 去马赛克的版本排前面</span>
+            </span>
             <input v-model="form.preferAiUncensored" type="checkbox" class="sw" />
           </label>
         </div>
@@ -82,10 +95,13 @@ async function save() {
 
       <!-- 质量门槛 -->
       <div class="sec">
-        <div class="sec-title">画质与门槛</div>
+        <div class="sec-title">画质和做种</div>
         <div class="card">
           <div class="row row-col">
-            <span class="row-label">分辨率策略</span>
+            <span class="row-label">
+              分辨率
+              <span class="row-hint">优先选哪种清晰度</span>
+            </span>
             <div class="seg">
               <button
                 v-for="o in RES_OPTIONS"
@@ -99,7 +115,10 @@ async function save() {
             </div>
           </div>
           <div class="row">
-            <span class="row-label">做种数下限</span>
+            <span class="row-label">
+              最少做种数
+              <span class="row-hint">低于这个数的不要</span>
+            </span>
             <div class="stepper">
               <button @click="form.minSeeders = Math.max(0, form.minSeeders - 1)">−</button>
               <span class="step-val">{{ form.minSeeders }}</span>
@@ -109,13 +128,15 @@ async function save() {
         </div>
       </div>
 
-      <!-- 站点范围 -->
-      <!-- 触发与限流 -->
+      <!-- 触发与频率 -->
       <div class="sec">
-        <div class="sec-title">触发与限流</div>
+        <div class="sec-title">找到之后怎么办</div>
         <div class="card">
           <div class="row row-col">
-            <span class="row-label">触发方式</span>
+            <span class="row-label">
+              找到候选后
+              <span class="row-hint">等你确认，还是直接下载</span>
+            </span>
             <div class="seg">
               <button
                 v-for="o in TRIGGER_OPTIONS"
@@ -129,7 +150,10 @@ async function save() {
             </div>
           </div>
           <div class="row">
-            <span class="row-label">每日检查上限</span>
+            <span class="row-label">
+              每天最多下载
+              <span class="row-hint">到这个数就当天不再下单</span>
+            </span>
             <div class="stepper">
               <button @click="form.maxPerDay = Math.max(1, form.maxPerDay - 1)">−</button>
               <span class="step-val">{{ form.maxPerDay }}</span>
@@ -138,8 +162,8 @@ async function save() {
           </div>
           <div class="row">
             <span class="row-label">
-              检查间隔下限
-              <span class="row-hint">分钟</span>
+              两次检查间隔
+              <span class="row-hint">至少隔多少分钟，填 0 表示不限制</span>
             </span>
             <div class="stepper">
               <button @click="form.minIntervalMin = Math.max(0, form.minIntervalMin - 30)">−</button>
@@ -169,12 +193,27 @@ async function save() {
 }
 
 .sec-title {
-  padding: 0 2px 5px;
-  font-size: var(--fs-footnote);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px 6px;
+  font-size: var(--fs-caption1);
   font-weight: 600;
   color: var(--tx-3);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+}
+.sec-title::before {
+  content: "";
+  flex: none;
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--ac);
+}
+.sec-title::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--bd);
 }
 
 .card {
@@ -184,21 +223,25 @@ async function save() {
 }
 
 .row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(88px, 1fr) auto;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   min-height: 42px;
-  padding: 9px 14px;
+  padding: 10px 12px;
   border-bottom: 1px solid var(--bd);
   font-size: var(--fs-body);
+  box-sizing: border-box;
 }
 .row:last-child {
   border-bottom: none;
 }
 .row-col {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 9px;
+  /* 与原竖排不同：标签在左、控件在右，和整页其余行一致 */
+  display: grid;
+  grid-template-columns: minmax(88px, 1fr) auto;
+  align-items: center;
+  gap: 12px;
 }
 
 .row-label {
@@ -261,7 +304,8 @@ async function save() {
   color: var(--tx-2);
   font-size: var(--fs-footnote);
   font-weight: 500;
-  padding: 0 8px;
+  padding: 0 6px;
+  white-space: nowrap;
 }
 .seg-btn.on {
   background: var(--bg-1);
@@ -314,7 +358,19 @@ async function save() {
 }
 
 /* 触屏下分段按钮放大到触控标准；桌面保持紧凑。scoped 优先级需在此覆盖硬编码值。 */
+/* 窄屏：分段控件占满一行，避免中文说明被挤成竖排 */
+@media (max-width: 560px) {
+  .row:has(.seg) {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .row:has(.seg) .seg {
+    grid-column: 1;
+    justify-self: stretch;
+  }
+}
+/* 触屏：分段与步进按钮放大到 44px，桌面保持紧凑 */
 @media (pointer: coarse) {
-  .seg-btn { min-height: var(--touch-min); box-sizing: border-box; }
+  .seg-btn, .stepper button { min-height: var(--touch-min); box-sizing: border-box; }
 }
 </style>

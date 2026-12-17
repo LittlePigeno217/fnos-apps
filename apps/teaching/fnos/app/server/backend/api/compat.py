@@ -2039,6 +2039,69 @@ async def api_downloads(limit: int = 100, fresh: int = 0) -> Dict[str, Any]:
     return ok({"downloads": items, "items": items})
 
 
+@router.get("/logs")
+async def api_logs(limit: int = 1000) -> Dict[str, Any]:
+    """
+    运行日志（只读，供设置页「运行日志」展示与导出）。
+
+    只读取应用数据目录下的 app.log 尾部，不返回密钥：
+    uvicorn 访问日志可能带 query，统一把 apikey/token/password 等抹成 ***。
+    """
+    import re
+    from .. import config
+
+    log_file = config.DATA_DIR / "app.log"
+    if not log_file.exists():
+        return ok({"lines": [], "total": 0, "file": str(log_file)})
+
+    cap = 2_000_000
+    with log_file.open("rb") as f:
+        f.seek(0, 2)
+        size = f.tell()
+        start = max(0, size - cap)
+        f.seek(start)
+        chunk = f.read().decode("utf-8", "replace")
+    raw = chunk.splitlines()
+    if start:
+        raw = raw[1:]  # 丢掉被截断的首行
+
+    level_re = re.compile(
+        r"^(TRACE|DEBUG|INFO|WARNING|WARN|ERROR|CRITICAL)\s*:\s*(.*)$", re.I
+    )
+    time_re = re.compile(r"(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2})")
+    secret_re = re.compile(
+        r"(?i)(apikey|api_key|token|password|secret|authorization)([=:])\s*[^&\s,]+"
+    )
+
+    def source_of(msg: str) -> str:
+        if re.search(r'"(GET|POST|PUT|DELETE)\s', msg):
+            return "接口"
+        if "订阅" in msg or "[sub" in msg.lower():
+            return "订阅"
+        if "刮削" in msg or "[scrape" in msg.lower():
+            return "刮削"
+        if "下载" in msg or "qb" in msg.lower():
+            return "下载"
+        if "javdb" in msg.lower():
+            return "JavDB"
+        return "系统"
+
+    out = []
+    for line in raw[-min(max(1, limit), 5000):]:
+        line = line.strip()
+        if not line:
+            continue
+        m = level_re.match(line)
+        level = (m.group(1).upper() if m else "INFO")
+        msg = (m.group(2) if m else line)
+        tm = time_re.search(msg)
+        at = tm.group(1).replace("T", " ") if tm else ""
+        msg = secret_re.sub(r"\1\2***", msg)
+        out.append({"level": level, "source": source_of(msg), "message": msg[:1000], "at": at})
+
+    return ok({"lines": out, "total": len(out), "file": str(log_file)})
+
+
 @router.get("/subs")
 async def api_subs() -> Dict[str, Any]:
     """

@@ -310,6 +310,8 @@ def rank_torrents(
         min_seeders = int(r.get("minSeeders") or 0)
         row_is_free = is_free(row)
 
+        if r.get("onlyFree") and not row_is_free:
+            continue
         if not row_is_free and seeders < min_seeders:
             continue
 

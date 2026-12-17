@@ -362,10 +362,11 @@ class UpdateSectionOneClickTests(unittest.TestCase):
 class SettingsViewPolishTests(unittest.TestCase):
     """设置页打磨：空摘要补引导文案 + 状态灯语义修正 + 桌面 hover。"""
 
-    def test_empty_summaries_have_hint(self):
+    def test_empty_summaries_show_real_state(self):
         src = (Path(__file__).resolve().parents[2] / "frontend/src/views/SettingsView.vue").read_text(encoding="utf-8")
-        for key in ("proxy", "translate", "cache"):
-            self.assertIn(f"{key}: '点击配置'", src)
+        self.assertIn("proxy: proxyCfg.value.url ? '已配置' : '未配置'", src)
+        self.assertIn("translate: translateCfg.value.enabled ? '已开启' : '未配置'", src)
+        self.assertIn("cache: '可用'", src)
 
     def test_panels_tone_by_real_config(self):
         # 每个设置项状态灯按实际配置判：可用=ok(绿)，没填/失败=err(红)
@@ -431,12 +432,160 @@ class UpdateSectionQuietTests(unittest.TestCase):
 class SettingsSheetTouchTests(unittest.TestCase):
     """设置弹窗内分段按钮：桌面紧凑，触屏下必须放大到触控标准。"""
 
+    def test_logs_page_with_export(self):
+        """运行日志页：只读日志接口 + 前端筛选导出 .log。"""
+        base = Path(__file__).resolve().parents[2]
+        api_src = (base / "fnos/app/server/backend/api/compat.py").read_text(encoding="utf-8")
+        self.assertIn('@router.get("/logs")', api_src)
+        self.assertIn('log_file = config.DATA_DIR / "app.log"', api_src)
+        self.assertIn('secret_re.sub', api_src)
+        js = (base / "frontend/src/api.js").read_text(encoding="utf-8")
+        self.assertIn("logs: (limit = 2000)", js)
+        panel = (base / "frontend/src/settings/LogsPanel.vue").read_text(encoding="utf-8")
+        self.assertIn("导出日志", panel)
+        self.assertIn("teaching-logs-", panel)
+        self.assertIn("new Blob([text + '\\n']", panel)
+        meta = (base / "frontend/src/settings/meta.js").read_text(encoding="utf-8")
+        self.assertIn("label: '运行日志'", meta)
+        sheet = (base / "frontend/src/settings/SettingsSheet.vue").read_text(encoding="utf-8")
+        self.assertIn("import LogsPanel from './LogsPanel.vue'", sheet)
+
+    def test_settings_view_copy_without_descriptions(self):
+        """设置主页：说明全部去掉，名称统一，摘要按真实状态。"""
+        base = Path(__file__).resolve().parents[2] / "frontend/src"
+        src = (base / "views/SettingsView.vue").read_text(encoding="utf-8")
+        self.assertNotIn("group-sub", src)
+        self.assertNotIn("row-desc", src)
+        self.assertIn("至少 ${r.minSeeders ?? 0} 个种", src)
+        self.assertIn("自动补封面和 NFO", src)
+        self.assertIn("JavDB 登录与刮削状态", src)
+        self.assertNotIn("    download: [", src)
+
+    def test_settings_names_normalized(self):
+        """设置项名称统一为四字（PT/BT 保留缩写），不再显示说明。"""
+        base = Path(__file__).resolve().parents[2] / "frontend/src/settings"
+        meta = (base / "meta.js").read_text(encoding="utf-8")
+        for name in ("订阅规则", "下载配置", "刮削设置", "PT 站点", "BT 资源",
+                     "代理设置", "运行状态", "标题翻译", "缓存管理", "关于应用"):
+            self.assertIn(f"label: '{name}'", meta)
+        self.assertNotIn("subtitle:", meta)
+        self.assertNotIn("desc:", meta)
+        group = (base / "GroupPage.vue").read_text(encoding="utf-8")
+        self.assertNotIn("row-desc", group)
+        self.assertNotIn("group.subtitle", group)
+        sheet = (base / "SettingsSheet.vue").read_text(encoding="utf-8")
+        self.assertIn("title: '下载配置'", sheet)
+        self.assertIn('@click="requestClose">完成</button>', sheet)
+
     def test_segment_buttons_have_coarse_touch_fallback(self):
         base = Path(__file__).resolve().parents[2] / "frontend/src/settings"
         for name in ("RulePanel.vue", "DownloadPanel.vue", "BtPanel.vue", "ScrapePanel.vue"):
             src = (base / name).read_text(encoding="utf-8")
             self.assertIn("@media (pointer: coarse)", src, name)
             self.assertIn("var(--touch-min)", src, name)
+
+    def test_download_settings_merged_into_downloader_panel(self):
+        """下载设置配置项并入下载器面板：独立入口移除，组件内嵌。"""
+        base = Path(__file__).resolve().parents[2] / "frontend/src/settings"
+        meta = (base / "meta.js").read_text(encoding="utf-8")
+        self.assertNotIn("k: 'download'", meta)
+        sheet = (base / "SettingsSheet.vue").read_text(encoding="utf-8")
+        self.assertNotIn("download: { comp: DownloadPanel", sheet)
+        downloader = (base / "DownloaderPanel.vue").read_text(encoding="utf-8")
+        self.assertIn("import DownloadPanel from './DownloadPanel.vue'", downloader)
+        self.assertIn("<DownloadPanel />", downloader)
+        self.assertIn("@media (pointer: coarse)", downloader)
+        self.assertIn("var(--touch-min", downloader)
+        self.assertIn("flex-direction: row", downloader)
+        # 合并区顺序：投递目标紧挨下载器列表，再是搜索范围、BT 兜底
+        merged = (base / "DownloadPanel.vue").read_text(encoding="utf-8")
+        self.assertLess(
+            merged.index("<!-- 投递目标 -->"),
+            merged.index("<!-- 搜索范围 -->"),
+        )
+        self.assertLess(
+            merged.index("<!-- 搜索范围 -->"),
+            merged.index("<!-- BT 兜底 -->"),
+        )
+
+    def test_subscription_free_rule(self):
+        """订阅规则：名称改订阅规则，并新增「只要免费种子」。"""
+        base = Path(__file__).resolve().parents[2]
+        defaults = (base / "fnos/app/server/backend/core/rule_defaults.py").read_text(encoding="utf-8")
+        self.assertIn('"onlyFree": False', defaults)
+        self.assertIn('"onlyFree",', defaults)
+        scoring = (base / "fnos/app/server/backend/core/scoring.py").read_text(encoding="utf-8")
+        self.assertIn('if r.get("onlyFree") and not row_is_free:', scoring)
+        sched = (base / "fnos/app/server/backend/services/sub_scheduler.py").read_text(encoding="utf-8")
+        self.assertIn('self._searcher.search(kw, rule=rule)', sched)
+        ui = (base / "frontend/src/settings/RulePanel.vue").read_text(encoding="utf-8")
+        self.assertIn("只要免费种子", ui)
+        self.assertIn("v-model=\"form.onlyFree\"", ui)
+        sheet = (base / "frontend/src/settings/SettingsSheet.vue").read_text(encoding="utf-8")
+        self.assertIn("title: '订阅规则'", sheet)
+
+    def test_rule_copy_and_rows_match_behavior(self):
+        """订阅规则文案与横排行按功能重写。"""
+        base = Path(__file__).resolve().parents[2] / "frontend/src/settings"
+        rule = (base / "RulePanel.vue").read_text(encoding="utf-8")
+        for text in ("只要中文字幕", "原生无码优先", "AI 破解优先", "最少做种数", "找到候选后", "每天最多下载"):
+            self.assertIn(text, rule)
+        self.assertIn("grid-template-columns: minmax(88px, 1fr) auto", rule)
+        self.assertIn(".stepper button { min-height: var(--touch-min)", rule)
+        meta = (base / "meta.js").read_text(encoding="utf-8")
+        self.assertIn("label: '等我确认'", meta)
+        self.assertIn("label: '直接下载'", meta)
+
+    def test_sites_bt_proxy_layout_and_copy(self):
+        """PT 站点 / BT 资源 / 网络代理：标题语言与文案按功能重写。"""
+        base = Path(__file__).resolve().parents[2] / "frontend/src/settings"
+        sites = (base / "SitesPanel.vue").read_text(encoding="utf-8")
+        self.assertIn('<div class="sec-title">PT 站点</div>', sites)
+        self.assertIn("{{ s.active ? '停用' : '启用' }}", sites)
+        self.assertIn("添加一个就能开始搜索", sites)
+        self.assertIn(".sec-title::before", sites)
+        self.assertIn("@media (pointer: coarse)", sites)
+        bt = (base / "BtPanel.vue").read_text(encoding="utf-8")
+        self.assertIn('<div class="sec-title">BT 资源</div>', bt)
+        self.assertIn("搜索顺序", bt)
+        self.assertIn("点 ↑↓ 会按排列重新编号", bt)
+        self.assertIn("测试这个源", bt)
+        self.assertIn("@media (pointer: coarse)", bt)
+        proxy = (base / "ProxyPanel.vue").read_text(encoding="utf-8")
+        self.assertIn('<div class="sec-title">代理设置</div>', proxy)
+        self.assertIn("测试代理", proxy)
+        self.assertIn(".sec-title::after", proxy)
+
+    def test_scrape_layout_and_copy_match_behavior(self):
+        """刮削页：状态与主操作置顶、标题语言统一、文案按功能重写。"""
+        base = Path(__file__).resolve().parents[2] / "frontend/src/settings"
+        src = (base / "ScrapePanel.vue").read_text(encoding="utf-8")
+        self.assertLess(
+            src.index('<div class="sec-title">运行状态</div>'),
+            src.index('<div class="sec-title">刮削设置</div>'),
+        )
+        self.assertLess(
+            src.index('<div class="sec-title">运行状态</div>'),
+            src.index('<div class="sec-title">任务范围</div>'),
+        )
+        for text in ("现在检查", "重新处理全部", "只处理：本项目推送到下载器的任务", "资料来源", "试一个番号"):
+            self.assertIn(text, src)
+        self.assertIn(".sec-title::before", src)
+        self.assertIn(".rec-forget", src[src.index("@media (pointer: coarse)"):])
+
+    def test_downloader_copy_matches_current_behavior(self):
+        """下载器页文案按功能重写：连接测试、全局偏好、BT 选项。"""
+        base = Path(__file__).resolve().parents[2] / "frontend/src/settings"
+        downloader = (base / "DownloaderPanel.vue").read_text(encoding="utf-8")
+        self.assertIn("测连接", downloader)
+        self.assertIn("下面的选择对所有下载器生效", downloader)
+        self.assertIn("核对地址、账号和密码", downloader)
+        merged = (base / "DownloadPanel.vue").read_text(encoding="utf-8")
+        self.assertIn("下载到哪", merged)
+        self.assertIn("「默认」就是上面标为默认的那个", merged)
+        meta = (base / "meta.js").read_text(encoding="utf-8")
+        self.assertIn("label: '不搜 BT'", meta)
+        self.assertIn("label: 'PT 没找到再搜'", meta)
 
 
 class HotfixProxyTests(unittest.TestCase):

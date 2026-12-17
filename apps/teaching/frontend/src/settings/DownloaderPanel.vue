@@ -19,6 +19,7 @@ import { api } from '../api'
 import { toast } from '../store'
 import Sheet from '../components/Sheet.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
+import DownloadPanel from './DownloadPanel.vue'
 
 const loading = ref(true)
 const list = ref([])
@@ -163,18 +164,19 @@ async function test(d) {
     <div v-if="loading" class="loading-row"><span class="spinner"></span></div>
 
     <template v-else>
-      <div class="stat-bar">
-        <span>共 {{ list.length }} 个下载器</span>
-        <span v-if="defaultOne" class="stat-on">默认：{{ defaultOne.name }}</span>
-        <span v-else class="stat-warn">未设默认</span>
-      </div>
-
-      <div class="toolbar">
+      <!-- 头部：数量/默认状态与新增入口同一行，主次分明 -->
+      <div class="head">
+        <div class="head-info">
+          <span>共 {{ list.length }} 个下载器</span>
+          <span v-if="defaultOne" class="stat-on">默认：{{ defaultOne.name }}</span>
+          <span v-else class="stat-warn">未设默认</span>
+        </div>
         <button class="add-btn" @click="openCreate">+ 新增下载器</button>
       </div>
 
       <div v-if="!list.length" class="empty">
-        还没有下载器，点「+ 新增下载器」添加
+        <span>还没有下载器，添加一个就能把种子推送进去。</span>
+        <button class="btn btn-ghost" @click="openCreate">+ 新增下载器</button>
       </div>
 
       <div v-else class="card">
@@ -198,12 +200,14 @@ async function test(d) {
             <button
               class="mini-btn"
               :disabled="testing[d.id]"
+              :title="`测 ${d.name} 能否连上`"
+              :aria-label="`测 ${d.name} 能否连上`"
               @pointerdown.stop
               @pointerup.stop
               @click.stop="test(d)"
             >
               <span v-if="testing[d.id]" class="spin-xs" />
-              {{ testing[d.id] ? '测试中' : '测试' }}
+              {{ testing[d.id] ? '连接中' : '测连接' }}
             </button>
             <button
               class="mini-btn is-danger"
@@ -218,9 +222,15 @@ async function test(d) {
       </div>
 
       <div class="note">
-        密码加密存储，界面只显示是否已配置。<br />
-        「测试」会真登录一次，能验证地址和密码是否正确。
+        密码加密存储，这里只显示是否已配置。「测连接」会真的登录一次，核对地址、账号和密码。
       </div>
+
+      <!-- 下载设置（搜索范围 / BT 兜底 / 投递目标）合并进下载器配置 -->
+      <section class="merged-rule">
+        <div class="merged-title">下载偏好</div>
+        <p class="merged-hint">下面的选择对所有下载器生效。</p>
+        <DownloadPanel />
+      </section>
     </template>
 
     <Sheet
@@ -231,7 +241,7 @@ async function test(d) {
       <div class="form">
         <label class="field">
           <span class="field-label">名称</span>
-          <input v-model="form.name" class="input" placeholder="如：QB" />
+          <input v-model="form.name" class="input" placeholder="给自己看的别名，如：家里的 QB" />
         </label>
 
         <label class="field">
@@ -243,13 +253,14 @@ async function test(d) {
         </label>
 
         <label class="field">
-          <span class="field-label">地址</span>
+          <span class="field-label">WebUI 地址</span>
           <input v-model="form.host" class="input" placeholder="http://192.168.1.100:8085" />
+          <span class="field-hint">填下载器网页管理界面的地址，要带 http://</span>
         </label>
 
         <label class="field">
           <span class="field-label">用户名</span>
-          <input v-model="form.username" class="input" placeholder="admin" />
+          <input v-model="form.username" class="input" placeholder="下载器的登录账号" />
         </label>
 
         <label class="field">
@@ -259,7 +270,7 @@ async function test(d) {
               v-model="form.password"
               class="input"
               :type="showPwd ? 'text' : 'password'"
-              :placeholder="editing?.has_password ? '已配置，留空不改' : '未配置'"
+              :placeholder="editing?.has_password ? '已配置，留空表示不改' : '下载器的登录密码'"
             />
             <button class="eye" @click="showPwd = !showPwd">
               {{ showPwd ? '隐藏' : '显示' }}
@@ -270,11 +281,11 @@ async function test(d) {
         <div class="switches">
           <label class="switch-row">
             <input v-model="form.is_default" type="checkbox" />
-            <span>设为默认下载器</span>
+            <span>设为默认（没指定时用这个）</span>
           </label>
           <label class="switch-row">
             <input v-model="form.enabled" type="checkbox" />
-            <span>启用</span>
+            <span>启用这个下载器</span>
           </label>
         </div>
       </div>
@@ -292,7 +303,7 @@ async function test(d) {
       :model-value="showDel"
       title="删除下载器"
       :message="delTarget ? `确定删除「${delTarget.name}」？` : ''"
-      detail="删除后该下载器配置将从本机移除，此操作不可撤销。"
+      detail="删除后无法恢复；已经推送到下载器的任务不受影响。"
       confirm-text="删除"
       danger
       :loading="deleting"
@@ -308,10 +319,19 @@ async function test(d) {
   padding: 4px 0 24px;
 }
 
-.stat-bar {
+.head {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  padding: 0 4px 10px;
+  gap: 12px;
+  padding: 0 2px 10px;
+}
+.head-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
   font-size: var(--fs-footnote);
   color: var(--tx-3);
 }
@@ -323,23 +343,29 @@ async function test(d) {
   color: var(--warn, #ff9f0a);
   font-weight: 600;
 }
-
-.toolbar {
-  margin-bottom: 10px;
-}
 .add-btn {
-  width: 100%;
-  min-height: 42px;
+  flex: none;
+  min-height: 36px;
+  padding: 0 14px;
   border-radius: var(--r-m);
-  background: var(--ac);
-  color: #fff;
-  font-size: var(--fs-callout);
+  border: 1px solid var(--ac);
+  background: var(--ac-dim);
+  color: var(--ac);
+  font-size: var(--fs-caption1);
   font-weight: 600;
-  border: none;
+  white-space: nowrap;
+}
+.add-btn:hover {
+  background: var(--ac);
+  color: var(--ink);
 }
 
 .empty {
-  padding: 28px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 30px 16px;
   text-align: center;
   color: var(--tx-4);
   font-size: var(--fs-footnote);
@@ -433,17 +459,18 @@ async function test(d) {
 
 .dl-actions {
   display: flex;
-  flex-direction: column;
-  gap: 5px;
+  flex-direction: row;
+  gap: 6px;
   flex: none;
+  align-self: center;
 }
 .mini-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-width: 52px;
-  min-height: 30px;
+  min-width: 48px;
+  min-height: 32px;
   padding: 0 8px;
   border-radius: var(--r-s);
   font-size: var(--fs-caption2);
@@ -475,8 +502,8 @@ async function test(d) {
 }
 
 .note {
-  margin-top: 14px;
-  padding: 11px 13px;
+  margin-top: 10px;
+  padding: 8px 12px;
   border-radius: var(--r-m);
   background: var(--bg-2);
   font-size: var(--fs-caption1);
@@ -573,5 +600,45 @@ async function test(d) {
   border-top-color: transparent;
   border-radius: 50%;
   animation: sp 0.7s linear infinite;
+}
+
+/* 下载设置合并区：与下载器列表同页，独立分区标题 */
+.merged-rule {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--bd);
+}
+.merged-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: var(--fs-caption1);
+  font-weight: 600;
+  color: var(--tx-3);
+}
+.merged-title::before {
+  content: "";
+  flex: none;
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--ac);
+}
+
+/* 触屏：新增与行内操作按钮放大到 44px，桌面保持紧凑 */
+@media (pointer: coarse) {
+  .add-btn, .mini-btn { min-height: var(--touch-min, 44px); box-sizing: border-box; }
+}
+
+.field-hint {
+  font-size: var(--fs-caption2);
+  color: var(--tx-4);
+  line-height: 1.4;
+}
+.merged-hint {
+  margin: -2px 0 10px;
+  font-size: var(--fs-caption2);
+  color: var(--tx-4);
 }
 </style>

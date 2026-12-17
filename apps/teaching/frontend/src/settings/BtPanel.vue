@@ -138,12 +138,12 @@ async function test(src) {
     <div v-if="loading" class="loading-row"><span class="spinner"></span></div>
 
     <template v-else>
+      <div class="sec-title">BT 资源</div>
+
       <div v-if="!sources.length" class="empty">
         <div class="empty-title">还没有 BT 资源</div>
-        <div class="empty-desc">
-          Jackett / Prowlarr 可以提供 PT 站之外的资源搜索。
-          没有的话不影响 PT 下载，可以跳过。
-        </div>
+        <div class="empty-desc">填上 Jackett / Prowlarr 的地址，就能搜 PT 站之外的资源；不填也不影响 PT 下载。</div>
+        <button class="btn btn-ghost" @click="add">+ 添加资源</button>
       </div>
 
       <div v-for="(s, i) in sources" :key="s.id" class="src-card">
@@ -154,15 +154,15 @@ async function test(src) {
             <button
               class="ord-btn"
               :disabled="i === 0"
-              aria-label="上移"
-              title="上移（优先搜索）"
+              aria-label="往前排"
+              title="往前排（先搜这个）"
               @click="move(i, -1)"
             >↑</button>
             <button
               class="ord-btn"
               :disabled="i === sources.length - 1"
-              aria-label="下移"
-              title="下移"
+              aria-label="往后排"
+              title="往后排"
               @click="move(i, 1)"
             >↓</button>
           </div>
@@ -193,7 +193,7 @@ async function test(src) {
         </div>
 
         <div class="field">
-          <span class="field-label">优先级（小的先搜）</span>
+          <span class="field-label">搜索顺序</span>
           <input
             v-model.number="s.priority"
             class="input"
@@ -201,16 +201,17 @@ async function test(src) {
             min="1"
             inputmode="numeric"
           />
+          <span class="field-hint">数字越小越先搜；点 ↑↓ 会按排列重新编号</span>
         </div>
 
         <div class="field">
-          <span class="field-label">地址</span>
+          <span class="field-label">Torznab 地址</span>
           <input v-model="s.url" class="input mono" placeholder="http://host:9117/api/v2.0/indexers/all/results/torznab" />
         </div>
 
         <div class="field">
           <span class="field-label">API Key</span>
-          <input v-model="s.apikey" class="input mono" type="password" placeholder="可留空" />
+          <input v-model="s.apikey" class="input mono" type="password" placeholder="没有就留空" />
         </div>
 
         <div class="src-foot">
@@ -219,7 +220,7 @@ async function test(src) {
             <span>校验证书</span>
           </label>
           <button class="btn btn-ghost btn-sm" :disabled="testing === s.id" @click="test(s)">
-            {{ testing === s.id ? '测试中…' : '测试连接' }}
+            {{ testing === s.id ? '连接中…' : '测试这个源' }}
           </button>
         </div>
       </div>
@@ -237,6 +238,36 @@ async function test(src) {
 
 <style scoped>
 .panel { padding: 4px 0 24px; }
+.field-hint {
+  font-size: var(--fs-caption2);
+  color: var(--tx-4);
+  line-height: 1.45;
+}
+
+.sec-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px 6px;
+  font-size: var(--fs-caption1);
+  font-weight: 600;
+  color: var(--tx-3);
+}
+.sec-title::before {
+  content: "";
+  flex: none;
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--ac);
+}
+.sec-title::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--bd);
+}
+
 
 .src-card {
   background: var(--bg-2);
@@ -384,5 +415,10 @@ async function test(src) {
 /* 触屏下分段按钮放大到触控标准；桌面保持紧凑。 */
 @media (pointer: coarse) {
   .seg-btn { min-height: var(--touch-min); box-sizing: border-box; }
+}
+
+/* 触屏：排序、删除和新增按钮放大到 44px */
+@media (pointer: coarse) {
+  .ord-btn, .del-btn, .panel > .btn, .empty .btn { min-height: var(--touch-min); box-sizing: border-box; }
 }
 </style>

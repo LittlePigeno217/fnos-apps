@@ -76,24 +76,17 @@ const panelSummary = computed(() => {
 
   return {
     rule: [
-      r.res === 'only4k' ? '仅4K' : r.res || '—',
-      `种${r.minSeeders ?? 0}+`,
-      r.mustCnsub ? '必中字' : '',
-    ]
-      .filter(Boolean)
-      .join(' · '),
-
-    download: [
-      (r.sites || []).length ? `限定${r.sites.length}站` : '全站搜索',
-      r.btMode === 'off' ? '' : r.btMode === 'always' ? 'BT 同搜' : 'BT 兜底',
-      r.downloader || '默认下载器',
+      r.res === 'only4k' ? '仅 4K' : r.res ? `${r.res} 优先` : '分辨率未设',
+      `至少 ${r.minSeeders ?? 0} 个种`,
+      r.mustCnsub ? '只要中字' : '',
+      r.onlyFree ? '仅免费' : '',
     ]
       .filter(Boolean)
       .join(' · '),
 
     downloader: dls.length ? `${dls.length} 个` : '未配置',
 
-    scrape: scrapeCfg.value.enabled ? '自动生成 NFO' : '已关闭',
+    scrape: scrapeCfg.value.enabled ? '自动补封面和 NFO' : '已关闭',
 
     sites: sites.length ? `${sites.length} 个 · ${usable} 可用` : '未配置',
 
@@ -103,7 +96,7 @@ const panelSummary = computed(() => {
         ? `${btList.length} 个${protoLabel ? ' · ' + protoLabel : ''} · ${btOn} 启用`
         : `${btList.length} 个 · 全部关闭`,
 
-    proxy: '点击配置',
+    proxy: proxyCfg.value.url ? '已配置' : '未配置',
 
     general: j.auth?.ok
       ? 'JavDB 已登录'
@@ -113,9 +106,9 @@ const panelSummary = computed(() => {
           ? 'JavDB 未登录'
           : 'JavDB 离线',
 
-    translate: '点击配置',
+    translate: translateCfg.value.enabled ? '已开启' : '未配置',
 
-    cache: '点击配置',
+    cache: '可用',
 
     about: store.version ? `v${store.version}` : '',
   }
@@ -206,7 +199,7 @@ async function logout() {
       <div class="status-strip">
         <span class="status-mark" :class="javdbTone" aria-hidden="true"></span>
         <span class="status-name">{{ javdbLabel }}</span>
-        <span class="status-note">{{ overview.javdbBanned && banText ? banText : '刮削与元数据来源' }}</span>
+        <span class="status-note">{{ overview.javdbBanned && banText ? banText : 'JavDB 登录与刮削状态' }}</span>
       </div>
     </section>
 

@@ -4,18 +4,20 @@
 ⚠️ 逐字段照抄原插件 `/app/app/plugins/avhelper/tasks.py` 的 `DEFAULT_RULE`
 （2026-12-04 核对）。改任何值前先回原文件确认，别凭感觉调。
 
-前端设置页会把这 17 个字段全渲染出来，缺一个就显示空白或 NaN。
+前端设置页会把这些字段全渲染出来，缺一个就显示空白或 NaN。
 """
 
 from typing import Any, Dict, List
 
-#: 17 个字段，顺序与前端 RulePanel 的展示顺序一致
+#: 字段顺序与前端订阅规则面板的展示顺序一致
 DEFAULT_RULE: Dict[str, Any] = {
     # 分辨率策略：`1080p` | `2160p`（4K 优先）| `only4k`（仅 4K）
     "res": "1080p",
     # 中字默认只加分不淘汰：AV 站中字是少数（实测馒头成人区 240 条仅 39 条带中字），
     # 默认「必须中字」会让绝大多数番号直接变成「没有合格候选」
     "mustCnsub": False,
+    # 只要免费种子：订阅检查/一键下载只认免费种，非免费直接跳过
+    "onlyFree": False,
     # 破解 / 无码版优先
     "preferUncensored": True,
     # AI 破解（-LTX / -LXT）优先：与原选项互斥取一（见 core/scoring.py）
@@ -59,6 +61,7 @@ LIST_FIELDS: List[str] = ["sites", "prefSites"]
 #: 布尔型字段
 BOOL_FIELDS: List[str] = [
     "mustCnsub",
+    "onlyFree",
     "preferUncensored",
     "preferAiUncensored",
     # allow4k 已废弃：和 res='only4k' 语义重复，是否允许 4K 由 res 决定
@@ -72,7 +75,7 @@ INT_FIELDS: List[str] = ["minSeeders", "maxPerDay", "minIntervalMin"]
 
 def normalize_rule(raw: Any) -> Dict[str, Any]:
     """
-    把任意来源的规则归一成完整 18 字段。
+    把任意来源的规则归一成完整字段集。
 
     处理三类脏数据：
       - 缺键（老数据 / 首次运行）→ 默认值

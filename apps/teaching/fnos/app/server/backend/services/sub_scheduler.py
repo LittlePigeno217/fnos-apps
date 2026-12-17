@@ -176,7 +176,12 @@ class SubScheduler:
         kw = str(sub.get("keyword") or "").strip()
 
         # 调搜索服务（与前端搜索走同一条路，保证结果一致）
-        data = self._searcher.search(kw)
+        # 2026-12-18：规则面板已改名「订阅规则」，订阅检查必须带上保存的规则，
+        # 否则「只要免费种子」这类开关对订阅不生效。
+        from ..core import rule_defaults
+
+        rule = rule_defaults.normalize_rule(self._db.kv_get("rule"))
+        data = self._searcher.search(kw, rule=rule)
         rows: List[Dict[str, Any]] = list(data.get("items") or [])
         total = int(data.get("total") or len(rows) or 0)
 

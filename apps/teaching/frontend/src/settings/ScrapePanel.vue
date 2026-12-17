@@ -253,12 +253,12 @@ function toggleSource(k) {
 
 const lastRunText = computed(() => {
   const r = status.value.last_run || {}
-  if (!r.at) return '还没跑过'
+  if (!r.at) return '还没检查过'
   const d = new Date(r.at * 1000)
   const hh = String(d.getHours()).padStart(2, '0')
   const mm = String(d.getMinutes()).padStart(2, '0')
-  if (r.error) return `${hh}:${mm} 出错：${r.error}`
-  return `${hh}:${mm} 完成种子 ${r.done || 0} · 刮削 ${r.processed || 0} · 失败 ${r.failed || 0}`
+  if (r.error) return `${hh}:${mm} 失败：${r.error}`
+  return `${hh}:${mm} 完成：下载 ${r.done || 0} · 补资料 ${r.processed || 0} · 失败 ${r.failed || 0}`
 })
 
 /** 文件名取末尾两段，避免路径太长撑破布局 */
@@ -273,9 +273,35 @@ function shortPath(p) {
     <div v-if="loading" class="loading-row"><span class="spinner"></span></div>
 
     <template v-else>
-      <!-- 状态 -->
+      <!-- 运行状态：状态与主动作置顶，不用先翻过一堆开关 -->
       <section class="sec">
-        <div class="sec-title">刮削</div>
+        <div class="sec-title">运行状态</div>
+        <div class="status-bar">
+          <span class="dot" :class="status.running ? 'is-on' : 'is-off'"></span>
+          <span class="status-text">
+            {{ status.running ? '正在监控' : '没在运行' }} ·
+            {{ lastRunText }}
+          </span>
+        </div>
+        <div class="stat-row">
+          <span>已处理 {{ status.done }}</span>
+          <span v-if="status.failed" class="is-err">失败 {{ status.failed }}</span>
+          <span v-if="status.pending" class="is-dim">待处理 {{ status.pending }}</span>
+        </div>
+
+        <div class="btn-row">
+          <button class="btn-test" :disabled="running" @click="runNow(false)">
+            {{ running ? '检查中…' : '现在检查' }}
+          </button>
+          <button class="btn-ghost" :disabled="running" @click="runNow(true)">
+            重新处理全部
+          </button>
+        </div>
+      </section>
+
+      <!-- 刮削设置 -->
+      <section class="sec">
+        <div class="sec-title">刮削设置</div>
 
         <div class="card">
           <label class="switch-row">
@@ -283,7 +309,7 @@ function shortPath(p) {
             <span class="switch-text">
               <span class="switch-label">启用刮削</span>
               <span class="switch-hint">
-                下载器任务完成后自动生成 NFO + 封面（每 {{ form.interval }} 秒查一次）
+                下载完成后自动补封面和 NFO，每 {{ form.interval }} 秒查一次。
               </span>
             </span>
           </label>
@@ -293,7 +319,7 @@ function shortPath(p) {
             <span class="switch-text">
               <span class="switch-label">归档到媒体库</span>
               <span class="switch-hint">
-                关闭则只在原目录生成 NFO/封面，不移动视频
+                关掉就只在原目录写封面和 NFO，视频不动。
               </span>
             </span>
           </label>
@@ -330,11 +356,10 @@ function shortPath(p) {
             </div>
             <span class="field-hint">
               <template v-if="form.archive">
-                推荐「硬链接」：不占额外空间，qB 还能继续做种。
-                下载和归档不在同一块盘时会自动降级为复制。
+                硬链接不占额外空间，还能继续做种；不在同一块盘会自动改成复制。
               </template>
               <template v-else>
-                需要先打开上面的「归档到媒体库」才生效。
+                先打开上面的「归档到媒体库」才生效。
               </template>
             </span>
           </div>
@@ -344,7 +369,7 @@ function shortPath(p) {
             <span class="switch-text">
               <span class="switch-label">翻译标题和简介</span>
               <span class="switch-hint">
-                用「标题翻译」里配的接口（不配则用日文原名）
+                用「标题翻译」里配的接口；没配就保留日文原名。
               </span>
             </span>
           </label>
@@ -352,40 +377,21 @@ function shortPath(p) {
           <label class="switch-row">
             <input v-model="form.keep_on_fail" type="checkbox" />
             <span class="switch-text">
-              <span class="switch-label">图片不全时不归档</span>
+              <span class="switch-label">图片不全就先不归档</span>
               <span class="switch-hint">
-                封面或背景图任一失败就保留源文件（避免归档出残缺目录）
+                封面或背景图失败时保留源文件，避免留下残缺目录。
               </span>
             </span>
           </label>
         </div>
 
-        <div class="status-bar">
-          <span class="dot" :class="status.running ? 'is-on' : 'is-off'"></span>
-          <span class="status-text">
-            {{ status.running ? '监控中' : '已停止' }} ·
-            {{ lastRunText }}
-          </span>
-        </div>
-        <div class="stat-row">
-          <span>已刮 {{ status.done }}</span>
-          <span v-if="status.failed" class="is-err">失败 {{ status.failed }}</span>
-          <span v-if="status.pending" class="is-dim">待刮 {{ status.pending }}</span>
-        </div>
-
-        <div class="btn-row">
-          <button class="btn-test" :disabled="running" @click="runNow(false)">
-            {{ running ? '扫描中…' : '立即扫描' }}
-          </button>
-          <button class="btn-ghost" :disabled="running" @click="runNow(true)">
-            强制重刮
-          </button>
-        </div>
       </section>
+
+
 
       <!-- 触发与目录 -->
       <section class="sec">
-        <div class="sec-title">触发方式</div>
+        <div class="sec-title">任务范围</div>
         <div class="card">
           <!--
             ⚠️ 2026-12-10 改为监听下载器
@@ -402,24 +408,23 @@ function shortPath(p) {
             <div class="scope-box">
               <div class="scope-row">
                 <span class="scope-icon">✓</span>
-                <span>本项目推送到下载器的任务</span>
+                <span>只处理：本项目推送到下载器的任务</span>
               </div>
               <div class="scope-row is-off">
                 <span class="scope-icon">✕</span>
-                <span>手动加进 qB 的种子、手动拷进媒体库的文件</span>
+                <span>不处理：手动加进下载器的种子、手动拷进来的文件</span>
               </div>
             </div>
             <span class="field-hint">
-              以「下载」页的台账为准。任务在下载器里完成后自动硬链接到归档目录并刮削，
-              源文件保留继续做种。
+              按「下载」页的台账来。下载完成后自动归档补资料，原文件留着继续做种。
             </span>
           </div>
 
           <div class="field">
-            <label class="field-label">轮询间隔（秒）</label>
+            <label class="field-label">检查间隔</label>
             <input v-model.number="form.interval" class="inp" type="number" min="30" max="3600" />
             <span class="field-hint">
-              多久检查一次已完成的下载任务，默认 60 秒。
+              多久查一次已完成的下载任务，默认 60 秒。
             </span>
           </div>
         </div>
@@ -427,10 +432,10 @@ function shortPath(p) {
 
       <!-- 归档目录 -->
       <section class="sec">
-        <div class="sec-title">归档目录</div>
+        <div class="sec-title">片库目录</div>
         <div class="card">
           <div class="field">
-            <label class="field-label">归档目录（容器内路径）</label>
+            <label class="field-label">片库目录</label>
             <div class="dir-pick-row">
               <input
                 v-model="form.archive_dir"
@@ -445,12 +450,12 @@ function shortPath(p) {
               <button type="button" class="dir-browse" @click="browseArchiveDir">浏览</button>
             </div>
             <span class="field-hint">
-              按「年月/番号」建子目录。需在 docker-compose 里挂载进容器。
+              会按「年月/番号」建子目录，目录要挂载进容器。
             </span>
           </div>
 
           <div class="field">
-            <label class="field-label">刮削文件镜像目录（可选）</label>
+            <label class="field-label">海报镜像目录（可选）</label>
             <div class="dir-pick-row">
               <input
                 v-model="form.sidecar_dir"
@@ -465,9 +470,7 @@ function shortPath(p) {
               <button type="button" class="dir-browse" @click="browseSidecarDir">浏览</button>
             </div>
             <span class="field-hint">
-              只写海报/背景图/NFO/演员头像，<b>不写视频</b>，目录结构与归档目录一致。
-              适合配合 STRM：刮削先于 STRM 生成，飞牛影视扫到 .strm 时封面已就位，
-              不会出现「先有壳、后补图」导致的无封面。留空则关闭。
+              只放海报、背景、NFO 和演员头像，<b>不放视频</b>。给 STRM 用：先出图再生成片子，避免出现没封面的空壳。留空关闭。
             </span>
           </div>
         </div>
@@ -475,10 +478,10 @@ function shortPath(p) {
 
       <!-- 归档命名 -->
       <section class="sec">
-        <div class="sec-title">归档命名</div>
+        <div class="sec-title">文件夹命名</div>
         <div class="card">
           <div class="field">
-            <label class="field-label">文件夹名格式</label>
+            <label class="field-label">文件夹名</label>
             <div class="radio-list">
               <label v-for="o in NAMING_OPTIONS" :key="o.v" class="radio-row">
                 <input v-model="form.folder_naming" type="radio" :value="o.v" />
@@ -493,13 +496,13 @@ function shortPath(p) {
           <label class="switch-row">
             <input v-model="form.folder_title_zh" type="checkbox" />
             <span class="switch-text">
-              <span class="switch-label">文件夹用中文片名</span>
-              <span class="switch-hint">关闭则用日文原名</span>
+              <span class="switch-label">用中文片名</span>
+              <span class="switch-hint">关掉用日文原名</span>
             </span>
           </label>
 
           <div class="field">
-            <label class="field-label">多人作品取几个演员</label>
+            <label class="field-label">多名演员时</label>
             <div class="seg">
               <button
                 :class="['seg-btn', form.folder_actor_mode === 'first' ? 'is-on' : '']"
@@ -520,7 +523,7 @@ function shortPath(p) {
 
       <!-- 数据源 -->
       <section class="sec">
-        <div class="sec-title">数据源（勾选 = 启用，按列表顺序尝试）</div>
+        <div class="sec-title">资料来源</div>
         <div class="card">
           <label v-for="s in ALL_SOURCES" :key="s.k" class="switch-row">
             <input
@@ -535,17 +538,16 @@ function shortPath(p) {
           </label>
         </div>
         <div class="note">
-          按勾选顺序逐个尝试，第一个成功的就用它的数据。
-          JavDB / FC2 需要 FlareSolverr，没配的话会跳过。
+          勾选后用第一个成功的源。JavDB / FC2 需要过盾服务，没配就跳过。
         </div>
       </section>
 
       <!-- 网络 -->
       <section class="sec">
-        <div class="sec-title">网络</div>
+        <div class="sec-title">代理设置</div>
         <div class="card">
           <div class="field">
-            <label class="field-label">刮削代理</label>
+            <label class="field-label">专用代理</label>
             <input
               v-model="form.proxy"
               class="inp"
@@ -556,12 +558,12 @@ function shortPath(p) {
               spellcheck="false"
             />
             <span class="field-hint">
-              留空则复用「网络代理」里的全局设置。境外站点建议走代理。
+              留空就用「网络代理」里的全局设置。
             </span>
           </div>
 
           <div class="field">
-            <label class="field-label">FlareSolverr（JavDB）</label>
+            <label class="field-label">JavDB 过盾服务</label>
             <input
               v-model="form.javdb_fs_url"
               class="inp"
@@ -571,16 +573,16 @@ function shortPath(p) {
               autocorrect="off"
               spellcheck="false"
             />
-            <span class="field-hint">留空则 JavDB 源不可用（过不了 Cloudflare 盾）。</span>
+            <span class="field-hint">留空则 JavDB 源不可用。</span>
           </div>
 
           <div class="field">
-            <label class="field-label">FlareSolverr（FC2）</label>
+            <label class="field-label">FC2 过盾服务</label>
             <input
               v-model="form.fc2_fs_url"
               class="inp"
               type="text"
-              placeholder="留空则复用上面的"
+              placeholder="留空就沿用上面的"
               autocapitalize="off"
               autocorrect="off"
               spellcheck="false"
@@ -591,10 +593,10 @@ function shortPath(p) {
 
       <!-- 测试 -->
       <section class="sec">
-        <div class="sec-title">测试</div>
+        <div class="sec-title">试一个番号</div>
         <div class="card">
           <div class="field">
-            <label class="field-label">填一个番号试试能不能刮到</label>
+            <label class="field-label">番号</label>
             <div class="test-row">
               <input
                 v-model="testNum"
@@ -607,15 +609,15 @@ function shortPath(p) {
                 @keyup.enter="testScrape"
               />
               <button class="btn-test-sm" :disabled="testing || !testNum.trim()" @click="testScrape">
-                {{ testing ? '…' : '测试' }}
+                {{ testing ? '查询中' : '查一下' }}
               </button>
             </div>
-            <span class="field-hint">只取数据不落盘，用来确认源和代理是否通。</span>
+            <span class="field-hint">只取资料不写文件，用来确认数据源和代理能不能用。</span>
           </div>
 
           <div v-if="testResult" class="test-result" :class="testResult.ok ? 'is-ok' : 'is-err'">
             <template v-if="testResult.ok">
-              <div class="tr-head">✓ {{ testResult.code }} · 来自 {{ testResult.source }}</div>
+              <div class="tr-head">✓ {{ testResult.code }} · 来源：{{ testResult.source }}</div>
               <div class="tr-line">{{ testResult.title }}</div>
               <div class="tr-meta">
                 <span v-if="testResult.date">{{ testResult.date }}</span>
@@ -651,12 +653,12 @@ function shortPath(p) {
                 class="rec-badge"
                 :class="r.state === 'done' ? 'is-ok' : r.state === 'skipped' ? 'is-dim' : 'is-err'"
               >
-                {{ r.state === 'done' ? '已刮' : r.state === 'skipped' ? '无番号' : '失败' }}
+                {{ r.state === 'done' ? '成功' : r.state === 'skipped' ? '没番号' : '失败' }}
               </span>
             </div>
             <div class="rec-path">{{ shortPath(r.path) }}</div>
             <div v-if="r.error" class="rec-err">{{ r.error }}</div>
-            <button class="rec-forget" @click="forget(r.path)">重新处理</button>
+            <button class="rec-forget" @click="forget(r.path)">重来一次</button>
           </div>
         </div>
       </section>
@@ -689,10 +691,27 @@ function shortPath(p) {
   margin-bottom: 12px;
 }
 .sec-title {
-  padding: 0 2px 5px;
-  font-size: var(--fs-footnote);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px 6px;
+  font-size: var(--fs-caption1);
   font-weight: 600;
   color: var(--tx-3);
+}
+.sec-title::before {
+  content: "";
+  flex: none;
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--ac);
+}
+.sec-title::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--bd);
 }
 
 .card {
@@ -1053,6 +1072,9 @@ function shortPath(p) {
 
 /* 触屏下分段按钮放大到触控标准；桌面保持紧凑。 */
 @media (pointer: coarse) {
-  .seg-btn { min-height: var(--touch-min); box-sizing: border-box; }
+  .seg-btn, .btn-row .btn, .btn-test-sm, .rec-forget, .dir-browse {
+    min-height: var(--touch-min);
+    box-sizing: border-box;
+  }
 }
 </style>

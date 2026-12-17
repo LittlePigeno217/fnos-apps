@@ -4,7 +4,7 @@
  *
  * 为什么拆：
  *   「下载规则」应该是「怎么挑片」（字幕、画质、触发频率）。
- *   站点范围 / BT 兜底 / 投递目标 是「去哪儿搜、搜不到怎么办、下到哪」，
+ *   投递目标 / 站点范围 / BT 兜底 是「下到哪、去哪儿搜、搜不到怎么办」，
  *   属于连接和投递配置，不是筛选规则。混在一起让人找不到东西。
  *
  * 字段和保存接口与 RulePanel 共用 /api/rule（同一份配置），
@@ -28,9 +28,9 @@ onMounted(load)
 async function load() {
   loading.value = true
   try {
-    const [rule, boot] = await Promise.all([api.rule(), api.bootstrap()])
+    const [rule, dl] = await Promise.all([api.rule(), api.downloadersManage()])
     form.value = { ...rule }
-    dlList.value = (boot.downloaders || []).map((d) => d.name || d)
+    dlList.value = (dl.downloaders || []).map((d) => d.name).filter(Boolean)
     markSaved()
   } catch (e) {
     toast(e.message, 'err')
@@ -81,85 +81,15 @@ function listOf(key) {
     <div v-if="loading" class="loading-row"><span class="spinner"></span></div>
 
     <template v-else>
-      <!-- 搜索范围 -->
-      <div class="sec">
-        <div class="sec-title">搜索范围</div>
-        <div class="card">
-          <div class="row row-col">
-            <span class="row-label">
-              限定站点
-              <span class="row-hint">不选 = 搜索全部已配置站点</span>
-            </span>
-            <div class="chips">
-              <button
-                v-for="n in siteNames"
-                :key="n"
-                class="chip"
-                :class="{ active: listOf('sites').includes(n) }"
-                @click="toggleInList(listOf('sites'), n)"
-              >
-                {{ n }}
-              </button>
-            </div>
-            <div v-if="!siteNames.length" class="row-hint">还没有配置站点</div>
-          </div>
-          <div class="row row-col">
-            <span class="row-label">
-              优先站点
-              <span class="row-hint">先搜这些，命中即停（顺序有意义）</span>
-            </span>
-            <div class="chips">
-              <button
-                v-for="n in siteNames"
-                :key="n"
-                class="chip"
-                :class="{ active: listOf('prefSites').includes(n) }"
-                @click="toggleInList(listOf('prefSites'), n)"
-              >
-                {{ n }}
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- BT 兜底 -->
-      <div class="sec">
-        <div class="sec-title">BT 兜底</div>
-        <div class="card">
-          <div class="row row-col">
-            <span class="row-label">
-              BT 兜底方式
-              <span class="row-hint">选「关闭」则完全不搜 BT</span>
-            </span>
-            <div class="seg">
-              <button
-                v-for="o in BT_MODE_OPTIONS"
-                :key="o.v"
-                class="seg-btn"
-                :class="{ on: form.btMode === o.v }"
-                @click="form.btMode = o.v"
-              >
-                {{ o.label }}
-              </button>
-            </div>
-          </div>
-          <label v-if="form.btMode !== 'off'" class="row">
-            <span class="row-label">
-              合格候选 PT 优先
-              <span class="row-hint">关掉则纯按分数混排</span>
-            </span>
-            <input v-model="form.preferPtOverBt" type="checkbox" class="sw" />
-          </label>
-        </div>
-      </div>
-
       <!-- 投递目标 -->
       <div class="sec">
-        <div class="sec-title">投递目标</div>
+        <div class="sec-title">下载到哪</div>
         <div class="card">
           <div class="row row-col">
-            <span class="row-label">下载器</span>
+            <span class="row-label">
+              用哪个下载器
+              <span class="row-hint">「默认」就是上面标为默认的那个</span>
+            </span>
             <div class="seg">
               <button
                 class="seg-btn"
@@ -180,16 +110,89 @@ function listOf(key) {
             </div>
           </div>
           <div class="row row-col">
-            <span class="row-label">保存目录</span>
+            <span class="row-label">保存位置</span>
             <div class="dir-pick-row">
-              <input v-model="form.savePath" class="input" style="flex:1 1 auto;min-width:0" placeholder="留空跟随下载器默认" />
+              <input v-model="form.savePath" class="input" style="flex:1 1 auto;min-width:0" placeholder="留空就用下载器自己的目录" />
               <button type="button" class="dir-browse" @click="browseSavePath">浏览</button>
             </div>
           </div>
           <div class="row row-col">
-            <span class="row-label">下载分类</span>
-            <input v-model="form.category" class="input" placeholder="留空不设置分类" />
+            <span class="row-label">下载器分类</span>
+            <input v-model="form.category" class="input" placeholder="留空就不设分类" />
           </div>
+        </div>
+      </div>
+
+      <!-- 搜索范围 -->
+      <div class="sec">
+        <div class="sec-title">去哪找片</div>
+        <div class="card">
+          <div class="row row-col">
+            <span class="row-label">
+              限定站点
+              <span class="row-hint">不勾选就搜全部已配置的站点</span>
+            </span>
+            <div class="chips">
+              <button
+                v-for="n in siteNames"
+                :key="n"
+                class="chip"
+                :class="{ active: listOf('sites').includes(n) }"
+                @click="toggleInList(listOf('sites'), n)"
+              >
+                {{ n }}
+              </button>
+            </div>
+            <div v-if="!siteNames.length" class="row-hint">还没有配置站点，先去「PT 站点」添加</div>
+          </div>
+          <div class="row row-col">
+            <span class="row-label">
+              优先站点
+              <span class="row-hint">先搜这里选的站点，找到就不再搜其它站；按选择顺序来</span>
+            </span>
+            <div class="chips">
+              <button
+                v-for="n in siteNames"
+                :key="n"
+                class="chip"
+                :class="{ active: listOf('prefSites').includes(n) }"
+                @click="toggleInList(listOf('prefSites'), n)"
+              >
+                {{ n }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- BT 兜底 -->
+      <div class="sec">
+        <div class="sec-title">BT 补充搜索</div>
+        <div class="card">
+          <div class="row row-col">
+            <span class="row-label">
+              PT 没找到时
+              <span class="row-hint">决定什么时候也去 BT 站找种子</span>
+            </span>
+            <div class="seg">
+              <button
+                v-for="o in BT_MODE_OPTIONS"
+                :key="o.v"
+                class="seg-btn"
+                :class="{ on: form.btMode === o.v }"
+                @click="form.btMode = o.v"
+              >
+                {{ o.label }}
+              </button>
+            </div>
+          </div>
+          <label v-if="form.btMode !== 'off'" class="row">
+            <span class="row-label">
+              优先用 PT 种子
+              <span class="row-hint">开着时合适 PT 排在 BT 前面；关掉就只按种子质量排</span>
+            </span>
+            <input v-model="form.preferPtOverBt" type="checkbox" class="sw" />
+          </label>
         </div>
       </div>
 

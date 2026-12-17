@@ -32,17 +32,10 @@ const summary = computed(() => {
 
   return {
     rule: [
-      r.res === 'only4k' ? '仅4K' : r.res || '—',
-      `种${r.minSeeders ?? 0}+`,
-      r.mustCnsub ? '必中字' : '',
-    ]
-      .filter(Boolean)
-      .join(' · '),
-
-    download: [
-      (r.sites || []).length ? `限定${r.sites.length}站` : '全站搜索',
-      r.btMode === 'off' ? '' : r.btMode === 'always' ? 'BT 同搜' : 'BT 兜底',
-      r.downloader || '默认下载器',
+      r.res === 'only4k' ? '仅 4K' : r.res ? `${r.res} 优先` : '分辨率未设',
+      `至少 ${r.minSeeders ?? 0} 个种`,
+      r.mustCnsub ? '只要中字' : '',
+      r.onlyFree ? '仅免费' : '',
     ]
       .filter(Boolean)
       .join(' · '),
@@ -84,21 +77,22 @@ const summary = computed(() => {
   <div class="group-page">
     <div v-if="!group" class="empty">分组不存在</div>
 
-    <div v-else class="card">
-      <button
-        v-for="it in group.items"
-        :key="it.k"
-        class="row"
-        @click="emit('open', it.k)"
-      >
-        <span class="row-label">{{ it.label }}</span>
-        <span class="row-value">{{ summary[it.k] || '' }}</span>
-        <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-          <path d="M9 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-      </button>
-    </div>
-
+    <template v-else>
+      <div class="card">
+        <button
+          v-for="it in group.items"
+          :key="it.k"
+          class="row"
+          @click="emit('open', it.k)"
+        >
+          <span class="row-label">{{ it.label }}</span>
+          <span class="row-value">{{ summary[it.k] || '' }}</span>
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M9 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+      </div>
+    </template>
   </div>
 </template>
 
@@ -118,8 +112,8 @@ const summary = computed(() => {
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 42px;
-  padding: 9px 14px;
+  min-height: 48px;
+  padding: 8px 14px;
   border-bottom: 1px solid var(--bd);
   background: transparent;
   text-align: left;
@@ -134,7 +128,6 @@ const summary = computed(() => {
 }
 
 .row-label {
-  flex: none;
   font-size: var(--fs-body);
   color: var(--tx-1);
 }
@@ -156,6 +149,11 @@ const summary = computed(() => {
   height: 15px;
   color: var(--tx-4);
   opacity: 0.6;
+}
+
+/* 触屏：整行可点区域不小于 44px */
+@media (pointer: coarse) {
+  .row { min-height: var(--touch-min); box-sizing: border-box; }
 }
 
 .empty {
