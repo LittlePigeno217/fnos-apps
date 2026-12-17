@@ -40,25 +40,32 @@ const tagCollapsed = ref(false)
 const tagbarRef = ref(null)
 let scrollEl = null
 let lastScrollTop = 0
-let ticking = false
+let lastScrollTs = 0
+
+/** 标签墙默认收起只显示一行常用，点开才铺全部（解决首屏被标签占满） */
+const tagsExpanded = ref(false)
+const QUICK_TAG_COUNT = 8
+const visibleTags = computed(() =>
+  tagsExpanded.value ? tags.value : tags.value.slice(0, QUICK_TAG_COUNT),
+)
 
 function onMainScroll() {
   if (!scrollEl || window.innerWidth > 767) return // 仅移动端折叠
-  if (ticking) return
-  ticking = true
-  requestAnimationFrame(() => {
-    const top = scrollEl.scrollTop
-    const delta = top - lastScrollTop
-    // 越过标签栏后才响应；忽略微小抖动
-    if (delta > 6 && top > 60) tagCollapsed.value = true
-    else if (delta < -6) tagCollapsed.value = false
-    lastScrollTop = top
-    ticking = false
-  })
+  const now = Date.now()
+  if (now - lastScrollTs < 50) return // 时间节流，不依赖 rAF（后台标签页 rAF 会暂停）
+  lastScrollTs = now
+  const top = scrollEl.scrollTop
+  const delta = top - lastScrollTop
+  // 越过标签栏后才响应；忽略微小抖动
+  if (delta > 6 && top > 60) tagCollapsed.value = true
+  else if (delta < -6) tagCollapsed.value = false
+  lastScrollTop = top
 }
 
+/** 点标签栏标题：移动端切折叠、桌面端切「全部/收起」 */
 function toggleTagbar() {
-  tagCollapsed.value = !tagCollapsed.value
+  if (window.innerWidth <= 767) tagCollapsed.value = !tagCollapsed.value
+  else tagsExpanded.value = !tagsExpanded.value
 }
 
 onMounted(async () => {
@@ -188,77 +195,87 @@ const hasResult = computed(() =>
 
 <template>
   <div class="view">
-    <!-- 搜索框 -->
-    <form class="searchbar" role="search" @submit.prevent="doSearch()">
-      <label class="sr-only" for="search-kw">搜索关键词</label>
-      <input
-        id="search-kw"
-        ref="searchInput"
-        v-model="keyword"
-        class="input search-input"
-        type="search"
-        placeholder="输入番号或关键词，如 SSIS-001"
-        autocomplete="off"
-        enterkeyhint="search"
-      />
-      <button
-        v-if="keyword"
-        type="button"
-        class="search-clear"
-        aria-label="清空搜索"
-        @click="reset"
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
-          <path d="M6 6l12 12M18 6L6 18" stroke-linecap="round" />
-        </svg>
-      </button>
-      <button class="btn btn-primary search-btn" type="submit" :disabled="loading || !keyword.trim()">
-        {{ loading ? '搜索中' : '搜索' }}
-      </button>
-    </form>
+    <!-- 搜索面板：页面主角，搜索框与两种模式收在一张卡里 -->
+    <section class="search-hero" aria-label="搜索影片">
+      <form class="searchbar" role="search" @submit.prevent="doSearch()">
+        <label class="sr-only" for="search-kw">搜索关键词</label>
+        <div class="search-field">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <path d="M20 20l-4-4" stroke-linecap="round" />
+          </svg>
+          <input
+            id="search-kw"
+            ref="searchInput"
+            v-model="keyword"
+            class="input search-input"
+            type="search"
+            placeholder="输入番号或关键词，如 SSIS-001"
+            autocomplete="off"
+            enterkeyhint="search"
+          />
+          <button
+            v-if="keyword"
+            type="button"
+            class="search-clear"
+            aria-label="清空搜索"
+            @click="reset"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+        <button class="btn btn-primary search-btn" type="submit" :disabled="loading || !keyword.trim()">
+          {{ loading ? '搜索中' : '搜索' }}
+        </button>
+      </form>
 
-    <!-- 模式切换 -->
-    <div class="modes" role="group" aria-label="搜索模式">
-      <button
-        class="chip"
-        :class="{ active: mode === 'meta' }"
-        :aria-pressed="mode === 'meta'"
-        @click="switchMode('meta')"
-      >
-        番号信息
-      </button>
-      <button
-        class="chip"
-        :class="{ active: mode === 'pt' }"
-        :aria-pressed="mode === 'pt'"
-        @click="switchMode('pt')"
-      >
-        PT 种子
-      </button>
-    </div>
+      <!-- 模式切换：搜索的下级选择，弱化处理 -->
+      <div class="modes" role="group" aria-label="搜索模式">
+        <span class="modes-label">在</span>
+        <button
+          class="chip"
+          :class="{ active: mode === 'meta' }"
+          :aria-pressed="mode === 'meta'"
+          @click="switchMode('meta')"
+        >
+          番号信息
+        </button>
+        <button
+          class="chip"
+          :class="{ active: mode === 'pt' }"
+          :aria-pressed="mode === 'pt'"
+          @click="switchMode('pt')"
+        >
+          PT 种子
+        </button>
+        <span class="modes-hint">中搜索</span>
+      </div>
+    </section>
 
-    <!-- 热门类别标签（真·标签搜索入口） -->
+    <!-- 热门类别标签（真·标签搜索入口）：默认收起成一行，避免占满首屏 -->
     <div
       v-if="mode === 'meta' && tags.length"
       ref="tagbarRef"
       class="tagbar"
-      :class="{ collapsed: tagCollapsed }"
+      :class="{ collapsed: tagCollapsed, expanded: tagsExpanded }"
     >
       <button
         class="tagbar-head"
         type="button"
-        :aria-expanded="!tagCollapsed"
+        :aria-expanded="!tagCollapsed && tagsExpanded"
         @click="toggleTagbar"
       >
         <span class="tagbar-title">按标签找</span>
-        <span v-if="tagCollapsed && activeTag" class="tagbar-current">{{ activeTagName }}</span>
+        <span class="tagbar-count">{{ tags.length }} 个题材</span>
         <svg class="tagbar-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
           <path d="M6 9l6 6 6-6" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
       </button>
-      <div class="tagbar-list">
+      <div class="tagbar-list" v-show="!tagCollapsed">
         <button
-          v-for="t in tags"
+          v-for="t in visibleTags"
           :key="t.id"
           class="chip tag-chip"
           :class="{ active: activeTag === t.id }"
@@ -266,6 +283,15 @@ const hasResult = computed(() =>
           @click="doTagSearch(t.id)"
         >
           {{ t.name }}
+        </button>
+        <button
+          v-if="tags.length > QUICK_TAG_COUNT"
+          class="chip tagbar-toggle"
+          type="button"
+          :aria-expanded="tagsExpanded"
+          @click.stop="tagsExpanded = !tagsExpanded"
+        >
+          {{ tagsExpanded ? '收起' : `全部 ${tags.length} 个` }}
         </button>
       </div>
     </div>
@@ -390,18 +416,45 @@ const hasResult = computed(() =>
   border: 0;
 }
 
-/* ---------- 搜索框 ---------- */
+/* ---------- 搜索面板（页面主角） ---------- */
+.search-hero {
+  padding: 14px 14px 12px;
+  margin-bottom: 18px;
+  background: var(--bg-2);
+  border: 1px solid var(--bd);
+  border-radius: var(--r-l);
+}
 .searchbar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
+  gap: 10px;
+}
+.search-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+.search-icon {
+  position: absolute;
+  left: 13px;
+  width: 18px;
+  height: 18px;
+  color: var(--tx-4);
+  pointer-events: none;
 }
 .search-input {
   flex: 1;
   min-width: 0;
+  height: 48px;
+  padding-left: 40px;
+  font-size: var(--fs-subhead);
+  background: var(--bg-1);
 }
 .search-clear {
+  position: absolute;
+  right: 8px;
   flex: none;
   width: 32px;
   height: 32px;
@@ -418,35 +471,57 @@ const hasResult = computed(() =>
 }
 .search-btn {
   flex-shrink: 0;
-  height: 44px;
-  padding: 0 18px;
+  height: 48px;
+  min-width: 88px;
+  padding: 0 22px;
+  font-size: var(--fs-subhead);
 }
 
+/* 模式切换：作为搜索的下级选择，弱化 */
 .modes {
   display: flex;
-  gap: 6px;
-  margin-bottom: 18px;
+  align-items: center;
+  gap: 7px;
+  margin-top: 11px;
+}
+.modes-label,
+.modes-hint {
+  font-size: var(--fs-caption1);
+  color: var(--tx-4);
+}
+.modes-label {
+  margin-right: 1px;
+}
+.modes-hint {
+  margin-left: 1px;
 }
 
 /* ---------- 热门标签 ---------- */
 .tagbar {
-  margin: -4px 0 18px;
+  margin: 0 0 16px;
 }
 .tagbar-head {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  align-items: baseline;
+  justify-content: flex-start; /* 覆盖 button 默认的居中，与标签行左对齐 */
+  gap: 9px;
   width: 100%;
   text-align: left;
-  cursor: default;
+  cursor: pointer; /* 桌面点标题也可展开/收起 */
 }
 .tagbar-title {
   font-size: var(--fs-caption1);
+  color: var(--tx-3);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.tagbar-count {
+  font-size: var(--fs-caption2);
   color: var(--tx-4);
-  margin-bottom: 9px;
+  font-variant-numeric: tabular-nums;
 }
 .tagbar-caret {
-  display: none; /* 桌面静态，不显示折叠箭头 */
+  display: none; /* 桌面静态，展开态用「收起」按钮 */
 }
 .tagbar-current {
   display: none; /* 仅折叠态显示 */
@@ -455,9 +530,29 @@ const hasResult = computed(() =>
   display: flex;
   flex-wrap: wrap;
   gap: 7px;
+  margin-top: 9px;
+}
+/* 桌面默认收起：只留一行 + 渐隐暗示可展开；展开后放开 */
+.tagbar:not(.expanded) .tagbar-list {
+  max-height: 32px;
+  overflow: hidden;
+}
+.tagbar.expanded .tagbar-list {
+  max-height: 360px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
 }
 .tag-chip {
   font-variant-numeric: tabular-nums;
+}
+.tagbar-toggle {
+  color: var(--verd);
+  border-color: rgba(95, 179, 161, 0.4);
+  font-weight: 600;
+}
+.tagbar-toggle:hover {
+  background: var(--ac-dim);
 }
 .tag-more {
   display: flex;
@@ -470,12 +565,15 @@ const hasResult = computed(() =>
 
 /* ---------- 引导 ---------- */
 .hot {
-  padding: 12px 0 0;
+  padding: 0 0 0 13px;
+  margin: 4px 0 18px;
+  border-left: 2px solid var(--bd-2); /* 竖条 marker：档案索引感 */
 }
 .hot-title {
-  font-size: var(--fs-caption1);
-  color: var(--tx-4);
-  margin-bottom: 10px;
+  font-size: var(--fs-footnote);
+  color: var(--tx-2);
+  font-weight: 600;
+  margin-bottom: 11px;
 }
 .hot-list {
   display: flex;
@@ -483,15 +581,20 @@ const hasResult = computed(() =>
   gap: 7px;
 }
 .hot-hint {
-  margin-top: 16px;
+  margin-top: 14px;
   font-size: var(--fs-caption1);
   color: var(--tx-4);
   line-height: 1.65;
-  max-width: 40ch;
+  max-width: 48ch;
 }
 
 .result-note {
-  margin-bottom: 12px;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding-bottom: 11px;
+  border-bottom: 1px solid var(--bd); /* 与结果分隔，形成层级 */
   font-family: var(--font-code);
   font-size: var(--fs-caption1);
   color: var(--tx-4);
@@ -632,6 +735,16 @@ const hasResult = computed(() =>
     padding-bottom: 2px;
     transition: max-height var(--t-mid) var(--ease), opacity var(--t-fast) var(--ease),
       margin-top var(--t-mid) var(--ease);
+  }
+  /* 覆盖桌面「收起只一行」：移动端常用标签（已限 8 个）允许多行 */
+  .tagbar:not(.expanded) .tagbar-list {
+    max-height: 132px;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+  /* 移动端 caret 常显作展开提示；桌面用文字按钮 */
+  .tagbar-caret {
+    display: block;
   }
   /* 折叠态：列表收起，箭头翻转，条变矮 */
   .tagbar.collapsed {
