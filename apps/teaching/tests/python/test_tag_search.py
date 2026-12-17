@@ -1,0 +1,126 @@
+"""按类别标签搜影片：标签 id 校验、清单兜底、抓取参数构造（全程 mock，不联网）。"""
+
+import sys
+import types
+import unittest
+from unittest import mock
+
+import _helpers  # noqa: F401 - 先把 server 目录加入 sys.path
+
+# 本地测试机没装 bs4；这里只测纯逻辑，注入最小桩即可
+if "bs4" not in sys.modules:
+    _bs4 = types.ModuleType("bs4")
+    _bs4.BeautifulSoup = object
+    sys.modules["bs4"] = _bs4
+
+import backend.clients.javdb as javdb
+import backend.clients.javdb_web as javdb_web
+
+
+class TagIdValidationTests(unittest.TestCase):
+    def test_valid_ids(self):
+        for value, expect in [
+            ("c2:158", ("c2", "158")),
+            ("c10:1", ("c10", "1")),
+            (" c5:61 ", ("c5", "61")),
+        ]:
+            self.assertEqual(javdb_web._parse_tag_id(value), expect)
+
+    def test_invalid_ids_rejected(self):
+        for bad in ["", "158", "c2", "c2:", ":158", "c2:abc", "c2:158:9", "javascript:1", "../../etc", "C2:158", "c999:158", "c2:123456789"]:
+            self.assertIsNone(javdb_web._parse_tag_id(bad), bad)
+
+    def test_tag_search_rejects_bad_id_before_network(self):
+        with mock.patch.object(javdb_web, "_doc") as doc:
+            self.assertIsNone(javdb_web.tag_search("bad-id"))
+            doc.assert_not_called()
+
+    def test_tag_search_builds_params(self):
+        soup = object()
+        with mock.patch.object(javdb_web, "_doc", return_value=soup) as doc, \
+             mock.patch.object(javdb_web, "_movies", return_value=[{"number": "ABP-001"}]) as movies:
+            data = javdb_web.tag_search("c2:158", page=2)
+        doc.assert_called_once_with("/tags", c2=158, page=2)
+        movies.assert_called_once_with(soup)
+        self.assertEqual(data["movies"][0]["number"], "ABP-001")
+        self.assertEqual(data["tag"], "c2:158")
+        self.assertEqual(data["page"], 2)
+
+    def test_tag_search_page1_omits_page_param(self):
+        with mock.patch.object(javdb_web, "_doc", return_value=object()) as doc, \
+             mock.patch.object(javdb_web, "_movies", return_value=[{"number": "X"}]):
+            javdb_web.tag_search("c3:106", page=1)
+        doc.assert_called_once_with("/tags", c3=106)
+
+    def test_tag_search_no_movies_returns_none(self):
+        with mock.patch.object(javdb_web, "_doc", return_value=object()), \
+             mock.patch.object(javdb_web, "_movies", return_value=[]):
+            self.assertIsNone(javdb_web.tag_search("c2:158"))
+
+
+class TagListTests(unittest.TestCase):
+    def test_fallback_is_builtin_when_web_fails(self):
+        with mock.patch.object(javdb_web, "_doc", side_effect=RuntimeError("need login")):
+            data = javdb_web.tag_list()
+        self.assertEqual(data["source"], "builtin")
+        self.assertTrue(data["tags"])
+        self.assertTrue(all("id" in t and "name" in t for t in data["tags"]))
+
+    def test_fallback_ids_are_parseable(self):
+        for t in javdb_web._HOT_TAGS:
+            self.assertIsNotNone(javdb_web._parse_tag_id(t["id"]), t)
+
+    def test_tag_list_keeps_only_theme_groups(self):
+        """c1~c9 题材保留，c10 功能筛选 / c11 年份排除。"""
+        # 用最小节点桩模拟（不依赖 bs4 真实解析）
+        class _A:
+            def __init__(self, href, text):
+                self._href, self._text = href, text
+
+            def get(self, key):
+                return self._href if key == "href" else ""
+
+            def get_text(self, *a, **k):
+                return self._text
+
+        soup = types.SimpleNamespace(
+            select=lambda sel: [
+                _A("/tags?c1=107", "戀腿癖"),
+                _A("/tags?c2=158", "女教師"),
+                _A("/tags?c10=1", "含磁鏈"),
+                _A("/tags?c11=2026", "2026"),
+            ]
+        )
+        with mock.patch.object(javdb_web, "_doc", return_value=soup):
+            data = javdb_web.tag_list()
+        ids = [t["id"] for t in data["tags"]]
+        self.assertEqual(data["source"], "web")
+        self.assertIn("c1:107", ids)
+        self.assertIn("c2:158", ids)
+        self.assertNotIn("c10:1", ids)
+        self.assertNotIn("c11:2026", ids)
+
+
+class ClientWrapperTests(unittest.TestCase):
+    def test_tag_list_falls_back_even_when_web_disabled(self):
+        c = javdb.JavDBClient()
+        with mock.patch.object(c, "_try_web", return_value=False):
+            data = c.tag_list()
+        self.assertTrue(data.get("tags"))
+        self.assertEqual(data.get("source"), "builtin")
+
+    def test_tag_search_rejects_bad_id(self):
+        c = javdb.JavDBClient()
+        self.assertIsNone(c.tag_search("not:a:valid:id"))
+
+    def test_tag_search_uses_web_when_available(self):
+        c = javdb.JavDBClient()
+        payload = {"movies": [{"number": "ABP-001"}], "tag": "c2:158"}
+        with mock.patch.object(c, "_try_web", return_value=True), \
+             mock.patch.object(javdb_web, "tag_search", return_value=payload):
+            data = c.tag_search("c2:158")
+        self.assertEqual(data["movies"][0]["number"], "ABP-001")
+
+
+if __name__ == "__main__":
+    unittest.main()

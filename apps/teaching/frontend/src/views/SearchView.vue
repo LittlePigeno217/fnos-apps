@@ -6,7 +6,7 @@
  *   番号信息（javdb）：搜番号，看信息
  *   PT 种子：跨站搜，能下载
  */
-import { ref, computed, nextTick } from 'vue'
+import { ref, computed, nextTick, onMounted } from 'vue'
 import { api } from '../api'
 import { toast } from '../store'
 import PosterCard from '../components/PosterCard.vue'
@@ -25,15 +25,37 @@ const searched = ref(false)
 const busyIdx = ref(-1)
 const searchInput = ref(null)
 
+/** 热门类别标签（来自源站 /tags，失败回内置清单） */
+const tags = ref([])
+/** 当前标签搜索的标签 id；非空表示正在按标签浏览 */
+const activeTag = ref('')
+const tagPage = ref(1)
+
 const HOT = ['SSIS-001', 'IPZZ-236', 'MIDV', 'FC2', 'SSNI', 'ABW', 'STARS']
 
 const modeLabel = computed(() => (mode.value === 'pt' ? 'PT 种子' : '番号信息'))
+
+onMounted(async () => {
+  try {
+    const d = await api.tags()
+    tags.value = d.tags || []
+  } catch {
+    tags.value = []
+  }
+})
+
+/** 标签名（用于结果标题） */
+const activeTagName = computed(
+  () => tags.value.find((t) => t.id === activeTag.value)?.name || activeTag.value,
+)
 
 async function doSearch(kw) {
   const k = String(kw ?? keyword.value).trim()
   if (!k) return
 
   keyword.value = k
+  activeTag.value = '' // 普通搜索退出标签浏览态
+  tagPage.value = 1
   loading.value = true
   error.value = ''
   searched.value = true
@@ -55,6 +77,35 @@ async function doSearch(kw) {
   } finally {
     loading.value = false
   }
+}
+
+/** 按类别标签搜影片（真·标签搜索），结果复用番号信息网格。 */
+async function doTagSearch(tagId, page = 1) {
+  if (!tagId) return
+  mode.value = 'meta'
+  activeTag.value = tagId
+  tagPage.value = page
+  keyword.value = ''
+  loading.value = true
+  error.value = ''
+  searched.value = true
+  if (page === 1) results.value = []
+
+  try {
+    const d = await api.tagSearch(tagId, page)
+    const movies = d.movies || []
+    results.value = page === 1 ? movies : results.value.concat(movies)
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    loading.value = false
+  }
+}
+
+/** 标签结果加载下一页。 */
+function moreTag() {
+  if (!activeTag.value || loading.value) return
+  doTagSearch(activeTag.value, tagPage.value + 1)
 }
 
 function switchMode(m) {
@@ -85,6 +136,8 @@ async function download(item, i) {
 /** 清空搜索，回到「试试这些」 */
 async function reset() {
   keyword.value = ''
+  activeTag.value = ''
+  tagPage.value = 1
   searched.value = false
   results.value = []
   ptResults.value = []
@@ -150,6 +203,23 @@ const hasResult = computed(() =>
       </button>
     </div>
 
+    <!-- 热门类别标签（真·标签搜索入口） -->
+    <div v-if="mode === 'meta' && tags.length" class="tagbar">
+      <p class="tagbar-title">按标签找</p>
+      <div class="tagbar-list">
+        <button
+          v-for="t in tags"
+          :key="t.id"
+          class="chip tag-chip"
+          :class="{ active: activeTag === t.id }"
+          :aria-pressed="activeTag === t.id"
+          @click="doTagSearch(t.id)"
+        >
+          {{ t.name }}
+        </button>
+      </div>
+    </div>
+
     <!-- 未搜索时的引导 -->
     <div v-if="!searched && !loading" class="hot">
       <p class="hot-title">试试这些</p>
@@ -172,24 +242,33 @@ const hasResult = computed(() =>
     <!-- 错误 -->
     <div v-else-if="error" class="errbar">
       <span>{{ error }}</span>
-      <button class="btn btn-sm btn-ghost" @click="doSearch()">重试</button>
+      <button class="btn btn-sm btn-ghost" @click="activeTag ? doTagSearch(activeTag) : doSearch()">
+        重试
+      </button>
     </div>
 
     <!-- 无结果 -->
     <div v-else-if="searched && !hasResult" class="empty">
-      <p class="empty-title">没有找到「{{ keyword }}」</p>
+      <p class="empty-title">
+        没有找到{{ activeTag ? `「${activeTagName}」标签下的影片` : `「${keyword}」` }}
+      </p>
       <p class="empty-desc">
         {{
           mode === 'pt'
             ? 'PT 站点可能没有这个资源，或站点正在限流。换个关键词，或稍后再搜。'
-            : '试试完整番号，如 SSIS-001；演员名用中文或日文原名都可以。'
+            : activeTag
+              ? '这个标签暂时没有抓到影片，换个标签试试。'
+              : '试试完整番号，如 SSIS-001；演员名用中文或日文原名都可以。'
         }}
       </p>
     </div>
 
     <!-- 番号信息结果 -->
     <template v-else-if="mode === 'meta' && results.length">
-      <p class="result-note">{{ results.length }} 个结果</p>
+      <p class="result-note">
+        <template v-if="activeTag">{{ activeTagName }} · {{ results.length }} 个结果</template>
+        <template v-else>{{ results.length }} 个结果</template>
+      </p>
       <div class="grid">
         <PosterCard
           v-for="m in results"
@@ -197,6 +276,11 @@ const hasResult = computed(() =>
           :movie="m"
           @tap="emit('open', m)"
         />
+      </div>
+      <div v-if="activeTag" class="tag-more">
+        <button class="btn btn-ghost" :disabled="loading" @click="moreTag">
+          {{ loading ? '加载中…' : '加载更多' }}
+        </button>
       </div>
     </template>
 
@@ -292,6 +376,32 @@ const hasResult = computed(() =>
   display: flex;
   gap: 6px;
   margin-bottom: 18px;
+}
+
+/* ---------- 热门标签 ---------- */
+.tagbar {
+  margin: -4px 0 18px;
+}
+.tagbar-title {
+  font-size: var(--fs-caption1);
+  color: var(--tx-4);
+  margin-bottom: 9px;
+}
+.tagbar-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.tag-chip {
+  font-variant-numeric: tabular-nums;
+}
+.tag-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 20px;
+}
+.tag-more .btn {
+  min-width: 132px;
 }
 
 /* ---------- 引导 ---------- */

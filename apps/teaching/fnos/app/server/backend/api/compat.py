@@ -1296,6 +1296,38 @@ async def api_search(keyword: str = "") -> Dict[str, Any]:
     return ok({"movies": movies, "keyword": keyword})
 
 
+@router.get("/tags")
+async def api_tags() -> Dict[str, Any]:
+    """类别标签清单（搜索页「热门标签」入口）。失败也回内置清单，不报错。"""
+    jc = javdb.get_client()
+    data = await asyncio.to_thread(jc.tag_list)
+    tags = data.get("tags") if isinstance(data, dict) else []
+    return ok({"tags": tags, "source": (data or {}).get("source", "builtin")})
+
+
+@router.get("/tag-search")
+async def api_tag_search(tag: str = "", page: int = 1) -> Dict[str, Any]:
+    """
+    按类别标签搜影片（真·标签搜索）。tag 形如「c2:158」。
+    返回与 /search 同构的 movies，供搜索页结果网格复用。
+    """
+    tag_id = str(tag or "").strip()
+    if not tag_id:
+        return fail("缺少标签参数", {"movies": []})
+    jc = javdb.get_client()
+    data = await asyncio.to_thread(jc.tag_search, tag_id, page)
+    if data is None:
+        return fail(f"标签搜索失败：{jc.last_error or '站点超时或标签无效'}", {"movies": []})
+    movies = [_proxy_images(m) for m in (data.get("movies") or []) if isinstance(m, dict)]
+    try:
+        from ..services.pt_square import _mark_downloaded
+
+        _mark_downloaded(movies)
+    except Exception:
+        logger.warning("[tag-search] 补下载状态失败", exc_info=True)
+    return ok({"movies": movies, "tag": tag_id, "page": page})
+
+
 # ---------------------------------------------------------------- PT 广场
 
 @router.get("/pt-square")

@@ -863,6 +863,85 @@ def rankings(period: str = "week", kind: str = "censored") -> Optional[Dict[str,
     return {"movies": movies, "source": "web", "period": period, "kind": kind}
 
 
+#: 内置热门类别（官网 /tags 列表需登录才能整页抓取，失败时用它做兜底）。
+#: id 形如「c2:158」= 官网 /tags?c2=158。来自真实详情页的「類別」链接实测值。
+_HOT_TAGS: Tuple[Dict[str, str], ...] = (
+    {"id": "c2:158", "name": "女教師"},
+    {"id": "c3:106", "name": "連褲襪"},
+    {"id": "c1:107", "name": "戀腿癖"},
+    {"id": "c7:28", "name": "單體作品"},
+    {"id": "c5:61", "name": "足交"},
+    {"id": "c5:197", "name": "騎乗位"},
+    {"id": "c7:390", "name": "LTX破解"},
+)
+
+
+def _parse_tag_id(value: str) -> Optional[Tuple[str, str]]:
+    """校验并拆分标签 id「cN:数字」，防注入到 URL 参数。"""
+    m = re.fullmatch(r"([a-z]\d{1,2}):(\d{1,8})", str(value or "").strip())
+    return (m.group(1), m.group(2)) if m else None
+
+
+def tag_list() -> Dict[str, Any]:
+    """
+    类别标签清单。优先抓官网 /tags 页（带会话），解析失败回退内置热门清单。
+    返回 {tags:[{id,name}], source}。
+    """
+    try:
+        soup = _doc("/tags")
+        out: List[Dict[str, str]] = []
+        seen = set()
+        for a in soup.select('a[href^="/tags?"]'):
+            href = a.get("href") or ""
+            m = re.search(r"/tags\?([a-z]\d{1,2})=(\d{1,8})", href)
+            name = _text(a).strip()
+            if not m or not name or len(name) > 24:
+                continue
+            tid = f"{m.group(1)}:{m.group(2)}"
+            parsed = _parse_tag_id(tid)
+            if not parsed:
+                continue
+            group = parsed[0]
+            # 官网标签分组：c1~c9 是题材（淫亂/出軌/女教師/美少女…），
+            # c10=功能筛选（可播放/含磁鏈）、c11+=年份（2026/2025…），都不是题材。
+            if group not in {f"c{i}" for i in range(1, 10)}:
+                continue
+            # 跳过顶层导航，只收题材标签
+            if tid in seen or name in ("類別", "有碼", "無碼", "歐美", "FC2", "動漫", "全部"):
+                continue
+            seen.add(tid)
+            out.append({"id": tid, "name": name})
+        if out:
+            return {"tags": out[:120], "source": "web"}
+    except Exception:
+        logger.debug("抓取官网标签清单失败，回退内置热门清单", exc_info=True)
+    return {"tags": [dict(t) for t in _HOT_TAGS], "source": "builtin"}
+
+
+def tag_search(tag_id: str, page: int = 1) -> Optional[Dict[str, Any]]:
+    """
+    按类别标签抓影片（真·标签搜索）。tag_id 形如「c2:158」= /tags?c2=158。
+    分页用官网 page 参数；列表结构与榜单/搜索同构，复用 _movies 解析。
+    """
+    parsed = _parse_tag_id(tag_id)
+    if not parsed:
+        return None
+    group, val = parsed
+    # 官网标签 ID 是纯数字，转 int 让参数规范化（httpx/urllib 编码一致）
+    params = {group: int(val)}
+    try:
+        pg = int(page)
+    except (TypeError, ValueError):
+        pg = 1
+    if pg > 1:
+        params["page"] = pg
+    soup = _doc("/tags", **params)
+    movies = _movies(soup)
+    if not movies:
+        return None
+    return {"movies": movies, "source": "web", "tag": tag_id, "page": pg}
+
+
 def actors_rank() -> Optional[Dict[str, Any]]:
     """演员月榜（官网 /actors 页的「月榜」区块）。"""
     soup = _doc("/actors")

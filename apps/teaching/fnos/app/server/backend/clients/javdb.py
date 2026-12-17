@@ -29,6 +29,8 @@ TTL_RANK = 600          # 榜单 10 分钟
 TTL_ACTOR = 1800        # 演员 30 分钟
 TTL_DETAIL = 3600       # 详情 1 小时
 TTL_SEARCH = 300        # 搜索 5 分钟
+TTL_TAGS = 1800         # 类别标签清单 30 分钟
+TTL_TAG_SEARCH = 300    # 按标签搜影片 5 分钟
 
 # ---------------------------------------------------------------------------
 # JavDB 全局限流
@@ -464,6 +466,52 @@ class JavDBClient:
         if data:
             self.cache.set(key, data, TTL_RANK)
         return data
+
+    def tag_list(self) -> Dict:
+        """类别标签清单（官网题材标签，需网页会话；失败回退内置热门清单）。"""
+        key = "tag_list"
+        hit = self.cache.get(key)
+        if hit is not None:
+            return hit
+        if self._try_web():
+            try:
+                from . import javdb_web
+
+                data = javdb_web.tag_list()
+                if data and data.get("tags"):
+                    self.cache.set(key, data, TTL_TAGS)
+                    return data
+            except Exception:
+                logger.debug("网页标签清单失败", exc_info=True)
+        # 兜底：直接取内置清单（即使网页通道没开也有热门标签可用）
+        try:
+            from . import javdb_web
+
+            fallback = {"tags": [dict(t) for t in javdb_web._HOT_TAGS], "source": "builtin"}
+            self.cache.set(key, fallback, TTL_TAGS)
+            return fallback
+        except Exception:
+            return {"tags": [], "source": "builtin"}
+
+    def tag_search(self, tag_id: str, page: int = 1) -> Optional[Dict]:
+        """按类别标签搜影片（真·标签搜索）。tag_id 形如「c2:158」。"""
+        from . import javdb_web
+
+        if not javdb_web._parse_tag_id(tag_id):
+            return None
+        key = f"tagsearch:{tag_id}:{page}"
+        hit = self.cache.get(key)
+        if hit is not None:
+            return hit
+        if self._try_web():
+            try:
+                data = javdb_web.tag_search(tag_id, page)
+                if data and data.get("movies"):
+                    self.cache.set(key, data, TTL_TAG_SEARCH)
+                    return data
+            except Exception:
+                logger.debug("网页标签搜索失败", exc_info=True)
+        return None
 
     def actors_rank(self) -> Optional[Dict]:
         """演员榜。"""

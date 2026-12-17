@@ -207,6 +207,10 @@ export const api = {
   actor: (name, page = 1, limit = 30) =>
     req('/actor', { params: { name, page, limit } }),
   search: (keyword) => req('/search', { params: { keyword } }),
+  /** 类别标签清单（搜索页热门标签入口）。 */
+  tags: () => req('/tags'),
+  /** 按类别标签搜影片。tag 形如「c2:158」。 */
+  tagSearch: (tag, page = 1) => req('/tag-search', { params: { tag, page } }),
   detail: (number, mid = '', withMagnets = false) =>
     req('/detail', {
       params: { number, mid, with_magnets: withMagnets ? 'true' : '' },
