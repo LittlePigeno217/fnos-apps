@@ -366,6 +366,43 @@ async def api_rankings(
     return ok({"movies": movies, "period": period, "kind": kind})
 
 
+@router.get("/discover")
+async def api_discover(kind: str = "censored", page: int = 1) -> Dict[str, Any]:
+    """
+    发现页分类最新（按源站翻页）：javdb 官网 /tags(/<kind>)?c10=1，每页约 40 部。
+
+    与 /rankings 的差别：榜单固定 60 部、源站无翻页；分类列表支持官网 page 参数，
+    供发现页「加载更多」继续向后取源站下一页。未登录 javdb 网页时会失败。
+    kind: censored / uncensored / fc2 / western / anime
+    """
+    jc = javdb.get_client()
+    data = await asyncio.to_thread(jc.category_latest, kind, page)
+    if data is None:
+        return fail(
+            f"分类列表抓取失败：{jc.last_error or '站点超时或未登录 javdb 网页'}",
+            {"movies": [], "page": page, "has_more": False},
+        )
+    movies = [_proxy_images(m) for m in (data.get("movies") or []) if isinstance(m, dict)]
+    if str(kind or "").strip().lower() == "uncensored":
+        for m in movies:
+            m["is_uncensored"] = True
+    try:
+        from ..services.pt_square import _mark_downloaded
+
+        _mark_downloaded(movies)
+    except Exception:                                        # noqa: BLE001
+        logger.warning("[discover] 补下载状态失败", exc_info=True)
+    return ok(
+        {
+            "movies": movies,
+            "kind": kind,
+            "page": int(data.get("page") or page),
+            "has_more": bool(data.get("has_more")),
+            "total_pages": int(data.get("total_pages") or page),
+        }
+    )
+
+
 def _proxy_url(url: str, number: str = "", slot: str = "") -> str:
     """
     把图床地址转成本服务代理地址（前端直接当 img src 用）。
@@ -1343,6 +1380,7 @@ async def api_pt_square(
     cnsub_only: int = 0,
     res4k: int = 0,
     limit: int = 0,
+    tag: str = "",
 ) -> Dict[str, Any]:
     """
     PT 广场：跨站浏览成人区最新发布，按番号聚合。
@@ -1354,6 +1392,7 @@ async def api_pt_square(
     kind: all / censored / uncensored
     sites: 逗号分隔的站点名，空表示全部
     fresh: 1 = 跳过缓存
+    tag: javdb 题材标签 id（如 c2:158）→ 取题材名在 PT 站搜标题（PT 没有题材字段）
     ai_only: 1 = 只看 AI 破解（馒头加 labels、肉丝用 LTX 提纯）
     free_only: 1 = 只看免费种（聚合后按 discount_label == FREE 过滤）
     cnsub_only: 1 = 只看中字（馒头服务端 labels、肉丝本地补筛）
@@ -1361,6 +1400,29 @@ async def api_pt_square(
     limit: 最多返回几组（0 = 全部）。搜索页传 40。
     """
     site_list = [s.strip() for s in str(sites or "").split(",") if s.strip()]
+    # 题材筛选：tag 形如「c2:158」（javdb 题材标签）；格式不合法直接拒，别把野值送去源站
+    tag_id = str(tag or "").strip()
+    tag_name = ""
+    if tag_id:
+        from ..clients import javdb_web
+
+        if not javdb_web._parse_tag_id(tag_id):
+            return fail("题材标签格式不对（应形如 c2:158）", {"items": [], "tag": tag_id})
+        # ⚠️ PT 站（馒头/Rousi）没有题材字段：用 javdb 题材名去 PT 站搜标题。
+        #    题材名多为日文/繁体汉字词（实测 女教師/人妻/制服/美少女 等都能搜出几十条），
+        #    比「用题材番号去和 PT 最新列表求交集」靠谱（后者实测几乎命中不到）。
+        jc_t = javdb.get_client()
+        try:
+            tl = await asyncio.to_thread(jc_t.tag_list)
+        except Exception:                                    # noqa: BLE001
+            tl = {}
+        tag_name = next(
+            (str(x.get("name") or "") for x in ((tl or {}).get("tags") or []) if x.get("id") == tag_id),
+            "",
+        )
+        if not tag_name:
+            return fail("题材标签不存在", {"items": [], "tag": tag_id})
+        keyword = f"{str(keyword or '').strip()} {tag_name}".strip()
     # pt_square.fetch 会打各 PT 站（同步 urllib），丢线程池
     result = await asyncio.to_thread(
         pt_square.fetch,
@@ -1375,6 +1437,9 @@ async def api_pt_square(
         res4k=bool(res4k),
         limit=int(limit or 0),
     )
+    if tag_id:
+        result["tag"] = tag_id
+        result["tag_name"] = tag_name
     return ok(result)
 
 

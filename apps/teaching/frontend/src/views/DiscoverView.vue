@@ -1,21 +1,28 @@
 <script setup>
 /**
- * 发现 — 榜单浏览。
+ * 发现 — 分类最新（javdb 分类列表，按源站翻页）。
  *
- * 数据：/api/rankings（javdb，约 700ms，后端缓存 10 分钟）
+ * 数据：/api/discover（javdb 官网 /tags?c10=1，每页约 40 部，支持 page 翻页）。
+ * 旧版是榜单（/api/rankings，源站固定 60 部无翻页），按用户选择改为可分页的分类列表。
  * 布局：海报网格；手机 2 列 / 平板 3 列 / 桌面 4–6 列
  */
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { api } from '../api'
-import { store, loadRank, toast } from '../store'
+import { toast } from '../store'
 import PosterCard from '../components/PosterCard.vue'
 import PickDialog from '../components/PickDialog.vue'
 import { dlDisabled } from '../dlState'
 
 const emit = defineEmits(['open'])
 
-const period = ref('day')
+const period = ref('latest') // 'latest' 分类最新（可分页）；'day'/'week'/'month' 榜单（固定 60 部）
 const kind = ref('censored')
+const movies = ref([])
+const loading = ref(false)
+const loadingMore = ref(false)
+const error = ref('')
+const page = ref(1)
+const hasMore = ref(false)
 const reloading = ref(false)
 const filtersStuck = ref(false) // 滑动时悬浮吸顶状态
 let scrollEl = null
@@ -24,7 +31,7 @@ let lastScrollTs = 0
 
 /** 题材标签（来源 /tags）：从分类栏移出，经「按题材」入口进入标签云浏览 */
 const tags = ref([])
-/** 标签云是否打开：true 时内容区显示全量标签，替代榜单 */
+/** 标签云是否打开：true 时内容区显示全量标签，替代分类列表 */
 const tagBrowserOpen = ref(false)
 /** 当前标签浏览态：非空时页面显示该标签的影片网格，优先于标签云 */
 const activeTag = ref('')
@@ -32,6 +39,7 @@ const tagPage = ref(1)
 const tagLoading = ref(false)
 const tagError = ref('')
 const tagResults = ref([])
+const tagHasMore = ref(true)
 
 async function loadTags() {
   try {
@@ -42,15 +50,14 @@ async function loadTags() {
   }
 }
 
-/** 按题材按钮：展开标签云 / 再点收起回榜单（toggle） */
+/** 按题材按钮：展开标签云 / 收起只关云（不清已选题材的结果） */
 function toggleTagBrowser() {
   if (tagBrowserOpen.value) {
-    // 已展开 → 收起回榜单，并清掉标签浏览态
-    activeTag.value = ''
+    // 收起：只关掉题材云；已选中的题材（activeTag）内容保留
     tagBrowserOpen.value = false
     return
   }
-  // 未展开 → 打开标签云，重置标签选中态
+  // 打开标签云：重置标签浏览态（云可见需先退出已选题材内容）
   activeTag.value = ''
   tagPage.value = 1
   tagResults.value = []
@@ -59,12 +66,12 @@ function toggleTagBrowser() {
   tagBrowserOpen.value = true
 }
 
-/** 关闭标签云：回榜单 */
+/** 关闭标签云：回列表 */
 function closeTagBrowser() {
   tagBrowserOpen.value = false
 }
 
-/** 点标签：退出榜单，进入该题材的影片浏览态 */
+/** 点标签：退出分类列表，进入该题材的影片浏览态 */
 async function doTagSearch(tagId, page = 1) {
   if (!tagId) return
   if (tagId !== activeTag.value || page === 1) tagResults.value = []
@@ -76,6 +83,8 @@ async function doTagSearch(tagId, page = 1) {
     const d = await api.tagSearch(tagId, page)
     const movies = d.movies || []
     tagResults.value = page === 1 ? movies : tagResults.value.concat(movies)
+    // 标签列表每页约 40 部：不满一页视为已到底（滚动自动加载的停止条件）
+    tagHasMore.value = movies.length >= 40
   } catch (e) {
     tagError.value = e.message
   } finally {
@@ -89,7 +98,7 @@ function moreTag() {
   doTagSearch(activeTag.value, tagPage.value + 1)
 }
 
-/** 回到上一级：从影片浏览态回标签云；若标签云未开则回榜单 */
+/** 回到上一级：从影片浏览态回标签云；若标签云未开则回列表 */
 function backToRank() {
   activeTag.value = ''
   tagPage.value = 1
@@ -117,6 +126,14 @@ function onMainScroll() {
     filtersStuck.value = false
   }
   lastScrollTop = top
+  // 滚到最底（距底 <240px）：按当前所在列表自动加载下一页
+  if (scrollEl.scrollHeight - top - scrollEl.clientHeight < 240) {
+    if (activeTag.value) {
+      if (tagHasMore.value) moreTag()
+    } else if (!tagBrowserOpen.value) {
+      loadMore()
+    }
+  }
 }
 
 onMounted(() => {
@@ -129,12 +146,6 @@ onUnmounted(() => {
   scrollEl = null
 })
 
-const PERIODS = [
-  { k: 'day', label: '日榜' },
-  { k: 'week', label: '周榜' },
-  { k: 'month', label: '月榜' },
-]
-
 const KINDS = [
   { k: 'censored', label: '有码' },
   { k: 'uncensored', label: '无码' },
@@ -142,20 +153,138 @@ const KINDS = [
   { k: 'western', label: '欧美' },
 ]
 
-const cacheKey = computed(() => `${period.value}:${kind.value}`)
-const movies = computed(() => store.rankCache[cacheKey.value] || [])
-const loading = computed(() => !!store.rankLoading[cacheKey.value])
-const error = computed(() => store.rankError[cacheKey.value] || '')
+/** 第一行「浏览」：最新（分类列表，可分页）/ 日榜·周榜·月榜（榜单，源站固定 60 部无翻页） */
+const PERIODS = [
+  { k: 'latest', label: '最新' },
+  { k: 'day', label: '日榜' },
+  { k: 'week', label: '周榜' },
+  { k: 'month', label: '月榜' },
+]
 
-const currentPeriodLabel = computed(
-  () => PERIODS.find((p) => p.k === period.value)?.label || '',
-)
-const currentKindLabel = computed(
-  () => KINDS.find((k) => k.k === kind.value)?.label || '',
-)
+const isRank = computed(() => period.value !== 'latest')
 
-async function load(force = false) {
-  await loadRank(period.value, kind.value, force)
+/** 榜单缓存：key `${period}:${kind}`（源站不分页，一次 60 部） */
+const rankCache = new Map()
+
+const cache = new Map() // kind -> { items, page, hasMore } 分类最新首屏缓存
+
+let seq = 0
+
+/**
+ * 榜单（javdb /api/rankings）：日/周/月 × 类型，源站固定 60 部、无下一页。
+ * 命中本地缓存秒切；force=true 重新抓一次。
+ */
+async function fetchRank(targetPeriod, targetKind, force = false) {
+  const key = `${targetPeriod}:${targetKind}`
+  if (!force && rankCache.has(key)) {
+    movies.value = rankCache.get(key)
+    page.value = 1
+    hasMore.value = false
+    error.value = ''
+    return
+  }
+  const token = ++seq
+  loading.value = true
+  loadingMore.value = false
+  hasMore.value = false
+  error.value = ''
+  try {
+    const d = await api.rankings(targetPeriod, targetKind)
+    if (token !== seq) return
+    movies.value = d.movies || []
+    rankCache.set(key, movies.value)
+    page.value = 1
+  } catch (e) {
+    if (token !== seq) return
+    error.value = e.message
+  } finally {
+    if (token === seq) loading.value = false
+  }
+}
+
+/**
+ * 取源站某一页（javdb 分类列表，40 部/页）。
+ * append=true 时并入现有列表（番号去重）；切分类/刷新则整页替换。
+ */
+async function fetchPage(targetKind, targetPage, append) {
+  const token = ++seq
+  if (append) loadingMore.value = true
+  else loading.value = true
+  if (!append) error.value = ''
+
+  try {
+    const d = await api.discover(targetKind, targetPage)
+    if (token !== seq) return
+
+    const list = d.movies || []
+    if (append) {
+      const seen = new Set(movies.value.map((m) => m.id || m.number))
+      movies.value = movies.value.concat(list.filter((m) => !seen.has(m.id || m.number)))
+    } else {
+      movies.value = list
+    }
+    page.value = Number(d.page) || targetPage
+    hasMore.value = !!d.has_more
+    cache.set(targetKind, { items: movies.value.slice(), page: page.value, hasMore: hasMore.value })
+  } catch (e) {
+    if (token !== seq) return
+    if (append) {
+      toast('加载下一页失败：' + e.message, 'warn', 2500)
+      return
+    }
+    error.value = e.message
+  } finally {
+    if (token === seq) {
+      loading.value = false
+      loadingMore.value = false
+    }
+  }
+}
+
+/** 首次进入：有数据就什么都不做 */
+function ensure() {
+  if (movies.value.length || loading.value) return
+  void fetchPage(kind.value, 1, false)
+}
+
+/** 切回「最新」：有缓存秒回，没有就抓第一页 */
+function restoreLatest() {
+  error.value = ''
+  const hit = cache.get(kind.value)
+  if (hit) {
+    movies.value = hit.items.slice()
+    page.value = hit.page
+    hasMore.value = hit.hasMore
+  } else {
+    movies.value = []
+    page.value = 1
+    hasMore.value = false
+    void fetchPage(kind.value, 1, false)
+  }
+}
+
+function switchKind(k) {
+  if (kind.value === k) return
+  kind.value = k
+  if (isRank.value) void fetchRank(period.value, k)
+  else restoreLatest()
+}
+
+function switchPeriod(p) {
+  if (period.value === p) return
+  period.value = p
+  if (isRank.value) void fetchRank(p, kind.value)
+  else restoreLatest()
+}
+
+function loadMore() {
+  if (isRank.value || !hasMore.value || loading.value || loadingMore.value) return
+  void fetchPage(kind.value, page.value + 1, true)
+}
+
+function retry() {
+  if (isRank.value) void fetchRank(period.value, kind.value)
+  else void fetchPage(kind.value, 1, false)
 }
 
 async function reload() {
@@ -165,7 +294,9 @@ async function reload() {
   reloading.value = true
   toast('正在重新抓取…', 'info', 1600)
   try {
-    await load(true)
+    if (isRank.value) await fetchRank(period.value, kind.value, true)
+    else await fetchPage(kind.value, 1, false)
+    if (error.value) return
     // 明确告诉用户有没有新内容 —— 刷新后数据没变不等于按钮坏了
     const fresh = movies.value.filter((m) => !before.has(String(m.number || ''))).length
     if (fresh > 0) {
@@ -173,7 +304,7 @@ async function reload() {
     } else if (movies.value.length) {
       toast('已是最新，暂无新片', 'ok', 2000)
     } else {
-      toast('没有取到数据，换个榜单或稍后再试', 'warn', 2400)
+      toast('没有取到数据，换个分类或稍后再试', 'warn', 2400)
     }
   } finally {
     reloading.value = false
@@ -183,7 +314,7 @@ async function reload() {
 /* ------------------------------------------------------------------ *
  * 卡片下载
  * ------------------------------------------------------------------ *
- * 榜单接口只给「磁力数量」，没有真实磁力链接。
+ * 列表接口只给「磁力数量」，没有真实磁力链接。
  * 点下载时才去 /api/detail?with_magnets=true 取真实磁力列表。
  *
  *   磁力 >= 2 条 → 弹 PickDialog 让用户挑版本
@@ -325,31 +456,28 @@ function onPickDownload(t, group) {
   void pushMagnet(t, group)
 }
 
-watch([period, kind], () => load())
-onMounted(() => load())
+onMounted(() => ensure())
 </script>
 
 <template>
   <div class="view">
-    <!-- 筛选：第一行周期、第二行类型；下滑悬浮吸顶 -->
+    <!-- 筛选：第一行「浏览」（最新/日榜/周榜/月榜）、第二行「类型」；下滑悬浮吸顶收成一行 -->
     <div class="filters" :class="{ stuck: filtersStuck }">
       <div class="filters-inner">
-        <!-- 第一组：周期；宽屏时与「类型」并列一行，窄屏自动换行 -->
-        <div class="filters-row period-row" role="group" aria-label="榜单周期">
-          <span class="dim-tag">周期</span>
+        <div class="filters-row period-row" role="group" aria-label="浏览方式">
+          <span class="dim-tag">浏览</span>
           <button
             v-for="p in PERIODS"
             :key="p.k"
             class="chip"
             :class="{ active: period === p.k }"
             :aria-pressed="period === p.k"
-            @click="period = p.k"
+            @click="switchPeriod(p.k)"
           >
             {{ p.label }}
           </button>
         </div>
         <span class="filters-break" aria-hidden="true"></span>
-        <!-- 第二组：类型 -->
         <div class="filters-row type-row" role="group" aria-label="影片分类">
           <span class="dim-tag">类型</span>
           <button
@@ -358,7 +486,7 @@ onMounted(() => load())
             class="chip"
             :class="{ active: kind === k.k }"
             :aria-pressed="kind === k.k"
-            @click="kind = k.k"
+            @click="switchKind(k.k)"
           >
             {{ k.label }}
           </button>
@@ -368,7 +496,7 @@ onMounted(() => load())
         class="tag-entry"
         :class="{ active: tagBrowserOpen }"
         type="button"
-        :title="tagBrowserOpen ? '收起题材，回榜单' : '按题材浏览（' + tags.length + ' 个标签）'"
+        :title="tagBrowserOpen ? '收起题材，回列表' : '按题材浏览（' + tags.length + ' 个标签）'"
         :aria-expanded="tagBrowserOpen"
         @click="toggleTagBrowser"
       >
@@ -376,13 +504,13 @@ onMounted(() => load())
           <path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L4 14V4h10l6.6 6.6a2 2 0 0 1 0 2.8z" stroke-linecap="round" stroke-linejoin="round" />
           <path d="M9 9h.01" stroke-linecap="round" />
         </svg>
-        <span>{{ tagBrowserOpen ? '收起' : '按题材' }}</span>
+        <span>{{ tagBrowserOpen ? '收起' : '题材' }}</span>
       </button>
       <button
         class="reload"
         :class="{ spinning: reloading }"
         :disabled="reloading || loading"
-        :aria-label="reloading ? '正在重新抓取' : '重新抓取榜单'"
+        :aria-label="reloading ? '正在重新抓取' : '重新抓取列表'"
         @click="reload"
       >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -411,7 +539,7 @@ onMounted(() => load())
       </div>
       <div v-else-if="!tagResults.length" class="empty">
         <p class="empty-title">「{{ activeTagName }}」下暂无影片</p>
-        <p class="empty-desc">换个题材标签看看，或返回榜单。</p>
+        <p class="empty-desc">换个题材标签看看，或返回列表。</p>
       </div>
       <div v-else class="grid">
         <PosterCard
@@ -425,16 +553,17 @@ onMounted(() => load())
         />
       </div>
       <div v-if="!tagLoading && tagResults.length" class="tag-more">
-        <button class="btn btn-ghost" :disabled="tagLoading" @click="moreTag">
-          加载更多
+        <button v-if="tagHasMore" class="btn btn-ghost" :disabled="tagLoading" @click="moreTag">
+          {{ tagLoading ? '加载中…' : '加载更多' }}
         </button>
+        <span v-else class="foot-end">已到底部</span>
       </div>
     </template>
 
-    <!-- 标签云（按题材入口，未选中题材）：返回榜单 + 全量标签 -->
+    <!-- 标签云（按题材入口，未选中题材）：返回列表 + 全量标签 -->
     <template v-else-if="tagBrowserOpen">
       <div class="tag-head">
-        <button class="btn btn-sm btn-ghost" @click="closeTagBrowser">← 返回榜单</button>
+        <button class="btn btn-sm btn-ghost" @click="closeTagBrowser">← 返回列表</button>
         <p class="view-note">按题材浏览，共 {{ tags.length }} 个标签</p>
       </div>
       <div v-if="!tags.length" class="loading-row">
@@ -453,15 +582,10 @@ onMounted(() => load())
       </div>
     </template>
 
-    <!-- 榜单态 -->
+    <!-- 分类列表现态 -->
     <template v-else>
-      <!-- 当前榜单说明（信息层级：告诉用户「你在看哪一栏」） -->
-      <p v-if="!loading && movies.length" class="view-note">
-        {{ currentKindLabel }}{{ currentPeriodLabel }}，共 {{ movies.length }} 部
-      </p>
-
       <!-- 加载骨架 -->
-      <div v-if="loading" class="grid" aria-busy="true" aria-label="正在加载榜单">
+      <div v-if="loading" class="grid" aria-busy="true" aria-label="正在加载列表">
         <div v-for="i in 8" :key="i" class="skel-card">
           <div class="skeleton skel-cover"></div>
           <div class="skeleton skel-line"></div>
@@ -471,12 +595,12 @@ onMounted(() => load())
 
       <div v-else-if="error" class="errbar">
         <span>{{ error }}</span>
-        <button class="btn btn-sm btn-ghost" @click="load(true)">重试</button>
+        <button class="btn btn-sm btn-ghost" @click="retry">重试</button>
       </div>
 
       <div v-else-if="!movies.length" class="empty">
-        <p class="empty-title">这个榜单暂无数据</p>
-        <p class="empty-desc">换个周期或分类看看；也可以点右上角重新抓取一次。</p>
+        <p class="empty-title">这个分类暂无数据</p>
+        <p class="empty-desc">换个分类看看；也可以点右上角重新抓取一次。</p>
       </div>
 
       <div v-else class="grid">
@@ -489,6 +613,14 @@ onMounted(() => load())
           @tap="emit('open', m)"
           @download="onDownload"
         />
+      </div>
+
+      <!-- 加载更多（源站下一页） -->
+      <div v-if="!loading && !error && movies.length" class="tag-more">
+        <button v-if="hasMore" class="btn btn-ghost" :disabled="loadingMore" @click="loadMore">
+          {{ loadingMore ? '加载中…' : '加载更多' }}
+        </button>
+        <span v-else class="foot-end">已到底部</span>
       </div>
     </template>
 
@@ -507,7 +639,7 @@ onMounted(() => load())
   padding: 12px 16px 32px;
 }
 
-/* ---------- 筛选：第一行周期、第二行类型；下滑悬浮吸顶 ---------- */
+/* ---------- 筛选：类型行；下滑悬浮吸顶 ---------- */
 .filters {
   position: sticky;
   top: 0;
@@ -543,10 +675,15 @@ onMounted(() => load())
 }
 .filters-row {
   display: flex;
-  flex: none;
+  flex: 0 1 auto; /* 允许收缩到容器宽再横向滚动（flex:none 会撑出去被父级 overflow:hidden 裁掉） */
+  min-width: 0;
+  max-width: 100%;
   gap: 8px; /* 触控目标间距 ≥8px（WCAG 准则） */
   align-items: center;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+.filters-row::-webkit-scrollbar { display: none; }
 /* 组间分隔竖线：宽屏两组并列时显示；窄屏换行布局不显示 */
 .filters-break {
   flex: none;
@@ -557,6 +694,19 @@ onMounted(() => load())
 }
 @media (max-width: 899px) {
   .filters-break { display: none; }
+  /* 滚动吸顶时收紧成一行：浏览+类型全接在同一行，整条横滑选择 */
+  .filters.stuck .filters-inner {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .filters.stuck .filters-inner::-webkit-scrollbar { display: none; }
+  .filters.stuck .filters-row {
+    flex: none;
+    overflow: visible; /* 不在行内再套一层滚动，统一由整条横滑 */
+    max-width: none;
+  }
 }
 .filters-row > * {
   scroll-snap-align: start;
@@ -675,6 +825,10 @@ onMounted(() => load())
 }
 .tag-more .btn {
   min-width: 132px;
+}
+.tag-more .foot-end {
+  font-size: var(--fs-caption1);
+  color: var(--tx-4);
 }
 /* 标签云：全量题材标签，流式排布 */
 .tag-cloud {

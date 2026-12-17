@@ -863,6 +863,62 @@ def rankings(period: str = "week", kind: str = "censored") -> Optional[Dict[str,
     return {"movies": movies, "source": "web", "period": period, "kind": kind}
 
 
+#: 分类最新列表路径：官网 /tags?c10=1（有码）/ /tags/<kind>?c10=1。
+#: c10=1 是官网「可播放/含磁链」筛选（无登录时 /tags 会 302 登录页，需网页会话）。
+_CATEGORY_KINDS = {
+    "censored": "/tags",
+    "uncensored": "/tags/uncensored",
+    "western": "/tags/western",
+    "fc2": "/tags/fc2",
+    "anime": "/tags/anime",
+}
+
+
+def category_latest(kind: str = "censored", page: int = 1) -> Optional[Dict[str, Any]]:
+    """
+    分类最新列表（可分页）。
+
+    与 rankings 的区别：榜单固定 60 部、无翻页；/tags 分类列表每页约 40 部、
+    支持官网 page 参数（分页控件 pagination-link），供发现页「加载更多」按源站翻页。
+
+    返回 {movies, page, has_more, total_pages, kind, source}。
+    """
+    k = str(kind or "censored").strip().lower()
+    path = _CATEGORY_KINDS.get(k)
+    if not path:
+        return None
+    try:
+        pg = max(1, int(page))
+    except (TypeError, ValueError):
+        pg = 1
+    params: Dict[str, Any] = {"c10": 1}
+    if pg > 1:
+        params["page"] = pg
+    soup = _doc(path, **params)
+    movies = _movies(soup)
+    if not movies:
+        return None
+    has_more = bool(soup.select_one('a[rel="next"], a.pagination-next'))
+    total = pg
+    for a in soup.select("a.pagination-link"):
+        m = re.search(r"(\d+)", a.get_text(strip=True) or "")
+        if m:
+            try:
+                total = max(total, int(m.group(1)))
+            except ValueError:
+                pass
+    if has_more:
+        total = max(total, pg + 1)
+    return {
+        "movies": movies,
+        "page": pg,
+        "has_more": has_more,
+        "total_pages": total,
+        "kind": k,
+        "source": "web",
+    }
+
+
 #: 内置热门类别（官网 /tags 列表需登录才能整页抓取，失败时用它做兜底）。
 #: id 形如「c2:158」= 官网 /tags?c2=158。来自真实详情页的「類別」链接实测值。
 _HOT_TAGS: Tuple[Dict[str, str], ...] = (

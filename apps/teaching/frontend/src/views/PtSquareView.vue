@@ -25,6 +25,10 @@ const emit = defineEmits(['open'])
 
 const items = ref([])
 const sites = ref([])
+/** 题材筛选（javdb 题材标签，后端按最近题材影片番号筛 PT 行） */
+const tags = ref([])
+const tagBrowserOpen = ref(false)
+const tagFilter = ref('')
 /**
  * 页面内数据缓存：切分类/切筛选时秒切，不打网络。
  *
@@ -69,13 +73,25 @@ function onMainScroll() {
   if (delta > 6 && top > 60) barStuck.value = true
   else if (delta < -6 && top < 20) barStuck.value = false
   lastScrollTop = top
+  // 滚到最底（距底 <240px）：自动加载下一页
+  if (scrollEl.scrollHeight - top - scrollEl.clientHeight < 240) loadMore()
 }
 
 onMounted(() => {
   scrollEl = document.querySelector('.app-main')
   scrollEl?.addEventListener('scroll', onMainScroll, { passive: true })
+  loadTags()
   ensure()
 })
+
+async function loadTags() {
+  try {
+    const d = await api.tags()
+    tags.value = d.tags || []
+  } catch {
+    tags.value = []
+  }
+}
 onUnmounted(() => {
   scrollEl?.removeEventListener('scroll', onMainScroll)
   scrollEl = null
@@ -90,6 +106,8 @@ function cacheKey(kindOverride) {
     freeOnly.value ? 'free' : '',
     cnsubOnly.value ? 'cnsub' : '',
     res4k.value ? '4k' : '',
+    siteFilter.value !== 'all' ? 's:' + siteFilter.value : '',
+    tagFilter.value ? 't:' + tagFilter.value : '',
   ].join('|')
 }
 
@@ -154,6 +172,10 @@ async function fetchPage(targetPage, fresh, append) {
       page: targetPage,
       kind: kind.value,
       keyword: keyword.value,
+      // 按 PT 站分页：选了站点就只向该站取这一页（后端 sites 参数），不再本地筛
+      sites: siteFilter.value === 'all' ? '' : siteFilter.value,
+      // 题材筛选：后端把题材名转成关键词在 PT 站搜索（PT 无题材字段）
+      tag: tagFilter.value || '',
       fresh: fresh ? 1 : 0,
       aiOnly: aiOnly.value ? 1 : 0,
       freeOnly: freeOnly.value ? 1 : 0,
@@ -174,7 +196,10 @@ async function fetchPage(targetPage, fresh, append) {
     queueMissing(items.value)
     page.value = Number(d.page) || targetPage
 
-    sites.value = d.sites || []
+    // 站点列表：按站点查询时后端只回该站（sites=过滤后），筛选胶囊要保留全量列表
+    if (siteFilter.value === 'all' || !sites.value.length) {
+      sites.value = d.sites || []
+    }
     messages.value = d.messages || []
     hasMore.value = !!d.has_more
     total.value = d.total || items.value.length
@@ -427,10 +452,10 @@ function fmtAge(sec) {
 
 const isEmpty = computed(() => !loading.value && !filteredItems.value.length)
 
-/** 站点来源过滤：'all' 或站点名；本地过滤（后端不分站点查询） */
+/** 站点来源过滤：'all' 或站点名；已选站点时后端按 sites 参数只取该站的一页（按 PT 站分页） */
 const siteFilter = ref('all')
 
-/** 本地站点过滤后的展示列表 */
+/** 展示列表：按站点查后端已只回该站；仍按站点本地兜底过滤（组内混装其它站种子时不漏判） */
 const filteredItems = computed(() => {
   if (siteFilter.value === 'all') return items.value
   return items.value.filter(
@@ -444,8 +469,54 @@ const filteredItems = computed(() => {
 /** 站点筛选后的总数 */
 const filteredTotal = computed(() => filteredItems.value.length)
 
+/** 筛选位变化后：换数据集，页码从 1 起，有缓存先秒切 */
+function resetListForFilterChange() {
+  const hit = cache.get(`${CACHE_VER}|${cacheKey()}`)
+  items.value = hit ? hit.slice() : []
+  page.value = 1
+  error.value = ''
+  resetCoverQueue()
+  if (hit) queueMissing(items.value)
+  if (!hit) void fetchPage(1, false, false)
+}
+
 function switchSite(name) {
-  siteFilter.value = siteFilter.value === name ? 'all' : name
+  const next = siteFilter.value === name ? 'all' : name
+  if (siteFilter.value === next) return
+  siteFilter.value = next
+  resetListForFilterChange()
+}
+
+const tagFilterName = computed(
+  () => tags.value.find((t) => t.id === tagFilter.value)?.name || tagFilter.value,
+)
+
+function toggleTagBrowser() {
+  if (tagBrowserOpen.value) {
+    // 收起：只关题材云，不清已选题材的筛选结果
+    tagBrowserOpen.value = false
+    return
+  }
+  // 再次打开题材云：清空已选题材（列表回未筛选），云里无选中项
+  if (tagFilter.value) {
+    tagFilter.value = ''
+    resetListForFilterChange()
+  }
+  tagBrowserOpen.value = true
+}
+
+/** 选一个题材：收起题材云，按该题材重新筛当前 PT 列表 */
+function switchTag(tagId) {
+  tagBrowserOpen.value = false
+  if (!tagId || tagFilter.value === tagId) return
+  tagFilter.value = tagId
+  resetListForFilterChange()
+}
+
+function clearTagFilter() {
+  if (!tagFilter.value) return
+  tagFilter.value = ''
+  resetListForFilterChange()
 }
 
 /** 当前筛选是否开了任意一个 */
@@ -455,13 +526,18 @@ const anyFilter = computed(
     freeOnly.value ||
     cnsubOnly.value ||
     res4k.value ||
-    siteFilter.value !== 'all',
+    siteFilter.value !== 'all' ||
+    !!tagFilter.value,
 )
 
 function clearFilters() {
-  const active = ['aiOnly', 'freeOnly', 'cnsubOnly', 'res4k'].filter((k) => FLAGS[k].value)
-  for (const k of active) toggleFlag(k)
+  aiOnly.value = false
+  freeOnly.value = false
+  cnsubOnly.value = false
+  res4k.value = false
   siteFilter.value = 'all'
+  tagFilter.value = ''
+  resetListForFilterChange()
 }
 </script>
 
@@ -550,6 +626,20 @@ function clearFilters() {
         </p>
       </div>
       <button
+        class="tag-entry"
+        :class="{ active: tagBrowserOpen || !!tagFilter }"
+        type="button"
+        :title="tagBrowserOpen ? '收起题材' : '按题材筛选（' + tags.length + ' 个标签）'"
+        :aria-expanded="tagBrowserOpen"
+        @click="toggleTagBrowser"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L4 14V4h10l6.6 6.6a2 2 0 0 1 0 2.8z" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M9 9h.01" stroke-linecap="round" />
+        </svg>
+        <span>{{ tagBrowserOpen ? '收起' : '题材' }}</span>
+      </button>
+      <button
         class="refresh"
         :class="{ spinning: refreshing }"
         :disabled="loading || refreshing"
@@ -561,6 +651,37 @@ function clearFilters() {
           <path d="M20 4v7h-7" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
       </button>
+    </div>
+
+    <!-- 题材云：选一个题材来筛当前列表 -->
+    <template v-if="tagBrowserOpen">
+      <div class="tag-head">
+        <button class="btn btn-sm btn-ghost" @click="tagBrowserOpen = false">← 返回</button>
+        <p class="view-note">按题材筛选，共 {{ tags.length }} 个标签</p>
+      </div>
+      <div v-if="!tags.length" class="loading-row">
+        <span class="spinner"></span>
+        <span>读取标签…</span>
+      </div>
+      <div v-else class="tag-cloud">
+        <button
+          v-for="t in tags"
+          :key="t.id"
+          class="chip tag-cloud-chip"
+          :class="{ active: tagFilter === t.id }"
+          @click="switchTag(t.id)"
+        >
+          {{ t.name }}
+        </button>
+      </div>
+    </template>
+
+    <!-- 列表（可选已选题材） -->
+    <template v-else>
+    <!-- 已选题材：返回按钮 + 题材名；收起题材云不会清掉这里的筛选 -->
+    <div v-if="tagFilter" class="tag-head">
+      <button class="btn btn-sm btn-ghost" @click="clearTagFilter">← 返回</button>
+      <p class="view-note">题材：{{ tagFilterName }}</p>
     </div>
 
     <!-- 结果计数 -->
@@ -670,6 +791,7 @@ function clearFilters() {
       </button>
       <span v-else class="foot-end">已到底部</span>
     </div>
+    </template>
 
     <!-- 种子详情面板 -->
     <TorrentDetail
@@ -737,10 +859,25 @@ function clearFilters() {
 }
 @media (max-width: 899px) {
   .filters-break { display: none; }
+  /* 滚动吸顶时收紧成一行：筛选组的 chip 全接在同一行，整条横滑选择 */
+  .filters.stuck .filters-inner {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .filters.stuck .filters-inner::-webkit-scrollbar { display: none; }
+  .filters.stuck .filters-row {
+    flex: none;
+    overflow: visible; /* 不在行内再套一层滚动，统一由整条横滑 */
+    max-width: none;
+  }
 }
 .filters-row {
   display: flex;
-  flex: none;
+  flex: 0 1 auto; /* 允许收缩到容器宽，再横向滚动（flex:none 会撑出去被父级 overflow:hidden 裁掉） */
+  min-width: 0;
+  max-width: 100%;
   gap: 8px; /* 触控目标间距 ≥8px（WCAG 准则） */
   align-items: center;
   overflow-x: auto;
@@ -762,6 +899,62 @@ function clearFilters() {
 }
 
 /* 刷新按钮：与发现页同一套外观 */
+/* 「题材」入口按钮：金边胶囊，与刷新并排 */
+.tag-entry {
+  flex: none;
+  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--ac);
+  border-radius: var(--r-full);
+  background: var(--ac-dim);
+  color: var(--ac);
+  font-size: var(--fs-caption1);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.tag-entry:hover,
+.tag-entry.active {
+  background: var(--ac);
+  color: var(--ink);
+}
+.tag-entry svg {
+  width: 14px;
+  height: 14px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tag-entry { transition: none; }
+}
+/* 题材头行：返回 + 说明 */
+.tag-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 2px 0 12px;
+}
+.tag-head .view-note,
+.view-note {
+  margin: 0;
+  font-size: var(--fs-caption1);
+  color: var(--tx-4);
+}
+/* 题材云：全量题材标签，流式排布 */
+.tag-cloud {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 0 16px;
+}
+.tag-cloud-chip {
+  padding: 7px 14px;
+  font-size: var(--fs-subhead);
+}
+
 .refresh {
   flex: none;
   width: 32px;

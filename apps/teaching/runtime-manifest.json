@@ -1,7 +1,7 @@
 {
-  "version": "1.1.5",
-  "commit": "296a457",
-  "generated_at": "2026-12-17T13:03:24Z",
+  "version": "1.1.6",
+  "commit": "207a057",
+  "generated_at": "2026-12-17T15:04:04Z",
   "files": {
     "server/config_store.py": {
       "sha256": "b31d1f0c87ecc62d3314add412ed998bcbae9dbc8f96f4bc7e601fb0624027b9",
@@ -32,7 +32,7 @@
       "size": 24901
     },
     "server/version.py": {
-      "sha256": "6c3548ccb77a30e5fd072b59976a2d41841e1cb5bcf9bbd9365807e5a748aaed",
+      "sha256": "c5de2a14792b87eb0a8fbd956b653ad8b07029058b474098aac69c397443b329",
       "size": 231
     },
     "server/backend/__init__.py": {
@@ -64,8 +64,8 @@
       "size": 0
     },
     "server/backend/api/compat.py": {
-      "sha256": "820adbb8b3bfd34cf95617f8a9c7e8207449669de62c35e52cd8340cc9c49165",
-      "size": 122463
+      "sha256": "deded6f926e3cbb5a5ff9aa5174d4a8599c024bda866579a9b2ffeef907b953a",
+      "size": 125467
     },
     "server/backend/clients/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -76,12 +76,12 @@
       "size": 16000
     },
     "server/backend/clients/javdb.py": {
-      "sha256": "b648f98aac967b2445dde5f2ba502ac346f3aa0a6c6c93b9624418b5f7398a9f",
-      "size": 48900
+      "sha256": "5c45d6072db4a5daee0fcc87c34621b6fd3bfc28ab602dfcef67ce92f2f34cb1",
+      "size": 49832
     },
     "server/backend/clients/javdb_web.py": {
-      "sha256": "8554f47646e4c794930ad6c0bbb840f4ef3dde672697b199a988a78f45dd3450",
-      "size": 40628
+      "sha256": "acd172cc34af958483381af4f054aa8e084b775d8385d42f44a6435ea961e136",
+      "size": 42370
     },
     "server/backend/clients/qbittorrent.py": {
       "sha256": "2b63ece2a7fd942ade84ff509a4f9ccf16a3c077fb2348ecd7dfb7e6c030d6e0",
@@ -256,8 +256,8 @@
       "size": 10610
     },
     "www/index.html": {
-      "sha256": "9be9abb8a975c5619336232d95248e10d4c87d86fe053dd37c5a5fcbd0c35eac",
-      "size": 486077
+      "sha256": "93796531d00400393b5869c633f3d4059397cefd38c7abbe212dbf2838608368",
+      "size": 492645
     }
   }
 }

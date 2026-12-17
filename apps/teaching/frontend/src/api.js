@@ -197,6 +197,9 @@ export const api = {
   // 榜单 / 演员 / 搜索
   rankings: (period = 'week', kind = 'censored') =>
     req('/rankings', { params: { period, kind } }),
+  /** 发现页分类最新（可分页）：kind=censored/uncensored/fc2/western/anime，page 从 1 起 */
+  discover: (kind = 'censored', page = 1) =>
+    req('/discover', { params: { kind, page } }),
   actors: (page = 1, kind = 'censored') =>
     req('/actors', { params: { page, kind } }),
   /** 当前用户已授权给本应用的目录（只列已授权，不扫盘）。 */
@@ -259,13 +262,14 @@ export const api = {
 
   ptSquare: ({
     page = 1, kind = 'all', keyword = '', sites = '', fresh = 0,
-    aiOnly = 0, freeOnly = 0, cnsubOnly = 0, res4k = 0, limit = 0,
+    aiOnly = 0, freeOnly = 0, cnsubOnly = 0, res4k = 0, limit = 0, tag = '',
   } = {}) =>
     req('/pt-square', {
       params: {
         page, kind, keyword, sites, fresh,
         ai_only: aiOnly, free_only: freeOnly,
         cnsub_only: cnsubOnly, res4k,
+        ...(tag ? { tag } : {}),
         // limit 必须传：后端聚合可能远多于前端要显示的条数
         // （实测搜 SSIS 聚合出 88 组，前端只画 40 张，剩下的静默丢弃且分页错乱）
         ...(limit ? { limit } : {}),

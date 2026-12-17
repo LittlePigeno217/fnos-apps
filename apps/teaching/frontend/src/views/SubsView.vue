@@ -380,7 +380,12 @@ onMounted(load)
 
     <ul v-else class="pt-grid">
       <li v-for="c in cards" :key="c.number" class="pt-card" :class="{ 'is-empty': c.empty }">
-        <button class="pt-hit" type="button" @click="openMovie(c)">
+        <button
+          class="pt-hit"
+          type="button"
+          :aria-label="'查看 ' + c.number + ' 详情'"
+          @click="openMovie(c)"
+        >
           <span class="pt-cover">
             <img
               v-if="coverOf(c)"
@@ -399,12 +404,16 @@ onMounted(load)
             <span class="pt-badges right">
               <span v-if="c.isNew" class="pt-badge b-new">NEW</span>
             </span>
-          </span>
 
-          <span class="pt-info">
-            <span class="pt-num">{{ c.number }}</span>
-            <span class="pt-cnt">
-              {{ c.empty ? '待检查' : `${c.torrents} 个种子` }}
+            <!-- 底部信息浮层：标题 / 番号 / 种子数（与广场海报一致） -->
+            <span class="pt-overlay">
+              <span v-if="c.title" class="pt-title clamp-2" :title="c.title">{{ c.title }}</span>
+              <span class="pt-num-row">
+                <span class="pt-num">{{ c.number }}</span>
+              </span>
+              <span class="pt-foot-row">
+                <span class="pt-spec">{{ c.empty ? '待检查' : `${c.torrents} 个种子` }}</span>
+              </span>
             </span>
           </span>
         </button>
@@ -583,32 +592,39 @@ onMounted(load)
   white-space: nowrap;
 }
 
-/* ---------- 卡片墙 ---------- */
+/* ---------- 卡片墙：融合式海报（与广场一致） ---------- */
 .pt-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
-  gap: 16px 10px;
+  grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+  gap: 14px 10px;
   list-style: none;
   padding: 0;
   margin: 0;
 }
-
 .pt-card {
+  position: relative;
   min-width: 0;
+  border-radius: var(--r-m);
+  background: var(--bg-3);
+  overflow: hidden;
+  box-shadow: var(--sh-1);
 }
+/* 整张封面可点开详情 */
 .pt-hit {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
+  position: relative;
+  display: block;
   width: 100%;
   padding: 0;
   min-height: 0;
+  border: 0;
+  background: none;
+  color: inherit;
   text-align: left;
 }
-
 .pt-cover {
   position: relative;
   display: block;
+  width: 100%;
   aspect-ratio: 377 / 538;
   border: 1px solid var(--bd);
   border-radius: var(--r-m);
@@ -618,7 +634,6 @@ onMounted(load)
 .pt-card.is-empty .pt-cover {
   border-style: dashed;
 }
-
 .pt-cover img {
   width: 100%;
   height: 100%;
@@ -627,14 +642,13 @@ onMounted(load)
   object-position: 100% 50%;
   display: block;
 }
-
 .pt-cover-ph {
   position: absolute;
   inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 6px;
+  padding: 30px 10px 60px; /* 避开顶部角标和底部信息浮层 */
   text-align: center;
   font-family: var(--font-code);
   font-size: var(--fs-caption1);
@@ -643,9 +657,9 @@ onMounted(load)
   word-break: break-all;
   line-height: 1.35;
 }
-
 .pt-badges {
   position: absolute;
+  z-index: 3;
   top: 4px;
   left: 4px;
   display: flex;
@@ -655,7 +669,6 @@ onMounted(load)
   left: auto;
   right: 4px;
 }
-
 .pt-badge {
   font-size: 10px;
   padding: 1px 4px;
@@ -675,28 +688,67 @@ onMounted(load)
   background: var(--lamp);
   color: var(--ink);
 }
-
-.pt-info {
+/* 底部信息浮层：标题/番号/种子数叠在封面上 */
+.pt-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  padding: 20px 6px 6px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+.pt-overlay::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 96px;
+  background: linear-gradient(to top, rgba(4, 5, 7, 0.94) 0%, rgba(4, 5, 7, 0.78) 42%, transparent 100%);
+  pointer-events: none;
+}
+.pt-title {
+  position: relative;
+  font-size: var(--fs-caption1);
+  line-height: 1.35;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+.pt-num-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
 }
 .pt-num {
   font-family: var(--font-code);
   font-variant-numeric: tabular-nums;
-  font-size: var(--fs-footnote);
-  font-weight: 600;
-  color: var(--tx-1);
-  white-space: nowrap;
+  font-size: var(--fs-caption1);
+  font-weight: 700;
+  color: #fff;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
 }
-.pt-cnt {
-  font-size: var(--fs-caption2);
-  color: var(--tx-4);
-  white-space: nowrap;
+.pt-foot-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.pt-spec {
+  font-family: var(--font-code);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.9);
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ---------- 管理弹层 ---------- */

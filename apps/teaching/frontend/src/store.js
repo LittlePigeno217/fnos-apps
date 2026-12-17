@@ -49,11 +49,6 @@ export const store = reactive({
   btSources: [],
   // ⚠️ 2026-12-10 notify 摘要已移除（通知推送面板整个删掉了）
 
-  // 榜单缓存：key = `${period}:${kind}`
-  rankCache: {},
-  rankLoading: {},
-  rankError: {},
-
   actorsCache: null,
   sitesCache: null,
 })
@@ -137,30 +132,6 @@ export async function loadSettingsSummary() {
     }),
   ]
   await Promise.allSettled(tasks)
-}
-
-/* ---------------- 榜单 ---------------- */
-
-// ⚠️ 2026-12-10 默认榜单改日榜（用户要求），和 DiscoverView 的 period 初值保持一致
-export async function loadRank(period = 'day', kind = 'censored', force = false) {
-  const key = `${period}:${kind}`
-
-  if (!force && store.rankCache[key]) return store.rankCache[key]
-  if (store.rankLoading[key]) return null
-
-  store.rankLoading[key] = true
-  store.rankError[key] = ''
-
-  try {
-    const d = await api.rankings(period, kind)
-    store.rankCache[key] = d.movies || []
-    return store.rankCache[key]
-  } catch (e) {
-    store.rankError[key] = e.message
-    return null
-  } finally {
-    store.rankLoading[key] = false
-  }
 }
 
 /* ---------------- 演员 ---------------- */

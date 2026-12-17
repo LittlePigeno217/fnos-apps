@@ -513,6 +513,31 @@ class JavDBClient:
                 logger.debug("网页标签搜索失败", exc_info=True)
         return None
 
+    def category_latest(self, kind: str = "censored", page: int = 1) -> Optional[Dict]:
+        """分类最新列表（可分页；官网 /tags?c10=1 每页约 40 部）。"""
+        from . import javdb_web
+
+        k = str(kind or "censored").strip().lower()
+        try:
+            pg = max(1, int(page))
+        except (TypeError, ValueError):
+            pg = 1
+        key = f"catlatest:{k}:{pg}"
+        hit = self.cache.get(key)
+        if hit is not None:
+            return hit
+        if self._try_web():
+            try:
+                data = javdb_web.category_latest(k, pg)
+                if data and data.get("movies"):
+                    self.cache.set(key, data, TTL_RANK)
+                    return data
+            except Exception:
+                logger.debug("网页分类列表失败", exc_info=True)
+            if self._web_mode_failed("分类列表"):
+                return None
+        return None
+
     def actors_rank(self) -> Optional[Dict]:
         """演员榜。"""
         key = "actors_rank"
