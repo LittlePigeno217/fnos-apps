@@ -859,18 +859,32 @@ function clearFilters() {
 }
 @media (max-width: 899px) {
   .filters-break { display: none; }
-  /* 滚动吸顶时收紧成一行：筛选组的 chip 全接在同一行，整条横滑选择 */
-  .filters.stuck .filters-inner {
-    flex-wrap: nowrap;
+  /* 吸顶时整条筛选栏是一行横滑：分类、筛选、题材、刷新排在同一条轨道上。
+     以前只有 inner 能滑、题材/刷新固定在右侧占掉 120px，导致只露出 3 个分类且被按钮压住。 */
+  .filters.stuck {
+    align-items: center;
     overflow-x: auto;
+    overflow-y: hidden;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
   }
-  .filters.stuck .filters-inner::-webkit-scrollbar { display: none; }
+  .filters.stuck::-webkit-scrollbar { display: none; }
+  .filters.stuck .filters-inner {
+    flex: none;
+    width: max-content;
+    max-width: none;
+    flex-wrap: nowrap;
+    overflow: visible;
+  }
   .filters.stuck .filters-row {
     flex: none;
-    overflow: visible; /* 不在行内再套一层滚动，统一由整条横滑 */
+    overflow: visible;
     max-width: none;
+  }
+  .filters.stuck .tag-entry,
+  .filters.stuck .refresh {
+    flex: none;
+    align-self: center;
   }
 }
 .filters-row {

@@ -441,6 +441,18 @@ class SettingsSheetTouchTests(unittest.TestCase):
         self.assertNotIn("jdbstatic", block)
         self.assertIn("代理优先、失败回落直连", src)
 
+    def test_sticky_filter_scrolls_as_one_row(self):
+        """吸顶分类栏整条横滑，题材/刷新不再固定占住右侧裁掉分类。"""
+        base = Path(__file__).resolve().parents[2] / "frontend/src/views"
+        for name in ("PtSquareView.vue", "DiscoverView.vue"):
+            src = (base / name).read_text(encoding="utf-8")
+            marker = ".filters.stuck {\n    align-items: center;"
+            self.assertIn(marker, src)
+            block = src[src.index(marker):]
+            self.assertIn("overflow-x: auto", block[:400])
+            self.assertIn(".filters.stuck .filters-row", block[:900])
+            self.assertIn("align-self: center", block[:900])
+
     def test_logs_page_with_export(self):
         """运行日志页：只读日志接口 + 前端筛选导出 .log。"""
         base = Path(__file__).resolve().parents[2]
