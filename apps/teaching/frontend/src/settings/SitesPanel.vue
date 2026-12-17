@@ -510,7 +510,7 @@ async function toggleActive(s) {
         <button class="btn btn-ghost" @click="showEdit = false">取消</button>
         <button class="btn btn-primary" :disabled="saving" @click="save">
           <span v-if="saving" class="dl-spin" />
-          {{ saving ? '保存中…' : '保存' }}
+          {{ saving ? '保存中…' : '保存设置' }}
         </button>
       </div>
     </Sheet>

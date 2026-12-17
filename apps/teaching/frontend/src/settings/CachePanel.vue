@@ -11,7 +11,7 @@
  *
  * 这个面板就展示这三件事：上限怎么设、现在占多少、怎么清。
  */
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { api } from '../api'
 import { toast } from '../store'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
@@ -28,6 +28,75 @@ const minGb = ref(0.1)
 const cacheRoot = ref('')
 const defaultCacheRoot = ref('/cache')
 const confirmPurge = ref(false)
+
+/** 目录迁移进度（保存新目录后后台搬迁，轮询显示） */
+const migrate = ref({ running: false, from: '', to: '', moved: 0, error: '' })
+let migrateTimer = null
+
+function applyMigrate(m) {
+  const wasRunning = migrate.value.running
+  migrate.value = m || { running: false, moved: 0, error: '' }
+  // 迁移刚开始 → 启动轮询；刚结束 → 刷一次占用并停轮询
+  if (migrate.value.running && !wasRunning) {
+    migrateTimer = setInterval(pollMigrate, 2000)
+  } else if (!migrate.value.running && wasRunning) {
+    clearInterval(migrateTimer)
+    migrateTimer = null
+    refreshStatus()
+    if (migrate.value.error) toast(`缓存搬迁失败：${migrate.value.error}`)
+    else if (migrate.value.moved) toast(`原有缓存已搬到新目录（${migrate.value.moved} 项）`)
+  }
+}
+
+async function pollMigrate() {
+  try {
+    const d = await api.cache()
+    applyMigrate(d.migrate)
+    if (d.status) status.value = d.status
+    if (d.roots) roots.value = d.roots
+  } catch {
+    /* 轮询失败静默，下轮再试 */
+  }
+}
+
+/** 只刷占用和路径，不动输入框（避免覆盖用户正在编辑的内容） */
+async function refreshStatus() {
+  try {
+    const d = await api.cache()
+    if (d.status) status.value = d.status
+    if (d.roots) roots.value = d.roots
+  } catch { /* 静默 */ }
+}
+
+/** 占用由后台线程扫描：首屏可能拿到旧值/0（pending=true），扫描完成后要再拉一次 */
+let pendingTimer = null
+let pendingTries = 0
+function stopPendingPoll() {
+  if (pendingTimer) {
+    clearInterval(pendingTimer)
+    pendingTimer = null
+  }
+}
+function startPendingPoll() {
+  if (pendingTimer) return
+  pendingTries = 0
+  pendingTimer = setInterval(async () => {
+    pendingTries++
+    try {
+      const d = await api.cache()
+      if (d.status) status.value = d.status
+      if (d.roots) roots.value = d.roots
+      if (!d.status?.pending || pendingTries >= 8) stopPendingPoll()
+    } catch {
+      if (pendingTries >= 8) stopPendingPoll()
+    }
+  }, 1200)
+}
+
+onBeforeUnmount(() => {
+  if (migrateTimer) clearInterval(migrateTimer)
+  stopPendingPoll()
+})
 
 /** 占用百分比条：超 80% 变黄，超 95% 变红 */
 const barTone = computed(() => {
@@ -46,9 +115,8 @@ const barWidth = computed(() => {
 /** 缓存路径按用途标注：把后端给的完整路径整理成「用途 + 路径」清单 */
 const CACHE_DIR_LABELS = {
   images: '封面 / 剧照 / 长图',
-  meta: '番号元数据',
-  cache: '详情缓存',
-  detailcache: '长图地址缓存',
+  meta: '刮削元数据',
+  detailcache: '详情缓存',
 }
 const pathItems = computed(() => {
   const cr = String(cacheRoot.value || '').replace(/\/+$/, '')
@@ -56,9 +124,9 @@ const pathItems = computed(() => {
     const path = String(raw)
     const name = path.split('/').filter(Boolean).pop() || ''
     let label = CACHE_DIR_LABELS[name] || '缓存数据'
-    // 图片缓存根目录（可更换的那一个）单独强调，和普通刮削目录区分开
-    if (name === 'images' && cr && path === `${cr}/images`) {
-      label = '图片缓存（可更换目录）'
+    // 图片缓存根目录（封面/剧照/长图和网页图片都在这里）
+    if (name === 'images') {
+      label = '封面 / 剧照 / 图片缓存'
     }
     return { path, label }
   })
@@ -76,6 +144,8 @@ async function load() {
     minGb.value = d.min_gb ?? 0.1
     cacheRoot.value = String(d.cache_root || '')
     defaultCacheRoot.value = String(d.default_cache_root || '/cache')
+    if (d.migrate) applyMigrate(d.migrate)
+    if (d.status?.pending) startPendingPoll()
     markSaved()
   } catch (e) {
     toast(e.message || '读取缓存状态失败')
@@ -102,6 +172,8 @@ async function save() {
     status.value = d.status || status.value
     if (d.cache_root !== undefined) cacheRoot.value = String(d.cache_root || '')
     if (d.roots) roots.value = d.roots
+    if (d.migrate) applyMigrate(d.migrate)
+    if (d.status?.pending) startPendingPoll()
     markSaved()
     toast(d.message || '已保存')
   } catch (e) {
@@ -123,6 +195,7 @@ async function doPurge() {
   try {
     const d = await api.purgeCache()
     status.value = d.status || status.value
+    if (d.status?.pending) startPendingPoll()
     toast(d.message || '已清理')
   } catch (e) {
     toast(e.message || '清理失败')
@@ -138,6 +211,7 @@ async function doClean() {
   try {
     const d = await api.cleanCache()
     status.value = d.status || status.value
+    if (d.status?.pending) startPendingPoll()
     toast(d.message || '已处理')
   } catch (e) {
     toast(e.message || '处理失败')
@@ -171,7 +245,7 @@ onMounted(load)
           </div>
 
           <div class="path-block">
-            <div class="row-label">缓存路径</div>
+            <div class="row-label">存放位置</div>
             <ul class="path-list">
               <li v-for="item in pathItems" :key="item.path" class="path-item">
                 <span class="path-label">{{ item.label }}</span>
@@ -183,19 +257,26 @@ onMounted(load)
         </div>
 
         <p class="note">
-          缓存包含影片封面、背景图、番号详情和长图地址，分几类存在上面的目录里。
-          图片缓存目录可以更换；其余是刮削产生的中间文件，随应用数据目录走。
-          体积统计在后台算，刚打开时可能显示上一次的数字。
+          封面、剧照和影片详情都缓存在这里，删了不影响影片记录。
+        </p>
+
+        <!-- 目录迁移进度：换了缓存文件夹后后台搬迁旧缓存 -->
+        <div v-if="migrate.running" class="mig-bar" role="status">
+          <span class="spinner spinner-sm"></span>
+          正在搬迁原有缓存，期间可以正常使用…
+        </div>
+        <p v-else-if="migrate.moved" class="note">
+          已搬迁原有缓存（{{ migrate.moved }} 项）。
         </p>
       </section>
 
-      <!-- 上限 -->
+      <!-- 设置 -->
       <section class="sec">
-        <div class="sec-title">上限</div>
+        <div class="sec-title">设置</div>
 
         <div class="card">
           <div class="field">
-            <label class="field-label">图片缓存目录</label>
+            <label class="field-label">缓存文件夹</label>
             <div class="input-row">
               <div class="dir-pick-row">
                 <input
@@ -203,22 +284,29 @@ onMounted(load)
                   type="text"
                   class="input"
                   style="flex:1 1 auto;min-width:0"
-                  :placeholder="defaultCacheRoot"
+                  placeholder="留空用应用自带文件夹"
                   autocomplete="off"
                   spellcheck="false"
                 />
                 <button type="button" class="dir-browse" @click="browseCacheRoot">浏览</button>
+                <button
+                  type="button"
+                  class="dir-browse"
+                  :disabled="!cacheRoot.trim()"
+                  title="清空输入框，改回应用自带的缓存文件夹"
+                  @click="cacheRoot = ''"
+                >
+                  恢复默认
+                </button>
               </div>
             </div>
             <span class="field-hint">
-              留空使用默认 {{ defaultCacheRoot }}。只影响新下载的封面，
-              旧缓存不会自动搬过去；要删旧文件请点下面的「清空全部缓存」。
-              重启应用后设置依然有效。
+              留空用应用自带文件夹（{{ defaultCacheRoot }}）；换文件夹保存后缓存自动搬过去。
             </span>
           </div>
 
           <div class="field">
-            <label class="field-label">缓存上限（GB）</label>
+            <label class="field-label">最多占多少空间</label>
             <div class="input-row">
               <input
                 v-model="maxGb"
@@ -231,15 +319,14 @@ onMounted(load)
               <span class="input-unit">GB</span>
             </div>
             <span class="field-hint">
-              超过上限时按最旧的文件自动淘汰（每天凌晨跑一次）。
-              最小 {{ minGb }} GB，留空按 1 GB 处理。实测长期占用不到 0.3 GB。
+              超了自动删最旧的（每天凌晨清一次）。
             </span>
           </div>
         </div>
 
-        <div class="btn-row" data-savebar :class="{ 'dirty-dock': dirty }">
-          <button class="btn-primary" :disabled="saving" @click="save">
-            {{ saving ? '保存中…' : '保存' }}
+        <div class="btn-row" data-savebar>
+          <button class="btn btn-primary btn-block" :disabled="saving" @click="save">
+            {{ saving ? '保存中…' : '保存设置' }}
           </button>
         </div>
       </section>
@@ -251,8 +338,8 @@ onMounted(load)
         <div class="card">
           <button class="row-btn" :disabled="!!busy" @click="doClean">
             <span class="row-btn-text">
-              <span class="row-label">清理超出上限的部分</span>
-              <span class="row-hint">只删到上限以内，保留最近使用的缓存</span>
+              <span class="row-label">腾出空间</span>
+              <span class="row-hint">删掉最旧的缓存</span>
             </span>
             <span v-if="busy === 'clean'" class="spinner"></span>
             <svg v-else class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
@@ -262,8 +349,8 @@ onMounted(load)
 
           <button class="row-btn is-danger" :disabled="!!busy" @click="confirmPurge = true">
             <span class="row-btn-text">
-              <span class="row-label">清空全部缓存</span>
-              <span class="row-hint">删除所有图片与元数据缓存，下次打开会重新抓取</span>
+              <span class="row-label">全部清空</span>
+              <span class="row-hint">删掉全部缓存</span>
             </span>
             <span v-if="busy === 'purge'" class="spinner"></span>
             <svg v-else class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
@@ -273,16 +360,15 @@ onMounted(load)
         </div>
 
         <p class="note">
-          清理不会动下载记录、站点配置和数据库。
-          只是图片和元数据要重新抓，之后打开影片会慢一点。
+          清理不影响影片记录和账号。
         </p>
       </section>
 
       <ConfirmDialog
         v-model="confirmPurge"
-        title="清空全部缓存？"
-        :message="`将删除 ${status.size_text} 的图片与元数据缓存。`"
-        detail="下载记录、站点配置、数据库都不受影响。清空后首次打开影片需要重新抓取，会慢一些。"
+        title="全部清空？"
+        :message="`将删除 ${status.size_text} 的缓存。`"
+        detail="影片记录、站点账号都不受影响。"
         confirm-text="清空"
         danger
         :loading="busy === 'purge'"
@@ -504,23 +590,7 @@ onMounted(load)
 .btn-row {
   margin-top: 10px;
 }
-
-.btn-primary {
-  width: 100%;
-  padding: 9px;
-  border: none;
-  border-radius: var(--r-m);
-  background: var(--accent, #0a84ff);
-  color: #fff;
-  font-size: var(--fs-body);
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.btn-primary:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
+/* 保存按钮走全局 .btn .btn-primary .btn-block（影院金主按钮），不再 scoped 自造样式 */
 
 /* ---- 行按钮 ---- */
 .row-btn {
@@ -573,6 +643,19 @@ onMounted(load)
   height: 15px;
   color: var(--tx-4);
   opacity: 0.6;
+}
+
+.mig-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 2px 0;
+  padding: 8px 12px;
+  border-radius: var(--r-m);
+  background: var(--ac-dim, rgba(227, 179, 65, 0.14));
+  color: var(--tx-2);
+  font-size: var(--fs-caption2);
+  line-height: 1.5;
 }
 
 .note {

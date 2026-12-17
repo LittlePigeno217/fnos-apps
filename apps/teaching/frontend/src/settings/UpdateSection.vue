@@ -165,17 +165,17 @@ onMounted(() => checkUpdate({ quiet: true }))
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 2px 5px;
+  padding: 0 0 8px; /* 与设置页分组标题统一（含节奏与字号） */
 }
 .gt-mark {
   width: 3px;
-  height: 12px;
+  height: 13px;
   border-radius: 1px;
   background: var(--verd);
   flex: none;
 }
 .gt-name {
-  font-size: var(--fs-caption1);
+  font-size: var(--fs-footnote);
   color: var(--tx-3);
   letter-spacing: 0.04em;
   white-space: nowrap;
@@ -203,8 +203,8 @@ onMounted(() => checkUpdate({ quiet: true }))
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 42px;
-  padding: 11px 14px;
+  min-height: 44px; /* 与设置页 .row 触控标准一致 */
+  padding: 9px 14px;
   border-bottom: 1px solid var(--bd);
   font-size: var(--fs-subhead);
 }
@@ -216,8 +216,8 @@ onMounted(() => checkUpdate({ quiet: true }))
   min-width: 0;
 }
 .row-value {
-  font-size: var(--fs-footnote);
-  color: var(--tx-3);
+  font-size: var(--fs-caption1); /* 与设置页行值同阶同色 */
+  color: var(--tx-4);
 }
 .mono {
   font-family: var(--font-code);

@@ -195,7 +195,7 @@ function listOf(key) {
 
       <div class="actions" data-savebar :class="{ 'dirty-dock': dirty }">
         <button class="btn btn-primary btn-block" :disabled="saving" @click="save">
-          {{ saving ? '保存中…' : '保存' }}
+          {{ saving ? '保存中…' : '保存设置' }}
         </button>
       </div>
     </template>
@@ -369,10 +369,8 @@ function listOf(key) {
 .actions {
   margin-top: 14px;
 }
-.btn-block {
-  width: 100%;
-  min-height: 40px;
-}
+
+
 
 
 

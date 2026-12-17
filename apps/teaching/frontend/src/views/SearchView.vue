@@ -6,7 +6,7 @@
  *   番号信息（javdb）：搜番号，看信息
  *   PT 种子：跨站搜，能下载
  */
-import { ref, computed, nextTick, onMounted } from 'vue'
+import { ref, computed, nextTick, onMounted, watch } from 'vue'
 import { api } from '../api'
 import { toast } from '../store'
 import PosterCard from '../components/PosterCard.vue'
@@ -56,6 +56,8 @@ async function doSearch(kw) {
   loading.value = true
   error.value = ''
   searched.value = true
+  userPicked = false // 新搜索重新允许自动切换
+  activeTab.value = 'num'
   results.value = []
   ptResults.value = []
   ptMessages.value = []
@@ -114,6 +116,25 @@ async function reset() {
 const hasResult = computed(() =>
   results.value.length + ptResults.value.length,
 )
+
+/** 结果区 tab：'num' 番号 / 'pt' PT 种子（取代上下堆叠） */
+const activeTab = ref('num')
+/** 用户是否手动点过 tab；点过之后不再自动切换，尊重用户选择 */
+let userPicked = false
+function pickTab(t) {
+  userPicked = true
+  activeTab.value = t
+}
+// PT 结果抵达时：若番号栏是空的，自动切到 PT 栏
+watch(ptResults, (r) => {
+  if (r.length === 0) return
+  if (!userPicked && results.value.length === 0 && activeTab.value === 'num') activeTab.value = 'pt'
+})
+// 番号结果抵达时：若当前是因自动切换而落在 PT 栏，切回番号（番号是主结果）
+watch(results, (r) => {
+  if (r.length === 0) return
+  if (!userPicked && activeTab.value === 'pt' && ptResults.value.length === 0) activeTab.value = 'num'
+})
 </script>
 
 <template>
@@ -152,23 +173,24 @@ const hasResult = computed(() =>
         <button class="btn btn-primary search-btn" type="submit" :disabled="loading || !keyword.trim()">
           {{ loading ? '搜索中' : '搜索' }}
         </button>
-      </form>
 
+        <!-- 试试这些：嵌在搜索栏内，与搜索框连成一体；点 chip 只填词不搜索 -->
+        <div v-if="!searched && !loading" class="hot">
+          <span class="hot-title">试试这些</span>
+          <div class="hot-list">
+            <button
+              v-for="h in HOT"
+              :key="h"
+              class="chip"
+              @click="doSearch(h)"
+            >
+              {{ h }}
+            </button>
+          </div>
+        </div>
+      </form>
       <!-- 搜索范围：不再分模式，一次同时搜番号信息与 PT 种子 -->
     </section>
-
-    <!-- 未搜索时的引导 -->
-    <div v-if="!searched && !loading" class="hot">
-      <p class="hot-title">试试这些</p>
-      <div class="hot-list">
-        <button v-for="h in HOT" :key="h" class="chip" @click="doSearch(h)">
-          {{ h }}
-        </button>
-      </div>
-      <p class="hot-hint">
-        番号信息会立即出结果；PT 种子会同时搜所有已配置站点，可能要几十秒。
-      </p>
-    </div>
 
     <!-- 加载 -->
     <div v-if="loading" class="loading-row" aria-live="polite">
@@ -184,73 +206,115 @@ const hasResult = computed(() =>
       </button>
     </div>
 
-    <!-- 无结果 -->
-    <div v-else-if="searched && !hasResult" class="empty">
+    <!-- 无结果（番号和 PT 都没有；loading 时不显示，避免闪现） -->
+    <div v-if="searched && !loading && !hasResult" class="empty">
       <p class="empty-title">
         没有找到「{{ keyword }}」
       </p>
       <p class="empty-desc">
         试试完整番号，如 SSIS-001；演员名用中文或日文原名都可以。番号和 PT 种子都没找到时，换个关键词再试。
       </p>
+      <div class="empty-actions">
+        <button class="btn btn-ghost" @click="reset">清空重搜</button>
+      </div>
     </div>
 
-    <!-- 番号信息结果（与 PT 种子并列，不互斥） -->
-    <template v-if="results.length">
-      <p class="result-note">{{ results.length }} 个结果</p>
-      <div class="grid">
-        <PosterCard
-          v-for="m in results"
-          :key="m.id || m.number"
-          :movie="m"
-          @tap="emit('open', m)"
-        />
+    <!-- 结果区：双 tab 切换（番号 / PT 种子），取代上下堆叠 -->
+    <template v-if="hasResult">
+      <div class="result-tabs" role="tablist" aria-label="搜索结果分类">
+        <button
+          class="result-tab"
+          :class="{ active: activeTab === 'num' }"
+          role="tab"
+          :aria-selected="activeTab === 'num'"
+          @click="pickTab('num')"
+        >
+          番号 <span class="tab-count">{{ results.length }}</span>
+          <span v-if="!results.length && !ptFailed && searchingPt" class="tab-spin" aria-hidden="true"></span>
+        </button>
+        <button
+          class="result-tab"
+          :class="{ active: activeTab === 'pt' }"
+          role="tab"
+          :aria-selected="activeTab === 'pt'"
+          @click="pickTab('pt')"
+        >
+          PT 种子 <span class="tab-count">{{ ptResults.length }}</span>
+          <span v-if="searchingPt && !ptResults.length" class="tab-spin" aria-hidden="true"></span>
+        </button>
       </div>
-      <p v-if="searchingPt && results.length" class="pt-pending">PT 种子搜索中（跨站，可能几十秒）…</p>
-      <p v-else-if="ptFailed && results.length" class="pt-pending">PT 种子这次没搜到，番号信息照常可用。</p>
-    </template>
 
-    <!-- PT 种子结果（番号结果之下补上） -->
-    <template v-if="ptResults.length">
-      <p class="result-note">找到 {{ ptResults.length }} 个种子</p>
+      <!-- 番号 tab -->
+      <template v-if="activeTab === 'num'">
+        <div v-if="results.length" class="grid">
+          <PosterCard
+            v-for="m in results"
+            :key="m.id || m.number"
+            :movie="m"
+            @tap="emit('open', m)"
+          />
+        </div>
+        <div v-else class="empty">
+          <p class="empty-title">没搜到番号信息</p>
+          <p class="empty-desc">
+            {{ searchingPt ? 'PT 种子还在搜，切到「PT 种子」看结果。' : '试试完整番号，或换关键词。' }}
+          </p>
+        </div>
+      </template>
 
-      <ul class="pt-list">
-        <li v-for="(it, i) in ptResults" :key="i" class="pt-item">
-          <div class="pt-main">
-            <p class="pt-title clamp-2">{{ it.title }}</p>
-            <ul class="pt-meta">
-              <li v-if="it.parsed?.number" class="pt-num">{{ it.parsed.number }}</li>
-              <li v-if="it.site_name" class="badge badge-site">{{ it.site_name }}</li>
-              <li v-if="it.size" class="mono t3">
-                {{ (it.size / 1024 / 1024 / 1024).toFixed(2) }} GB
-              </li>
-              <li v-if="it.seeders" class="pt-seed">↑{{ it.seeders }}</li>
-              <li v-if="it.parsed?.resolution" class="t3">{{ it.parsed.resolution }}</li>
-              <li v-if="it.parsed?.has_sub" class="badge badge-cnsub">中字</li>
+      <!-- PT 种子 tab -->
+      <template v-else>
+        <!-- PT 后台搜索中 -->
+        <div v-if="searchingPt && !ptResults.length" class="empty">
+          <span class="spinner"></span>
+          <p class="empty-desc">PT 种子跨站搜索中，可能几十秒…</p>
+        </div>
+        <div v-else-if="ptFailed && !ptResults.length" class="empty">
+          <p class="empty-title">PT 这次没搜到</p>
+          <p class="empty-desc">番号信息照常可用，切回「番号」tab 查看。</p>
+        </div>
+        <!-- PT 结果列表 -->
+        <template v-else-if="ptResults.length">
+          <ul class="pt-list">
+            <li v-for="(it, i) in ptResults" :key="i" class="pt-item">
+              <div class="pt-main">
+                <p class="pt-title clamp-2">{{ it.title }}</p>
+                <ul class="pt-meta">
+                  <li v-if="it.parsed?.number" class="pt-num">{{ it.parsed.number }}</li>
+                  <li v-if="it.site_name" class="badge badge-site">{{ it.site_name }}</li>
+                  <li v-if="it.size" class="mono t3">
+                    {{ (it.size / 1024 / 1024 / 1024).toFixed(2) }} GB
+                  </li>
+                  <li v-if="it.seeders" class="pt-seed">↑{{ it.seeders }}</li>
+                  <li v-if="it.parsed?.resolution" class="t3">{{ it.parsed.resolution }}</li>
+                  <li v-if="it.parsed?.has_sub" class="badge badge-cnsub">中字</li>
+                </ul>
+              </div>
+              <button
+                class="btn btn-sm btn-primary"
+                :disabled="busyIdx >= 0"
+                @click="download(it, i)"
+              >
+                {{ busyIdx === i ? '推送中…' : '下载' }}
+              </button>
+            </li>
+          </ul>
+
+          <details v-if="ptMessages.length" class="pt-msgs">
+            <summary>各站情况</summary>
+            <ul>
+              <li v-for="(m, i) in ptMessages" :key="i" class="pt-msg">{{ m }}</li>
             </ul>
-          </div>
-          <button
-            class="btn btn-sm btn-primary"
-            :disabled="busyIdx >= 0"
-            @click="download(it, i)"
-          >
-            {{ busyIdx === i ? '推送中…' : '下载' }}
-          </button>
-        </li>
-      </ul>
-
-      <details v-if="ptMessages.length" class="pt-msgs">
-        <summary>各站情况</summary>
-        <ul>
-          <li v-for="(m, i) in ptMessages" :key="i" class="pt-msg">{{ m }}</li>
-        </ul>
-      </details>
+          </details>
+        </template>
+      </template>
     </template>
   </div>
 </template>
 
 <style scoped>
 .view {
-  padding: 8px 16px 0;
+  padding: 12px 16px 32px;
 }
 
 .sr-only {
@@ -275,6 +339,7 @@ const hasResult = computed(() =>
 }
 .searchbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
 }
@@ -333,29 +398,52 @@ const hasResult = computed(() =>
   font-style: italic;
 }
 
-/* ---------- 引导 ---------- */
+/* ---------- 试试这些：与搜索栏连成一体的填词建议 ---------- */
 .hot {
-  padding: 0 0 0 13px;
-  margin: 4px 0 18px;
-  border-left: 2px solid var(--bd-2); /* 竖条 marker：档案索引感 */
+  flex: 1 0 100%; /* 占满一行，落到搜索框下方 */
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding: 2px 0 0;
+  margin: 0;
 }
 .hot-title {
-  font-size: var(--fs-footnote);
-  color: var(--tx-2);
+  font-size: var(--fs-caption1);
+  color: var(--tx-4);
   font-weight: 600;
-  margin-bottom: 11px;
+  flex: none;
 }
 .hot-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 7px;
+  gap: 8px; /* 触控目标间距 ≥8px */
 }
-.hot-hint {
+/* 空态操作区 */
+.empty-actions {
   margin-top: 14px;
-  font-size: var(--fs-caption1);
-  color: var(--tx-4);
-  line-height: 1.65;
-  max-width: 48ch;
+  display: flex;
+  gap: 8px;
+}
+/* 番号建议 chip 缩小（比分类胶囊小一号），按下微缩反馈 */
+.hot-list .chip {
+  height: 22px;
+  min-height: 22px;
+  padding: 0 9px;
+  font-size: var(--fs-caption2);
+  transition: transform var(--t-fast) var(--ease), background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.hot-list .chip:active {
+  transform: scale(0.95);
+}
+@media (pointer: coarse) {
+  .hot-list .chip {
+    min-height: 32px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hot-list .chip { transition: none; }
+  .hot-list .chip:active { transform: none; }
 }
 
 .result-note {
@@ -370,21 +458,90 @@ const hasResult = computed(() =>
   color: var(--tx-4);
 }
 
-/* ---------- 网格 ---------- */
+/* ---------- 结果双 tab（番号 / PT 种子） ---------- */
+.result-tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 14px;
+  padding-bottom: 11px;
+  border-bottom: 1px solid var(--bd);
+}
+.result-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-full);
+  background: var(--bg-2);
+  color: var(--tx-3);
+  font-size: var(--fs-caption1);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.result-tab:hover {
+  border-color: var(--bd-2);
+  color: var(--tx-2);
+}
+.result-tab.active {
+  background: var(--ac);
+  border-color: var(--ac);
+  color: var(--ink);
+  font-weight: 700;
+}
+.result-tab .tab-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: var(--r-full);
+  background: var(--bg-3);
+  color: var(--tx-2);
+  font-family: var(--font-code);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 17px;
+  text-align: center;
+}
+.result-tab.active .tab-count {
+  background: rgba(12, 10, 9, 0.22);
+  color: var(--ink);
+}
+/* PT 还在搜的小转圈（嵌在 tab 里） */
+.tab-spin {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid var(--ac-dim);
+  border-top-color: var(--ac);
+  animation: spin 0.8s linear infinite;
+}
+.result-tab.active .tab-spin {
+  border-color: rgba(12, 10, 9, 0.25);
+  border-top-color: var(--ink);
+}
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tab-spin { animation-duration: 2s; }
+}
+
+/* ---------- 网格：与广场同款（auto-fill 自适应列宽 + 统一间距） ---------- */
 .grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
   gap: 14px 10px;
 }
-@media (min-width: 560px) {
+@media (min-width: 768px) {
   .grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
+    gap: 22px 14px;
   }
 }
-@media (min-width: 900px) {
+@media (max-width: 360px) {
   .grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 16px 12px;
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
   }
 }
 

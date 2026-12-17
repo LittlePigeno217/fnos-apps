@@ -667,14 +667,20 @@ function actorAvatar(a) {
       </div>
     </div>
 
+    <!-- 放映厅 Hero：封面做背景 + 前景海报/信息 -->
     <div v-else-if="detail" class="d-wrap">
       <!-- 降级提示：javdb 查不到这个番号，只用 PT 站信息拼出来 -->
       <p v-if="detail.degraded" class="d-degraded">
         {{ detail.degraded_reason || 'javdb 无此条目，仅显示 PT 站信息' }}
       </p>
 
-      <!-- 封面 + 基本信息 -->
+      <!-- Hero 区：背景 = 封面放大模糊暗化；前景 = 大海报 + 信息流 -->
       <div class="d-top">
+        <div class="d-hero-bg" aria-hidden="true">
+          <img v-if="cover" :src="cover" alt="" referrerpolicy="no-referrer" />
+          <span class="d-hero-shade"></span>
+        </div>
+
         <button
           class="d-cover"
           type="button"
@@ -747,6 +753,41 @@ function actorAvatar(a) {
               <dd>{{ detail.series }}</dd>
             </div>
           </dl>
+
+          <!--
+            主操作：订阅 + 一键下载，放在信息流末尾（跟随内容，不悬浮遮挡）。
+          -->
+          <div class="d-actions" role="group" aria-label="主操作">
+            <button
+              class="btn d-sub d-icon-btn"
+              :class="{ 'is-sub': subscribed }"
+              :disabled="subBusy"
+              :title="subscribed ? '已订阅 · 点击取消订阅' : '订阅后定期检查是否有新资源'"
+              :aria-label="subscribed ? '取消订阅' : '订阅'"
+              @click="toggleSub"
+            >
+              <span v-if="subBusy" class="spinner spinner-sm" />
+              <svg v-else viewBox="0 0 24 24" :fill="subscribed ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" stroke-linecap="round" stroke-linejoin="round" />
+                <path d="M10 21h4" stroke-linecap="round" />
+              </svg>
+            </button>
+
+            <button
+              class="btn btn-primary d-acquire d-icon-btn"
+              :class="'tone-' + (dlMeta.tone || 'idle')"
+              :disabled="acquiring || !dlMeta.canDownload"
+              :title="dlMeta.hint"
+              :aria-label="acquiring ? '搜索中' : '一键下载'"
+              @click="acquire"
+            >
+              <span v-if="acquiring" class="spinner spinner-sm" />
+              <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke-linecap="round" stroke-linejoin="round" />
+                <path d="M4 17v3h16v-3" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -857,14 +898,30 @@ function actorAvatar(a) {
             </div>
             <div class="d-mag-actions">
               <button
-                class="btn btn-sm btn-primary"
+                class="btn btn-sm btn-primary d-mini-icon"
                 :disabled="ptBusy >= 0"
+                :title="ptBusy === i ? '排队中' : '推送下载'"
+                :aria-label="ptBusy === i ? '排队中' : '推送下载'"
                 @click="downloadTorrent(t, i)"
               >
-                {{ ptBusy === i ? '排队中…' : '下载' }}
+                <span v-if="ptBusy === i" class="spinner spinner-sm" />
+                <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M4 17v3h16v-3" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
               </button>
-              <button v-if="t.page_url" class="btn btn-sm btn-ghost" @click="openPage(t.page_url)">
-                站点
+              <button
+                v-if="t.page_url"
+                class="btn btn-sm btn-ghost d-mini-icon"
+                :title="'打开站点页面'"
+                aria-label="打开站点页面"
+                @click="openPage(t.page_url)"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M15 3h6v6" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M10 14L21 3" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
               </button>
             </div>
           </article>
@@ -905,8 +962,18 @@ function actorAvatar(a) {
                   <path d="M4 17v3h16v-3" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
               </button>
-              <button v-if="t.page_url" class="btn btn-sm btn-ghost" @click="openPage(t.page_url)">
-                站点
+              <button
+                v-if="t.page_url"
+                class="btn btn-sm btn-ghost d-mini-icon"
+                :title="'打开站点页面'"
+                aria-label="打开站点页面"
+                @click="openPage(t.page_url)"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M15 3h6v6" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M10 14L21 3" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
               </button>
             </div>
           </article>
@@ -936,47 +1003,22 @@ function actorAvatar(a) {
                   <path d="M4 17v3h16v-3" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
               </button>
-              <button class="btn btn-sm btn-ghost" @click="copyMagnet(m)">复制</button>
+              <button
+                class="btn btn-sm btn-ghost d-mini-icon"
+                :title="'复制磁力链接'"
+                aria-label="复制磁力链接"
+                @click="copyMagnet(m)"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <rect x="9" y="9" width="13" height="13" rx="2" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
             </div>
           </article>
         </div>
       </section>
 
-      <!--
-        主操作条：sticky 吸在抽屉底部，不随内容滚走。
-        飞牛内置窗口比浏览器矮，滚到长图时按钮还在原地。
-      -->
-      <div class="d-actions" role="group" aria-label="主操作">
-        <button
-          class="btn d-sub d-icon-btn"
-          :class="{ 'is-sub': subscribed }"
-          :disabled="subBusy"
-          :title="subscribed ? '已订阅 · 点击取消订阅' : '订阅后定期检查是否有新资源'"
-          :aria-label="subscribed ? '取消订阅' : '订阅'"
-          @click="toggleSub"
-        >
-          <span v-if="subBusy" class="spinner spinner-sm" />
-          <svg v-else viewBox="0 0 24 24" :fill="subscribed ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
-            <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" stroke-linecap="round" stroke-linejoin="round" />
-            <path d="M10 21h4" stroke-linecap="round" />
-          </svg>
-        </button>
-
-        <button
-          class="btn btn-primary d-acquire d-icon-btn"
-          :class="'tone-' + (dlMeta.tone || 'idle')"
-          :disabled="acquiring || !dlMeta.canDownload"
-          :title="dlMeta.hint"
-          :aria-label="acquiring ? '搜索中' : '一键下载'"
-          @click="acquire"
-        >
-          <span v-if="acquiring" class="spinner spinner-sm" />
-          <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke-linecap="round" stroke-linejoin="round" />
-            <path d="M4 17v3h16v-3" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-        </button>
-      </div>
     </div>
   </Sheet>
 
@@ -994,34 +1036,63 @@ function actorAvatar(a) {
   letter-spacing: 0.02em;
 }
 
+/* ---------- 放映厅 Hero（2026-12-17 全新设计）---------- */
 .d-wrap {
   display: flex;
   flex-direction: column;
   gap: 20px;
 }
 
-/* ---------- 顶部：封面 + 资料 ---------- */
-.d-top {
-  display: flex;
-  gap: 14px;
-  align-items: flex-start;
-}
-
 /*
- * 封面：不锁比例、不 cover —— 图源是 DVD 封套展开图，
- * 套固定比例会裁掉大半，看起来像「不是这个番号的图」。
- * 只设宽度，高度随图。
+ * Hero 区：封面放大铺满做背景（模糊+暗化渐变），前景左海报右信息。
+ * 沉浸感来自背景与页面底色的无缝融合——不再有"弹窗里的卡片"感。
  */
+.d-top {
+  position: relative;
+  display: flex;
+  gap: 22px;
+  align-items: flex-end;
+  padding: 26px 26px 22px;
+  border-radius: var(--r-l);
+  overflow: hidden;
+  isolation: isolate;
+}
+/* 背景：封面放大 + 模糊 + 双层暗化渐变 */
+.d-hero-bg {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+}
+.d-hero-bg img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(34px) saturate(0.85);
+  transform: scale(1.25);
+}
+.d-hero-shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--bg-1) 88%, transparent) 0%,
+    color-mix(in srgb, var(--bg-1) 62%, transparent) 55%,
+    color-mix(in srgb, var(--bg-1) 38%, transparent) 100%
+  );
+}
+/* 前景大海报：悬浮卡，阴影托起 */
 .d-cover {
-  width: min(360px, 44vw);
+  width: min(300px, 38vw);
   flex-shrink: 0;
   align-self: flex-start;
   padding: 0;
   min-height: 0;
-  border: 1px solid var(--bd);
+  border: 1px solid var(--bd-2);
   border-radius: var(--r-m);
   overflow: hidden;
   background: var(--bg-2);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.45);
   cursor: zoom-in;
 }
 .d-cover:disabled {
@@ -1047,7 +1118,7 @@ function actorAvatar(a) {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 10px;
 }
 
 .d-title {
@@ -1056,6 +1127,7 @@ function actorAvatar(a) {
   font-weight: 600;
   color: var(--tx-1);
   letter-spacing: 0;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.35);
 }
 
 /* ---------- 译文 ---------- */
@@ -1258,11 +1330,11 @@ function actorAvatar(a) {
   white-space: nowrap;
 }
 .d-tag--on {
-  border-color: rgba(95, 179, 161, 0.45);
+  border-color: rgba(227, 179, 65, 0.45);
   color: var(--verd);
 }
 .d-tag--pt {
-  border-color: rgba(95, 179, 161, 0.5);
+  border-color: rgba(227, 179, 65, 0.5);
   color: var(--verd);
   font-weight: 600;
 }
@@ -1443,16 +1515,18 @@ function actorAvatar(a) {
  * 吸在滚动容器底部：内容滚到哪都看得见。
  * 负外边距让底色铺满抽屉两侧，不露出一条缝。
  */
+/* 主操作条：信息流末尾的通栏按钮组（不悬浮、不遮挡内容） */
 .d-actions {
-  position: sticky;
-  bottom: 0;
-  z-index: 5;
   display: flex;
   gap: 8px;
-  margin: 4px -16px calc(-20px - var(--safe-b));
-  padding: 12px 16px calc(12px + var(--safe-b));
-  background: var(--bg-1);
-  border-top: 1px solid var(--bd);
+  margin-top: 6px;
+}
+.d-actions .d-sub {
+  min-width: 44px;
+}
+.d-actions .d-acquire {
+  flex: 1;
+  min-height: 44px;
 }
 .d-sub {
   flex: 0 0 auto;
@@ -1503,7 +1577,7 @@ function actorAvatar(a) {
  */
 .d-sub.is-sub {
   color: var(--verd);
-  border-color: rgba(95, 179, 161, 0.5);
+  border-color: rgba(227, 179, 65, 0.5);
   background: var(--ac-dim);
 }
 .d-sub:disabled {
@@ -1542,16 +1616,17 @@ function actorAvatar(a) {
   opacity: 0.55;
 }
 
-/* ---------- 手机：封面独占整行 ---------- */
+/* ---------- 手机：Hero 纵排，背景仍融进页面 ---------- */
 @media (max-width: 559px) {
   .d-top {
     flex-direction: column;
     align-items: stretch;
-    gap: 12px;
+    gap: 14px;
+    padding: 18px 14px;
   }
   .d-cover {
-    width: 100%;
-    align-self: stretch;
+    width: min(64vw, 280px);
+    align-self: center;
   }
   .d-info {
     width: 100%;
@@ -1559,123 +1634,9 @@ function actorAvatar(a) {
   .d-title {
     font-size: var(--fs-headline);
   }
+  .d-hero-bg img {
+    filter: blur(26px) saturate(0.85);
+  }
 }
 
-  /* ===== 卡片式重设计（2026-12-16）=====
-   * 纯叠加样式、不动 DOM：桌面铺满后内容限宽居中，
-   * 每个区块成卡片，长图为主视觉，操作条悬浮。 */
-  .d-wrap {
-    width: 100%;
-    max-width: 1180px;
-    margin-inline: auto;
-    gap: 14px;
-  }
-  .d-top,
-  .d-section {
-    background: var(--bg-2);
-    border: 1px solid var(--bd);
-    border-radius: var(--r-l);
-    padding: 14px;
-    box-shadow: var(--sh-1);
-  }
-  /* 区块标题左侧主色竖条：分区更清晰、更有辨识度 */
-  .d-sec-title::before {
-    content: '';
-    display: inline-block;
-    width: 3px;
-    height: 0.95em;
-    margin-right: 7px;
-    border-radius: 2px;
-    background: var(--verd);
-    vertical-align: -1px;
-  }
-  /* 长图主视觉：更高折叠上限 + 顺滑展开/收起动画 */
-  .d-longwrap {
-    transition: max-height 0.42s cubic-bezier(0.32, 0.72, 0, 1);
-  }
-  .d-longwrap.is-collapsed {
-    max-height: 520px;
-  }
-  .d-longfade {
-    transition: opacity var(--t-mid) var(--ease);
-  }
-  /* 剧照：悬停微抬 + 图片轻放大 */
-  .d-preview {
-    transition: transform var(--t-fast) var(--ease),
-      border-color var(--t-fast) var(--ease);
-  }
-  .d-preview:hover {
-    transform: translateY(-2px);
-    border-color: var(--ac-glow);
-  }
-  .d-preview img {
-    transition: transform 0.3s var(--ease);
-  }
-  .d-preview:hover img {
-    transform: scale(1.045);
-  }
-  /* 演员芯片：可点的手感 */
-  .d-actor {
-    transition: border-color var(--t-fast), background var(--t-fast),
-      transform var(--t-fast) var(--ease);
-  }
-  .d-actor:hover {
-    border-color: var(--verd);
-    transform: translateY(-1px);
-  }
-  /* 桌面：主操作条做成悬浮胶囊 */
-  @media (min-width: 768px) {
-    .d-actions {
-      width: min(440px, 62%);
-      margin: 4px auto calc(-20px - var(--safe-b));
-      border: 1px solid var(--bd-2);
-      border-radius: var(--r-xl);
-      box-shadow: var(--sh-2);
-      background: var(--bg-1);
-      background: color-mix(in srgb, var(--bg-1) 90%, transparent);
-      backdrop-filter: blur(12px);
-    }
-  }
-  /* 减少动态偏好：关掉装饰动画 */
-  @media (prefers-reduced-motion: reduce) {
-    .d-longwrap, .d-longfade, .d-preview, .d-preview img, .d-actor {
-      transition: none;
-    }
-  }
-
-  /* ===== 响应式双栏（2026-12-16）=====
-   * 宽屏（≥1100px）：左列=封面/信息/剧照/标签/长图，右列=下载链接。
-   *   下载区独立滚动，不再把整页撑成几屏长。窄屏保持原单栏抽屉。 */
-  @media (min-width: 1100px) {
-    .d-wrap {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-      column-gap: 16px;
-      row-gap: 14px;
-      align-content: start;
-      max-width: 1500px;
-    }
-    /* 左列：顶部信息 + 剧照/标签/长图，按文档流逐行排列 */
-    .d-wrap > .d-top,
-    .d-wrap > .d-section:not(:last-of-type) {
-      grid-column: 1;
-    }
-    /* 右列：下载链接从首行起跨多行，自身内部滚动，不撑长整页 */
-    .d-wrap > .d-section:last-of-type {
-      grid-column: 2;
-      grid-row: 1 / span 20;
-      min-height: 0;
-      max-height: calc(100dvh - 96px);
-      overflow-y: auto;
-      align-self: start;
-    }
-    /* 主操作条放左列底部，取消 sticky（否则横跨两列吸底会挡住右列下载列表） */
-    .d-wrap > .d-actions {
-      grid-column: 1;
-      position: static;
-      width: min(440px, 100%);
-      margin: 4px 0 0;
-      padding: 12px 16px;
-    }
-  }
 </style>

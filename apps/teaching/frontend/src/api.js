@@ -250,6 +250,7 @@ export const api = {
   downloadsResume: (key) => req('/downloads/resume', { method: 'POST', body: { key } }),
   downloadsRemove: (key, deleteFiles = false) =>
     req('/downloads/remove', { method: 'POST', body: { key, delete_files: deleteFiles } }),
+  downloadsClearDeleted: () => req('/downloads/clear-deleted', { method: 'POST', body: {} }),
 
   // PT 广场：跨站浏览最新发布（按番号聚合）
   // 单番号补封面（前端串行队列用，见 composables/coverQueue.js）

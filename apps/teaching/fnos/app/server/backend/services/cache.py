@@ -55,10 +55,6 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 logger = logging.getLogger(__name__)
 
-#: 容量淘汰的白名单目录（相对 DATA_DIR）。
-#: 只承认这三个 —— 其它任何东西（bin/、keys/、*.db）一件都不碰。
-CACHE_SUBDIRS = ("images", "meta", "cache", "detailcache")
-
 #: 默认缓存上限（GB）。原插件也是 1.0，实测长期占用 < 0.3G。
 DEFAULT_MAX_GB = 1.0
 
@@ -73,6 +69,144 @@ DEFAULT_CACHE_ROOT = "/cache"
 
 #: 进程启动时的 CACHE_ROOT，用于「留空恢复默认」时还原部署环境的值。
 _BOOT_CACHE_ROOT = (os.getenv("CACHE_ROOT") or "").strip()
+
+
+def default_root() -> Path:
+    """留空时使用的默认缓存根目录：应用数据目录内的 cache 子目录。
+
+    真机（fnOS）下 TEACHING_DATA_DIR=/vol1/@appdata/teaching，
+    即默认写到 /vol1/@appdata/teaching/cache（连同数据库同卷，重启不丢）。
+    """
+    return data_root() / "cache"
+
+
+_LEGACY_ROOTS = (Path("/cache"), Path("/app/cache"))
+#: 旧布局里散在 DATA_DIR 的缓存分区（一次性迁移来源）
+_LEGACY_SUBDIRS = ("meta", "cache", "detailcache")
+
+#: 目录迁移状态（保存新目录时后台搬迁用）：{"running": bool, "from": str, "to": str, "moved": int, "error": str}
+_migrate_state: dict = {"running": False, "from": "", "to": "", "moved": 0, "error": ""}
+_MIGRATE_LOCK = threading.Lock()
+
+
+def migrate_state() -> dict:
+    """当前目录迁移状态（给设置面板轮询展示）。"""
+    return dict(_migrate_state)
+
+
+def migrate_legacy_subdirs() -> int:
+    """把 DATA_DIR 下散落的旧缓存分区搬进缓存根（一次性）。
+
+    data/meta → <root>/meta，data/detailcache → <root>/detailcache 等。
+    ⚠️ 缓存根默认就是 data/cache——必须跳过「源路径 == 缓存根（或在其下）」，
+    否则会把缓存根搬进自己的子目录（cache/cache 嵌套）。
+    目标同名项保守跳过；搬空的来源目录顺手删掉空壳。
+    返回搬迁项数。
+    """
+    root = configured_root().resolve()
+    data = data_root()
+    moved = 0
+    for name in _LEGACY_SUBDIRS:
+        src = (data / name).resolve()
+        # 源是缓存根本身或缓存根的子目录：跳过（不是散落分区，是规范布局的一部分）
+        if src == root or root in src.parents:
+            continue
+        if not src.is_dir() or not any(src.iterdir()):
+            continue
+        dst = root / name
+        dst.mkdir(parents=True, exist_ok=True)
+        for child in list(src.iterdir()):
+            target = dst / child.name
+            if target.exists():
+                continue
+            shutil.move(str(child), str(target))
+            moved += 1
+        try:
+            src.rmdir()
+        except OSError:
+            pass
+        logger.info(f"旧缓存分区迁移：{src} → {dst}")
+    return moved
+
+
+def migrate_images(src: Path, dst: Path) -> int:
+    """把 src/images 里的内容搬到 dst/images（同名文件保守跳过）。
+
+    返回搬迁项数；失败抛异常由调用方记录。
+    """
+    s = src / "images"
+    d = dst / "images"
+    if not s.is_dir() or not any(s.iterdir()):
+        return 0
+    d.mkdir(parents=True, exist_ok=True)
+    moved = 0
+    for child in list(s.iterdir()):
+        target = d / child.name
+        if target.exists():
+            continue  # 同名已存在：保守跳过，不覆盖
+        shutil.move(str(child), str(target))
+        moved += 1
+    return moved
+
+
+def _run_migrate_async(src: Path, dst: Path) -> None:
+    """后台线程：执行目录搬迁并更新状态（不阻塞保存响应）。"""
+
+    def _job() -> None:
+        with _MIGRATE_LOCK:
+            _migrate_state.update(running=True, moved=0, error="", **{
+                "from": str(src), "to": str(dst),
+            })
+        try:
+            n = migrate_images(src, dst)
+            _migrate_state.update(running=False, moved=n)
+            # 迁移会显著改变占用：清体积缓存，让下一次 stats 重新扫描
+            invalidate_size_cache()
+            logger.info(f"缓存目录迁移完成：{src} → {dst}（{n} 项）")
+        except Exception as exc:  # noqa: BLE001 - 失败保留原数据，状态里报错
+            logger.warning(f"缓存目录迁移失败：{exc}", exc_info=True)
+            invalidate_size_cache()
+            _migrate_state.update(running=False, error=str(exc))
+
+    threading.Thread(target=_job, name="cache-migrate", daemon=True).start()
+
+
+def migrate_legacy_cache() -> str:
+    """把旧部署默认位置（/cache/images）的缓存搬进新默认目录（一次性）。
+
+    触发条件（全部满足才搬）：
+      · 用户没有配置过缓存目录（CACHE_ROOT 未设置）
+      · 旧目录存在且有内容
+      · 新目录尚无 images 子目录（说明没用过新位置，避免覆盖用户数据）
+    搬完旧目录保留为空壳（image_root 的 mkdir 会在新位置重建）。
+    返回给日志/前端的说明文字；不满足条件返回空串。
+    """
+    if (os.getenv("CACHE_ROOT") or "").strip():
+        return ""  # 用户配置了自己的目录，不动
+    new_root = default_root()
+    new_images = new_root / "images"
+    if new_images.is_dir() and any(new_images.iterdir()):
+        return ""  # 新位置已有数据，绝不覆盖
+    for legacy in _LEGACY_ROOTS:
+        old_images = legacy / "images"
+        try:
+            if not old_images.is_dir() or not any(old_images.iterdir()):
+                continue
+            new_images.mkdir(parents=True, exist_ok=True)
+            moved = 0
+            for child in list(old_images.iterdir()):
+                dest = new_images / child.name
+                if dest.exists():
+                    continue  # 同名已存在：保守跳过，不覆盖
+                shutil.move(str(child), str(dest))
+                moved += 1
+            logger.info(f"缓存目录迁移：{old_images} → {new_images}（{moved} 项）")
+            return f"已把旧缓存从 {legacy} 迁到 {new_root}"
+        except Exception:  # noqa: BLE001 - 迁移失败不阻断启动，旧数据仍在原地
+            logger.warning(f"缓存目录迁移失败（{legacy}）：", exc_info=True)
+            return ""
+    return ""
+
 
 #: 单飞锁：同一时刻只允许一个体积扫描在跑
 _SIZE_LOCK = threading.Lock()
@@ -89,13 +223,18 @@ def data_root() -> Path:
 
 
 def configured_root() -> Path:
-    """当前生效的图片缓存根目录（不含 images 子目录）。"""
-    return Path((os.getenv("CACHE_ROOT") or "").strip() or DEFAULT_CACHE_ROOT)
+    """当前生效的缓存根目录（不含 images 子目录）。留空 = data_root/cache。"""
+    return Path((os.getenv("CACHE_ROOT") or "").strip()) if (os.getenv("CACHE_ROOT") or "").strip() else default_root()
 
 
 def effective_root_text() -> str:
-    """给前端展示的当前缓存根目录。"""
+    """给前端展示的当前缓存根目录（实际生效值）。"""
     return str(configured_root())
+
+
+def configured_text() -> str:
+    """用户配置的缓存根（原样）；留空返回空串，供输入框显示。"""
+    return (os.getenv("CACHE_ROOT") or "").strip()
 
 
 def validate_cache_root(value: Any) -> str:
@@ -103,7 +242,7 @@ def validate_cache_root(value: Any) -> str:
     校验并归一用户设置的缓存根目录。
 
     约定：
-      · 空 / None = 恢复默认（部署环境里的 CACHE_ROOT 或 /cache）
+      · 空 / None = 使用应用数据目录内的 cache 默认目录（data_root/cache）
       · 必须是绝对路径，且不能是根目录
       · 路径存在时必须是文件夹；不存在则自动创建
       · 必须可写（真建一个临时文件再删，不用 os.access 猜）
@@ -134,51 +273,46 @@ def validate_cache_root(value: Any) -> str:
 
 
 def set_configured_root(value: Any) -> str:
-    """应用缓存根目录设置（空值恢复进程启动时的部署默认）。"""
+    """应用缓存根目录设置（空值 = 使用应用数据目录内的 cache 默认目录）。"""
     normalized = validate_cache_root(value)
     if normalized:
         os.environ["CACHE_ROOT"] = normalized
-    elif _BOOT_CACHE_ROOT:
-        os.environ["CACHE_ROOT"] = _BOOT_CACHE_ROOT
     else:
+        # 留空即恢复默认：清除覆盖，configured_root 会回落到 default_root
         os.environ.pop("CACHE_ROOT", None)
     return effective_root_text()
 
 
 def image_root() -> Path:
     """
-    图片缓存根目录（默认 /cache/images，可在设置页改）。
+    图片缓存目录：缓存根下的 images 子目录（封面/剧照/长图/演员头像）。
 
-    ⚠️ 2026-12-15：图片缓存从 data/images 迁到这里
-    ------------------------------------------------------------
-    为什么要独立出来：
-      · 图片是纯可再生数据，跟 teaching.db 放同一个卷会抢 IO
-      · 用户可以单独清理/迁移这个目录，不用担心动到数据库
-      · 容量大（几万张封面），不适合混在配置目录里
-
-    设置页的缓存统计仍然把两边都算上，用户看到的数字是完整的。
+    ⚠️ 2026-12-17 起所有缓存类别统一归入缓存根规范分区：
+      <缓存根>/images       封面 / 剧照 / 长图 / 演员头像
+      <缓存根>/detailcache  详情与长图地址缓存
+      <缓存根>/meta         刮削元数据（预留）
+    换缓存根时整个目录树一起迁移，占用统计天然完整。
     """
     return configured_root() / "images"
 
 
+#: 缓存根下的规范分区名（清理白名单，全部相对 configured_root()）
+CACHE_SUBDIRS = ("images", "detailcache", "meta")
+
+
 def cache_roots() -> List[Path]:
     """
-    白名单目录，只返回真实存在的。
+    白名单目录（都在缓存根下规范分区），只返回真实存在的。
 
-    两块来源：
-      · DATA_DIR 下的 images/meta/cache/detailcache（原有的刮削中间产物）
-      · CACHE_ROOT/images（2026-12-15 起的图片缓存，独立挂载）
-    两者都只扫白名单，其它一概不碰。
+    ⚠️ 2026-12-17 起不再扫 DATA_DIR——所有缓存类别都收进缓存根，
+    旧数据由 migrate_legacy_cache / 保存迁移一次性搬入。
     """
+    root = configured_root()
     out: List[Path] = []
-    root = data_root()
     for name in CACHE_SUBDIRS:
         d = root / name
         if d.is_dir():
             out.append(d)
-    img = image_root()
-    if img.is_dir() and img not in out:
-        out.append(img)
     return out
 
 
@@ -252,6 +386,12 @@ def scan_size() -> int:
 
 # 内存里的体积缓存：(时间戳, 字节数)
 _size_cache: Tuple[float, int] = (0.0, 0)
+
+
+def invalidate_size_cache() -> None:
+    """清掉体积缓存（迁移/清理后下次重算，占用数字立即反映新目录）。"""
+    global _size_cache
+    _size_cache = (0.0, 0)
 
 
 def cache_size(force: bool = False) -> int:
@@ -453,9 +593,15 @@ def job_clean(max_gb: Any = None) -> Dict[str, Any]:
 
 
 def stats(max_gb: Any = None, force: bool = False) -> Dict[str, Any]:
-    """给前端的状态快照。"""
+    """给前端的状态快照。
+
+    pending=True 表示这次的 size 还是旧值/0（后台线程正在重算），
+    前端应稍等再拉一次，避免「刚打开显示 0 B，得关了重开才有数」。
+    """
     size = cache_size(force=force)
     limit = limit_bytes(max_gb)
+    stamp, _ = _size_cache
+    pending = bool(_SIZE_SCANNING) or stamp == 0.0
     return {
         "size": size,
         "size_text": size_text(size),
@@ -463,4 +609,5 @@ def stats(max_gb: Any = None, force: bool = False) -> Dict[str, Any]:
         "limit_text": f"{limit_gb(max_gb):g} GB",
         "used_pct": round(size / limit * 100, 1) if limit else 0,
         "roots": [p.name for p in cache_roots()],
+        "pending": pending,
     }

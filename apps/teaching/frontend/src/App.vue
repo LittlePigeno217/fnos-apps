@@ -10,7 +10,7 @@
  * ⚠️ 导航必须是 .app-body 的唯一兄弟节点，且排在它前面 ——
  *    桌面 row 布局下，三个平级节点会被当成三列，内容区被挤没。
  */
-import { ref, computed, onMounted, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { store, bootstrap, toasts, toast, isErrorToast } from './store'
 import { saveSectionScroll, restoreSectionScroll } from './sectionScroll'
 import { api, setToken, apiUrl, UI_HEADER } from './api'
@@ -38,7 +38,7 @@ function onOpenActor(actor) {
   // 详情页的演员对象自带 avatar_url：记下来，演员页首帧就能画头像
   if (name) lastActor.value = { name, avatar: String(actor?.avatar_url || '') }
   detailOpen.value = false
-  tab.value = 'actors'
+  switchTab('actors')
   if (name) focusActor.value = name
 }
 
@@ -79,22 +79,9 @@ const TABS = [
   { k: 'settings', label: '设置' },
 ]
 
-const currentTitle = computed(
-  () => TABS.find((t) => t.k === tab.value)?.label || '下载',
+const currentViewLabel = computed(
+  () => TABS.find((t) => t.k === tab.value)?.label || '教材管理',
 )
-
-/**
- * 顶栏右侧的上下文数字。
- * 只显示「此刻真的知道」的东西，取不到就不显示，不占位。
- */
-const topMeta = computed(() => {
-  const s = store.stats || {}
-  if (tab.value === 'downloads') {
-    return s.downloads ? `${s.downloads} 部` : ''
-  }
-  if (tab.value === 'settings' && store.version) return `v${store.version}`
-  return ''
-})
 
 /* 登录 */
 const loginToken = ref('')
@@ -170,16 +157,30 @@ function openDetail(movie) {
  */
 const mainEl = ref(null)
 
+/** 深链：用 hash（网关 /app/teaching/ 前缀下不能改 path），支持直接访问/刷新/前进后退 */
+function tabFromHash() {
+  const k = location.hash.replace(/^#\/?/, '').split('?')[0]
+  return TABS.some((t) => t.k === k) ? k : ''
+}
 function switchTab(k) {
   if (tab.value === k) return
   saveSectionScroll(tab.value, mainEl.value)
   tab.value = k
+  if (location.hash !== '#' + k) history.pushState(null, '', '#' + k)
   nextTick(() => {
     restoreSectionScroll(k, mainEl.value)
   })
 }
+function onPopState() {
+  const k = tabFromHash()
+  if (k && k !== tab.value) switchTab(k)
+}
 
 onMounted(async () => {
+  // 深链：初始 tab 取 hash（无 hash 保持默认 downloads），并监听前进后退
+  const initial = tabFromHash()
+  if (initial) tab.value = initial
+  window.addEventListener('popstate', onPopState)
   if (store.authed) {
     await bootstrap()
     /*
@@ -192,6 +193,8 @@ onMounted(async () => {
     }
   }
 })
+
+onUnmounted(() => window.removeEventListener('popstate', onPopState))
 </script>
 
 <template>
@@ -237,7 +240,6 @@ onMounted(async () => {
 
     <!-- 导航：手机底部索引条 / 平板图标栏 / 桌面索引栏 -->
     <nav class="tabbar" aria-label="主导航">
-      <div class="brand" aria-hidden="true"></div>
       <button
         v-for="t in TABS"
         :key="t.k"
@@ -254,14 +256,11 @@ onMounted(async () => {
       </button>
     </nav>
 
-    <!-- 内容区：顶栏 + 主内容 -->
+    <!-- 内容区：顶栏已去掉（页名由导航高亮指示，数字在页面内容里），安全区移到 .app-main -->
     <div class="app-body">
-      <header class="topbar">
-        <h1 class="topbar-title">{{ currentTitle }}</h1>
-        <span v-if="topMeta" class="topbar-meta">{{ topMeta }}</span>
-      </header>
-
       <main id="main-content" class="app-main" ref="mainEl">
+        <!-- sr-only 页标题：删顶栏后全站没有 h1，读屏需要结构锚点（视觉零变化） -->
+        <h1 class="sr-only">{{ currentViewLabel }}</h1>
         <!--
           keep-alive 必须包住：否则每次切 Tab 都重新挂载视图，
           已加载的列表和滚动位置全部丢失。
@@ -340,7 +339,7 @@ onMounted(async () => {
   justify-content: center;
   padding: 24px;
   background:
-    radial-gradient(ellipse 70% 50% at 50% -10%, rgba(95, 179, 161, 0.1), transparent 70%),
+    radial-gradient(ellipse 70% 50% at 50% -10%, rgba(227, 179, 65, 0.1), transparent 70%),
     var(--ink);
 }
 

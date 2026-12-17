@@ -126,5 +126,37 @@ class HashLedgerTests(TempDirMixin):
         fake_qb.torrents_info.assert_called_with(limit=dl.DownloadService.QB_LIST_LIMIT)
 
 
+class ClearDeletedTests(TempDirMixin):
+    """「已删除」记录批量清空：只删台账行，不动其它状态。"""
+
+    def setUp(self):
+        super().setUp()
+        self.db = Database(os.path.join(self.tmp, "t.db"))
+        self.svc = dl.DownloadService(self.db)
+
+    def _row(self, key, state):
+        self.db.execute(
+            """INSERT INTO downloads
+               (key, number, title, hash, hash_history, state, created_at, updated_at)
+               VALUES (?,?,?,?,?,?,?,?)""",
+            (key, "N1", "T", "", "", state, "now", "now"),
+        )
+
+    def test_clear_deleted_removes_only_deleted_rows(self):
+        self._row("d1", "deleted")
+        self._row("d2", "deleted")
+        self._row("c1", "completed")
+        res = self.svc.clear_deleted()
+        self.assertEqual(res["cleared"], 2)
+        left = [r["key"] for r in self.db.query("SELECT key FROM downloads")]
+        self.assertEqual(left, ["c1"])
+
+    def test_clear_deleted_noop_without_deleted(self):
+        self._row("c1", "completed")
+        res = self.svc.clear_deleted()
+        self.assertEqual(res["cleared"], 0)
+        self.assertIn("没有", res["message"])
+
+
 if __name__ == "__main__":
     unittest.main()

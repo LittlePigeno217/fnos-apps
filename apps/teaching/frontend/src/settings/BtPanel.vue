@@ -224,11 +224,11 @@ async function test(src) {
         </div>
       </div>
 
-      <button class="btn btn-ghost btn-block" @click="add">+ 添加资源源</button>
+      <button class="btn btn-ghost btn-block" @click="add">+ 添加资源</button>
 
       <div class="actions" data-savebar :class="{ 'dirty-dock': dirty }">
         <button class="btn btn-primary btn-block" :disabled="saving" @click="save">
-          {{ saving ? '保存中…' : '保存' }}
+          {{ saving ? '保存中…' : '保存设置' }}
         </button>
       </div>
     </template>

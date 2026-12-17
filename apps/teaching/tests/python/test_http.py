@@ -174,7 +174,7 @@ class HttpTests(TempDirMixin):
             self.assertEqual(before.status_code, 200)
             data = before.json()["data"]
             self.assertIn("cache_root", data)
-            self.assertEqual(data["default_cache_root"], cache_service.DEFAULT_CACHE_ROOT)
+            self.assertEqual(data["default_cache_root"], str(cache_service.default_root()))
             self.assertTrue(all(os.path.isabs(p) for p in data["roots"]))
 
             target = os.path.join(self.tmp, "my-cache")
@@ -204,8 +204,8 @@ class HttpTests(TempDirMixin):
 
             reset = self.client.post(f"{PREFIX}/api/cache", headers=headers, json={"cache_root": ""})
             self.assertTrue(reset.json()["success"])
-            expected = saved_env or cache_service.DEFAULT_CACHE_ROOT
-            self.assertEqual(reset.json()["data"]["cache_root"], expected)
+            # 新约定：留空返回空串（前端显示"留空"），实际生效目录回落到 default_root
+            self.assertEqual(reset.json()["data"]["cache_root"], "")
         finally:
             if saved_env is None:
                 os.environ.pop("CACHE_ROOT", None)

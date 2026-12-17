@@ -17,23 +17,21 @@ const emit = defineEmits(['open'])
 const period = ref('day')
 const kind = ref('censored')
 const reloading = ref(false)
-const filtersExpanded = ref(false) // 分类栏默认合并一行，点展开才分两行
 const filtersStuck = ref(false) // 滑动时悬浮吸顶状态
 let scrollEl = null
 let lastScrollTop = 0
 let lastScrollTs = 0
 
-/** 题材标签（从搜索页移来）：第一行，来源 /tags */
+/** 题材标签（来源 /tags）：从分类栏移出，经「按题材」入口进入标签云浏览 */
 const tags = ref([])
-const tagsExpanded = ref(false)
-const QUICK_TAG_COUNT = 10 // 收起时横向滚动展示的标签数
-/** 当前标签浏览态：非空时页面显示该标签的影片网格，替代榜单 */
+/** 标签云是否打开：true 时内容区显示全量标签，替代榜单 */
+const tagBrowserOpen = ref(false)
+/** 当前标签浏览态：非空时页面显示该标签的影片网格，优先于标签云 */
 const activeTag = ref('')
 const tagPage = ref(1)
 const tagLoading = ref(false)
 const tagError = ref('')
 const tagResults = ref([])
-const tagListEl = ref(null)
 
 async function loadTags() {
   try {
@@ -44,14 +42,32 @@ async function loadTags() {
   }
 }
 
-const visibleTags = computed(() =>
-  tagsExpanded.value ? tags.value : tags.value.slice(0, QUICK_TAG_COUNT),
-)
+/** 按题材按钮：展开标签云 / 再点收起回榜单（toggle） */
+function toggleTagBrowser() {
+  if (tagBrowserOpen.value) {
+    // 已展开 → 收起回榜单，并清掉标签浏览态
+    activeTag.value = ''
+    tagBrowserOpen.value = false
+    return
+  }
+  // 未展开 → 打开标签云，重置标签选中态
+  activeTag.value = ''
+  tagPage.value = 1
+  tagResults.value = []
+  tagError.value = ''
+  tagLoading.value = false
+  tagBrowserOpen.value = true
+}
+
+/** 关闭标签云：回榜单 */
+function closeTagBrowser() {
+  tagBrowserOpen.value = false
+}
 
 /** 点标签：退出榜单，进入该题材的影片浏览态 */
 async function doTagSearch(tagId, page = 1) {
   if (!tagId) return
-  if (!activeTag.value || tagId !== activeTag.value || page === 1) tagResults.value = []
+  if (tagId !== activeTag.value || page === 1) tagResults.value = []
   activeTag.value = tagId
   tagPage.value = page
   tagLoading.value = true
@@ -73,7 +89,7 @@ function moreTag() {
   doTagSearch(activeTag.value, tagPage.value + 1)
 }
 
-/** 回到榜单 */
+/** 回到上一级：从影片浏览态回标签云；若标签云未开则回榜单 */
 function backToRank() {
   activeTag.value = ''
   tagPage.value = 1
@@ -94,8 +110,7 @@ function onMainScroll() {
   const top = scrollEl.scrollTop
   const delta = top - lastScrollTop
   if (delta > 6 && top > 60) {
-    // 下滑：自动收起分类栏并进入悬浮态
-    filtersExpanded.value = false
+    // 下滑：进入悬浮态
     filtersStuck.value = true
   } else if (delta < -6 && top < 20) {
     // 回顶部：解除悬浮
@@ -316,12 +331,12 @@ onMounted(() => load())
 
 <template>
   <div class="view">
-    <!-- 筛选：第一行周期、第二行类型、第三行题材标签；下滑悬浮吸顶 -->
-    <div class="filters" :class="{ expanded: filtersExpanded, stuck: filtersStuck }">
+    <!-- 筛选：第一行周期、第二行类型；下滑悬浮吸顶 -->
+    <div class="filters" :class="{ stuck: filtersStuck }">
       <div class="filters-inner">
-        <!-- 第一行：周期 -->
+        <!-- 第一组：周期；宽屏时与「类型」并列一行，窄屏自动换行 -->
         <div class="filters-row period-row" role="group" aria-label="榜单周期">
-          <span v-if="!filtersExpanded" class="dim-tag">周期</span>
+          <span class="dim-tag">周期</span>
           <button
             v-for="p in PERIODS"
             :key="p.k"
@@ -333,9 +348,10 @@ onMounted(() => load())
             {{ p.label }}
           </button>
         </div>
-        <!-- 第二行：类型 -->
+        <span class="filters-break" aria-hidden="true"></span>
+        <!-- 第二组：类型 -->
         <div class="filters-row type-row" role="group" aria-label="影片分类">
-          <span v-if="!filtersExpanded" class="dim-tag">类型</span>
+          <span class="dim-tag">类型</span>
           <button
             v-for="k in KINDS"
             :key="k.k"
@@ -347,40 +363,20 @@ onMounted(() => load())
             {{ k.label }}
           </button>
         </div>
-        <!-- 第三行：题材标签 -->
-        <div class="filters-row tag-row" role="group" aria-label="题材标签">
-          <span v-if="!filtersExpanded" class="dim-tag">标签</span>
-          <button
-            v-for="t in visibleTags"
-            :key="t.id"
-            class="chip tag-chip"
-            :class="{ active: activeTag === t.id }"
-            :aria-pressed="activeTag === t.id"
-            @click="doTagSearch(t.id)"
-          >
-            {{ t.name }}
-          </button>
-          <button
-            v-if="tags.length > QUICK_TAG_COUNT"
-            class="chip tagbar-toggle"
-            type="button"
-            :aria-expanded="tagsExpanded"
-            @click.stop="tagsExpanded = !tagsExpanded"
-          >
-            {{ tagsExpanded ? '收起' : `全部 ${tags.length} 个` }}
-          </button>
-        </div>
       </div>
       <button
-        class="filters-toggle"
+        class="tag-entry"
+        :class="{ active: tagBrowserOpen }"
         type="button"
-        :aria-expanded="filtersExpanded"
-        :title="filtersExpanded ? '收起分类' : '展开分类'"
-        @click="filtersExpanded = !filtersExpanded"
+        :title="tagBrowserOpen ? '收起题材，回榜单' : '按题材浏览（' + tags.length + ' 个标签）'"
+        :aria-expanded="tagBrowserOpen"
+        @click="toggleTagBrowser"
       >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" :class="{ flip: filtersExpanded }">
-          <path d="M6 9l6 6 6-6" stroke-linecap="round" stroke-linejoin="round" />
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L4 14V4h10l6.6 6.6a2 2 0 0 1 0 2.8z" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M9 9h.01" stroke-linecap="round" />
         </svg>
+        <span>{{ tagBrowserOpen ? '收起' : '按题材' }}</span>
       </button>
       <button
         class="reload"
@@ -396,10 +392,10 @@ onMounted(() => load())
       </button>
     </div>
 
-    <!-- 标签浏览态：返回按钮 + 结果说明 -->
+    <!-- 标签浏览态（已选中某个题材）：返回按钮 + 影片网格 -->
     <template v-if="activeTag">
       <div class="tag-head">
-        <button class="btn btn-sm btn-ghost" @click="backToRank">← 返回榜单</button>
+        <button class="btn btn-sm btn-ghost" @click="backToRank">← 返回</button>
         <p class="view-note">{{ activeTagName }}，共 {{ tagResults.length }} 部</p>
       </div>
       <div v-if="tagLoading" class="grid" aria-busy="true" aria-label="正在加载标签影片">
@@ -431,6 +427,28 @@ onMounted(() => load())
       <div v-if="!tagLoading && tagResults.length" class="tag-more">
         <button class="btn btn-ghost" :disabled="tagLoading" @click="moreTag">
           加载更多
+        </button>
+      </div>
+    </template>
+
+    <!-- 标签云（按题材入口，未选中题材）：返回榜单 + 全量标签 -->
+    <template v-else-if="tagBrowserOpen">
+      <div class="tag-head">
+        <button class="btn btn-sm btn-ghost" @click="closeTagBrowser">← 返回榜单</button>
+        <p class="view-note">按题材浏览，共 {{ tags.length }} 个标签</p>
+      </div>
+      <div v-if="!tags.length" class="loading-row">
+        <span class="spinner"></span>
+        <span>读取标签…</span>
+      </div>
+      <div v-else class="tag-cloud">
+        <button
+          v-for="t in tags"
+          :key="t.id"
+          class="chip tag-cloud-chip"
+          @click="doTagSearch(t.id)"
+        >
+          {{ t.name }}
         </button>
       </div>
     </template>
@@ -486,10 +504,10 @@ onMounted(() => load())
 
 <style scoped>
 .view {
-  padding: 8px 16px 0;
+  padding: 12px 16px 32px;
 }
 
-/* ---------- 筛选：第一行题材标签、第二行周期+类型；下滑悬浮吸顶 ---------- */
+/* ---------- 筛选：第一行周期、第二行类型；下滑悬浮吸顶 ---------- */
 .filters {
   position: sticky;
   top: 0;
@@ -501,7 +519,7 @@ onMounted(() => load())
   padding: 4px 0;
   transition: padding var(--t-fast) var(--ease);
 }
-/* 悬浮态：玻璃底 + 发丝线，和搜索页标签栏一致 */
+/* 悬浮态：玻璃底 + 发丝线 */
 .filters.stuck {
   margin-inline: -16px;
   padding: 8px 16px;
@@ -517,38 +535,38 @@ onMounted(() => load())
   flex: 1;
   min-width: 0;
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 7px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   overflow: hidden;
+  padding-left: 13px; /* 与各页卡片内文字左边界对齐（统一内容起点） */
 }
 .filters-row {
   display: flex;
   flex: none;
-  gap: 6px;
+  gap: 8px; /* 触控目标间距 ≥8px（WCAG 准则） */
   align-items: center;
+}
+/* 组间分隔竖线：宽屏两组并列时显示；窄屏换行布局不显示 */
+.filters-break {
+  flex: none;
+  align-self: center;
+  width: 1px;
+  height: 16px;
+  background: var(--bd-2);
+}
+@media (max-width: 899px) {
+  .filters-break { display: none; }
 }
 .filters-row > * {
   scroll-snap-align: start;
 }
-/* 第一行：周期（固定不滚动） */
-/* 第二行：类型，窄屏横向滚动 */
+/* 类型行：窄屏横向滚动 */
 .filters-row.type-row {
   overflow-x: auto;
   scrollbar-width: none;
 }
 .filters-row.type-row::-webkit-scrollbar { display: none; }
-/* 第三行：标签，窄屏横向滚动；展开后换行铺开 */
-.filters-row.tag-row {
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.filters-row.tag-row::-webkit-scrollbar { display: none; }
-.filters.expanded .filters-row.tag-row,
-.filters:has(.tagbar-toggle[aria-expanded="true"]) .filters-row.tag-row {
-  flex-wrap: wrap;
-  overflow-x: visible;
-}
 /* 收起态的维度标签 + 分隔 */
 .dim-tag {
   flex: none;
@@ -563,46 +581,43 @@ onMounted(() => load())
   background: var(--bd-2);
   margin: 0 2px;
 }
-/* 「全部 N 个」展开标签按钮 */
-.tagbar-toggle {
-  color: var(--verd);
-  border-color: rgba(95, 179, 161, 0.4);
-  font-weight: 600;
-}
-.tagbar-toggle:hover {
-  background: var(--ac-dim);
-}
-/* 展开/收起按钮 */
-.filters-toggle {
+/* 「按题材」入口按钮：金边胶囊，与刷新并排 */
+.tag-entry {
   flex: none;
-  width: 30px;
-  height: 30px;
-  min-height: 30px;
-  margin-left: auto;
+  align-self: flex-start; /* 与刷新按钮同贴顶对齐，避免两按钮高低错开 */
   display: flex;
   align-items: center;
-  justify-content: center;
-  border: 1px solid var(--bd);
+  gap: 4px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--ac);
   border-radius: var(--r-full);
-  background: var(--bg-2);
-  color: var(--tx-3);
+  background: var(--ac-dim);
+  color: var(--ac);
+  font-size: var(--fs-caption1);
+  font-weight: 600;
   cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
-.filters-toggle svg {
-  width: 15px;
-  height: 15px;
-  transition: transform var(--t-fast) var(--ease);
+.tag-entry:hover,
+.tag-entry.active {
+  background: var(--ac);
+  color: var(--ink);
 }
-.filters-toggle svg.flip { transform: rotate(180deg); }
+.tag-entry svg {
+  width: 14px;
+  height: 14px;
+}
 @media (prefers-reduced-motion: reduce) {
-  .filters-toggle svg { transition: none; }
+  .tag-entry { transition: none; }
 }
 
 .reload {
   flex: none;
-  width: 30px;
-  height: 30px;
-  min-height: 30px;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
   border-radius: var(--r-s);
   border: 1px solid var(--bd);
   background: transparent;
@@ -661,28 +676,33 @@ onMounted(() => load())
 .tag-more .btn {
   min-width: 132px;
 }
+/* 标签云：全量题材标签，流式排布 */
+.tag-cloud {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 0 16px;
+}
+.tag-cloud-chip {
+  padding: 7px 14px;
+  font-size: var(--fs-subhead);
+}
 
-/* ---------- 网格 ---------- */
+/* ---------- 网格：与广场同款（auto-fill 自适应列宽 + 统一间距） ---------- */
 .grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
   gap: 14px 10px;
 }
-
-@media (min-width: 560px) {
+@media (min-width: 768px) {
   .grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
+    gap: 22px 14px;
   }
 }
-@media (min-width: 900px) {
+@media (max-width: 360px) {
   .grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 16px 12px;
-  }
-}
-@media (min-width: 1300px) {
-  .grid {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
   }
 }
 
@@ -706,10 +726,14 @@ onMounted(() => load())
 
 
 @media (pointer: coarse) {
+  /* 舒适型：触屏命中区直接 44px，与分类栏胶囊一致 */
+  .tag-entry,
   .reload {
-    min-width: var(--touch-min);
-    min-height: var(--touch-min);
-    box-sizing: border-box;
+    height: 44px;
+    min-height: 44px;
+  }
+  .reload {
+    width: 44px;
   }
 }
 </style>

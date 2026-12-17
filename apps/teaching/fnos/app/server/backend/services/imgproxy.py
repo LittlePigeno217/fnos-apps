@@ -22,6 +22,8 @@ import urllib.request
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from . import cache as _cache_svc
+
 logger = logging.getLogger(__name__)
 
 #: 回源并发上限（照原插件 v1.1.5 默认值 8）。
@@ -475,9 +477,10 @@ def safe_actor(name: str) -> str:
 
 
 def cache_root() -> Optional[Path]:
-    """图片缓存根目录（挂载点 /cache）。不可用返回 None。"""
+    """图片缓存根目录（与设置页「缓存目录」配置同源；留空 = data/cache）。不可用返回 None。"""
     try:
-        root = Path(os.environ.get("CACHE_ROOT") or "/cache") / "images"
+        # 统一走 cache service：配置后用它，留空时用 data_root/cache
+        root = _cache_svc.configured_root() / "images"
         root.mkdir(parents=True, exist_ok=True)
         return root
     except Exception:

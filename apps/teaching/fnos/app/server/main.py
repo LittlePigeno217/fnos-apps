@@ -376,6 +376,10 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
         path = strip_app_prefix(request.url.path).rstrip("/") or "/"
         if path == "/api/health":
             return await call_next(request)
+        # ⚠️ 匿名图片端点豁免：/api/img、/api/actor-img 挂在 public_router（无鉴权），
+        # <img> 标签无法带 Authorization 头。安全性由 imgproxy 的 host 白名单保证。
+        if path in ("/api/img", "/api/actor-img"):
+            return await call_next(request)
         # 原版契约路由自带 Depends(require_auth)：网关身份（x-trim-userid）与
         # 同源 UI 头由 backend/auth.py 一并放行，这里只保留 Bearer 兜底。
         if path.startswith("/api/") and not (

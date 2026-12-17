@@ -115,6 +115,48 @@ function canRemove(it) {
   return it.state !== 'deleted'
 }
 
+/* 「已删除」记录：可单条清除，也可整个分页清空（只删台账行，不动文件） */
+const purgeOpen = ref(false)
+const purgeItem = ref(null)
+const clearOpen = ref(false)
+const clearing = ref(false)
+
+function askPurge(it) {
+  purgeItem.value = it
+  purgeOpen.value = true
+}
+
+async function doPurge() {
+  const it = purgeItem.value
+  if (!it) return
+  busy.value = it.key
+  try {
+    const d = await api.downloadsRemove(it.key, false)
+    toast(d?.message || '已清除记录', 'ok')
+    purgeOpen.value = false
+    await load(true)
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function doClearDeleted() {
+  if (clearing.value) return
+  clearing.value = true
+  try {
+    const d = await api.downloadsClearDeleted()
+    toast(d?.message || '已清空', 'ok')
+    clearOpen.value = false
+    await load(true)
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    clearing.value = false
+  }
+}
+
 const imgFailed = ref({})
 function onImgError(key) {
   imgFailed.value = { ...imgFailed.value, [key]: true }
@@ -215,6 +257,11 @@ function fmtSize(b) {
       </button>
     </div>
 
+    <div v-if="tab === 'deleted' && counts.deleted" class="deleted-bar">
+      <span class="deleted-note">{{ counts.deleted }} 条已删除记录</span>
+      <button class="btn btn-sm btn-ghost" @click="clearOpen = true">清空已删除</button>
+    </div>
+
     <div v-if="loading && !items.length" class="loading-row">
       <span class="spinner"></span><span>读取台账…</span>
     </div>
@@ -244,69 +291,86 @@ function fmtSize(b) {
             <span>{{ (it.number || '?').slice(0, 2) }}</span>
           </div>
 
+          <!-- 状态徽标：左上角，与广场角标同语言 -->
           <span class="card-state" :class="stateClass(it.state)">
             {{ stateLabel(it.state) }}
           </span>
 
-          <div v-if="showProgress(it)" class="card-prog">
-            <div class="prog-track">
-              <div
-                class="prog-fill"
-                :class="{ 'is-paused': it.state === 'paused' }"
-                :style="{ width: pct(it) + '%' }"
-              ></div>
+          <!-- 底部信息浮层：与广场海报同款（渐变底 + 白字），信息全叠在海报上 -->
+          <div class="card-overlay">
+            <div v-if="showProgress(it)" class="card-prog">
+              <div class="prog-track">
+                <div
+                  class="prog-fill"
+                  :class="{ 'is-paused': it.state === 'paused' }"
+                  :style="{ width: pct(it) + '%' }"
+                ></div>
+              </div>
+              <span class="prog-text">{{ pct(it) }}%</span>
             </div>
-            <span class="prog-text">{{ pct(it) }}%</span>
+
+            <p class="card-num">{{ it.number || '—' }}</p>
+            <p class="card-title clamp-2">{{ it.title }}</p>
+
+            <div class="card-foot">
+              <span class="card-meta">
+                <span class="mono">{{ fmtSize(it.size) }}</span>
+                <span v-if="it.downloader" class="card-src">{{ it.downloader }}</span>
+              </span>
+
+              <span class="card-acts">
+                <button
+                  v-if="canPause(it)"
+                  class="act"
+                  :disabled="busy === it.key"
+                  aria-label="暂停"
+                  title="暂停"
+                  @click="doPause(it)"
+                >
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <rect x="7" y="5" width="3.5" height="14" rx="1" />
+                    <rect x="13.5" y="5" width="3.5" height="14" rx="1" />
+                  </svg>
+                </button>
+                <button
+                  v-if="canResume(it)"
+                  class="act is-primary"
+                  :disabled="busy === it.key"
+                  aria-label="开始下载"
+                  title="开始"
+                  @click="doResume(it)"
+                >
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M8 5.5l10 6.5-10 6.5z" />
+                  </svg>
+                </button>
+                <button
+                  v-if="canRemove(it)"
+                  class="act is-danger"
+                  :disabled="busy === it.key"
+                  aria-label="删除任务"
+                  title="删除"
+                  @click="askRemove(it)"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                    <path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </button>
+                <button
+                  v-if="it.state === 'deleted'"
+                  class="act is-danger"
+                  :disabled="busy === it.key"
+                  aria-label="清除这条记录"
+                  title="清除记录"
+                  @click="askPurge(it)"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                    <path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </button>
+              </span>
+            </div>
           </div>
-        </div>
-
-        <div class="card-body">
-          <p class="card-num">{{ it.number || '—' }}</p>
-          <p class="card-title clamp-2">{{ it.title }}</p>
-          <p class="card-meta">
-            <span class="mono">{{ fmtSize(it.size) }}</span>
-            <span v-if="it.downloader" class="card-src">{{ it.downloader }}</span>
-          </p>
-        </div>
-
-        <div class="card-acts">
-          <button
-            v-if="canPause(it)"
-            class="act"
-            :disabled="busy === it.key"
-            aria-label="暂停"
-            title="暂停"
-            @click="doPause(it)"
-          >
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <rect x="7" y="5" width="3.5" height="14" rx="1" />
-              <rect x="13.5" y="5" width="3.5" height="14" rx="1" />
-            </svg>
-          </button>
-          <button
-            v-if="canResume(it)"
-            class="act is-primary"
-            :disabled="busy === it.key"
-            aria-label="开始下载"
-            title="开始"
-            @click="doResume(it)"
-          >
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M8 5.5l10 6.5-10 6.5z" />
-            </svg>
-          </button>
-          <button
-            v-if="canRemove(it)"
-            class="act is-danger"
-            :disabled="busy === it.key"
-            aria-label="删除任务"
-            title="删除"
-            @click="askRemove(it)"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
-              <path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-          </button>
         </div>
       </li>
     </ul>
@@ -330,18 +394,41 @@ function fmtSize(b) {
         <span>同时删除文件</span>
       </label>
     </ConfirmDialog>
+
+    <ConfirmDialog
+      v-model="purgeOpen"
+      title="清除记录"
+      :message="`从下载记录里清除 ${purgeItem?.number || ''} 这条？`"
+      detail="只是把这条已删除的记录从列表里去掉，不动任何文件。"
+      confirm-text="清除"
+      danger
+      :loading="!!busy"
+      @confirm="doPurge"
+    />
+
+    <ConfirmDialog
+      v-model="clearOpen"
+      title="清空已删除"
+      :message="`清空全部 ${counts.deleted} 条已删除记录？`"
+      detail="只清下载记录，不动文件和下载器。"
+      confirm-text="清空"
+      danger
+      :loading="clearing"
+      @confirm="doClearDeleted"
+    />
   </div>
 </template>
 
 <style scoped>
 .view {
-  padding: 8px 16px 0;
+  padding: 12px 16px 32px;
 }
 
 .tabs {
   display: flex;
-  gap: 6px;
+  gap: 8px; /* 触控目标间距 ≥8px */
   margin-bottom: 16px;
+  padding-left: 13px; /* 与各页卡片内文字左边界对齐（统一内容起点） */
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -352,37 +439,59 @@ function fmtSize(b) {
 .tab-n {
   font-family: var(--font-code);
   font-size: var(--fs-caption2);
-  opacity: 0.75;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: var(--r-full);
+  background: var(--bg-3);
+  color: var(--tx-2);
+  line-height: 15px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.chip.active .tab-n {
+  background: rgba(12, 10, 9, 0.22);
+  color: var(--ink);
 }
 
-/* ================= 卡片网格 ================= */
+/* 「已删除」分页的批量清空条 */
+.deleted-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: -6px 0 12px;
+  padding-left: 13px; /* 与 tabs 内容起点对齐 */
+}
+.deleted-note {
+  font-size: var(--fs-caption1);
+  color: var(--tx-3);
+}
+
+/* ================= 卡片网格（对齐广场海报：126px / 138px / 104px，浮层融合） ================= */
 .dl-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 16px 12px;
+  grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+  gap: 14px 10px;
   list-style: none;
   padding: 0;
   margin: 0;
 }
 
 .dl-card {
-  display: flex;
-  flex-direction: column;
-  background: var(--bg-2);
-  border: 1px solid var(--bd);
+  min-width: 0;
   border-radius: var(--r-m);
   overflow: hidden;
+  background: var(--bg-2);
+  border: 1px solid var(--bd);
 }
 
-/* 封面：377/538 竖版 + 贴右裁切（取封套展开图的右半边） */
+/* 封面：377/538 竖版 + 贴右裁切（同广场 .pt-cover） */
 .card-poster {
   position: relative;
   aspect-ratio: 377 / 538;
   background: var(--bg-3);
   overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: block;
 }
 
 .card-poster img {
@@ -406,49 +515,54 @@ function fmtSize(b) {
   letter-spacing: 1px;
 }
 
-/* 状态徽标：叠在封面上，深色衬底保证任何图上都能看清 */
+/* 状态徽标：左上角，与广场角标同语言（玻璃深底 + 小字） */
 .card-state {
   position: absolute;
-  top: 6px;
-  right: 6px;
-  font-size: var(--fs-caption2);
-  padding: 2px 7px;
-  border-radius: var(--r-s);
+  top: 5px;
+  left: 5px;
+  z-index: 2;
+  padding: 1px 4px;
+  font-size: 9px;
   font-weight: 600;
+  line-height: 1.5;
+  border-radius: var(--r-s);
   background: rgba(6, 8, 10, 0.72);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  color: #fff;
 }
-.st-ok {
-  color: var(--ok);
-}
-.st-err {
-  color: var(--err);
-}
-.st-run {
-  color: var(--verd);
-}
-.st-paused {
-  color: var(--lamp);
-}
+/* 徽标永远压在深色玻璃底上，用浅色字（不跟主题 token 变暗） */
+.st-ok { color: #7fdca2; }
+.st-err { color: #ff9298; }
+.st-run { color: var(--verd); }
+.st-paused { color: #f0b072; }
 .st-gone,
-.st-idle {
-  color: var(--tx-3);
-}
+.st-idle { color: rgba(255, 255, 255, 0.82); }
 
-/* 封面底部进度条 */
-.card-prog {
+/* 底部信息浮层：与广场 .pt-overlay 同款渐变 + 白字 */
+.card-overlay {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
+  z-index: 1;
+  padding: 20px 6px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: linear-gradient(
+    to top,
+    rgba(4, 5, 7, 0.94) 0%,
+    rgba(4, 5, 7, 0.78) 42%,
+    transparent 100%
+  );
+}
+
+/* 进度条：浮层最上方 */
+.card-prog {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 7px;
-  background: linear-gradient(transparent, rgba(6, 8, 10, 0.78));
+  margin-bottom: 3px;
 }
-
 .prog-track {
   flex: 1;
   height: 3px;
@@ -456,18 +570,15 @@ function fmtSize(b) {
   border-radius: 2px;
   overflow: hidden;
 }
-
 .prog-fill {
   height: 100%;
   background: var(--verd);
   border-radius: 2px;
   transition: width 0.4s var(--ease);
 }
-
 .prog-fill.is-paused {
   background: rgba(255, 255, 255, 0.5);
 }
-
 .prog-text {
   flex: 0 0 auto;
   font-family: var(--font-code);
@@ -476,68 +587,81 @@ function fmtSize(b) {
   color: #fff;
 }
 
-/* 卡片信息 */
-.card-body {
-  padding: 9px 10px 0;
-  flex: 1;
-  min-width: 0;
-}
-
+/* 番号：白字压在海报上（与广场 .pt-num 同语言） */
 .card-num {
   font-family: var(--font-code);
   font-variant-numeric: tabular-nums;
-  font-size: var(--fs-footnote);
-  font-weight: 600;
-  color: var(--verd);
-  margin-bottom: 4px;
+  font-size: var(--fs-caption1);
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .card-title {
-  font-size: var(--fs-caption2);
-  line-height: 1.45;
-  color: var(--tx-3);
-  min-height: 2.9em;
-  margin-bottom: 6px;
+  font-size: 10px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.82);
 }
 
+/* 浮层末行：规格 + 操作键（与广场 .pt-foot-row 同型） */
+.card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 3px;
+}
 .card-meta {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: var(--fs-caption2);
-  color: var(--tx-4);
-  padding-bottom: 8px;
+  gap: 4px;
+  min-width: 0;
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.88);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
-
 .card-src {
-  padding: 0 5px;
+  padding: 0 4px;
   border-radius: var(--r-s);
-  background: var(--bg-3);
+  background: rgba(255, 255, 255, 0.16);
   white-space: nowrap;
 }
-
-/* 操作行 */
 .card-acts {
   display: flex;
-  border-top: 1px solid var(--bd);
+  align-items: center;
+  gap: 4px;
+  flex: none;
 }
 
+/* 操作键：海报浮层上的小玻璃键（同广场 .pt-dl-btn） */
 .act {
-  flex: 1;
-  min-height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  min-height: 24px;
+  height: 24px;
   padding: 0;
-  color: var(--tx-3);
-  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: var(--r-s);
+  background: rgba(0, 0, 0, 0.18);
+  color: rgba(255, 255, 255, 0.75);
+  cursor: pointer;
+}
+.act:hover {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.5);
+  background: rgba(0, 0, 0, 0.32);
 }
 .act svg {
-  width: 16px;
-  height: 16px;
-}
-.act:active {
-  background: var(--bg-3);
+  width: 13px;
+  height: 13px;
+  display: block;
 }
 .act:disabled {
   opacity: 0.4;
@@ -547,7 +671,41 @@ function fmtSize(b) {
   color: var(--verd);
 }
 .act.is-danger {
-  color: var(--err);
+  color: #ff9298;
+}
+
+/* 触屏：伪元素把命中区扩到 44px（同广场下载键做法） */
+@media (pointer: coarse) {
+  .act {
+    position: relative;
+  }
+  .act::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: var(--touch-min);
+    height: var(--touch-min);
+    transform: translate(-50%, -50%);
+  }
+}
+
+/* 断点：与广场 .pt-grid 完全一致 */
+@media (min-width: 768px) {
+  .dl-grid {
+    grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
+    gap: 22px 14px;
+  }
+}
+@media (max-width: 420px) {
+  .dl-grid {
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  }
+}
+@media (max-width: 360px) {
+  .dl-grid {
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  }
 }
 
 .opt-row {

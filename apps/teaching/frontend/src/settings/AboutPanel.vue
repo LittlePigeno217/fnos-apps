@@ -51,6 +51,17 @@ const dlStat = computed(() => {
   return c
 })
 
+/**
+ * JavDB 状态：按真实登录态判断。
+ * ⚠️ 不能用 available —— 它只代表命令行二进制在不在，网页登录正常时也是 false。
+ */
+const javdbState = computed(() => {
+  const j = info.value.javdb || {}
+  if (j.banned) return { text: '封禁中', cls: 'badge-warn' }
+  if (j.auth?.ok) return { text: '已登录', cls: 'badge-ok' }
+  return { text: '未登录', cls: 'badge-warn' }
+})
+
 onMounted(async () => {
   const [boot, siteList, dlList, dloads] = await Promise.allSettled([
     api.bootstrap(),
@@ -101,9 +112,7 @@ onMounted(async () => {
         </div>
         <div class="row">
           <span class="row-label">JavDB</span>
-          <span class="badge" :class="info.javdb?.available ? 'badge-ok' : 'badge-warn'">
-            {{ info.javdb?.available ? '可用' : '不可用' }}
-          </span>
+          <span class="badge" :class="javdbState.cls">{{ javdbState.text }}</span>
         </div>
       </div>
     </div>

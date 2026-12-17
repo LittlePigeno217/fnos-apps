@@ -429,19 +429,15 @@ function openFilm(m) {
             <span v-if="m.cnsub" class="wk-badge">中字</span>
 
             <span class="wk-foot">
-              <span class="wk-num">{{ m.number }}</span>
+              <span class="wk-title clamp-2">{{ m.title || m.number }}</span>
+              <span class="wk-num-row">
+                <span class="wk-num">{{ m.number }}</span>
+                <span v-if="m.date" class="wk-date">{{ m.date }}</span>
+              </span>
             </span>
-          </span>
-
-          <span class="wk-body">
-            <span class="wk-title clamp-2">{{ m.title || m.number }}</span>
-            <span class="wk-meta">
-              <span v-if="m.date">{{ m.date }}</span>
-              <span class="wk-mag">{{ m.magnets || 0 }} 磁力</span>
             </span>
-          </span>
-        </button>
-      </div>
+            </button>
+            </div>
 
       <button v-if="worksHasMore" class="btn btn-ghost av-more" :disabled="worksLoading" @click="loadMore">
         <span v-if="worksLoading" class="spinner spinner-sm" />
@@ -470,14 +466,17 @@ function openFilm(m) {
 
       <template v-else>
         <div class="av-toolbar">
+          <label class="av-search">
+            <span class="sr-only">搜索演员</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="M20 20l-4-4" stroke-linecap="round" />
+            </svg>
+            <input v-model="keyword" type="search" class="input" placeholder="搜索演员" enterkeyhint="search" />
+          </label>
           <span class="av-count">{{ favs.length }} 位</span>
           <button class="btn btn-sm btn-ghost" @click="openPicker">添加演员</button>
         </div>
-
-        <label class="av-search">
-          <span class="sr-only">搜索演员</span>
-          <input v-model="keyword" type="search" class="input" placeholder="搜索演员" />
-        </label>
 
         <div v-if="!filtered.length" class="empty">
           <p class="empty-title">没有匹配的演员</p>
@@ -668,7 +667,7 @@ function openFilm(m) {
   font-weight: 600;
 }
 .av-fav.is-on {
-  border-color: rgba(95, 179, 161, 0.5);
+  border-color: rgba(227, 179, 65, 0.5);
   background: var(--ac-dim);
   color: var(--verd);
 }
@@ -744,20 +743,50 @@ function openFilm(m) {
 }
 
 /* ---------- 收藏列表 ---------- */
+/* 吸顶工具栏：搜索框居中占满，右侧计数 + 添加按钮 */
 .av-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  margin-bottom: 10px;
+  gap: 8px;
+  margin: 0 -16px 12px;
+  padding: 8px 16px;
+  background: var(--glass-1);
+  backdrop-filter: saturate(140%) blur(16px);
+  -webkit-backdrop-filter: saturate(140%) blur(16px);
+  border-bottom: 1px solid var(--bd);
+}
+.av-search {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin: 0;
+}
+.av-search svg {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 15px;
+  height: 15px;
+  color: var(--tx-4);
+  pointer-events: none;
+}
+.av-search .input {
+  width: 100%;
+  padding-left: 33px;
+  height: 34px;
 }
 .av-count {
+  flex: none;
   font-family: var(--font-code);
   font-size: var(--fs-footnote);
   color: var(--tx-3);
-}
-.av-search {
-  display: block;
-  margin-bottom: 16px;
+  white-space: nowrap;
 }
 
 .av-grid {
@@ -817,15 +846,27 @@ function openFilm(m) {
   position: absolute;
   top: -3px;
   right: -3px;
-  width: 22px;
-  height: 22px;
-  min-height: 22px;
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
   border-radius: 50%;
   background: var(--bg-3);
   border: 1px solid var(--bd-2);
   color: var(--tx-3);
   opacity: 0;
   transition: opacity var(--t-fast), color var(--t-fast);
+}
+/* 舒适型：视觉保持小叉，触屏命中区扩到 44px */
+@media (pointer: coarse) {
+  .av-del::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 44px;
+    height: 44px;
+    transform: translate(-50%, -50%);
+  }
 }
 .av-del svg {
   width: 12px;
@@ -848,8 +889,8 @@ function openFilm(m) {
 /* ---------- 作品网格 ---------- */
 .works {
   display: grid;
-  gap: 14px;
-  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 14px 10px; /* 与广场海报网格同款（行 14 / 列 10） */
+  grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
 }
 .work {
   display: flex;
@@ -908,8 +949,30 @@ function openFilm(m) {
   left: 0;
   right: 0;
   bottom: 0;
-  padding: 16px 7px 6px;
-  background: linear-gradient(to top, rgba(6, 8, 10, 0.86), transparent);
+  padding: 24px 7px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: linear-gradient(to top, rgba(6, 8, 10, 0.94) 30%, transparent);
+}
+/* 融合式标题：白字压在海报渐变上（与广场/发现海报同语言） */
+.wk-foot .wk-title {
+  font-size: var(--fs-caption1);
+  line-height: 1.35;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+.wk-num-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.wk-date {
+  font-family: var(--font-code);
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.75);
+  font-variant-numeric: tabular-nums;
 }
 .wk-num {
   font-family: var(--font-code);
@@ -919,27 +982,10 @@ function openFilm(m) {
   color: #fff;
   letter-spacing: 0.02em;
 }
-.wk-body {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 9px 9px;
-}
 .wk-title {
   font-size: var(--fs-caption1);
   line-height: 1.4;
   color: var(--tx-2);
-}
-.wk-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-family: var(--font-code);
-  font-size: var(--fs-caption2);
-  color: var(--tx-4);
-}
-.wk-mag {
-  color: var(--verd);
 }
 
 .av-more {
@@ -994,13 +1040,13 @@ function openFilm(m) {
 }
 .pk-kinds {
   display: flex;
-  gap: 6px;
+  gap: 8px; /* 触控目标间距 ≥8px */
   padding: 0 16px;
   flex: none;
 }
 .pk-kind {
   flex: 1;
-  min-height: 22px;
+  min-height: 32px;
   padding: 0 8px;
   border: 1px solid var(--bd);
   border-radius: var(--r-full); /* 胶囊 */
@@ -1012,17 +1058,17 @@ function openFilm(m) {
 }
 .pk-kind.on {
   background: var(--ac-dim);
-  border-color: rgba(95, 179, 161, 0.5);
+  border-color: rgba(227, 179, 65, 0.5);
   color: var(--verd);
   font-weight: 600;
 }
 .pk-kind:disabled {
   opacity: 0.5;
 }
-/* 触屏命中区：桌面 22px，coarse 抬到 32px（手机端紧凑） */
+/* 舒适型：触屏命中区 44px */
 @media (pointer: coarse) {
   .pk-kind {
-    min-height: 32px;
+    min-height: 44px;
     box-sizing: border-box;
   }
 }
@@ -1068,7 +1114,7 @@ function openFilm(m) {
   min-height: 26px;
   padding: 0;
   border-radius: 50%;
-  border: 1px solid rgba(95, 179, 161, 0.6);
+  border: 1px solid rgba(227, 179, 65, 0.6);
   background: transparent;
   color: var(--verd);
   font-size: 14px;
@@ -1108,13 +1154,14 @@ function openFilm(m) {
 /* ---------- 响应式 ---------- */
 @media (min-width: 768px) {
   .actors-view {
-    padding: 16px 0 32px;
+    padding: 12px 16px 32px; /* 与全站统一（勿清零左右） */
   }
   .av-grid {
     grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
   }
   .works {
-    grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+    gap: 22px 14px; /* 桌面档与广场同款 */
+    grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
   }
   .pk {
     max-height: 90dvh;
@@ -1129,7 +1176,7 @@ function openFilm(m) {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .works {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
   }
 }
 

@@ -494,7 +494,8 @@ onMounted(load)
   overflow: hidden;
 }
 .sched.on {
-  border-color: rgba(95, 179, 161, 0.4);
+  border-color: var(--ac-dim-strong);
+  box-shadow: inset 0 1px 0 rgba(227, 179, 65, 0.08);
 }
 
 .sched-head {

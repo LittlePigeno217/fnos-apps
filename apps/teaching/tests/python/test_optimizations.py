@@ -364,11 +364,15 @@ class SettingsViewPolishTests(unittest.TestCase):
         for key in ("proxy", "translate", "cache"):
             self.assertIn(f"{key}: '点击配置'", src)
 
-    def test_stateless_panels_use_idle_tone(self):
+    def test_panels_tone_by_real_config(self):
+        # 每个设置项状态灯按实际配置判：可用=ok(绿)，没填/失败=err(红)
         src = (Path(__file__).resolve().parents[2] / "frontend/src/views/SettingsView.vue").read_text(encoding="utf-8")
-        self.assertIn("const stateless = new Set(", src)
-        for key in ("proxy", "translate", "cache", "about"):
-            self.assertIn(f"'{key}'", src)
+        self.assertIn("proxyCfg", src)  # proxy 配置为判色单独拉取
+        self.assertIn("translateCfg", src)
+        for key in ("rule", "download", "downloader", "scrape", "sites", "bt", "proxy", "general", "translate", "cache", "about"):
+            self.assertIn(f"{key}: ", src)
+        self.assertIn("tone-err", src)  # 红色档存在
+        self.assertNotIn("const stateless = new Set(", src)  # 旧的"一律中性"逻辑已移除
 
     def test_desktop_hover_feedback(self):
         src = (Path(__file__).resolve().parents[2] / "frontend/src/views/SettingsView.vue").read_text(encoding="utf-8")
@@ -520,10 +524,13 @@ class CacheExplanationTests(unittest.TestCase):
         cls.cache = (root / "settings/CachePanel.vue").read_text(encoding="utf-8")
 
     def test_account_cleanup_no_longer_claims_full_delete(self):
-        # 账户区「清理缓存」实际调容量治理，不应再说"删掉…下次重新下载"
+        # 拍板点③「清理缓存去重」：账户区不再有清理缓存入口，
+        # 清理统一归缓存面板；旧的全删误导文案随之移除。
         self.assertNotIn("删掉图片和元数据缓存，下次浏览会重新下载", self.settings_view)
-        self.assertIn("缓存超上限时淘汰最旧", self.settings_view)
-        self.assertIn("数据库与下载记录不受影响", self.settings_view)
+        self.assertNotIn("cleanCache", self.settings_view)
+        # 缓存面板保留容量治理说明（大白话重写版）
+        self.assertIn("自动删最旧的", self.cache)
+        self.assertIn("清理不影响影片记录和账号", self.cache)
 
     def test_general_panel_labels_cache_correctly(self):
         # 不再笼统叫"图片缓存"，并指向完整缓存面板
@@ -538,11 +545,14 @@ class CacheExplanationTests(unittest.TestCase):
         self.assertNotIn("roots.join(' / ')", self.cache)
 
     def test_cache_panel_labels_each_dir_kind(self):
-        for label in ("封面 / 剧照 / 长图", "番号元数据", "详情缓存", "长图地址缓存"):
+        for label in ("封面 / 剧照 / 长图", "刮削元数据", "详情缓存"):
             self.assertIn(label, self.cache)
 
     def test_cache_panel_distinguishes_swappable_image_dir(self):
-        self.assertIn("图片缓存（可更换目录）", self.cache)
+        # 合并后只有一个缓存文件夹：封面/剧照/长图/详情都在一处，可改路径（自动搬迁）、可恢复默认
+        self.assertIn("缓存文件夹", self.cache)
+        self.assertIn("恢复默认", self.cache)
+        self.assertIn("缓存自动搬过去", self.cache)
 
 
 if __name__ == "__main__":

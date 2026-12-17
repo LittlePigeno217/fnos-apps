@@ -150,6 +150,28 @@ def registered_domain(host: str) -> str:
     return host
 
 
+def mteam_web_host(site: Dict[str, Any]) -> str:
+    """
+    解析 M-Team 网页主机（种子详情页所在域）。
+
+    ⚠️ 网页域 ≠ API 域：api.m-team.cc 是接口端点，浏览器打开它不会跳到
+    种子页面（详情页在 kp.m-team.cc）。站点配置的 domain/url 若已是网页域
+    则直接用；只配了 api 域或没配时按注册域推 kp.<注册域>。
+    """
+    for key in ("web_domain", "web_host"):
+        value = str(site.get(key) or "").strip()
+        if value:
+            host = host_of(value)
+            if host and not host.startswith("api."):
+                return host
+    raw = str(site.get("domain") or site.get("url") or "")
+    host = host_of(raw)
+    if host and not host.startswith("api."):
+        return host
+    base = registered_domain(host) or "m-team.cc"
+    return f"kp.{base}"
+
+
 def mteam_api_host(site: Dict[str, Any]) -> str:
     """解析 M-Team API 主机：优先站点配置，其次 api.<注册域>。"""
     for key in ("api_domain", "api_host"):
@@ -248,6 +270,7 @@ def mteam_rows(site: Dict[str, Any], payload: Any) -> List[Dict[str, Any]]:
     rows = data.get("data") or []
     out = []
     host = mteam_api_host(site)
+    web_host = mteam_web_host(site)
     apikey = str(site.get("apikey") or "")
     ua = str(site.get("ua") or UA)
 
@@ -301,7 +324,9 @@ def mteam_rows(site: Dict[str, Any], payload: Any) -> List[Dict[str, Any]]:
                 # ⚠️ 不要在这里编 download_url。
                 # 下载统一走 get_download_url() → mteam_dl_token() 服务端换票，
                 # 编个 "mteam://" 伪协议没有任何消费方，只会让人以为下载地址已就绪。
-                "page_url": f"https://{host}/detail/{row.get('id')}",
+                # ⚠️ 种子详情页用网页域（kp.m-team.cc），不是 API 域 ——
+                #    浏览器打开 api.m-team.cc/detail/... 不是详情页。
+                "page_url": f"https://{web_host}/detail/{row.get('id')}",
                 "imdb": str(row.get("imdb") or ""),
                 "labels": row.get("labels") or [],
                 "raw": row,

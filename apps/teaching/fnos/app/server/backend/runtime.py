@@ -72,6 +72,19 @@ def apply_configured_cache_root(database=None) -> str:
 
 apply_configured_cache_root()
 
+# 旧默认位置（/cache/images）的存量缓存一次性搬进新默认目录（data/cache）。
+# 用户配置过自己的缓存目录时不会触发。
+try:
+    _migrated = cache_service.migrate_legacy_cache()
+    if _migrated:
+        logger.info(_migrated)
+    # 散在 DATA_DIR 的旧分区（meta/cache/detailcache）也一并搬进缓存根
+    _moved = cache_service.migrate_legacy_subdirs()
+    if _moved:
+        logger.info(f"旧缓存分区迁移完成（{_moved} 项）")
+except Exception:  # noqa: BLE001 - 迁移失败不阻断启动
+    logger.warning("缓存目录迁移检查失败", exc_info=True)
+
 # 与原版 main 一致：确保认证 token 就绪（与 fnOS 主入口共用 DATA_DIR/auth_token）。
 try:
     config.ensure_auth_token()

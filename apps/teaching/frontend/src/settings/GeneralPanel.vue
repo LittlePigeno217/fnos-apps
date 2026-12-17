@@ -24,7 +24,7 @@ async function load() {
     const d = await api.bootstrap()
     auth.value = d.javdb?.auth || { ok: false, message: '未检测' }
     store.javdb = d.javdb || store.javdb
-    cacheSize.value = d.cacheSizeText || '—'
+    loadCacheSize()
     const s = await api.javdbSettings()
     javdbProxy.value = !!s.proxy
     proxyUrl.value = s.proxy_url || ''
@@ -32,6 +32,17 @@ async function load() {
     toast(e.message, 'err')
   } finally {
     loading.value = false
+  }
+}
+
+/** 缓存占用：/api/cache 给的是快照；pending=true 表示后台还在扫描，稍后再拉一次 */
+async function loadCacheSize() {
+  try {
+    const c = await api.cache()
+    cacheSize.value = c.status?.size_text || '—'
+    if (c.status?.pending) setTimeout(loadCacheSize, 1500)
+  } catch {
+    /* 静默：占用读不到不影响本页 */
   }
 }
 

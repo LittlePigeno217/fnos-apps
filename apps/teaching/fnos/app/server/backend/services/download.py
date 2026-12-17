@@ -702,6 +702,24 @@ class DownloadService:
             ),
         }
 
+    def clear_deleted(self) -> Dict[str, Any]:
+        """
+        清空台账里所有「已删除」记录。
+
+        只删台账行，不动 qB、不动任何文件（已删除的任务 qB 早删掉了，
+        hash 也已清空）。给「下载」页的已删除分页做「清空已删除」用。
+        """
+        row = self.db.query_one("SELECT COUNT(*) AS c FROM downloads WHERE state='deleted'")
+        n = int((row or {}).get("c") or 0)
+        if n:
+            self.db.execute("DELETE FROM downloads WHERE state='deleted'")
+            logger.info(f"[下载] 清空已删除记录 {n} 条")
+        return {
+            "ok": True,
+            "cleared": n,
+            "message": f"已清空 {n} 条已删除记录" if n else "没有已删除记录",
+        }
+
     #: 消失前最后一次读到的进度 >= 这个值，就当「下完了才清理种子」按 completed 记。
     #: 照抄原插件 GONE_DONE_PROGRESS：下完立刻删种删文件，赶不上十分钟一轮的轮询，
     #: 没有这条就会漏记。

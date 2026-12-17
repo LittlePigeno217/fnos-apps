@@ -29,7 +29,7 @@
  *    所有「真正关闭设置页」的入口（遮罩、Esc、右上关闭、栈底返回）都先弹确认，
  *    确认后才 emit('close')，避免静默丢改动。面板之间的返回不受影响。
  */
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import GroupPage from './GroupPage.vue'
 import RulePanel from './RulePanel.vue'
 import SitesPanel from './SitesPanel.vue'
@@ -179,21 +179,76 @@ function onCancelClose() {
  * 关闭确认框已打开时不再响应 Esc，避免重复触发。
  */
 function onKeydown(e) {
-  if (e.key !== 'Escape' || e.defaultPrevented) return
+  if (e.defaultPrevented) return
+  // Tab 焦点圈在弹层内（WCAG 2.1.2）
+  if (e.key === 'Tab') {
+    trapTab(e)
+    return
+  }
+  if (e.key !== 'Escape') return
   if (confirmClose.value) return
   // 子面板自带的确认框（ConfirmDialog 统一用 .cd-mask）打开时，
   // Esc 交给弹窗自己处理，不要连带关掉设置页。
   if (document.querySelector('.cd-mask')) return
   requestClose()
 }
-onMounted(() => document.addEventListener('keydown', onKeydown))
-onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
+
+/**
+ * 焦点管理（WCAG 2.4.3 / 2.1.2）：
+ *   挂载时焦点移入弹层；Tab 循环圈住；卸载时归还触发元素。
+ */
+const cardEl = ref(null)
+let restoreEl = null
+const FOCUSABLE =
+  'button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'
+
+function trapTab(e) {
+  if (!cardEl.value) return
+  const els = [...cardEl.value.querySelectorAll(FOCUSABLE)].filter(
+    (el) => el.offsetParent !== null,
+  )
+  if (!els.length) {
+    e.preventDefault()
+    cardEl.value.focus()
+    return
+  }
+  const first = els[0]
+  const last = els[els.length - 1]
+  const active = document.activeElement
+  if (e.shiftKey && (active === first || !cardEl.value.contains(active))) {
+    e.preventDefault()
+    last.focus()
+  } else if (!e.shiftKey && (active === last || !cardEl.value.contains(active))) {
+    e.preventDefault()
+    first.focus()
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('keydown', onKeydown)
+  // 记住触发元素 + 焦点移入弹层（等面板渲染完）
+  restoreEl = document.activeElement
+  nextTick(() => {
+    const els = cardEl.value
+      ? [...cardEl.value.querySelectorAll(FOCUSABLE)].filter((el) => el.offsetParent !== null)
+      : []
+    ;(els[0] || cardEl.value)?.focus?.()
+  })
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onKeydown)
+  // 焦点归还触发元素（元素已卸载时不管）
+  if (restoreEl && document.contains(restoreEl)) {
+    try { restoreEl.focus() } catch { /* 元素不可聚焦时忽略 */ }
+  }
+  restoreEl = null
+})
 </script>
 
 <template>
   <div class="sheet-full" @click.self="requestClose">
     <!-- 卡片：桌面居中一张，手机占满全屏 -->
-    <div class="sheet-card">
+    <div ref="cardEl" class="sheet-card" role="dialog" aria-modal="true" aria-label="设置" tabindex="-1">
       <!-- 导航栏 -->
       <header class="nav">
         <button v-if="backLabel" class="nav-left" @click="back">
@@ -247,6 +302,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  outline: none; /* tabindex=-1 编程聚焦容器，不显示焦点环 */
 }
 
 /* 桌面：遮罩 + 居中卡片。nav 和 body 同属一张卡，宽度一致、有圆角边框阴影。

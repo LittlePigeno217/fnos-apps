@@ -425,16 +425,43 @@ function fmtAge(sec) {
   return Math.floor(s / 3600) + ' 小时前'
 }
 
-const isEmpty = computed(() => !loading.value && !items.value.length)
+const isEmpty = computed(() => !loading.value && !filteredItems.value.length)
+
+/** 站点来源过滤：'all' 或站点名；本地过滤（后端不分站点查询） */
+const siteFilter = ref('all')
+
+/** 本地站点过滤后的展示列表 */
+const filteredItems = computed(() => {
+  if (siteFilter.value === 'all') return items.value
+  return items.value.filter(
+    (g) =>
+      g.site_name === siteFilter.value ||
+      (g.best && g.best.site_name === siteFilter.value) ||
+      (g.torrents || []).some((t) => t.site_name === siteFilter.value),
+  )
+})
+
+/** 站点筛选后的总数 */
+const filteredTotal = computed(() => filteredItems.value.length)
+
+function switchSite(name) {
+  siteFilter.value = siteFilter.value === name ? 'all' : name
+}
 
 /** 当前筛选是否开了任意一个 */
 const anyFilter = computed(
-  () => aiOnly.value || freeOnly.value || cnsubOnly.value || res4k.value,
+  () =>
+    aiOnly.value ||
+    freeOnly.value ||
+    cnsubOnly.value ||
+    res4k.value ||
+    siteFilter.value !== 'all',
 )
 
 function clearFilters() {
   const active = ['aiOnly', 'freeOnly', 'cnsubOnly', 'res4k'].filter((k) => FLAGS[k].value)
   for (const k of active) toggleFlag(k)
+  siteFilter.value = 'all'
 }
 </script>
 
@@ -456,6 +483,7 @@ function clearFilters() {
             {{ k.label }}
           </button>
         </div>
+        <span class="filters-break" aria-hidden="true"></span>
         <div class="filters-row" role="group" aria-label="筛选条件">
           <span class="dim-tag">筛选</span>
           <button
@@ -490,7 +518,36 @@ function clearFilters() {
           >
             免费
           </button>
+          <span class="filters-sep" aria-hidden="true"></span>
+          <span class="dim-tag">站点</span>
+          <button
+            v-for="s in sites"
+            :key="s.name"
+            class="chip"
+            :class="{ active: siteFilter === s.name }"
+            :aria-pressed="siteFilter === s.name"
+            @click="switchSite(s.name)"
+          >
+            {{ s.name }}
+          </button>
+          <button
+            v-if="sites.length > 1"
+            class="chip"
+            :class="{ active: siteFilter === 'all' }"
+            :aria-pressed="siteFilter === 'all'"
+            @click="switchSite('all')"
+          >
+            全部 {{ sites.length }} 站
+          </button>
         </div>
+        <!-- 过期提示：琥珀底小块，跟随筛选栏吸顶 -->
+        <p v-if="isStale" class="stale-bar" role="status">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 7v5l3 2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          数据{{ fmtAge(staleAge) }}，点右上角刷新抓最新
+        </p>
       </div>
       <button
         class="refresh"
@@ -506,16 +563,10 @@ function clearFilters() {
       </button>
     </div>
 
-    <!-- 站点 + 总数 -->
-    <div v-if="sites.length" class="site-bar">
-      <span v-for="s in sites" :key="s.name" class="site-pill">{{ s.name }}</span>
-      <span class="site-total">{{ total }} 部</span>
+    <!-- 结果计数 -->
+    <div class="result-count">
+      <span v-if="siteFilter !== 'all'">{{ siteFilter }} · </span>{{ filteredTotal }} 部
     </div>
-
-    <!-- 缓存提示：显示数据年龄 -->
-    <p v-if="isStale" class="stale-bar">
-      数据{{ fmtAge(staleAge) }}。点右上角刷新可以抓最新的。
-    </p>
 
     <!-- 加载 -->
     <div v-if="loading && !items.length" class="loading-row">
@@ -540,7 +591,7 @@ function clearFilters() {
 
     <!-- 海报网格：PT 信息叠加在海报图片上 -->
     <ul v-else class="pt-grid">
-      <li v-for="g in items" :key="g.number" class="pt-card">
+      <li v-for="g in filteredItems" :key="g.number" class="pt-card">
         <div class="pt-cover">
           <img
             v-if="coverOf(g)"
@@ -670,20 +721,39 @@ function clearFilters() {
   flex: 1;
   min-width: 0;
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 7px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   overflow: hidden;
+  padding-left: 13px; /* 与各页卡片内文字左边界对齐（统一内容起点） */
+}
+/* 组间分隔竖线：宽屏两组并列时显示；窄屏换行布局不显示 */
+.filters-break {
+  flex: none;
+  align-self: center;
+  width: 1px;
+  height: 16px;
+  background: var(--bd-2);
+}
+@media (max-width: 899px) {
+  .filters-break { display: none; }
 }
 .filters-row {
   display: flex;
   flex: none;
-  gap: 6px;
+  gap: 8px; /* 触控目标间距 ≥8px（WCAG 准则） */
   align-items: center;
   overflow-x: auto;
   scrollbar-width: none;
 }
 .filters-row::-webkit-scrollbar { display: none; }
+.filters-sep {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  background: var(--bd-2);
+  margin: 0 2px;
+}
 .dim-tag {
   flex: none;
   font-size: var(--fs-caption1);
@@ -732,36 +802,38 @@ function clearFilters() {
   }
 }
 
-/* 站点状态 */
-.site-bar {
+/* 结果计数 */
+.result-count {
+  display: flex;
+  align-items: center;
+  margin-bottom: 10px;
+  padding-left: 13px; /* 与筛选行内容左边界对齐 */
+  font-size: var(--fs-caption1);
+  color: var(--tx-4);
+  font-variant-numeric: tabular-nums;
+}
+.result-count span {
+  color: var(--ac);
+  font-weight: 600;
+}
+
+/* 缓存提示：琥珀底小块，跟随筛选栏吸顶 */
+.stale-bar {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 10px;
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: var(--r-m);
+  background: var(--warn-dim);
+  border: 1px solid rgba(217, 138, 61, 0.28);
+  color: var(--warn);
   font-size: var(--fs-caption1);
 }
-.site-pill {
-  padding: 1px 8px;
-  border-radius: var(--r-s);
-  border: 1px solid var(--bd);
-  color: var(--tx-3);
-}
-.site-total {
-  margin-left: auto;
-  font-family: var(--font-code);
-  font-variant-numeric: tabular-nums;
-  color: var(--tx-4);
-}
-
-/* 缓存提示 */
-.stale-bar {
-  margin-bottom: 12px;
-  padding: 7px 10px;
-  border-radius: var(--r-s);
-  border-left: 2px solid var(--bd-2);
-  background: var(--bg-2);
-  color: var(--tx-3);
-  font-size: var(--fs-caption1);
+.stale-bar svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
 }
 
 /* ================= 海报网格 ================= */
@@ -879,21 +951,41 @@ function clearFilters() {
 .pt-badge--unc { background: var(--signal); color: #fff; }
 .pt-badge--count { font-family: var(--font-code); }
 
-/* 底部信息浮层：深色渐变 + 白色文字 */
+/* 底部信息浮层容器：现在铺满整张封面（背景由 ::before 只画底部渐变） */
 .pt-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  padding: 20px 6px 6px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  pointer-events: none; /* 点击穿透：只有按钮和下载键接收 */
+}
+/* 底部文字可读性渐变：只在底部一段（等同原浮层高度） */
+.pt-overlay::before {
+  content: "";
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  z-index: 2;
-  padding: 20px 6px 6px;
+  height: 96px;
   background: linear-gradient(to top, rgba(4, 5, 7, 0.94) 0%, rgba(4, 5, 7, 0.78) 42%, transparent 100%);
+  pointer-events: none;
 }
+/* ⚠️ 2026-12-17：整张封面可点开详情（原来按钮只有底部 34px，
+   点海报大图没反应——用户报「广场海报点击不会加载详情」）。 */
 .pt-cover-hit {
-  display: block;
-  width: 100%;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: stretch;
   text-align: left;
-  padding: 0 0 5px;
+  padding: 20px 6px 36px; /* 底部留出规格行+下载键的位置 */
   border: 0;
   background: none;
   color: inherit;
@@ -927,6 +1019,8 @@ function clearFilters() {
   white-space: nowrap;
 }
 .pt-foot-row {
+  position: relative;
+  z-index: 1; /* 盖在整卡可点按钮之上 */
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -966,6 +1060,7 @@ function clearFilters() {
 .pt-dl-btn {
   flex: none;
   padding: 3px 11px;
+  pointer-events: auto; /* 父级 overlay 为 none（点击穿透给整卡按钮），下载键单独恢复 */
   font-size: var(--fs-caption2);
   font-weight: 700;
   font-family: inherit;
@@ -1025,7 +1120,7 @@ function clearFilters() {
   color: var(--tx-4);
 }
 .pt-dl-btn.tone-busy {
-  border-color: rgba(95, 179, 161, 0.5);
+  border-color: rgba(227, 179, 65, 0.5);
   color: var(--verd);
 }
 .pt-dl-btn:disabled {
@@ -1098,8 +1193,9 @@ function clearFilters() {
   }
 }
 @media (min-width: 1024px) {
+  /* 与其它页统一 12px 16px 32px，避免桌面端内容贴侧栏 */
   .view {
-    padding: 16px 0 32px;
+    padding: 12px 16px 32px;
   }
 }
 

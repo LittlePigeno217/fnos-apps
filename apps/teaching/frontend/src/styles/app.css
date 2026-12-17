@@ -1,13 +1,13 @@
 /* ============================================================================
-   教材管理 — 设计系统「暗房索引」
+   教材管理 — 设计系统「A 影院档案」（Cinema Archive）
 
-   定位：私人影片档案柜。封面是主角，界面退后。
+   定位：私人影院档案柜。封面是主角，界面退后；墨黑绒幕 + 金色场灯。
 
    三条纪律（改样式前先读）：
-   1. 封面以外的装饰一律为零：只有 1px 发丝线编码「档案条目」，
-      不用大圆角、不用灰色投影、不用渐变当装饰。
+   1. 封面以外的装饰一律克制：发丝线编码「档案条目」，圆角比旧版柔和
+      （卡片 10px），金色只给选中/强调/番号，绝不铺大面积渐变。
    2. 状态用色，动作不用色：主按钮是纸白填充 + 墨色字；
-      铜绿 = 已完成/激活，琥珀 = 待办/促销，朱 = 危险。
+      金 = 强调/焦点/番号，铜绿 = 已完成，琥珀 = 待办，朱 = 危险。
    3. 番号是这套界面的「字」：窄体 + 等宽数字，构成目录行的节奏。
 
    断点表（全局布局只在 md/lg 切换；页内 xs/sm/xl/xxl 是局部列数微调，
@@ -36,50 +36,51 @@
   --z-toast: 9999;
 
   /* ---------- 色板（6 个命名色） ---------- */
-  --ink: #0e1114;        /* 底：冷调墨黑 */
-  --slate: #171c22;      /* 面：卡片 / 输入 */
-  --paper: #e9e4d9;      /* 主文字：暖纸白 */
-  --verd: #5fb3a1;       /* 铜绿：激活 / 已完成 / 焦点 */
-  --lamp: #e0a458;       /* 钠灯琥珀：待办 / 促销 / NEW */
-  --signal: #ce5f66;     /* 退饱和朱：危险 / 失败 */
+  --ink: #0c0a09;        /* 底：影院墨黑（暖调，比旧版更黑） */
+  --slate: #1c1917;      /* 面：卡片 / 输入（暖灰石） */
+  --paper: #f5f3f0;      /* 主文字：银幕白 */
+  --verd: #e3b341;       /* 场灯金：强调 / 激活 / 焦点 / 番号 */
+  --lamp: #d98a3d;       /* 琥珀：待办 / 促销 / NEW（与金色区分开） */
+  --signal: #d0575f;     /* 朱：危险 / 失败 */
 
   /* ---------- 背景层次 ---------- */
   --bg-0: var(--ink);
-  --bg-1: #12171c;
+  --bg-1: #14110f;
   --bg-2: var(--slate);
-  --bg-3: #1f262e;
-  --bg-4: #28313a;
-  --bg-hover: #28313a;
+  --bg-3: #292524;
+  --bg-4: #35302b;
+  --bg-hover: #35302b;
 
   /* ---------- 文字 ---------- */
   --tx-1: var(--paper);
-  --tx-2: #c3c8c4;
-  --tx-3: #8d969b;
-  --tx-4: #5f6a70;
+  --tx-2: #c9c4bd;
+  --tx-3: #a39d95;
+  --tx-4: #8b847c;
 
   /* ---------- 强调 / 语义 ---------- */
   --ac: var(--verd);
-  --ac-2: #7ec9b8;
-  --ac-dim: rgba(95, 179, 161, 0.16);
-  --ac-glow: rgba(95, 179, 161, 0.4);
+  --ac-2: #f0cb6e;
+  --ac-dim: rgba(227, 179, 65, 0.16);
+  --ac-dim-strong: rgba(227, 179, 65, 0.45);
+  --ac-glow: rgba(227, 179, 65, 0.4);
 
   --ok: #7cbf8e;
   --ok-dim: rgba(124, 191, 142, 0.16);
   --warn: var(--lamp);
-  --warn-dim: rgba(224, 164, 88, 0.16);
+  --warn-dim: rgba(217, 138, 61, 0.16);
   --err: var(--signal);
-  --err-dim: rgba(206, 95, 102, 0.16);
+  --err-dim: rgba(208, 87, 95, 0.16);
   --hot: var(--lamp);
-  --purple: #9c8fd6;
+  --purple: #a89bd8;
 
   /* ---------- 分隔线 ---------- */
-  --bd: rgba(233, 228, 217, 0.12);
-  --bd-2: rgba(233, 228, 217, 0.24);
-  --line: rgba(233, 228, 217, 0.12);
-  --line-1: rgba(233, 228, 217, 0.18);
+  --bd: rgba(245, 243, 240, 0.1);
+  --bd-2: rgba(245, 243, 240, 0.2);
+  --line: rgba(245, 243, 240, 0.1);
+  --line-1: rgba(245, 243, 240, 0.16);
 
-  /* ---------- 圆角：克制，2/6/10 ---------- */
-  --r-s: 2px;
+  /* ---------- 圆角：影院柔和感，3/6/10 ---------- */
+  --r-s: 3px;
   --r-m: 6px;
   --r-l: 10px;
   --r-xl: 14px;
@@ -91,9 +92,9 @@
   --sh-3: 0 24px 64px rgba(0, 0, 0, 0.7);
 
   /* ---------- 玻璃层 / 遮罩：带透明度，不参与色板反转 ---------- */
-  --glass-1: rgba(14, 17, 20, 0.94);   /* 底部索引条 */
-  --glass-2: rgba(14, 17, 20, 0.92);   /* 顶栏 */
-  --scrim: rgba(6, 8, 10, 0.62);       /* 抽屉遮罩 */
+  --glass-1: rgba(12, 10, 9, 0.94);   /* 底部索引条 */
+  --glass-2: rgba(12, 10, 9, 0.92);   /* 顶栏 */
+  --scrim: rgba(6, 5, 4, 0.68);       /* 抽屉遮罩：影院更暗 */
 
   /* ---------- 字体 ---------- */
   /* 中文人文无衬线：正文、标题 */
@@ -143,48 +144,48 @@
   :root:not([data-theme='dark']) {
     color-scheme: light;
 
-    /* 色板：纸白底 + 墨色字 */
-    --ink: #efeae0;
-    --slate: #f9f6ef;
-    --paper: #1b1e21;
-    --verd: #2f7d6c;
-    --lamp: #a86a1f;
-    --signal: #ce5f66;
+    /* 色板：米白纸页 + 墨色字 + 深金（A 影院档案·浅色） */
+    --ink: #f5f2ec;
+    --slate: #fffcf6;
+    --paper: #1c1917;
+    --verd: #8a6a1e;
+    --lamp: #a55f14;
+    --signal: #c04a52;
 
     /* 背景层次：纸面 → 卡面 → 按钮面 */
     --bg-0: var(--ink);
-    --bg-1: #f4f0e8;
+    --bg-1: #faf7f0;
     --bg-2: var(--slate);
-    --bg-3: #ece6da;
-    --bg-4: #e2dccd;
-    --bg-hover: #e2dccd;
+    --bg-3: #f0ebe1;
+    --bg-4: #e6e0d4;
+    --bg-hover: #e6e0d4;
 
     /* 文字 */
     --tx-1: var(--paper);
-    --tx-2: #3f464b;
-    --tx-3: #6a7176;
-    --tx-4: #8b9298;
+    --tx-2: #45403a;
+    --tx-3: #5f5952;
+    --tx-4: #77706a;
 
     /* 强调 / 语义 */
     --ac: var(--verd);
-    --ac-2: #3a9382;
-    --ac-dim: rgba(47, 125, 108, 0.14);
-    --ac-glow: rgba(47, 125, 108, 0.3);
+    --ac-2: #a8842c;
+    --ac-dim: rgba(138, 106, 30, 0.14);
+    --ac-glow: rgba(138, 106, 30, 0.3);
 
     --ok: #3f8a56;
     --ok-dim: rgba(63, 138, 86, 0.14);
     --warn: var(--lamp);
-    --warn-dim: rgba(168, 106, 31, 0.14);
+    --warn-dim: rgba(176, 106, 26, 0.14);
     --err: var(--signal);
-    --err-dim: rgba(206, 95, 102, 0.14);
+    --err-dim: rgba(192, 74, 82, 0.14);
     --hot: var(--lamp);
     --purple: #6f5fc0;
 
     /* 分隔线 */
-    --bd: rgba(27, 30, 33, 0.12);
-    --bd-2: rgba(27, 30, 33, 0.24);
-    --line: rgba(27, 30, 33, 0.12);
-    --line-1: rgba(27, 30, 33, 0.18);
+    --bd: rgba(28, 25, 23, 0.12);
+    --bd-2: rgba(28, 25, 23, 0.24);
+    --line: rgba(28, 25, 23, 0.12);
+    --line-1: rgba(28, 25, 23, 0.18);
 
     /* 阴影：纸面上的浅投影 */
     --sh-1: 0 1px 2px rgba(40, 33, 20, 0.14);
@@ -192,9 +193,9 @@
     --sh-3: 0 24px 64px rgba(40, 33, 20, 0.22);
 
     /* 玻璃层 / 遮罩 */
-    --glass-1: rgba(239, 234, 224, 0.94);
-    --glass-2: rgba(239, 234, 224, 0.92);
-    --scrim: rgba(28, 24, 17, 0.38);
+    --glass-1: rgba(245, 242, 236, 0.94);
+    --glass-2: rgba(245, 242, 236, 0.92);
+    --scrim: rgba(28, 24, 17, 0.42);
   }
 }
 
@@ -202,48 +203,49 @@
 :root[data-theme='light'] {
   color-scheme: light;
 
-  /* 色板：纸白底 + 墨色字 */
-  --ink: #efeae0;
-  --slate: #f9f6ef;
-  --paper: #1b1e21;
-  --verd: #2f7d6c;
-  --lamp: #a86a1f;
-  --signal: #ce5f66;
+  /* 色板：米白纸页 + 墨色字 + 深金（A 影院档案·浅色） */
+  --ink: #f5f2ec;
+  --slate: #fffcf6;
+  --paper: #1c1917;
+  --verd: #8a6a1e;
+  --lamp: #a55f14;
+  --signal: #c04a52;
 
   /* 背景层次：纸面 → 卡面 → 按钮面 */
   --bg-0: var(--ink);
-  --bg-1: #f4f0e8;
+  --bg-1: #faf7f0;
   --bg-2: var(--slate);
-  --bg-3: #ece6da;
-  --bg-4: #e2dccd;
-  --bg-hover: #e2dccd;
+  --bg-3: #f0ebe1;
+  --bg-4: #e6e0d4;
+  --bg-hover: #e6e0d4;
 
   /* 文字 */
   --tx-1: var(--paper);
-  --tx-2: #3f464b;
-  --tx-3: #6a7176;
-  --tx-4: #8b9298;
+  --tx-2: #45403a;
+  --tx-3: #5f5952;
+  --tx-4: #77706a;
 
   /* 强调 / 语义 */
   --ac: var(--verd);
-  --ac-2: #3a9382;
-  --ac-dim: rgba(47, 125, 108, 0.14);
-  --ac-glow: rgba(47, 125, 108, 0.3);
+  --ac-2: #a8842c;
+  --ac-dim: rgba(138, 106, 30, 0.14);
+  --ac-dim-strong: rgba(138, 106, 30, 0.45);
+  --ac-glow: rgba(138, 106, 30, 0.3);
 
   --ok: #3f8a56;
   --ok-dim: rgba(63, 138, 86, 0.14);
   --warn: var(--lamp);
-  --warn-dim: rgba(168, 106, 31, 0.14);
+  --warn-dim: rgba(176, 106, 26, 0.14);
   --err: var(--signal);
-  --err-dim: rgba(206, 95, 102, 0.14);
+  --err-dim: rgba(192, 74, 82, 0.14);
   --hot: var(--lamp);
   --purple: #6f5fc0;
 
   /* 分隔线 */
-  --bd: rgba(27, 30, 33, 0.12);
-  --bd-2: rgba(27, 30, 33, 0.24);
-  --line: rgba(27, 30, 33, 0.12);
-  --line-1: rgba(27, 30, 33, 0.18);
+  --bd: rgba(28, 25, 23, 0.12);
+  --bd-2: rgba(28, 25, 23, 0.24);
+  --line: rgba(28, 25, 23, 0.12);
+  --line-1: rgba(28, 25, 23, 0.18);
 
   /* 阴影：纸面上的浅投影 */
   --sh-1: 0 1px 2px rgba(40, 33, 20, 0.14);
@@ -251,9 +253,9 @@
   --sh-3: 0 24px 64px rgba(40, 33, 20, 0.22);
 
   /* 玻璃层 / 遮罩 */
-  --glass-1: rgba(239, 234, 224, 0.94);
-  --glass-2: rgba(239, 234, 224, 0.92);
-  --scrim: rgba(28, 24, 17, 0.38);
+  --glass-1: rgba(245, 242, 236, 0.94);
+  --glass-2: rgba(245, 242, 236, 0.92);
+  --scrim: rgba(28, 24, 17, 0.42);
 }
 
 /* 手动指定深色：显式声明，覆盖系统浅色 */
@@ -411,6 +413,8 @@ img {
   overscroll-behavior-y: contain;
   /* 关闭 scroll anchoring：PtSquareView 自己接管插入时的位置补偿 */
   overflow-anchor: none;
+  /* 顶栏移除后，安全区（刘海/状态栏）改由内容区顶层承担 */
+  padding-top: var(--safe-t);
   padding-bottom: calc(var(--tabbar-h) + var(--safe-b) + 8px);
 }
 
@@ -438,10 +442,7 @@ img {
   border-top: 1px solid var(--bd);
 }
 
-/* 品牌块：手机隐藏，平板/桌面显示 */
-.brand {
-  display: none;
-}
+/* 品牌块已移除（见 App.vue 导航），当前页由导航高亮指示 */
 
 .tab-item {
   flex: 1;
@@ -543,6 +544,18 @@ img {
   flex: none;
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* ============================================================================
    通用组件
    ============================================================================ */
@@ -604,6 +617,11 @@ img {
 .btn-primary:active {
   opacity: 0.85;
 }
+/* 通栏按钮：面板级保存条用（与卡片同宽、左缘对齐） */
+.btn-block {
+  width: 100%;
+  min-height: 40px;
+}
 
 .btn-ghost {
   background: transparent;
@@ -612,6 +630,41 @@ img {
 }
 .btn-ghost:active {
   background: var(--bg-2);
+}
+
+/* 开关（全局）：各设置面板统一用 .sw 复选开关，不再出现原生蓝框 */
+.sw {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 48px;
+  height: 28px;
+  border-radius: 14px;
+  background: var(--bg-4);
+  position: relative;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--t-fast);
+}
+.sw::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform var(--t-fast) var(--ease-ios);
+}
+.sw:checked {
+  background: var(--ok);
+}
+.sw:checked::after {
+  transform: translateX(20px);
+}
+.sw:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .btn-danger {
@@ -711,39 +764,14 @@ img {
 }
 .chip.active {
   background: var(--ac-dim);
-  border-color: rgba(95, 179, 161, 0.5);
+  border-color: rgba(227, 179, 65, 0.5);
   color: var(--verd);
   font-weight: 600;
 }
 
-/* ---------- 分类栏按钮：胶囊形 + 紧凑尺寸 ----------
-   只作用于分类/筛选容器内的 chip，不动其它场景的 chip。 */
-.segbar .chip,
-.filters-row .chip,
-.tabs .chip,
-.tagbar .chip,
-.bar .chip,
-.modes .chip,
-.hot-list .chip {
-  height: 22px;
-  min-height: 22px;
-  padding: 0 10px;
-  border-radius: var(--r-full);
-  font-size: var(--fs-caption1);
-}
-/* 触屏仍保留 44px 命中区（不破触控标准） */
-@media (pointer: coarse) {
-  .segbar .chip,
-  .filters-row .chip,
-  .tabs .chip,
-  .tagbar .chip,
-  .bar .chip,
-  .modes .chip,
-  .hot-list .chip {
-    min-height: 32px; /* 手机端紧凑：视觉 32px（低于 44 触控标准，按用户要求压缩） */
-    height: 32px;
-  }
-}
+/* ---------- 分类栏按钮：沿用全局 .chip 舒适尺寸 ----------
+   桌面 32px、触屏命中区 44px（见文件末尾全局 coarse 规则）。
+   紧凑化覆盖已移除，分类栏与其它场景的 chip 尺寸一致。 */
 
 /* ---------- 徽标：小、方、只编码状态 ---------- */
 .badge {
@@ -760,7 +788,7 @@ img {
   letter-spacing: 0;
 }
 .badge-cnsub {
-  background: rgba(95, 179, 161, 0.2);
+  background: rgba(227, 179, 65, 0.2);
   color: var(--verd);
 }
 .badge-uncensored {
@@ -778,6 +806,15 @@ img {
 .badge-site {
   background: var(--bg-3);
   color: var(--tx-3);
+}
+/* 状态徽标：可用 / 警告（之前只有个别面板自己定义，全局补上） */
+.badge-ok {
+  color: var(--ok);
+  background: rgba(48, 209, 88, 0.14);
+}
+.badge-warn {
+  color: var(--warn, #ff9f0a);
+  background: rgba(255, 159, 10, 0.14);
 }
 
 /* ---------- 空态：给下一步动作 ---------- */
@@ -983,6 +1020,7 @@ img {
   flex-direction: column;
   animation: sheet-up var(--t-mid) var(--ease-ios);
   padding-bottom: var(--safe-b);
+  outline: none; /* tabindex=-1 编程聚焦用的容器，不显示焦点环 */
 }
 
 @keyframes sheet-up {
@@ -1066,22 +1104,6 @@ img {
     background: var(--bg-1);
   }
 
-  .brand {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 40px;
-    height: 40px;
-    margin: 2px auto 14px;
-    border: 1px solid var(--bd-2);
-    border-radius: var(--r-m);
-    font-family: var(--font-code);
-    font-size: 1.05rem;
-    font-weight: 700;
-    color: var(--paper);
-    flex: none;
-  }
-
   .tab-item {
     flex: 0 0 auto;
     flex-direction: column;
@@ -1153,40 +1175,6 @@ img {
     width: 208px;
     padding: 16px 12px;
     gap: 2px;
-  }
-
-  .brand {
-    width: 100%;
-    height: auto;
-    justify-content: flex-start;
-    gap: 10px;
-    padding: 0 8px 16px;
-    margin: 0 0 12px;
-    border: none;
-    border-bottom: 1px solid var(--bd);
-    border-radius: 0;
-    font-size: var(--fs-title3);
-  }
-  .brand::before {
-    content: '教';
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 30px;
-    height: 30px;
-    border: 1px solid var(--bd-2);
-    border-radius: var(--r-s);
-    font-family: var(--font-code);
-    font-weight: 700;
-    color: var(--paper);
-    flex: none;
-  }
-  .brand::after {
-    content: '教材管理';
-    font-family: var(--font-ui);
-    font-size: var(--fs-subhead);
-    font-weight: 600;
-    color: var(--tx-2);
   }
 
   .tab-item {

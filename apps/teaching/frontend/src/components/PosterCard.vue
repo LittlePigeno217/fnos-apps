@@ -72,32 +72,30 @@ const dlOff = computed(() => dlDisabled(props.dlState))
         <!-- 右上 NEW -->
         <span v-if="isNew" class="pcard-new">NEW</span>
 
-        <!-- 底部：番号 + 时长 -->
+        <!-- 底部信息浮层：标题 / 番号+时长 / 下载（与广场海报同款融合式） -->
         <span class="pcard-foot">
-          <span class="pcard-num">{{ number }}</span>
-          <span v-if="duration" class="pcard-dur">{{ duration }} 分钟</span>
+          <span v-if="title" class="pcard-foot-title clamp-2">{{ title }}</span>
+          <span class="pcard-foot-row">
+            <span class="pcard-num">{{ number }}<template v-if="duration"> · {{ duration }}分钟</template></span>
+            <button
+              v-if="showDownload"
+              class="pcard-dl pcard-dl-icon"
+              :class="'tone-' + (dl.tone || 'idle')"
+              :disabled="dlOff"
+              :title="dl.hint"
+              :aria-label="dl.hint || '下载'"
+              @click.stop="emit('download', movie)"
+            >
+              <span v-if="dlState === 'busy'" class="pcard-dl-spin" />
+              <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke-linecap="round" stroke-linejoin="round" />
+                <path d="M4 17v3h16v-3" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+          </span>
         </span>
       </span>
     </button>
-
-    <div class="pcard-meta">
-      <div class="pcard-title clamp-2">{{ title }}</div>
-      <button
-        v-if="showDownload"
-        class="pcard-dl pcard-dl-icon"
-        :class="'tone-' + (dl.tone || 'idle')"
-        :disabled="dlOff"
-        :title="dl.hint"
-        :aria-label="dl.hint || '下载'"
-        @click.stop="emit('download', movie)"
-      >
-        <span v-if="dlState === 'busy'" class="pcard-dl-spin" />
-        <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke-linecap="round" stroke-linejoin="round" />
-          <path d="M4 17v3h16v-3" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-      </button>
-    </div>
   </article>
 </template>
 
@@ -106,6 +104,12 @@ const dlOff = computed(() => dlDisabled(props.dlState))
   display: flex;
   flex-direction: column;
   min-width: 0;
+  /* 与广场 .pt-card 同款：卡片外层统一圆角/边框/底色/阴影 */
+  border: 1px solid var(--bd);
+  border-radius: var(--r-m);
+  background: var(--bg-2);
+  overflow: hidden;
+  box-shadow: var(--sh-1);
 }
 
 .pcard-hit {
@@ -124,12 +128,11 @@ const dlOff = computed(() => dlDisabled(props.dlState))
   position: relative;
   display: block;
   /* 377/538 竖版：图源是 DVD 封套展开图，贴右裁切取右半边封面
-   * （居中会切在折痕上，看到「半张封底 + 半张封面」） */
+   * （居中会切在折痕上，看到「半张封底 + 半张封面」）
+   * 圆角/边框交给外层 .pcard 统一裁切，与广场一致 */
   aspect-ratio: 377 / 538;
-  border: 1px solid var(--bd);
-  border-radius: var(--r-m);
   overflow: hidden;
-  background: var(--bg-2);
+  background: var(--bg-3);
   transition: opacity var(--t-fast);
 }
 
@@ -190,13 +193,30 @@ const dlOff = computed(() => dlDisabled(props.dlState))
   left: 0;
   right: 0;
   bottom: 0;
-  padding: 18px 8px 6px;
+  padding: 26px 8px 6px;
   display: flex;
-  align-items: flex-end;
+  flex-direction: column;
+  gap: 2px;
+  background: linear-gradient(to top, rgba(6, 8, 10, 0.94) 30%, transparent);
+  pointer-events: none;
+}
+/* 融合式标题：白字压在海报渐变上（与广场 pt-num 同语言） */
+.pcard-foot-title {
+  font-size: var(--fs-footnote);
+  line-height: 1.35;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+.pcard-foot-row {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 6px;
-  background: linear-gradient(to top, rgba(6, 8, 10, 0.9) 20%, transparent);
-  pointer-events: none;
+}
+/* 下载按钮在浮层里要可点：仅按钮放开 pointer-events */
+.pcard-foot .pcard-dl {
+  pointer-events: auto;
 }
 
 .pcard-num {
@@ -211,29 +231,8 @@ const dlOff = computed(() => dlDisabled(props.dlState))
   white-space: nowrap;
 }
 
-.pcard-dur {
-  font-family: var(--font-code);
-  font-size: var(--fs-caption2);
-  color: rgba(255, 255, 255, 0.86);
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-  white-space: nowrap;
-}
 
-.pcard-meta {
-  padding: 7px 1px 0;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-}
 
-.pcard-title {
-  font-size: var(--fs-footnote);
-  line-height: 1.45;
-  color: var(--tx-2);
-  min-height: 2.9em;
-}
 
 /* 下载按钮：小胶囊，状态用色，动作不用色 */
 .pcard-dl {
@@ -288,7 +287,7 @@ const dlOff = computed(() => dlDisabled(props.dlState))
   color: var(--tx-4);
 }
 .pcard-dl.tone-busy {
-  border-color: rgba(95, 179, 161, 0.5);
+  border-color: rgba(227, 179, 65, 0.5);
   color: var(--verd);
 }
 

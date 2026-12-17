@@ -217,8 +217,8 @@ async function test() {
       </section>
 
       <div class="save-bar" data-savebar :class="{ 'dirty-dock': dirty }">
-        <button class="btn-save" :disabled="saving" @click="save">
-          {{ saving ? '保存中…' : '保存' }}
+        <button class="btn btn-primary btn-block" :disabled="saving" @click="save">
+          {{ saving ? '保存中…' : '保存设置' }}
         </button>
       </div>
     </template>
@@ -352,18 +352,6 @@ async function test() {
 
 .save-bar {
   /* sticky/渐变由全局 [data-savebar] + .dirty-dock 统一控制（有改动才悬浮） */
-}
-.btn-save {
-  width: 100%;
-  min-height: var(--touch-min, 44px);
-  border-radius: var(--r-m);
-  background: var(--ac);
-  color: #fff;
-  font-size: var(--fs-body);
-  font-weight: 600;
-}
-.btn-save:disabled {
-  opacity: 0.5;
 }
 
 .loading-row {

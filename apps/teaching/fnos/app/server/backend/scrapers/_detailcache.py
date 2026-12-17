@@ -16,11 +16,16 @@ import hashlib
 from pathlib import Path
 from typing import Optional
 
-# ⚠️ 2026-12-09 移植改动：缓存目录指向 Teaching 的数据目录
-# 原项目用 CONFIG_DIR（默认 /config），Teaching 用 DATA_DIR（默认 /app/data）。
+# ⚠️ 2026-12-17 改：缓存目录统一归入「缓存根目录」（设置页可配）。
+# 封面/剧照/长图（images）与详情缓存（detailcache）都在同一个根下规范分区，
+# 换缓存目录时一并跟随。留空 = 应用数据目录内的 cache 子目录。
 def _dir() -> Path:
-    """缓存目录。每次取用现读环境变量，便于主入口切换数据目录（测试/多实例）。"""
-    return Path(os.getenv("DATA_DIR", "/app/data")) / "detailcache"
+    """缓存目录。每次取用现读配置，便于主入口切换数据目录（测试/多实例）。"""
+    try:
+        from ..services.cache import configured_root
+        return configured_root() / "detailcache"
+    except Exception:  # noqa: BLE001 - 缓存服务不可用时退回数据目录，不阻断业务
+        return Path(os.getenv("TEACHING_DATA_DIR") or os.getenv("DATA_DIR", "/app/data")) / "detailcache"
 _TTL = float(os.getenv("DETAIL_CACHE_TTL_DAYS", "7")) * 86400
 _mem: dict[str, tuple[float, dict]] = {}
 _MEM_MAX = 600

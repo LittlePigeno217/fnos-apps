@@ -7,7 +7,7 @@
  * 现在压成「设置 → 面板」两级，少点两次、返回不用逐层退。
  * 视觉语言（分组标题 / 卡片 / 状态灯 / 摘要 / 箭头）沿用原设计，未重塑。
  */
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import SettingsSheet from '../settings/SettingsSheet.vue'
 import UpdateSection from '../settings/UpdateSection.vue'
 import { api } from '../api'
@@ -18,6 +18,16 @@ import { confirmDialog } from '../components/confirm'
 const showSettings = ref(false)
 /** 直接打开的面板 key（rule / download / sites / ...） */
 const settingsInitial = ref('')
+
+/** proxy/translate 配置不在 bootstrap 里，单独拉一次供状态灯判色（失败按未配置处理） */
+const proxyCfg = ref({ url: '' })
+const translateCfg = ref({ enabled: false, has_api_key: false })
+const scrapeCfg = ref({ enabled: false })
+onMounted(() => {
+  api.proxy().then((d) => { proxyCfg.value = d || {} }).catch(() => {})
+  api.translateCfg().then((d) => { translateCfg.value = d || {} }).catch(() => {})
+  api.scrape().then((d) => { scrapeCfg.value = d?.conf || {} }).catch(() => {})
+})
 
 const overview = computed(() => {
   const s = store.stats || {}
@@ -83,7 +93,7 @@ const panelSummary = computed(() => {
 
     downloader: dls.length ? `${dls.length} 个` : '未配置',
 
-    scrape: r.scrape === false ? '已关闭' : '自动生成 NFO',
+    scrape: scrapeCfg.value.enabled ? '自动生成 NFO' : '已关闭',
 
     sites: sites.length ? `${sites.length} 个 · ${usable} 可用` : '未配置',
 
@@ -111,32 +121,45 @@ const panelSummary = computed(() => {
   }
 })
 
-/** 分组状态灯（沿用原语义），映射到组内每个设置项 */
-const groupTone = computed(() => {
+/**
+ * 每个设置项前的状态灯：按该项配置页的实际配置判定。
+ *   ok  = 配置可用（绿）
+ *   err = 没填写 / 失败（红）
+ * 数据来自 bootstrap（rule/javdb）+ store 异步加载（sites/downloaders/btSources）
+ * + onMounted 单独拉取的 proxy/translate。
+ */
+const panelTone = computed(() => {
+  const r = store.rule || {}
   const j = store.javdb || {}
   const sites = store.sites || []
-  return {
-    'g-download': store.rule?.res ? 'ok' : 'idle',
-    'g-source': sites.length
-      ? sites.some((s) => s.has_apikey || s.has_cookie)
-        ? 'ok'
-        : 'warn'
-      : 'warn',
-    'g-system': j.auth?.ok ? 'ok' : 'warn',
-  }
-})
+  const dls = store.downloaders || []
+  const bt = store.btSources || []
 
-const panelTone = computed(() => {
-  // 这些面板没有可从 bootstrap 直接判断的独立状态，一律中性灯，
-  // 不跟着同组别的面板变色（例如 JavDB 没登录不该让「缓存」亮警告黄灯）。
-  const stateless = new Set(['proxy', 'translate', 'cache', 'about'])
-  const map = {}
-  for (const g of GROUPS) {
-    for (const it of g.items) {
-      map[it.k] = stateless.has(it.k) ? 'idle' : groupTone.value[g.slug]
-    }
+  const hasRule = !!Object.keys(r).length
+  const dlOk = dls.some((d) => d.enabled !== false && !!(d.host || d.url))
+  const siteOk = sites.some(
+    (s) => s.active !== false && (s.has_apikey || s.has_cookie),
+  )
+  const btOk = bt.some((s) => s.enabled !== false && !!s.url)
+  const proxyOk = !!String(proxyCfg.value.url || '').trim()
+  const javdbOk = !!j.auth?.ok && !j.banned
+  const translateOk = !!translateCfg.value.enabled && !!translateCfg.value.has_api_key
+  const cacheOk = true // 缓存为系统能力，始终可用
+  const aboutOk = !!store.version
+
+  return {
+    rule: hasRule ? 'ok' : 'err',
+    download: hasRule ? 'ok' : 'err',
+    downloader: dlOk ? 'ok' : 'err',
+    scrape: scrapeCfg.value.enabled ? 'ok' : 'err',
+    sites: siteOk ? 'ok' : 'err',
+    bt: btOk ? 'ok' : 'err',
+    proxy: proxyOk ? 'ok' : 'err',
+    general: javdbOk ? 'ok' : 'err',
+    translate: translateOk ? 'ok' : 'err',
+    cache: cacheOk ? 'ok' : 'err',
+    about: aboutOk ? 'ok' : 'err',
   }
-  return map
 })
 
 /** 直达面板：传面板 key，SettingsSheet 只压一层栈，返回一次即关闭 */
@@ -148,16 +171,6 @@ function openPanel(k) {
 function closeSettings() {
   showSettings.value = false
   settingsInitial.value = ''
-}
-
-async function cleanCache() {
-  try {
-    const d = await api.cleanCache()
-    const n = Number(d?.files ?? d?.cleaned ?? d?.cleared ?? 0)
-    toast(n > 0 ? `已清理 ${n} 个文件` : d?.message || '缓存已处理', 'ok')
-  } catch (e) {
-    toast(e.message, 'err')
-  }
 }
 
 async function logout() {
@@ -193,7 +206,7 @@ async function logout() {
       <div class="status-strip">
         <span class="status-mark" :class="javdbTone" aria-hidden="true"></span>
         <span class="status-name">{{ javdbLabel }}</span>
-        <span class="status-note">{{ overview.javdbBanned && banText ? banText : '刮削来源' }}</span>
+        <span class="status-note">{{ overview.javdbBanned && banText ? banText : '刮削与元数据来源' }}</span>
       </div>
     </section>
 
@@ -228,13 +241,6 @@ async function logout() {
       <span class="gt-line" aria-hidden="true"></span>
     </p>
     <div class="menu">
-      <button class="menu-item" @click="cleanCache">
-        <span class="menu-label">清理缓存</span>
-        <span class="menu-hint">缓存超上限时淘汰最旧的图片和元数据；数据库与下载记录不受影响</span>
-        <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <path d="M9 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-      </button>
       <button class="menu-item is-danger" @click="logout">
         <span class="menu-label">退出登录</span>
         <span class="menu-hint">清除本机保存的访问令牌</span>
@@ -266,7 +272,7 @@ async function logout() {
 
 /* ---------- 运行状态：档案柜统计条 + 连接状态条 ---------- */
 .overview {
-  margin-bottom: 14px;
+  margin-bottom: 20px; /* 与组间节奏统一（原 14px） */
   background: var(--bg-2);
   border: 1px solid var(--bd);
   border-radius: var(--r-m);
@@ -328,9 +334,9 @@ async function logout() {
   background: var(--tx-4);
 }
 .status-name {
-  font-size: var(--fs-footnote);
+  font-size: var(--fs-subhead); /* 与 .row-label 主标签同阶（14px） */
   font-weight: 600;
-  color: var(--tx-2);
+  color: var(--tx-1);
   white-space: nowrap;
 }
 .status-note {
@@ -350,18 +356,18 @@ async function logout() {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 2px 8px;
+  padding: 0 0 8px; /* 与卡片左缘完全对齐（原 2px 内缩） */
 }
 /* 档案索引感：竖条 marker + 分类名 + 右侧发丝线延伸到边缘。 */
 .gt-mark {
   width: 3px;
-  height: 12px;
+  height: 13px; /* 与 gt-name(13px) 等高，比例协调 */
   border-radius: 1px;
   background: var(--verd);
   flex: none;
 }
 .gt-name {
-  font-size: var(--fs-caption1);
+  font-size: var(--fs-footnote); /* 12→13px，与状态名、卡片行标签的阶梯衔接 */
   color: var(--tx-3);
   letter-spacing: 0.04em;
   white-space: nowrap;
@@ -410,7 +416,10 @@ async function logout() {
   border-radius: 50%;
 }
 .tone-ok {
-  background: var(--verd);
+  background: var(--ok); /* 配置可用 = 绿 */
+}
+.tone-err {
+  background: var(--err); /* 没填 / 失败 = 红 */
 }
 .tone-warn {
   background: var(--lamp);

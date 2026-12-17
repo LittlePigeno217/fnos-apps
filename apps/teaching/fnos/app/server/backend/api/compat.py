@@ -22,6 +22,7 @@ import asyncio
 import logging
 import re
 import time
+from pathlib import Path
 from urllib.parse import quote
 from typing import Any, Dict, List, Optional
 
@@ -1909,6 +1910,15 @@ async def api_downloads_remove(body: Dict[str, Any]) -> Dict[str, Any]:
     return ok(res, res.get("message") or "已删除")
 
 
+@router.post("/downloads/clear-deleted")
+async def api_downloads_clear_deleted() -> Dict[str, Any]:
+    """清空台账里的「已删除」记录（只清台账，不动 qB、不动文件）。"""
+    from ..runtime import downloader
+
+    res = downloader.clear_deleted()
+    return ok(res, res.get("message") or "已清空")
+
+
 @router.get("/downloads")
 async def api_downloads(limit: int = 100, fresh: int = 0) -> Dict[str, Any]:
     """
@@ -2127,6 +2137,25 @@ async def api_memory() -> Dict[str, Any]:
 
 # ---------------------------------------------------------------- 缓存
 
+
+def _displayed_cache_roots() -> list[str]:
+    """展示用缓存路径：过滤掉空的遗留目录（如 data/images 空壳）。
+
+    只影响展示，purge/stats 仍走 cache_roots() 全量白名单。
+    """
+    out: list[str] = []
+    img_root = cache_service.image_root()
+    for p in cache_service.cache_roots():
+        try:
+            empty = not any(p.iterdir())
+        except OSError:
+            empty = True
+        if empty and p != img_root:
+            continue
+        out.append(str(p))
+    return out
+
+
 @router.get("/cache")
 async def api_cache() -> Dict[str, Any]:
     """
@@ -2153,11 +2182,14 @@ async def api_cache() -> Dict[str, Any]:
         {
             "max_gb": cache_service.limit_gb(max_gb),
             "status": cache_service.stats(max_gb),
-            "roots": [str(p) for p in cache_service.cache_roots()],
-            "cache_root": cache_service.effective_root_text(),
-            "default_cache_root": cache_service.DEFAULT_CACHE_ROOT,
+            "roots": _displayed_cache_roots(),
+            # 留空 = 用应用内默认目录；返回空串让输入框显示"留空"，实际路径放 default_cache_root
+            "cache_root": cache_service.configured_text(),
+            "default_cache_root": str(cache_service.default_root()),
             "default_gb": cache_service.DEFAULT_MAX_GB,
             "min_gb": cache_service.MIN_MAX_GB,
+            # 目录迁移进度（保存新目录后后台搬迁，面板轮询显示）
+            "migrate": cache_service.migrate_state(),
         }
     )
 
@@ -2181,10 +2213,25 @@ async def api_cache_save(body: Dict[str, Any]) -> Dict[str, Any]:
             root = cache_service.validate_cache_root(body.get("cache_root"))
         except ValueError as exc:
             return fail(str(exc))
-        # 空值 = 恢复部署默认；写空串进规则，重启后也不会覆盖环境默认。
+        # 换目录：先把旧位置的 images 内容记住，切完后台搬过去（不阻塞保存）
+        old_root = cache_service.configured_root()
+        new_root = Path(root) if root else cache_service.default_root()
+        dir_changed = new_root != old_root
+        # 空值 = 恢复默认；写空串进规则，重启后也不会覆盖环境默认。
         patch["cache_root"] = root
         effective = cache_service.set_configured_root(root)
         messages.append(f"缓存目录已设为 {effective}")
+        if dir_changed:
+            # 旧目录里还有图就后台搬迁（同层搬 images 内容，同名保守跳过）
+            try:
+                old_imgs = old_root / "images"
+                if old_imgs.is_dir() and any(old_imgs.iterdir()):
+                    cache_service._run_migrate_async(old_root, new_root)
+                    messages.append("正在把原有缓存搬到新目录，完成后占用数字会自动更新")
+                    # 迁移会改占用，把体积缓存清零让下次重算
+                    cache_service.invalidate_size_cache()
+            except Exception:  # noqa: BLE001 - 迁移调度失败不阻断保存
+                logger.warning("缓存目录迁移调度失败", exc_info=True)
 
     if not patch:
         return ok({"max_gb": cache_service.limit_gb(None)}, "没有需要保存的缓存设置")
@@ -2195,8 +2242,8 @@ async def api_cache_save(body: Dict[str, Any]) -> Dict[str, Any]:
         {
             "max_gb": gb,
             "status": cache_service.stats(gb),
-            "cache_root": cache_service.effective_root_text(),
-            "roots": [str(p) for p in cache_service.cache_roots()],
+            "cache_root": cache_service.configured_text(),
+            "roots": _displayed_cache_roots(),
         },
         "；".join(messages) or "缓存设置已保存",
     )
