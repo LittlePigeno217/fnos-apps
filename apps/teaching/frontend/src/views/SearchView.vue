@@ -6,7 +6,7 @@
  *   番号信息（javdb）：搜番号，看信息
  *   PT 种子：跨站搜，能下载
  */
-import { ref, computed, nextTick, onMounted } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { api } from '../api'
 import { toast } from '../store'
 import PosterCard from '../components/PosterCard.vue'
@@ -35,13 +35,47 @@ const HOT = ['SSIS-001', 'IPZZ-236', 'MIDV', 'FC2', 'SSNI', 'ABW', 'STARS']
 
 const modeLabel = computed(() => (mode.value === 'pt' ? 'PT 种子' : '番号信息'))
 
+/** 移动端标签栏悬浮折叠：向下滑折叠成一行，向上滑展开 */
+const tagCollapsed = ref(false)
+const tagbarRef = ref(null)
+let scrollEl = null
+let lastScrollTop = 0
+let ticking = false
+
+function onMainScroll() {
+  if (!scrollEl || window.innerWidth > 767) return // 仅移动端折叠
+  if (ticking) return
+  ticking = true
+  requestAnimationFrame(() => {
+    const top = scrollEl.scrollTop
+    const delta = top - lastScrollTop
+    // 越过标签栏后才响应；忽略微小抖动
+    if (delta > 6 && top > 60) tagCollapsed.value = true
+    else if (delta < -6) tagCollapsed.value = false
+    lastScrollTop = top
+    ticking = false
+  })
+}
+
+function toggleTagbar() {
+  tagCollapsed.value = !tagCollapsed.value
+}
+
 onMounted(async () => {
+  // 滚动容器是 .app-main（overflow-y:auto），监听它而非 window
+  scrollEl = document.querySelector('.app-main')
+  scrollEl?.addEventListener('scroll', onMainScroll, { passive: true })
   try {
     const d = await api.tags()
     tags.value = d.tags || []
   } catch {
     tags.value = []
   }
+})
+
+onUnmounted(() => {
+  scrollEl?.removeEventListener('scroll', onMainScroll)
+  scrollEl = null
 })
 
 /** 标签名（用于结果标题） */
@@ -204,8 +238,24 @@ const hasResult = computed(() =>
     </div>
 
     <!-- 热门类别标签（真·标签搜索入口） -->
-    <div v-if="mode === 'meta' && tags.length" class="tagbar">
-      <p class="tagbar-title">按标签找</p>
+    <div
+      v-if="mode === 'meta' && tags.length"
+      ref="tagbarRef"
+      class="tagbar"
+      :class="{ collapsed: tagCollapsed }"
+    >
+      <button
+        class="tagbar-head"
+        type="button"
+        :aria-expanded="!tagCollapsed"
+        @click="toggleTagbar"
+      >
+        <span class="tagbar-title">按标签找</span>
+        <span v-if="tagCollapsed && activeTag" class="tagbar-current">{{ activeTagName }}</span>
+        <svg class="tagbar-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+          <path d="M6 9l6 6 6-6" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </button>
       <div class="tagbar-list">
         <button
           v-for="t in tags"
@@ -382,10 +432,24 @@ const hasResult = computed(() =>
 .tagbar {
   margin: -4px 0 18px;
 }
+.tagbar-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  cursor: default;
+}
 .tagbar-title {
   font-size: var(--fs-caption1);
   color: var(--tx-4);
   margin-bottom: 9px;
+}
+.tagbar-caret {
+  display: none; /* 桌面静态，不显示折叠箭头 */
+}
+.tagbar-current {
+  display: none; /* 仅折叠态显示 */
 }
 .tagbar-list {
   display: flex;
@@ -519,5 +583,83 @@ const hasResult = computed(() =>
   padding: 3px 0 3px 12px;
   color: var(--tx-4);
   border-left: 1px solid var(--bd);
+}
+
+/* ---------- 移动端：标签栏悬浮 + 滑动折叠 ---------- */
+@media (max-width: 767px) {
+  .tagbar {
+    position: sticky;
+    top: 0;
+    z-index: var(--z-sticky);
+    margin: 0 -16px 12px;
+    padding: 8px 16px;
+    background: var(--glass-1);
+    backdrop-filter: saturate(140%) blur(16px);
+    -webkit-backdrop-filter: saturate(140%) blur(16px);
+    border-bottom: 1px solid var(--bd);
+    transition: padding var(--t-mid) var(--ease);
+  }
+  .tagbar-head {
+    cursor: pointer;
+    min-height: 28px;
+    padding: 0;
+    background: none;
+    border: 0;
+    color: inherit;
+  }
+  .tagbar-title {
+    margin-bottom: 0;
+  }
+  .tagbar-caret {
+    display: block;
+    width: 16px;
+    height: 16px;
+    margin-left: auto;
+    color: var(--tx-4);
+    transition: transform var(--t-fast) var(--ease);
+  }
+  .tagbar-current {
+    display: inline;
+    font-size: var(--fs-caption1);
+    color: var(--verd);
+    font-weight: 600;
+  }
+  .tagbar-list {
+    max-height: 132px; /* 展开最多约 3 行，超出内部滚动，不遮满屏 */
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    margin-top: 9px;
+    padding-bottom: 2px;
+    transition: max-height var(--t-mid) var(--ease), opacity var(--t-fast) var(--ease),
+      margin-top var(--t-mid) var(--ease);
+  }
+  /* 折叠态：列表收起，箭头翻转，条变矮 */
+  .tagbar.collapsed {
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+  .tagbar.collapsed .tagbar-list {
+    max-height: 0;
+    opacity: 0;
+    margin-top: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .tagbar.collapsed .tagbar-caret {
+    transform: rotate(-90deg);
+  }
+  /* 触屏：标签命中区 44px（全局 coarse 已覆盖 min-height，这里补间距） */
+  @media (pointer: coarse) {
+    .tagbar-head {
+      min-height: 44px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tagbar,
+    .tagbar-list,
+    .tagbar-caret {
+      transition: none;
+    }
+  }
 }
 </style>
