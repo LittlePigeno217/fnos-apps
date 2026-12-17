@@ -126,8 +126,12 @@ DIRECT_HOSTS = {
 }
 
 #: 直连域名后缀 —— dmm 系列（日本站点，直连比绕代理快得多）
+#:
+#: ⚠️ 2026-12-18：`.jdbstatic.com` 从这里移除。
+#: 之前按「国内图床直连快」把它设为直连，但真机复测已反向：
+#: 同一批 JavDB 封面直连 12 秒超时且只传一半，走代理 0.3-0.8 秒拿完整图。
+#: 现在它走「代理优先、失败回落直连」（见 _fetch_uncached 末尾的兜底）。
 DIRECT_SUFFIXES = (
-    ".jdbstatic.com",
     ".dmm.co.jp",            # pics.dmm.co.jp / awsimgsrc.dmm.co.jp 等
 )
 

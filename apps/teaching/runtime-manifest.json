@@ -1,7 +1,7 @@
 {
-  "version": "1.1.7",
-  "commit": "f6d7a3c",
-  "generated_at": "2026-12-17T16:28:02Z",
+  "version": "1.1.8",
+  "commit": "dad6fdb",
+  "generated_at": "2026-12-17T16:47:17Z",
   "files": {
     "server/config_store.py": {
       "sha256": "b31d1f0c87ecc62d3314add412ed998bcbae9dbc8f96f4bc7e601fb0624027b9",
@@ -32,7 +32,7 @@
       "size": 24901
     },
     "server/version.py": {
-      "sha256": "bd46898cd2c3a432836b929c7defe2d6856b25ad36f1c254def41b81a248521a",
+      "sha256": "f781dc15c48ed7b347a8c56314d19db6803b080ff76112f2cd5106b7590fdfe8",
       "size": 231
     },
     "server/backend/__init__.py": {
@@ -212,8 +212,8 @@
       "size": 4571
     },
     "server/backend/services/imgproxy.py": {
-      "sha256": "1ba1fc8ac4cebc6dd39d9094ae6fb97b4a229ebc32a2803a357d364895d869f8",
-      "size": 37573
+      "sha256": "15bbcd960a1726d06ad571bb055a8eeb3f673efea212397d7a9a6964113fa2ca",
+      "size": 37899
     },
     "server/backend/services/longimage.py": {
       "sha256": "5e29319a865579eed848251228552c4728c209bfc85a143fa9ef81acf0150e71",

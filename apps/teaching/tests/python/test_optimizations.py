@@ -432,6 +432,15 @@ class UpdateSectionQuietTests(unittest.TestCase):
 class SettingsSheetTouchTests(unittest.TestCase):
     """设置弹窗内分段按钮：桌面紧凑，触屏下必须放大到触控标准。"""
 
+    def test_jdbstatic_uses_proxy_with_direct_fallback(self):
+        """JavDB 图床不再强制直连，走代理优先、直连兜底。"""
+        base = Path(__file__).resolve().parents[2]
+        src = (base / "fnos/app/server/backend/services/imgproxy.py").read_text(encoding="utf-8")
+        self.assertIn('".dmm.co.jp",            # pics.dmm.co.jp', src)
+        block = src[src.index("DIRECT_SUFFIXES = ("):src.index("def should_direct(")]
+        self.assertNotIn("jdbstatic", block)
+        self.assertIn("代理优先、失败回落直连", src)
+
     def test_logs_page_with_export(self):
         """运行日志页：只读日志接口 + 前端筛选导出 .log。"""
         base = Path(__file__).resolve().parents[2]
