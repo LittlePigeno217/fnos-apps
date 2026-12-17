@@ -251,7 +251,9 @@ const lbImages = computed(() => {
   if (c) list.push(c)
   for (const p of previews.value) {
     const u = p?.large_url || p?.thumb_url || ''
-    if (u) list.push(u)
+    // 后端给的是站点根相对地址 /api/img?...，灯箱的 <img> 同样要补 /app/teaching 前缀，
+    // 否则点开剧照会请求到根 /api（404 → 加载失败）。外链 http(s) 原样返回。
+    if (u) list.push(mediaUrl(u))
   }
   return list
 })

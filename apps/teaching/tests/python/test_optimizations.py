@@ -441,6 +441,31 @@ class SettingsSheetTouchTests(unittest.TestCase):
         self.assertNotIn("jdbstatic", block)
         self.assertIn("代理优先、失败回落直连", src)
 
+    def test_lightbox_large_image_has_own_cache_slot(self):
+        """剧照大图/缩略图分槽缓存，避免灯箱点到缩略图。"""
+        base = Path(__file__).resolve().parents[2]
+        src = (base / "fnos/app/server/backend/api/compat.py").read_text(encoding="utf-8")
+        self.assertIn('_lslot = "sample-%d-large"', src)
+        self.assertIn('slot="sample-%d-large"', src)
+        self.assertEqual(src.count('slot="sample-%d-large"'), 1)
+
+    def test_img_etag_checked_before_fetch(self):
+        """If-None-Match 命中要先回 304，不能先读盘/回源。"""
+        base = Path(__file__).resolve().parents[2]
+        src = (base / "fnos/app/server/backend/api/compat.py").read_text(encoding="utf-8")
+        i = src.index("async def api_img(")
+        j = src.index("async def api_longimage(")
+        block = src[i:j]
+        self.assertLess(block.index("return Response(status_code=304"), block.index("imgproxy.fetch("))
+        self.assertIn("不触发取图", block)
+
+    def test_lightbox_images_use_media_prefix(self):
+        """剧照灯箱地址也要补 /app/teaching 前缀，否则点开加载失败。"""
+        base = Path(__file__).resolve().parents[2] / "frontend/src/components"
+        src = (base / "DetailSheet.vue").read_text(encoding="utf-8")
+        self.assertIn("if (u) list.push(mediaUrl(u))", src)
+        self.assertNotIn("if (u) list.push(u)", src)
+
     def test_sticky_filter_scrolls_as_one_row(self):
         """吸顶分类栏整条横滑，题材/刷新不再固定占住右侧裁掉分类。"""
         base = Path(__file__).resolve().parents[2] / "frontend/src/views"

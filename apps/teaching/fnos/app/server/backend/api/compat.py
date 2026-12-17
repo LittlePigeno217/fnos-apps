@@ -548,13 +548,17 @@ def _proxy_images(m: Dict[str, Any]) -> Dict[str, Any]:
         for _i, p in enumerate(previews):
             if isinstance(p, dict):
                 q = dict(p)
-                _slot = "sample-%d" % (_i + 1)
+                # ⚠️ 2026-12-18：缩略图与大图必须用不同 slot。
+                # 磁盘缓存按「番号 + slot」定位文件，不分 URL；之前两者都是
+                # sample-N，网格先缓存了小图，灯箱点开大图仍命中这份小图。
+                _tslot = "sample-%d" % (_i + 1)
+                _lslot = "sample-%d-large" % (_i + 1)
                 if q.get("thumb_url"):
                     q["thumb_url"] = _proxy_url(
-                        q["thumb_url"], number=_num, slot=_slot)
+                        q["thumb_url"], number=_num, slot=_tslot)
                 if q.get("large_url"):
                     q["large_url"] = _proxy_url(
-                        q["large_url"], number=_num, slot=_slot)
+                        q["large_url"], number=_num, slot=_lslot)
                 fixed.append(q)
             else:
                 fixed.append(p)
@@ -811,9 +815,10 @@ async def api_actor(name: str = "", page: int = 1, limit: int = 30) -> Dict[str,
                 item["preview_images"] = [
                     {
                         **p,
+                        # 缩略图与大图各用独立缓存位，避免灯箱拿到小图
                         "large_url": _proxy_url(
                             p.get("large_url") or "", number=_num,
-                            slot="sample-%d" % (i + 1)),
+                            slot="sample-%d-large" % (i + 1)),
                         "thumb_url": _proxy_url(
                             p.get("thumb_url") or "", number=_num,
                             slot="sample-%d" % (i + 1)),
@@ -3246,6 +3251,22 @@ async def api_img(url: str = "", if_none_match: str = Header(default=""),
     except Exception:
         logger.debug("读全局代理失败，图片走直连", exc_info=True)
 
+    # ETag/304 提前到取图之前：浏览器已有副本时直接回 304，不读内存/磁盘，
+    # 也就不会在磁盘缓存过期时先绕代理重新拉一遍图。
+    import hashlib as _hl
+
+    etag = '"' + _hl.sha1(url.encode("utf-8")).hexdigest()[:16] + '"'
+    common = {
+        "Cache-Control": "public, max-age=86400",
+        "ETag": etag,
+        "Access-Control-Allow-Origin": "*",
+    }
+    _inm = (if_none_match or "")
+    _tags = [t.strip().removeprefix("W/").strip() for t in _inm.split(",") if t.strip()]
+    if _inm.strip() == "*" or etag in _tags:
+        # 内容没变 —— 只回状态码，不带 body，不触发取图
+        return Response(status_code=304, headers=common)
+
     loop = asyncio.get_running_loop()
     data, ctype, err = await loop.run_in_executor(
         None, lambda: imgproxy.fetch(url, proxy, number=number, slot=slot)
@@ -3264,34 +3285,6 @@ async def api_img(url: str = "", if_none_match: str = Header(default=""),
             status_code=204,
             headers={"Cache-Control": "no-store"},
         )
-
-    # ---------------------------------------------------------------
-    # ⚠️ 2026-12-15 加 ETag
-    # ---------------------------------------------------------------
-    # 图片 URL 是图床的绝对地址，内容基本不变，天然适合强缓存 + 协商。
-    # Cache-Control 早就有了，但**没有 ETag** —— 浏览器过了 max-age 之后
-    # 只能整张重下。有 ETag 就能发 If-None-Match，服务端回 304 空体，
-    # 省掉几百 KB 的传输（封面图每张 100~200KB，一页 40 张就是 8MB）。
-    #
-    # ETag 用 URL 的 sha1 而不是内容的 sha1：算内容要读完整图（已经有了，
-    # 但没必要），而 URL 唯一对应一份图，够用且零成本。
-    import hashlib as _hl
-
-    etag = '"' + _hl.sha1(url.encode("utf-8")).hexdigest()[:16] + '"'
-    common = {
-        "Cache-Control": "public, max-age=86400",
-        "ETag": etag,
-        "Access-Control-Allow-Origin": "*",
-    }
-    # 协商缓存命中判断。要兼容两种浏览器行为：
-    #   · 带 W/ 前缀的弱校验：If-None-Match: W/"abc"  ← Chrome 偶发
-    #   · 多值逗号分隔：If-None-Match: "a", "b"
-    # 用*表示「任何版本都算命中」（HTTP 规范允许）。
-    _inm = (if_none_match or "")
-    _tags = [t.strip().removeprefix("W/").strip() for t in _inm.split(",") if t.strip()]
-    if _inm.strip() == "*" or etag in _tags:
-        # 内容没变 —— 只回状态码，不带 body
-        return Response(status_code=304, headers=common)
 
     return Response(
         content=data,
