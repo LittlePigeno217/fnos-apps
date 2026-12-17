@@ -55,7 +55,10 @@ def derive_key() -> bytes:
             path = _key_path()
             try:
                 if path.is_file():
-                    raw = path.read_bytes().strip()
+                    # 密钥是原始二进制随机字节（见下方 token_bytes），绝不能 .strip()：
+                    # 首尾字节若为 ASCII 空白（约 4.7% 概率），strip 会把 32 字节剥成
+                    # 31 字节，触发长度异常 → 所有已加密凭据无法解密。按原样读。
+                    raw = path.read_bytes()
                     if len(raw) == KEY_BYTES:
                         _key_cache = raw
                         return raw

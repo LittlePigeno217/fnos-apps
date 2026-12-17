@@ -80,9 +80,25 @@ class CryptoRandomKeyFileTests(_KeyEnvMixin):
         self.assertTrue(os.path.isfile(key_file), "应生成 cred.key")
         mode = stat.S_IMODE(os.stat(key_file).st_mode)
         self.assertEqual(mode, 0o600, "密钥文件权限必须是 600")
-        raw = Path(key_file).read_bytes().strip()
+        raw = Path(key_file).read_bytes()
         self.assertEqual(len(raw), 32)
         self.assertEqual(crypto.decrypt_value(enc), "虚构令牌-token")
+
+    def test_key_with_ascii_whitespace_edge_bytes_survives_reload(self):
+        """回归：随机密钥首尾字节恰为 ASCII 空白时，读取不能 .strip() 否则变 31 字节。"""
+        key_file = Path(self.tmp, "keys", "cred.key")
+        key_file.parent.mkdir(parents=True, exist_ok=True)
+        # 首尾用 0x20(空格)/0x0a(换行)，中间补齐 30 字节，构造 32 字节合法密钥
+        edge_key = b" " + b"\n" + bytes([0x41]) * 28 + b"\t" + b" "
+        self.assertEqual(len(edge_key), 32)
+        key_file.write_bytes(edge_key)
+        os.chmod(key_file, 0o600)
+        crypto.reset_key_cache()
+        enc = crypto.encrypt_value("edge-bytes-secret")
+        # 换进程语义：清缓存后从文件重载，仍须拿到原始 32 字节并解密成功
+        crypto.reset_key_cache()
+        self.assertEqual(crypto.derive_key(), edge_key)
+        self.assertEqual(crypto.decrypt_value(enc), "edge-bytes-secret")
 
     def test_machine_id_change_does_not_break_decryption(self):
         enc = crypto.encrypt_value("跨机器指纹-placeholder")
