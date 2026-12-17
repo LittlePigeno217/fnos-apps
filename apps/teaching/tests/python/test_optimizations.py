@@ -346,12 +346,15 @@ class CacheRootSettingTests(unittest.TestCase):
 
 
 class UpdateSectionOneClickTests(unittest.TestCase):
-    """一键式热更 + 更新红点角标。"""
+    """热更按钮：检查更新与立即更新拆分为两个独立按钮 + 更新红点角标。"""
 
-    def test_one_click_and_badge(self):
+    def test_separate_check_and_apply_buttons(self):
         src = (Path(__file__).resolve().parents[2] / "frontend/src/settings/UpdateSection.vue").read_text(encoding="utf-8")
-        self.assertIn("function oneClick()", src)
+        self.assertNotIn("oneClick", src)
+        self.assertIn("检查更新", src)
         self.assertIn("立即更新", src)
+        self.assertIn("@click=\"checkUpdate()\"", src)
+        self.assertIn("@click=\"applyUpdate()\"", src)
         self.assertIn("upd-badge", src)
         self.assertIn("onMounted(() => checkUpdate({ quiet: true }))", src)
 

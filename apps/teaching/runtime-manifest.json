@@ -1,7 +1,7 @@
 {
   "version": "1.1.5",
-  "commit": "983e842",
-  "generated_at": "2026-12-17T12:55:23Z",
+  "commit": "296a457",
+  "generated_at": "2026-12-17T13:03:24Z",
   "files": {
     "server/config_store.py": {
       "sha256": "b31d1f0c87ecc62d3314add412ed998bcbae9dbc8f96f4bc7e601fb0624027b9",
@@ -256,8 +256,8 @@
       "size": 10610
     },
     "www/index.html": {
-      "sha256": "9974c17ea357a847b14e8a2c25b9cf5b2ef7bb075d7bb122f8acb5ec49a22d7c",
-      "size": 485944
+      "sha256": "9be9abb8a975c5619336232d95248e10d4c87d86fe053dd37c5a5fcbd0c35eac",
+      "size": 486077
     }
   }
 }

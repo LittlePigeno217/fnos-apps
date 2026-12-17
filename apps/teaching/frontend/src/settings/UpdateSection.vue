@@ -2,8 +2,9 @@
 /**
  * 功能热更 — 检查 / 下载 / 自动重启，独立卡片。
  *
- * 交互对齐 p115：一键式——进页面自动检查，有更新时按钮变「立即更新」；
- * 标题带红点角标，一眼能看到。逻辑沿用后端 check/apply/restart 接口。
+ * 「检查更新」与「立即更新」拆成两个独立按钮（2026-12-17）：
+ * 检查只管查，更新只管更新；没查到更新时「立即更新」置灰不可点。
+ * 进页面仍会静默检查一次，有更新时标题亮「有更新」角标。
  */
 import { ref, onMounted } from 'vue'
 import { api } from '../api'
@@ -48,12 +49,6 @@ async function checkUpdate({ quiet = false } = {}) {
     if (quiet) quietBusy.value = false
     else updBusy.value = ''
   }
-}
-
-/** 一键：有更新则应用；否则检查 */
-async function oneClick() {
-  if (hasUpdate.value) return applyUpdate()
-  return checkUpdate()
 }
 
 async function applyUpdate() {
@@ -127,18 +122,21 @@ onMounted(() => checkUpdate({ quiet: true }))
       </div>
       <div class="row upd-actions">
         <button
+          class="upd-btn"
+          :disabled="!!updBusy"
+          @click="checkUpdate()"
+        >
+          {{ updBusy === 'check' ? '检查中…' : '检查更新' }}
+        </button>
+        <button
           class="upd-btn upd-btn-primary"
           :class="{ 'has-update': hasUpdate }"
-          :disabled="!!updBusy"
-          @click="oneClick"
+          :disabled="!!updBusy || !hasUpdate"
+          :title="hasUpdate ? '下载并应用新版本' : '先检查有没有新版本'"
+          @click="applyUpdate()"
         >
           <span v-if="hasUpdate" class="upd-dot" aria-hidden="true"></span>
-          {{
-            updBusy === 'check' ? '检查中…'
-            : updBusy === 'apply' ? '更新中…'
-            : hasUpdate ? '立即更新'
-            : '检查更新'
-          }}
+          {{ updBusy === 'apply' ? '更新中…' : '立即更新' }}
         </button>
       </div>
       <div v-if="pending" class="row upd-msg upd-msg-warning">
