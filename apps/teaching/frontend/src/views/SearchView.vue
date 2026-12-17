@@ -31,7 +31,22 @@ const tags = ref([])
 const activeTag = ref('')
 const tagPage = ref(1)
 
-const HOT = ['SSIS-001', 'IPZZ-236', 'MIDV', 'FC2', 'SSNI', 'ABW', 'STARS']
+/** 热门番号：默认固定清单（首屏立即可见），挂载后尝试用真实榜单替换 */
+const FALLBACK_HOT = ['SSIS-001', 'IPZZ-236', 'MIDV', 'FC2', 'SSNI', 'ABW', 'STARS']
+const HOT = ref([...FALLBACK_HOT])
+
+/** 从榜单接口取真实热门番号；失败静默回退固定清单，不打扰用户 */
+async function loadHot() {
+  try {
+    const d = await api.rankings('week', 'censored')
+    const nums = (d.movies || [])
+      .map((m) => String(m.number || '').trim())
+      .filter((n) => n && !/^FC2/i.test(n)) // 去掉 FC2 系列，番号较长不适合做短 chip
+    if (nums.length) HOT.value = nums.slice(0, 7)
+  } catch {
+    // 榜单不可用，保持固定清单
+  }
+}
 
 const modeLabel = computed(() => (mode.value === 'pt' ? 'PT 种子' : '番号信息'))
 
@@ -72,6 +87,7 @@ onMounted(async () => {
   // 滚动容器是 .app-main（overflow-y:auto），监听它而非 window
   scrollEl = document.querySelector('.app-main')
   scrollEl?.addEventListener('scroll', onMainScroll, { passive: true })
+  loadHot() // 尝试用真实榜单替换「试试这些」
   try {
     const d = await api.tags()
     tags.value = d.tags || []
