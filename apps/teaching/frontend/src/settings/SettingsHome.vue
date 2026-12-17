@@ -124,7 +124,7 @@ const banText = computed(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 12px 14px;
+  padding: 9px 14px;
   margin-bottom: 18px;
   background: var(--bg-2);
   border-radius: var(--r-l);
@@ -177,10 +177,10 @@ const banText = computed(() => {
 
 /* 分组 */
 .group {
-  margin-bottom: 18px;
+  margin-bottom: 12px;
 }
 .group-title {
-  padding: 0 4px 7px;
+  padding: 0 2px 5px;
   font-size: var(--fs-footnote);
   font-weight: 600;
   color: var(--tx-3);
@@ -196,8 +196,8 @@ const banText = computed(() => {
   align-items: center;
   gap: 9px;
   width: 100%;
-  min-height: 52px;
-  padding: 12px 14px;
+  min-height: 42px;
+  padding: 9px 14px;
   background: transparent;
   text-align: left;
   cursor: pointer;

@@ -165,7 +165,7 @@ onMounted(() => checkUpdate({ quiet: true }))
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 2px 8px;
+  padding: 0 2px 5px;
 }
 .gt-mark {
   width: 3px;
@@ -203,7 +203,7 @@ onMounted(() => checkUpdate({ quiet: true }))
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 46px;
+  min-height: 42px;
   padding: 11px 14px;
   border-bottom: 1px solid var(--bd);
   font-size: var(--fs-subhead);

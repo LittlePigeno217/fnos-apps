@@ -204,18 +204,39 @@ function listOf(key) {
 
 <style scoped>
 .panel {
-  padding: 4px 0 24px;
+  --dp-gap: 10px;
+  --dp-pad: 10px 12px;
+  padding: 2px 0 16px;
 }
 
 .sec {
-  margin-bottom: 18px;
+  margin-bottom: 12px;
 }
 
+/* 分区标题行：标记 + 名称 + 延伸到边缘的发丝线（档案索引感） */
 .sec-title {
-  padding: 0 4px 7px;
-  font-size: var(--fs-footnote);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px 6px;
+  font-size: var(--fs-caption1);
   font-weight: 600;
+  letter-spacing: 0.03em;
   color: var(--tx-3);
+}
+.sec-title::before {
+  content: "";
+  flex: none;
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--ac);
+}
+.sec-title::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--bd);
 }
 
 .card {
@@ -224,37 +245,56 @@ function listOf(key) {
   overflow: hidden;
 }
 
+/* 横排紧凑行：左「标签+说明」/ 右控件，一行放下 */
 .row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(88px, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
-  padding: 12px 14px;
+  padding: var(--dp-pad);
   border-bottom: 1px solid var(--bd);
-  min-height: 48px;
+  min-height: 42px;
   box-sizing: border-box;
 }
 .row:last-child {
   border-bottom: none;
 }
 .row-col {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
+  /* 原本竖排的改为横排 grid：标签在左、控件在右 */
+  display: grid;
+  grid-template-columns: minmax(88px, 1fr) auto;
+  align-items: center;
+  gap: 12px;
 }
 
 .row-label {
-  font-size: var(--fs-body);
+  font-size: var(--fs-subhead);
   color: var(--tx-1);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
+  min-width: 0;
+}
+/* 控件（chips/seg/输入）落到网格第二列 */
+.row-label ~ .chips,
+.row-label ~ .seg,
+.row-label ~ .dir-pick-row,
+.row-label ~ .input:not([style]),
+.row > .sw {
+  grid-column: 2;
+  justify-self: end;
+}
+.chips, .seg {
+  justify-content: flex-end;
 }
 
 .row-hint {
   font-size: var(--fs-caption2);
   color: var(--tx-4);
   line-height: 1.4;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: anywhere;
 }
 
 .sw {
@@ -266,12 +306,12 @@ function listOf(key) {
 .chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 7px;
+  gap: 5px;
 }
 
 .chip {
-  min-height: 34px;
-  padding: 0 12px;
+  min-height: 30px;
+  padding: 0 10px;
   border-radius: var(--r-full);
   border: 1px solid var(--bd);
   background: transparent;
@@ -289,12 +329,12 @@ function listOf(key) {
 
 .seg {
   display: flex;
-  gap: 6px;
+  gap: 4px;
   flex-wrap: wrap;
 }
 .seg-btn {
-  min-height: 36px;
-  padding: 0 12px;
+  min-height: 30px;
+  padding: 0 10px;
   border-radius: var(--r-m);
   border: 1px solid var(--bd);
   background: transparent;
@@ -312,7 +352,7 @@ function listOf(key) {
 
 .input {
   width: 100%;
-  min-height: var(--touch-min, 44px);
+  min-height: 36px;
   padding: 0 12px;
   border-radius: var(--r-m);
   border: 1px solid var(--bd);
@@ -327,11 +367,32 @@ function listOf(key) {
 }
 
 .actions {
-  margin-top: 20px;
+  margin-top: 14px;
 }
 .btn-block {
   width: 100%;
-  min-height: 46px;
+  min-height: 40px;
+}
+
+
+
+/* 窄屏：多按钮行（BT方式/站点选择）改回竖排，控件占满一行，避免中文说明竖排 */
+@media (max-width: 560px) {
+  .row:has(.seg), .row:has(.chips) {
+    grid-template-columns: 1fr;
+    gap: 8px;
+    align-items: stretch;
+  }
+  .row:has(.seg) .seg,
+  .row:has(.chips) .chips {
+    grid-column: 1;
+    justify-self: stretch;
+    justify-content: flex-start;
+  }
+  .row:has(.seg) .seg-btn {
+    flex: 1 1 auto;
+    text-align: center;
+  }
 }
 
 /* 触屏下 chip/segment 放大到触控标准；桌面保持紧凑。 */

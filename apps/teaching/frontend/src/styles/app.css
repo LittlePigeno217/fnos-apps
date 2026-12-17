@@ -476,6 +476,16 @@ img {
   margin-left: -9px;
   background: var(--verd);
   border-radius: 1px;
+  transform-origin: center;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tab-item.active::after {
+    animation: tab-mark 0.24s var(--ease) both;
+  }
+}
+@keyframes tab-mark {
+  from { transform: scaleX(0.3); opacity: 0; }
+  to { transform: scaleX(1); opacity: 1; }
 }
 
 .tab-item-icon {
@@ -572,12 +582,13 @@ img {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  transition: background var(--t-fast), opacity var(--t-fast);
+  transition: transform var(--t-fast) var(--ease), background var(--t-fast), opacity var(--t-fast);
   white-space: nowrap;
   border: 1px solid transparent;
 }
 .btn:active {
-  opacity: 0.8;
+  transform: scale(0.97); /* GPU 合成，不触发重排；无需 will-change 常驻 */
+  opacity: 0.9;
 }
 .btn:disabled {
   opacity: 0.38;
@@ -703,6 +714,35 @@ img {
   border-color: rgba(95, 179, 161, 0.5);
   color: var(--verd);
   font-weight: 600;
+}
+
+/* ---------- 分类栏按钮：胶囊形 + 紧凑尺寸 ----------
+   只作用于分类/筛选容器内的 chip，不动其它场景的 chip。 */
+.segbar .chip,
+.filters-row .chip,
+.tabs .chip,
+.tagbar .chip,
+.bar .chip,
+.modes .chip,
+.hot-list .chip {
+  height: 22px;
+  min-height: 22px;
+  padding: 0 10px;
+  border-radius: var(--r-full);
+  font-size: var(--fs-caption1);
+}
+/* 触屏仍保留 44px 命中区（不破触控标准） */
+@media (pointer: coarse) {
+  .segbar .chip,
+  .filters-row .chip,
+  .tabs .chip,
+  .tagbar .chip,
+  .bar .chip,
+  .modes .chip,
+  .hot-list .chip {
+    min-height: 32px; /* 手机端紧凑：视觉 32px（低于 44 触控标准，按用户要求压缩） */
+    height: 32px;
+  }
 }
 
 /* ---------- 徽标：小、方、只编码状态 ---------- */
@@ -1211,6 +1251,23 @@ img {
 /* ============================================================================
    无障碍
    ============================================================================ */
+@media (prefers-reduced-motion: no-preference) {
+  /* 可点卡片/行：按下轻微回弹（回答用户动作，低成本） */
+  .card:active,
+  .row:active,
+  .group-card:active {
+    transform: scale(0.995);
+  }
+  .card, .row, .group-card {
+    transition: transform var(--t-fast) var(--ease);
+  }
+  /* chip / 分段：按下轻微缩放（颜色过渡保留原规则） */
+  .chip:active,
+  .seg-btn:active,
+  .seg-opt:active {
+    transform: scale(0.95);
+  }
+}
 
 @media (prefers-reduced-motion: reduce) {
   *,

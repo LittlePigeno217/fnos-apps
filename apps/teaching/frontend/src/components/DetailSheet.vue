@@ -893,11 +893,17 @@ function actorAvatar(a) {
             </div>
             <div class="d-mag-actions">
               <button
-                class="btn btn-sm btn-primary"
+                class="btn btn-sm btn-primary d-mini-icon"
                 :disabled="btBusy >= 0"
+                :title="btBusy === i ? '排队中' : '推送下载'"
+                aria-label="下载"
                 @click="downloadBt(t, i)"
               >
-                {{ btBusy === i ? '排队中…' : '下载' }}
+                <span v-if="btBusy === i" class="spinner spinner-sm" />
+                <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M4 17v3h16v-3" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
               </button>
               <button v-if="t.page_url" class="btn btn-sm btn-ghost" @click="openPage(t.page_url)">
                 站点
@@ -918,11 +924,17 @@ function actorAvatar(a) {
             </div>
             <div class="d-mag-actions">
               <button
-                class="btn btn-sm btn-primary"
+                class="btn btn-sm btn-primary d-mini-icon"
                 :disabled="pushing >= 0"
+                :title="pushing === i ? '推送中' : '推送下载'"
+                aria-label="下载"
                 @click="pushMagnet(m, i)"
               >
-                {{ pushing === i ? '推送中…' : '下载' }}
+                <span v-if="pushing === i" class="spinner spinner-sm" />
+                <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M4 17v3h16v-3" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
               </button>
               <button class="btn btn-sm btn-ghost" @click="copyMagnet(m)">复制</button>
             </div>
@@ -936,24 +948,33 @@ function actorAvatar(a) {
       -->
       <div class="d-actions" role="group" aria-label="主操作">
         <button
-          class="btn d-sub"
+          class="btn d-sub d-icon-btn"
           :class="{ 'is-sub': subscribed }"
           :disabled="subBusy"
-          :title="subscribed ? '点击取消订阅' : '订阅后定期检查是否有新资源'"
+          :title="subscribed ? '已订阅 · 点击取消订阅' : '订阅后定期检查是否有新资源'"
+          :aria-label="subscribed ? '取消订阅' : '订阅'"
           @click="toggleSub"
         >
-          {{ subBusy ? '处理中…' : subscribed ? '已订阅' : '订阅' }}
+          <span v-if="subBusy" class="spinner spinner-sm" />
+          <svg v-else viewBox="0 0 24 24" :fill="subscribed ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+            <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M10 21h4" stroke-linecap="round" />
+          </svg>
         </button>
 
         <button
-          class="btn btn-primary d-acquire"
+          class="btn btn-primary d-acquire d-icon-btn"
           :class="'tone-' + (dlMeta.tone || 'idle')"
           :disabled="acquiring || !dlMeta.canDownload"
           :title="dlMeta.hint"
+          :aria-label="acquiring ? '搜索中' : '一键下载'"
           @click="acquire"
         >
           <span v-if="acquiring" class="spinner spinner-sm" />
-          {{ acquiring ? '搜索中…' : dlState ? dlMeta.label : '一键下载' }}
+          <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M4 17v3h16v-3" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
         </button>
       </div>
     </div>
@@ -1440,6 +1461,41 @@ function actorAvatar(a) {
   background: transparent;
   color: var(--tx-2);
   border: 1px solid var(--bd-2);
+}
+/* 图标按钮：方形、图标居中，文案移到 title/aria-label */
+.d-icon-btn {
+  min-width: 38px;
+  width: 38px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.d-icon-btn svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+.d-mini-icon {
+  min-width: 28px;
+  width: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.d-mini-icon svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+/* 触屏命中区仍达标 */
+@media (pointer: coarse) {
+  .d-icon-btn { min-width: var(--touch-min); width: var(--touch-min); }
+  .d-mini-icon { min-width: var(--touch-min); width: var(--touch-min); }
+}
+.d-acquire.d-icon-btn {
+  flex: 0 0 auto;
 }
 /*
  * 已订阅：描边 + 灰字（视觉上「已完成」），但**仍然可点** ——

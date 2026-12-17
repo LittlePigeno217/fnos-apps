@@ -304,11 +304,11 @@ onMounted(load)
 }
 
 .sec {
-  margin-bottom: 22px;
+  margin-bottom: 12px;
 }
 
 .sec-title {
-  padding: 0 2px 8px;
+  padding: 0 2px 5px;
   font-size: var(--fs-caption);
   color: var(--tx-4);
   text-transform: uppercase;
@@ -323,7 +323,7 @@ onMounted(load)
 
 /* ---- 占用条 ---- */
 .usage {
-  padding: 16px 14px;
+  padding: 9px 14px;
 }
 
 .usage-head {
@@ -375,7 +375,7 @@ onMounted(load)
 
 /* ---- 缓存路径清单 ---- */
 .path-block {
-  padding: 12px 14px;
+  padding: 9px 14px;
   border-top: 1px solid var(--bd);
 }
 
@@ -430,7 +430,7 @@ onMounted(load)
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 12px 14px;
+  padding: 9px 14px;
   border-top: 1px solid var(--bd);
 }
 
@@ -453,7 +453,7 @@ onMounted(load)
 
 /* ---- 字段 ---- */
 .field {
-  padding: 14px;
+  padding: 9px;
 }
 
 .field-label {
@@ -507,7 +507,7 @@ onMounted(load)
 
 .btn-primary {
   width: 100%;
-  padding: 12px;
+  padding: 9px;
   border: none;
   border-radius: var(--r-m);
   background: var(--accent, #0a84ff);
@@ -528,7 +528,7 @@ onMounted(load)
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 13px 14px;
+  padding: 9px 14px;
   border: none;
   border-bottom: 1px solid var(--bd);
   background: transparent;

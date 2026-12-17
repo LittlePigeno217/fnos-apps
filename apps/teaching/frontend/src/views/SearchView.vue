@@ -6,7 +6,7 @@
  *   番号信息（javdb）：搜番号，看信息
  *   PT 种子：跨站搜，能下载
  */
-import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, nextTick, onMounted } from 'vue'
 import { api } from '../api'
 import { toast } from '../store'
 import PosterCard from '../components/PosterCard.vue'
@@ -14,7 +14,9 @@ import PosterCard from '../components/PosterCard.vue'
 const emit = defineEmits(['open'])
 
 const keyword = ref('')
-const mode = ref('meta') // meta | pt
+// 搜索不再区分模式：一次同时出「番号信息」+「PT 种子」两组结果
+const searchingPt = ref(false)
+const ptFailed = ref(false)
 const loading = ref(false)
 const error = ref('')
 const results = ref([])
@@ -24,12 +26,6 @@ const searched = ref(false)
 /** 下载中的种子下标，防重复点击 */
 const busyIdx = ref(-1)
 const searchInput = ref(null)
-
-/** 热门类别标签（来自源站 /tags，失败回内置清单） */
-const tags = ref([])
-/** 当前标签搜索的标签 id；非空表示正在按标签浏览 */
-const activeTag = ref('')
-const tagPage = ref(1)
 
 /** 热门番号：默认固定清单（首屏立即可见），挂载后尝试用真实榜单替换 */
 const FALLBACK_HOT = ['SSIS-001', 'IPZZ-236', 'MIDV', 'FC2', 'SSNI', 'ABW', 'STARS']
@@ -48,71 +44,15 @@ async function loadHot() {
   }
 }
 
-const modeLabel = computed(() => (mode.value === 'pt' ? 'PT 种子' : '番号信息'))
-
-/** 移动端标签栏悬浮折叠：向下滑折叠成一行，向上滑展开 */
-const tagCollapsed = ref(false)
-const tagbarRef = ref(null)
-let scrollEl = null
-let lastScrollTop = 0
-let lastScrollTs = 0
-
-/** 标签墙默认收起只显示一行常用，点开才铺全部（解决首屏被标签占满） */
-const tagsExpanded = ref(false)
-const QUICK_TAG_COUNT = 8
-const visibleTags = computed(() =>
-  tagsExpanded.value ? tags.value : tags.value.slice(0, QUICK_TAG_COUNT),
-)
-
-function onMainScroll() {
-  if (!scrollEl || window.innerWidth > 767) return // 仅移动端折叠
-  const now = Date.now()
-  if (now - lastScrollTs < 50) return // 时间节流，不依赖 rAF（后台标签页 rAF 会暂停）
-  lastScrollTs = now
-  const top = scrollEl.scrollTop
-  const delta = top - lastScrollTop
-  // 越过标签栏后才响应；忽略微小抖动
-  if (delta > 6 && top > 60) tagCollapsed.value = true
-  else if (delta < -6) tagCollapsed.value = false
-  lastScrollTop = top
-}
-
-/** 点标签栏标题：移动端切折叠、桌面端切「全部/收起」 */
-function toggleTagbar() {
-  if (window.innerWidth <= 767) tagCollapsed.value = !tagCollapsed.value
-  else tagsExpanded.value = !tagsExpanded.value
-}
-
-onMounted(async () => {
-  // 滚动容器是 .app-main（overflow-y:auto），监听它而非 window
-  scrollEl = document.querySelector('.app-main')
-  scrollEl?.addEventListener('scroll', onMainScroll, { passive: true })
+onMounted(() => {
   loadHot() // 尝试用真实榜单替换「试试这些」
-  try {
-    const d = await api.tags()
-    tags.value = d.tags || []
-  } catch {
-    tags.value = []
-  }
 })
-
-onUnmounted(() => {
-  scrollEl?.removeEventListener('scroll', onMainScroll)
-  scrollEl = null
-})
-
-/** 标签名（用于结果标题） */
-const activeTagName = computed(
-  () => tags.value.find((t) => t.id === activeTag.value)?.name || activeTag.value,
-)
 
 async function doSearch(kw) {
   const k = String(kw ?? keyword.value).trim()
   if (!k) return
 
   keyword.value = k
-  activeTag.value = '' // 普通搜索退出标签浏览态
-  tagPage.value = 1
   loading.value = true
   error.value = ''
   searched.value = true
@@ -121,56 +61,25 @@ async function doSearch(kw) {
   ptMessages.value = []
 
   try {
-    if (mode.value === 'meta') {
-      const d = await api.search(k)
-      results.value = d.movies || []
-    } else {
-      const d = await api.ptSquare({ page: 1, keyword: k, limit: 40, fresh: 1 })
-      ptResults.value = d.items || []
-      ptMessages.value = d.messages || []
-    }
+    // 番号信息（快）和 PT 种子（慢）同时搜，互不阻塞：
+    // 番号结果先出、先停转圈；PT 好了再补上，用独立的 searchingPt 标记
+    searchingPt.value = true
+    ptFailed.value = false
+    const ptTask = api.ptSquare({ page: 1, keyword: k, limit: 40, fresh: 1 })
+      .then(d => { ptResults.value = d.items || []; ptMessages.value = d.messages || [] })
+      .catch(() => { ptFailed.value = true })
+      .finally(() => { searchingPt.value = false })
+    void ptTask // 后台继续，不阻塞番号结果
+    const d = await api.search(k)
+    results.value = d.movies || []
   } catch (e) {
     error.value = e.message
   } finally {
-    loading.value = false
+    loading.value = false // 只跟番号搜索绑定，PT 慢不阻塞主结果
   }
 }
 
-/** 按类别标签搜影片（真·标签搜索），结果复用番号信息网格。 */
-async function doTagSearch(tagId, page = 1) {
-  if (!tagId) return
-  mode.value = 'meta'
-  activeTag.value = tagId
-  tagPage.value = page
-  keyword.value = ''
-  loading.value = true
-  error.value = ''
-  searched.value = true
-  if (page === 1) results.value = []
-
-  try {
-    const d = await api.tagSearch(tagId, page)
-    const movies = d.movies || []
-    results.value = page === 1 ? movies : results.value.concat(movies)
-  } catch (e) {
-    error.value = e.message
-  } finally {
-    loading.value = false
-  }
-}
-
-/** 标签结果加载下一页。 */
-function moreTag() {
-  if (!activeTag.value || loading.value) return
-  doTagSearch(activeTag.value, tagPage.value + 1)
-}
-
-function switchMode(m) {
-  if (mode.value === m) return
-  mode.value = m
-  if (searched.value && keyword.value) doSearch(keyword.value)
-}
-
+/** 下载中的种子下标，防重复点击 */
 async function download(item, i) {
   if (busyIdx.value >= 0) return
   busyIdx.value = i
@@ -193,8 +102,6 @@ async function download(item, i) {
 /** 清空搜索，回到「试试这些」 */
 async function reset() {
   keyword.value = ''
-  activeTag.value = ''
-  tagPage.value = 1
   searched.value = false
   results.value = []
   ptResults.value = []
@@ -205,7 +112,7 @@ async function reset() {
 }
 
 const hasResult = computed(() =>
-  mode.value === 'meta' ? results.value.length : ptResults.value.length,
+  results.value.length + ptResults.value.length,
 )
 </script>
 
@@ -247,70 +154,8 @@ const hasResult = computed(() =>
         </button>
       </form>
 
-      <!-- 模式切换：搜索的下级选择，弱化处理 -->
-      <div class="modes" role="group" aria-label="搜索模式">
-        <span class="modes-label">在</span>
-        <button
-          class="chip"
-          :class="{ active: mode === 'meta' }"
-          :aria-pressed="mode === 'meta'"
-          @click="switchMode('meta')"
-        >
-          番号信息
-        </button>
-        <button
-          class="chip"
-          :class="{ active: mode === 'pt' }"
-          :aria-pressed="mode === 'pt'"
-          @click="switchMode('pt')"
-        >
-          PT 种子
-        </button>
-        <span class="modes-hint">中搜索</span>
-      </div>
+      <!-- 搜索范围：不再分模式，一次同时搜番号信息与 PT 种子 -->
     </section>
-
-    <!-- 热门类别标签（真·标签搜索入口）：默认收起成一行，避免占满首屏 -->
-    <div
-      v-if="mode === 'meta' && tags.length"
-      ref="tagbarRef"
-      class="tagbar"
-      :class="{ collapsed: tagCollapsed, expanded: tagsExpanded }"
-    >
-      <button
-        class="tagbar-head"
-        type="button"
-        :aria-expanded="!tagCollapsed && tagsExpanded"
-        @click="toggleTagbar"
-      >
-        <span class="tagbar-title">按标签找</span>
-        <span class="tagbar-count">{{ tags.length }} 个题材</span>
-        <svg class="tagbar-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
-          <path d="M6 9l6 6 6-6" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-      </button>
-      <div class="tagbar-list" v-show="!tagCollapsed">
-        <button
-          v-for="t in visibleTags"
-          :key="t.id"
-          class="chip tag-chip"
-          :class="{ active: activeTag === t.id }"
-          :aria-pressed="activeTag === t.id"
-          @click="doTagSearch(t.id)"
-        >
-          {{ t.name }}
-        </button>
-        <button
-          v-if="tags.length > QUICK_TAG_COUNT"
-          class="chip tagbar-toggle"
-          type="button"
-          :aria-expanded="tagsExpanded"
-          @click.stop="tagsExpanded = !tagsExpanded"
-        >
-          {{ tagsExpanded ? '收起' : `全部 ${tags.length} 个` }}
-        </button>
-      </div>
-    </div>
 
     <!-- 未搜索时的引导 -->
     <div v-if="!searched && !loading" class="hot">
@@ -321,20 +166,20 @@ const hasResult = computed(() =>
         </button>
       </div>
       <p class="hot-hint">
-        番号信息查封面、演员和剧照；PT 种子会同时搜所有已配置站点，可能要几十秒。
+        番号信息会立即出结果；PT 种子会同时搜所有已配置站点，可能要几十秒。
       </p>
     </div>
 
     <!-- 加载 -->
     <div v-if="loading" class="loading-row" aria-live="polite">
       <span class="spinner"></span>
-      <span>{{ mode === 'pt' ? '跨站搜索中，可能要几十秒…' : '搜索中…' }}</span>
+      <span>搜索中…</span>
     </div>
 
     <!-- 错误 -->
     <div v-else-if="error" class="errbar">
       <span>{{ error }}</span>
-      <button class="btn btn-sm btn-ghost" @click="activeTag ? doTagSearch(activeTag) : doSearch()">
+      <button class="btn btn-sm btn-ghost" @click="doSearch()">
         重试
       </button>
     </div>
@@ -342,25 +187,16 @@ const hasResult = computed(() =>
     <!-- 无结果 -->
     <div v-else-if="searched && !hasResult" class="empty">
       <p class="empty-title">
-        没有找到{{ activeTag ? `「${activeTagName}」标签下的影片` : `「${keyword}」` }}
+        没有找到「{{ keyword }}」
       </p>
       <p class="empty-desc">
-        {{
-          mode === 'pt'
-            ? 'PT 站点可能没有这个资源，或站点正在限流。换个关键词，或稍后再搜。'
-            : activeTag
-              ? '这个标签暂时没有抓到影片，换个标签试试。'
-              : '试试完整番号，如 SSIS-001；演员名用中文或日文原名都可以。'
-        }}
+        试试完整番号，如 SSIS-001；演员名用中文或日文原名都可以。番号和 PT 种子都没找到时，换个关键词再试。
       </p>
     </div>
 
-    <!-- 番号信息结果 -->
-    <template v-else-if="mode === 'meta' && results.length">
-      <p class="result-note">
-        <template v-if="activeTag">{{ activeTagName }} · {{ results.length }} 个结果</template>
-        <template v-else>{{ results.length }} 个结果</template>
-      </p>
+    <!-- 番号信息结果（与 PT 种子并列，不互斥） -->
+    <template v-if="results.length">
+      <p class="result-note">{{ results.length }} 个结果</p>
       <div class="grid">
         <PosterCard
           v-for="m in results"
@@ -369,15 +205,12 @@ const hasResult = computed(() =>
           @tap="emit('open', m)"
         />
       </div>
-      <div v-if="activeTag" class="tag-more">
-        <button class="btn btn-ghost" :disabled="loading" @click="moreTag">
-          {{ loading ? '加载中…' : '加载更多' }}
-        </button>
-      </div>
+      <p v-if="searchingPt && results.length" class="pt-pending">PT 种子搜索中（跨站，可能几十秒）…</p>
+      <p v-else-if="ptFailed && results.length" class="pt-pending">PT 种子这次没搜到，番号信息照常可用。</p>
     </template>
 
-    <!-- PT 种子结果 -->
-    <template v-else-if="mode === 'pt' && ptResults.length">
+    <!-- PT 种子结果（番号结果之下补上） -->
+    <template v-if="ptResults.length">
       <p class="result-note">找到 {{ ptResults.length }} 个种子</p>
 
       <ul class="pt-list">
@@ -417,7 +250,7 @@ const hasResult = computed(() =>
 
 <style scoped>
 .view {
-  padding: 12px 16px 0;
+  padding: 8px 16px 0;
 }
 
 .sr-only {
@@ -493,90 +326,11 @@ const hasResult = computed(() =>
   font-size: var(--fs-subhead);
 }
 
-/* 模式切换：作为搜索的下级选择，弱化 */
-.modes {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-top: 11px;
-}
-.modes-label,
-.modes-hint {
+.pt-pending {
+  margin: 12px 0 0;
   font-size: var(--fs-caption1);
   color: var(--tx-4);
-}
-.modes-label {
-  margin-right: 1px;
-}
-.modes-hint {
-  margin-left: 1px;
-}
-
-/* ---------- 热门标签 ---------- */
-.tagbar {
-  margin: 0 0 16px;
-}
-.tagbar-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: flex-start; /* 覆盖 button 默认的居中，与标签行左对齐 */
-  gap: 9px;
-  width: 100%;
-  text-align: left;
-  cursor: pointer; /* 桌面点标题也可展开/收起 */
-}
-.tagbar-title {
-  font-size: var(--fs-caption1);
-  color: var(--tx-3);
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-.tagbar-count {
-  font-size: var(--fs-caption2);
-  color: var(--tx-4);
-  font-variant-numeric: tabular-nums;
-}
-.tagbar-caret {
-  display: none; /* 桌面静态，展开态用「收起」按钮 */
-}
-.tagbar-current {
-  display: none; /* 仅折叠态显示 */
-}
-.tagbar-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-  margin-top: 9px;
-}
-/* 桌面默认收起：只留一行 + 渐隐暗示可展开；展开后放开 */
-.tagbar:not(.expanded) .tagbar-list {
-  max-height: 32px;
-  overflow: hidden;
-}
-.tagbar.expanded .tagbar-list {
-  max-height: 360px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding-right: 2px;
-}
-.tag-chip {
-  font-variant-numeric: tabular-nums;
-}
-.tagbar-toggle {
-  color: var(--verd);
-  border-color: rgba(95, 179, 161, 0.4);
-  font-weight: 600;
-}
-.tagbar-toggle:hover {
-  background: var(--ac-dim);
-}
-.tag-more {
-  display: flex;
-  justify-content: center;
-  margin-top: 20px;
-}
-.tag-more .btn {
-  min-width: 132px;
+  font-style: italic;
 }
 
 /* ---------- 引导 ---------- */
@@ -620,7 +374,7 @@ const hasResult = computed(() =>
 .grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px 12px;
+  gap: 14px 10px;
 }
 @media (min-width: 560px) {
   .grid {
@@ -630,7 +384,7 @@ const hasResult = computed(() =>
 @media (min-width: 900px) {
   .grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 22px 16px;
+    gap: 16px 12px;
   }
 }
 
@@ -702,93 +456,5 @@ const hasResult = computed(() =>
   padding: 3px 0 3px 12px;
   color: var(--tx-4);
   border-left: 1px solid var(--bd);
-}
-
-/* ---------- 移动端：标签栏悬浮 + 滑动折叠 ---------- */
-@media (max-width: 767px) {
-  .tagbar {
-    position: sticky;
-    top: 0;
-    z-index: var(--z-sticky);
-    margin: 0 -16px 12px;
-    padding: 8px 16px;
-    background: var(--glass-1);
-    backdrop-filter: saturate(140%) blur(16px);
-    -webkit-backdrop-filter: saturate(140%) blur(16px);
-    border-bottom: 1px solid var(--bd);
-    transition: padding var(--t-mid) var(--ease);
-  }
-  .tagbar-head {
-    cursor: pointer;
-    min-height: 28px;
-    padding: 0;
-    background: none;
-    border: 0;
-    color: inherit;
-  }
-  .tagbar-title {
-    margin-bottom: 0;
-  }
-  .tagbar-caret {
-    display: block;
-    width: 16px;
-    height: 16px;
-    margin-left: auto;
-    color: var(--tx-4);
-    transition: transform var(--t-fast) var(--ease);
-  }
-  .tagbar-current {
-    display: inline;
-    font-size: var(--fs-caption1);
-    color: var(--verd);
-    font-weight: 600;
-  }
-  .tagbar-list {
-    max-height: 132px; /* 展开最多约 3 行，超出内部滚动，不遮满屏 */
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    margin-top: 9px;
-    padding-bottom: 2px;
-    transition: max-height var(--t-mid) var(--ease), opacity var(--t-fast) var(--ease),
-      margin-top var(--t-mid) var(--ease);
-  }
-  /* 覆盖桌面「收起只一行」：移动端常用标签（已限 8 个）允许多行 */
-  .tagbar:not(.expanded) .tagbar-list {
-    max-height: 132px;
-    overflow-y: auto;
-    overflow-x: hidden;
-  }
-  /* 移动端 caret 常显作展开提示；桌面用文字按钮 */
-  .tagbar-caret {
-    display: block;
-  }
-  /* 折叠态：列表收起，箭头翻转，条变矮 */
-  .tagbar.collapsed {
-    padding-top: 6px;
-    padding-bottom: 6px;
-  }
-  .tagbar.collapsed .tagbar-list {
-    max-height: 0;
-    opacity: 0;
-    margin-top: 0;
-    overflow: hidden;
-    pointer-events: none;
-  }
-  .tagbar.collapsed .tagbar-caret {
-    transform: rotate(-90deg);
-  }
-  /* 触屏：标签命中区 44px（全局 coarse 已覆盖 min-height，这里补间距） */
-  @media (pointer: coarse) {
-    .tagbar-head {
-      min-height: 44px;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .tagbar,
-    .tagbar-list,
-    .tagbar-caret {
-      transition: none;
-    }
-  }
 }
 </style>

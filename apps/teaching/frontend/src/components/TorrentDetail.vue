@@ -204,9 +204,17 @@ function doDownload() {
         <button class="td-btn td-btn-ghost" @click="openSite" :disabled="!t.page_url">
           在站点打开
         </button>
-        <button class="td-btn td-btn-primary" @click="doDownload">
-          推送下载
-        </button>
+        <button
+                  class="td-btn td-btn-primary td-icon-btn"
+                  @click="doDownload"
+                  title="推送下载"
+                  aria-label="推送下载"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke-linecap="round" stroke-linejoin="round" />
+                    <path d="M4 17v3h16v-3" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </button>
       </div>
     </div>
 
@@ -390,6 +398,18 @@ function doDownload() {
   font-weight: 500;
   cursor: pointer;
   border: 0;
+}
+.td-icon-btn {
+  flex: 0 0 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.td-icon-btn svg {
+  width: 18px;
+  height: 18px;
+  display: block;
 }
 .td-btn-ghost {
   background: var(--bg-2, #1c1c1e);

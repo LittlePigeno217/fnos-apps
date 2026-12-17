@@ -266,7 +266,7 @@ async function logout() {
 
 /* ---------- 运行状态：档案柜统计条 + 连接状态条 ---------- */
 .overview {
-  margin-bottom: 24px;
+  margin-bottom: 14px;
   background: var(--bg-2);
   border: 1px solid var(--bd);
   border-radius: var(--r-m);
@@ -282,8 +282,8 @@ async function logout() {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 16px 6px;
+  gap: 3px;
+  padding: 10px 6px;
   min-width: 0;
 }
 .stat + .stat {
@@ -383,8 +383,8 @@ async function logout() {
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 52px;
-  padding: 12px 14px;
+  min-height: 44px;
+  padding: 9px 14px;
   border-bottom: 1px solid var(--bd);
   background: transparent;
   text-align: left;
@@ -499,7 +499,7 @@ async function logout() {
     font-size: var(--fs-title2);
   }
   .stat {
-    padding: 12px 4px;
+    padding: 8px 4px;
   }
   .status-note {
     font-size: var(--fs-caption2);

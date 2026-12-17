@@ -897,7 +897,7 @@ def _do_fetch(
         # 之前没接住 → 一个站点卡住就让整页 500，明明其它站点都已经成功了。
         # 所以必须捕获，把已完成的站点数据照常返回，未完成的记一条消息。
         try:
-            done_iter = as_completed(futures, timeout=25)
+            done_iter = as_completed(futures, timeout=SLOW_SITE_SECONDS)
         except Exception:
             done_iter = []
         pending = set(futures)
@@ -933,7 +933,7 @@ def _do_fetch(
                 _consume(fut)
             else:
                 sname = str(futures[fut].get("name") or "?")
-                messages.append(f"{sname}: 响应超时（{SLOW_SITE_SECONDS}s 未返回，已跳过）")
+                messages.append(f"{sname}: 这次没赶上更新，先看上次抓到的")
 
     if not rows:
         out = {

@@ -151,10 +151,10 @@ async function test() {
 }
 
 .sec {
-  margin-bottom: 20px;
+  margin-bottom: 12px;
 }
 .sec-title {
-  padding: 0 4px 7px;
+  padding: 0 2px 5px;
   font-size: var(--fs-footnote);
   font-weight: 600;
   color: var(--tx-3);
@@ -171,8 +171,8 @@ async function test() {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 50px;
-  padding: 12px 14px;
+  min-height: 42px;
+  padding: 9px 14px;
   border-bottom: 1px solid var(--bd);
   font-size: var(--fs-body);
   color: var(--tx-1);
@@ -189,7 +189,7 @@ async function test() {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 12px 14px;
+  padding: 9px 14px;
   border-bottom: 1px solid var(--bd);
 }
 .field:last-child {

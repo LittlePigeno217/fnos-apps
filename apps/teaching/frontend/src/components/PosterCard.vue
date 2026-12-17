@@ -84,14 +84,18 @@ const dlOff = computed(() => dlDisabled(props.dlState))
       <div class="pcard-title clamp-2">{{ title }}</div>
       <button
         v-if="showDownload"
-        class="pcard-dl"
+        class="pcard-dl pcard-dl-icon"
         :class="'tone-' + (dl.tone || 'idle')"
         :disabled="dlOff"
         :title="dl.hint"
+        :aria-label="dl.hint || '下载'"
         @click.stop="emit('download', movie)"
       >
         <span v-if="dlState === 'busy'" class="pcard-dl-spin" />
-        {{ dl.label }}
+        <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M4 17v3h16v-3" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
       </button>
     </div>
   </article>
@@ -254,6 +258,23 @@ const dlOff = computed(() => dlDisabled(props.dlState))
   opacity: 0.7;
 }
 
+.pcard-dl-icon {
+  min-width: 28px;
+  width: 28px;
+  padding: 0;
+  min-height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.pcard-dl-icon svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+@media (pointer: coarse) {
+  .pcard-dl-icon { min-width: var(--touch-min); min-height: var(--touch-min); width: var(--touch-min); }
+}
 .pcard-dl.tone-ok {
   border-color: rgba(124, 191, 142, 0.5);
   color: var(--ok);

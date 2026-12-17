@@ -1000,10 +1000,11 @@ function openFilm(m) {
 }
 .pk-kind {
   flex: 1;
-  min-height: 32px;
+  min-height: 22px;
+  padding: 0 8px;
   border: 1px solid var(--bd);
-  border-radius: var(--r-s);
-  font-size: var(--fs-footnote);
+  border-radius: var(--r-full); /* 胶囊 */
+  font-size: var(--fs-caption1);
   font-weight: 500;
   color: var(--tx-3);
   background: transparent;
@@ -1018,10 +1019,10 @@ function openFilm(m) {
 .pk-kind:disabled {
   opacity: 0.5;
 }
-/* 触屏命中区达标：桌面保持 32px，coarse 抬到 44px */
+/* 触屏命中区：桌面 22px，coarse 抬到 32px（手机端紧凑） */
 @media (pointer: coarse) {
   .pk-kind {
-    min-height: var(--touch-min);
+    min-height: 32px;
     box-sizing: border-box;
   }
 }

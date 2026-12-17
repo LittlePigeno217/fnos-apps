@@ -118,8 +118,8 @@ const summary = computed(() => {
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 50px;
-  padding: 12px 14px;
+  min-height: 42px;
+  padding: 9px 14px;
   border-bottom: 1px solid var(--bd);
   background: transparent;
   text-align: left;

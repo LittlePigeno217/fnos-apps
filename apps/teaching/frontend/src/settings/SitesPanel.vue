@@ -598,7 +598,7 @@ async function toggleActive(s) {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 12px 14px;
+  padding: 9px 14px;
   border-bottom: 1px solid var(--bd);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;

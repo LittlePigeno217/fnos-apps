@@ -165,11 +165,11 @@ async function save() {
 }
 
 .sec {
-  margin-bottom: 18px;
+  margin-bottom: 12px;
 }
 
 .sec-title {
-  padding: 0 4px 7px;
+  padding: 0 2px 5px;
   font-size: var(--fs-footnote);
   font-weight: 600;
   color: var(--tx-3);
@@ -187,8 +187,8 @@ async function save() {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 48px;
-  padding: 12px 14px;
+  min-height: 42px;
+  padding: 9px 14px;
   border-bottom: 1px solid var(--bd);
   font-size: var(--fs-body);
 }

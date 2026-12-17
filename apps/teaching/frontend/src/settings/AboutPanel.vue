@@ -169,9 +169,9 @@ onMounted(async () => {
   margin-top: 3px;
 }
 
-.sec { margin-bottom: 18px; }
+.sec { margin-bottom: 12px; }
 .sec-title {
-  padding: 0 4px 7px;
+  padding: 0 2px 5px;
   font-size: var(--fs-footnote);
   font-weight: 600;
   color: var(--tx-3);
@@ -183,7 +183,7 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 46px;
+  min-height: 42px;
   padding: 11px 14px;
   border-bottom: 1px solid var(--bd);
   font-size: var(--fs-body);
@@ -202,7 +202,7 @@ onMounted(async () => {
 }
 
 .note {
-  padding: 12px 14px;
+  padding: 9px 14px;
   border-radius: var(--r-m);
   background: var(--bg-2);
   font-size: var(--fs-caption1);

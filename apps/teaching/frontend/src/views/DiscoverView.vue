@@ -5,7 +5,7 @@
  * 数据：/api/rankings（javdb，约 700ms，后端缓存 10 分钟）
  * 布局：海报网格；手机 2 列 / 平板 3 列 / 桌面 4–6 列
  */
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { api } from '../api'
 import { store, loadRank, toast } from '../store'
 import PosterCard from '../components/PosterCard.vue'
@@ -17,6 +17,102 @@ const emit = defineEmits(['open'])
 const period = ref('day')
 const kind = ref('censored')
 const reloading = ref(false)
+const filtersExpanded = ref(false) // 分类栏默认合并一行，点展开才分两行
+const filtersStuck = ref(false) // 滑动时悬浮吸顶状态
+let scrollEl = null
+let lastScrollTop = 0
+let lastScrollTs = 0
+
+/** 题材标签（从搜索页移来）：第一行，来源 /tags */
+const tags = ref([])
+const tagsExpanded = ref(false)
+const QUICK_TAG_COUNT = 10 // 收起时横向滚动展示的标签数
+/** 当前标签浏览态：非空时页面显示该标签的影片网格，替代榜单 */
+const activeTag = ref('')
+const tagPage = ref(1)
+const tagLoading = ref(false)
+const tagError = ref('')
+const tagResults = ref([])
+const tagListEl = ref(null)
+
+async function loadTags() {
+  try {
+    const d = await api.tags()
+    tags.value = d.tags || []
+  } catch {
+    tags.value = []
+  }
+}
+
+const visibleTags = computed(() =>
+  tagsExpanded.value ? tags.value : tags.value.slice(0, QUICK_TAG_COUNT),
+)
+
+/** 点标签：退出榜单，进入该题材的影片浏览态 */
+async function doTagSearch(tagId, page = 1) {
+  if (!tagId) return
+  if (!activeTag.value || tagId !== activeTag.value || page === 1) tagResults.value = []
+  activeTag.value = tagId
+  tagPage.value = page
+  tagLoading.value = true
+  tagError.value = ''
+  try {
+    const d = await api.tagSearch(tagId, page)
+    const movies = d.movies || []
+    tagResults.value = page === 1 ? movies : tagResults.value.concat(movies)
+  } catch (e) {
+    tagError.value = e.message
+  } finally {
+    tagLoading.value = false
+  }
+}
+
+/** 标签结果加载下一页 */
+function moreTag() {
+  if (!activeTag.value || tagLoading.value) return
+  doTagSearch(activeTag.value, tagPage.value + 1)
+}
+
+/** 回到榜单 */
+function backToRank() {
+  activeTag.value = ''
+  tagPage.value = 1
+  tagResults.value = []
+  tagError.value = ''
+  tagLoading.value = false
+}
+
+const activeTagName = computed(
+  () => tags.value.find((t) => t.id === activeTag.value)?.name || activeTag.value,
+)
+
+function onMainScroll() {
+  if (!scrollEl) return
+  const now = Date.now()
+  if (now - lastScrollTs < 50) return // 时间节流，不依赖 rAF（后台标签页 rAF 会暂停）
+  lastScrollTs = now
+  const top = scrollEl.scrollTop
+  const delta = top - lastScrollTop
+  if (delta > 6 && top > 60) {
+    // 下滑：自动收起分类栏并进入悬浮态
+    filtersExpanded.value = false
+    filtersStuck.value = true
+  } else if (delta < -6 && top < 20) {
+    // 回顶部：解除悬浮
+    filtersStuck.value = false
+  }
+  lastScrollTop = top
+}
+
+onMounted(() => {
+  scrollEl = document.querySelector('.app-main')
+  scrollEl?.addEventListener('scroll', onMainScroll, { passive: true })
+  loadTags()
+})
+onUnmounted(() => {
+  scrollEl?.removeEventListener('scroll', onMainScroll)
+  scrollEl = null
+})
 
 const PERIODS = [
   { k: 'day', label: '日榜' },
@@ -220,81 +316,163 @@ onMounted(() => load())
 
 <template>
   <div class="view">
-    <!-- 筛选 -->
-    <div class="filters">
-      <div class="filters-row" role="group" aria-label="榜单周期">
-        <button
-          v-for="p in PERIODS"
-          :key="p.k"
-          class="chip"
-          :class="{ active: period === p.k }"
-          :aria-pressed="period === p.k"
-          @click="period = p.k"
-        >
-          {{ p.label }}
-        </button>
-        <button
-          class="reload"
-          :class="{ spinning: reloading }"
-          :disabled="reloading || loading"
-          :aria-label="reloading ? '正在重新抓取' : '重新抓取榜单'"
-          @click="reload"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path d="M20 11a8 8 0 1 0-2.3 5.7" stroke-linecap="round" />
-            <path d="M20 4v7h-7" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
+    <!-- 筛选：第一行周期、第二行类型、第三行题材标签；下滑悬浮吸顶 -->
+    <div class="filters" :class="{ expanded: filtersExpanded, stuck: filtersStuck }">
+      <div class="filters-inner">
+        <!-- 第一行：周期 -->
+        <div class="filters-row period-row" role="group" aria-label="榜单周期">
+          <span v-if="!filtersExpanded" class="dim-tag">周期</span>
+          <button
+            v-for="p in PERIODS"
+            :key="p.k"
+            class="chip"
+            :class="{ active: period === p.k }"
+            :aria-pressed="period === p.k"
+            @click="period = p.k"
+          >
+            {{ p.label }}
+          </button>
+        </div>
+        <!-- 第二行：类型 -->
+        <div class="filters-row type-row" role="group" aria-label="影片分类">
+          <span v-if="!filtersExpanded" class="dim-tag">类型</span>
+          <button
+            v-for="k in KINDS"
+            :key="k.k"
+            class="chip"
+            :class="{ active: kind === k.k }"
+            :aria-pressed="kind === k.k"
+            @click="kind = k.k"
+          >
+            {{ k.label }}
+          </button>
+        </div>
+        <!-- 第三行：题材标签 -->
+        <div class="filters-row tag-row" role="group" aria-label="题材标签">
+          <span v-if="!filtersExpanded" class="dim-tag">标签</span>
+          <button
+            v-for="t in visibleTags"
+            :key="t.id"
+            class="chip tag-chip"
+            :class="{ active: activeTag === t.id }"
+            :aria-pressed="activeTag === t.id"
+            @click="doTagSearch(t.id)"
+          >
+            {{ t.name }}
+          </button>
+          <button
+            v-if="tags.length > QUICK_TAG_COUNT"
+            class="chip tagbar-toggle"
+            type="button"
+            :aria-expanded="tagsExpanded"
+            @click.stop="tagsExpanded = !tagsExpanded"
+          >
+            {{ tagsExpanded ? '收起' : `全部 ${tags.length} 个` }}
+          </button>
+        </div>
+      </div>
+      <button
+        class="filters-toggle"
+        type="button"
+        :aria-expanded="filtersExpanded"
+        :title="filtersExpanded ? '收起分类' : '展开分类'"
+        @click="filtersExpanded = !filtersExpanded"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" :class="{ flip: filtersExpanded }">
+          <path d="M6 9l6 6 6-6" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </button>
+      <button
+        class="reload"
+        :class="{ spinning: reloading }"
+        :disabled="reloading || loading"
+        :aria-label="reloading ? '正在重新抓取' : '重新抓取榜单'"
+        @click="reload"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M20 11a8 8 0 1 0-2.3 5.7" stroke-linecap="round" />
+          <path d="M20 4v7h-7" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </button>
+    </div>
+
+    <!-- 标签浏览态：返回按钮 + 结果说明 -->
+    <template v-if="activeTag">
+      <div class="tag-head">
+        <button class="btn btn-sm btn-ghost" @click="backToRank">← 返回榜单</button>
+        <p class="view-note">{{ activeTagName }}，共 {{ tagResults.length }} 部</p>
+      </div>
+      <div v-if="tagLoading" class="grid" aria-busy="true" aria-label="正在加载标签影片">
+        <div v-for="i in 8" :key="i" class="skel-card">
+          <div class="skeleton skel-cover"></div>
+          <div class="skeleton skel-line"></div>
+          <div class="skeleton skel-line short"></div>
+        </div>
+      </div>
+      <div v-else-if="tagError" class="errbar">
+        <span>{{ tagError }}</span>
+        <button class="btn btn-sm btn-ghost" @click="doTagSearch(activeTag)">重试</button>
+      </div>
+      <div v-else-if="!tagResults.length" class="empty">
+        <p class="empty-title">「{{ activeTagName }}」下暂无影片</p>
+        <p class="empty-desc">换个题材标签看看，或返回榜单。</p>
+      </div>
+      <div v-else class="grid">
+        <PosterCard
+          v-for="m in tagResults"
+          :key="m.id || m.number"
+          :movie="m"
+          show-download
+          :dl-state="stateOf(m)"
+          @tap="emit('open', m)"
+          @download="onDownload"
+        />
+      </div>
+      <div v-if="!tagLoading && tagResults.length" class="tag-more">
+        <button class="btn btn-ghost" :disabled="tagLoading" @click="moreTag">
+          加载更多
         </button>
       </div>
-      <div class="filters-row" role="group" aria-label="影片分类">
-        <button
-          v-for="k in KINDS"
-          :key="k.k"
-          class="chip"
-          :class="{ active: kind === k.k }"
-          :aria-pressed="kind === k.k"
-          @click="kind = k.k"
-        >
-          {{ k.label }}
-        </button>
+    </template>
+
+    <!-- 榜单态 -->
+    <template v-else>
+      <!-- 当前榜单说明（信息层级：告诉用户「你在看哪一栏」） -->
+      <p v-if="!loading && movies.length" class="view-note">
+        {{ currentKindLabel }}{{ currentPeriodLabel }}，共 {{ movies.length }} 部
+      </p>
+
+      <!-- 加载骨架 -->
+      <div v-if="loading" class="grid" aria-busy="true" aria-label="正在加载榜单">
+        <div v-for="i in 8" :key="i" class="skel-card">
+          <div class="skeleton skel-cover"></div>
+          <div class="skeleton skel-line"></div>
+          <div class="skeleton skel-line short"></div>
+        </div>
       </div>
-    </div>
 
-    <!-- 当前榜单说明（信息层级：告诉用户「你在看哪一栏」） -->
-    <p v-if="!loading && movies.length" class="view-note">
-      {{ currentKindLabel }}{{ currentPeriodLabel }}，共 {{ movies.length }} 部
-    </p>
-
-    <!-- 加载骨架 -->
-    <div v-if="loading" class="grid" aria-busy="true" aria-label="正在加载榜单">
-      <div v-for="i in 8" :key="i" class="skel-card">
-        <div class="skeleton skel-cover"></div>
-        <div class="skeleton skel-line"></div>
-        <div class="skeleton skel-line short"></div>
+      <div v-else-if="error" class="errbar">
+        <span>{{ error }}</span>
+        <button class="btn btn-sm btn-ghost" @click="load(true)">重试</button>
       </div>
-    </div>
 
-    <div v-else-if="error" class="errbar">
-      <span>{{ error }}</span>
-      <button class="btn btn-sm btn-ghost" @click="load(true)">重试</button>
-    </div>
+      <div v-else-if="!movies.length" class="empty">
+        <p class="empty-title">这个榜单暂无数据</p>
+        <p class="empty-desc">换个周期或分类看看；也可以点右上角重新抓取一次。</p>
+      </div>
 
-    <div v-else-if="!movies.length" class="empty">
-      <p class="empty-title">这个榜单暂无数据</p>
-      <p class="empty-desc">换个周期或分类看看；也可以点右上角重新抓取一次。</p>
-    </div>
-
-    <div v-else class="grid">
-      <PosterCard
-        v-for="m in movies"
-        :key="m.id || m.number"
-        :movie="m"
-        show-download
-        :dl-state="stateOf(m)"
-        @tap="emit('open', m)"
-        @download="onDownload"
-      />
-    </div>
+      <div v-else class="grid">
+        <PosterCard
+          v-for="m in movies"
+          :key="m.id || m.number"
+          :movie="m"
+          show-download
+          :dl-state="stateOf(m)"
+          @tap="emit('open', m)"
+          @download="onDownload"
+        />
+      </div>
+    </template>
 
     <!-- 多磁力选种弹层 -->
     <PickDialog
@@ -308,38 +486,123 @@ onMounted(() => load())
 
 <style scoped>
 .view {
-  padding: 12px 16px 0;
+  padding: 8px 16px 0;
 }
 
-/* ---------- 筛选 ---------- */
+/* ---------- 筛选：第一行题材标签、第二行周期+类型；下滑悬浮吸顶 ---------- */
 .filters {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 4px 0;
+  transition: padding var(--t-fast) var(--ease);
+}
+/* 悬浮态：玻璃底 + 发丝线，和搜索页标签栏一致 */
+.filters.stuck {
+  margin-inline: -16px;
+  padding: 8px 16px;
+  background: var(--glass-1);
+  backdrop-filter: saturate(140%) blur(16px);
+  -webkit-backdrop-filter: saturate(140%) blur(16px);
+  border-bottom: 1px solid var(--bd);
+}
+@media (prefers-reduced-motion: reduce) {
+  .filters { transition: none; }
+}
+.filters-inner {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin-bottom: 12px;
+  align-items: stretch;
+  gap: 7px;
+  overflow: hidden;
 }
-
 .filters-row {
   display: flex;
+  flex: none;
   gap: 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  scroll-snap-type: x proximity;
-  -webkit-overflow-scrolling: touch;
-}
-.filters-row::-webkit-scrollbar {
-  display: none;
+  align-items: center;
 }
 .filters-row > * {
   scroll-snap-align: start;
 }
+/* 第一行：周期（固定不滚动） */
+/* 第二行：类型，窄屏横向滚动 */
+.filters-row.type-row {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.filters-row.type-row::-webkit-scrollbar { display: none; }
+/* 第三行：标签，窄屏横向滚动；展开后换行铺开 */
+.filters-row.tag-row {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.filters-row.tag-row::-webkit-scrollbar { display: none; }
+.filters.expanded .filters-row.tag-row,
+.filters:has(.tagbar-toggle[aria-expanded="true"]) .filters-row.tag-row {
+  flex-wrap: wrap;
+  overflow-x: visible;
+}
+/* 收起态的维度标签 + 分隔 */
+.dim-tag {
+  flex: none;
+  font-size: var(--fs-caption1);
+  color: var(--tx-4);
+  font-weight: 600;
+}
+.filters-sep {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  background: var(--bd-2);
+  margin: 0 2px;
+}
+/* 「全部 N 个」展开标签按钮 */
+.tagbar-toggle {
+  color: var(--verd);
+  border-color: rgba(95, 179, 161, 0.4);
+  font-weight: 600;
+}
+.tagbar-toggle:hover {
+  background: var(--ac-dim);
+}
+/* 展开/收起按钮 */
+.filters-toggle {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-full);
+  background: var(--bg-2);
+  color: var(--tx-3);
+  cursor: pointer;
+}
+.filters-toggle svg {
+  width: 15px;
+  height: 15px;
+  transition: transform var(--t-fast) var(--ease);
+}
+.filters-toggle svg.flip { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) {
+  .filters-toggle svg { transition: none; }
+}
 
 .reload {
   flex: none;
-  width: 32px;
-  height: 32px;
-  min-height: 32px;
-  margin-left: auto;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
   border-radius: var(--r-s);
   border: 1px solid var(--bd);
   background: transparent;
@@ -380,12 +643,30 @@ onMounted(() => load())
   font-size: var(--fs-caption1);
   color: var(--tx-4);
 }
+/* 标签浏览态头部：返回按钮 + 说明 */
+.tag-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 2px 0 12px;
+}
+.tag-head .view-note {
+  margin: 0;
+}
+.tag-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 20px;
+}
+.tag-more .btn {
+  min-width: 132px;
+}
 
 /* ---------- 网格 ---------- */
 .grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px 12px;
+  gap: 14px 10px;
 }
 
 @media (min-width: 560px) {
@@ -396,7 +677,7 @@ onMounted(() => load())
 @media (min-width: 900px) {
   .grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 22px 16px;
+    gap: 16px 12px;
   }
 }
 @media (min-width: 1300px) {

@@ -335,7 +335,7 @@ function fmtSize(b) {
 
 <style scoped>
 .view {
-  padding: 12px 16px 0;
+  padding: 8px 16px 0;
 }
 
 .tabs {

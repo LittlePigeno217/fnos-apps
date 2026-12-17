@@ -353,9 +353,9 @@ async function cleanCache() {
 
 <style scoped>
 .panel { padding: 4px 0 24px; }
-.sec { margin-bottom: 18px; }
+.sec { margin-bottom: 12px; }
 .sec-title {
-  padding: 0 4px 7px;
+  padding: 0 2px 5px;
   font-size: var(--fs-footnote);
   font-weight: 600;
   color: var(--tx-3);
@@ -367,8 +367,8 @@ async function cleanCache() {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 48px;
-  padding: 12px 14px;
+  min-height: 42px;
+  padding: 9px 14px;
   border-bottom: 1px solid var(--bd);
   font-size: var(--fs-body);
 }
@@ -416,7 +416,7 @@ async function cleanCache() {
 }
 
 .login-form {
-  padding: 12px 14px 14px;
+  padding: 9px 14px 14px;
   border-top: 1px solid var(--line);
   display: flex;
   flex-direction: column;

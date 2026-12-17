@@ -241,7 +241,7 @@ async function test(src) {
 .src-card {
   background: var(--bg-2);
   border-radius: var(--r-l);
-  padding: 12px 14px;
+  padding: 9px 14px;
   margin-bottom: 12px;
 }
 

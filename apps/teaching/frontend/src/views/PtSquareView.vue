@@ -11,7 +11,7 @@
  *   · 换筛选先看内存缓存，命中秒切
  *   · 补封面走串行队列，补到一张更新一张，不重建列表
  */
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { api, mediaUrl } from '../api'
 import { toast } from '../store'
 import TorrentDetail from '../components/TorrentDetail.vue'
@@ -52,6 +52,34 @@ const keyword = ref('')
 const total = ref(0)
 const isStale = ref(false)
 const staleAge = ref(0)
+
+/** 与发现页一致的滑动悬浮吸顶：下滑过顶栏后玻璃底悬浮 */
+const barStuck = ref(false)
+let scrollEl = null
+let lastScrollTop = 0
+let lastScrollTs = 0
+
+function onMainScroll() {
+  if (!scrollEl) return
+  const now = Date.now()
+  if (now - lastScrollTs < 50) return // 时间节流
+  lastScrollTs = now
+  const top = scrollEl.scrollTop
+  const delta = top - lastScrollTop
+  if (delta > 6 && top > 60) barStuck.value = true
+  else if (delta < -6 && top < 20) barStuck.value = false
+  lastScrollTop = top
+}
+
+onMounted(() => {
+  scrollEl = document.querySelector('.app-main')
+  scrollEl?.addEventListener('scroll', onMainScroll, { passive: true })
+  ensure()
+})
+onUnmounted(() => {
+  scrollEl?.removeEventListener('scroll', onMainScroll)
+  scrollEl = null
+})
 
 /** 缓存键：所有筛选位都要在内，否则切换筛选会命中别的筛选的数据 */
 function cacheKey(kindOverride) {
@@ -408,72 +436,74 @@ function clearFilters() {
   const active = ['aiOnly', 'freeOnly', 'cnsubOnly', 'res4k'].filter((k) => FLAGS[k].value)
   for (const k of active) toggleFlag(k)
 }
-
-onMounted(() => {
-  ensure()
-})
 </script>
 
 <template>
   <div class="view">
-    <!-- 筛选 -->
-    <div class="bar">
-      <div class="chips">
-        <button
-          v-for="k in KINDS"
-          :key="k.k"
-          class="chip"
-          :class="{ active: kind === k.k }"
-          :aria-pressed="kind === k.k"
-          @click="switchKind(k.k)"
-        >
-          {{ k.label }}
-        </button>
-        <button
-          class="chip"
-          :class="{ active: aiOnly }"
-          :aria-pressed="aiOnly"
-          @click="toggleFlag('aiOnly')"
-        >
-          AI破解
-        </button>
-        <button
-          class="chip"
-          :class="{ active: cnsubOnly }"
-          :aria-pressed="cnsubOnly"
-          @click="toggleFlag('cnsubOnly')"
-        >
-          中字
-        </button>
-        <button
-          class="chip"
-          :class="{ active: res4k }"
-          :aria-pressed="res4k"
-          @click="toggleFlag('res4k')"
-        >
-          4K
-        </button>
-        <button
-          class="chip"
-          :class="{ active: freeOnly }"
-          :aria-pressed="freeOnly"
-          @click="toggleFlag('freeOnly')"
-        >
-          免费
-        </button>
-        <button
-          class="refresh"
-          :class="{ spinning: refreshing }"
-          :disabled="loading || refreshing"
-          :aria-label="refreshing ? '正在抓取站点' : '刷新列表'"
-          @click="doRefresh"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path d="M20 11a8 8 0 1 0-2.3 5.7" stroke-linecap="round" />
-            <path d="M20 4v7h-7" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-        </button>
+    <!-- 筛选：与发现页同款骨架（sticky 吸顶 + 玻璃悬浮），第一行类型、第二行筛选 -->
+    <div class="filters" :class="{ stuck: barStuck }">
+      <div class="filters-inner">
+        <div class="filters-row" role="group" aria-label="影片分类">
+          <span class="dim-tag">类型</span>
+          <button
+            v-for="k in KINDS"
+            :key="k.k"
+            class="chip"
+            :class="{ active: kind === k.k }"
+            :aria-pressed="kind === k.k"
+            @click="switchKind(k.k)"
+          >
+            {{ k.label }}
+          </button>
+        </div>
+        <div class="filters-row" role="group" aria-label="筛选条件">
+          <span class="dim-tag">筛选</span>
+          <button
+            class="chip"
+            :class="{ active: aiOnly }"
+            :aria-pressed="aiOnly"
+            @click="toggleFlag('aiOnly')"
+          >
+            AI破解
+          </button>
+          <button
+            class="chip"
+            :class="{ active: cnsubOnly }"
+            :aria-pressed="cnsubOnly"
+            @click="toggleFlag('cnsubOnly')"
+          >
+            中字
+          </button>
+          <button
+            class="chip"
+            :class="{ active: res4k }"
+            :aria-pressed="res4k"
+            @click="toggleFlag('res4k')"
+          >
+            4K
+          </button>
+          <button
+            class="chip"
+            :class="{ active: freeOnly }"
+            :aria-pressed="freeOnly"
+            @click="toggleFlag('freeOnly')"
+          >
+            免费
+          </button>
+        </div>
       </div>
+      <button
+        class="refresh"
+        :class="{ spinning: refreshing }"
+        :disabled="loading || refreshing"
+        :aria-label="refreshing ? '正在抓取站点' : '刷新列表'"
+        @click="doRefresh"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M20 11a8 8 0 1 0-2.3 5.7" stroke-linecap="round" />
+          <path d="M20 4v7h-7" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </button>
     </div>
 
     <!-- 站点 + 总数 -->
@@ -508,69 +538,70 @@ onMounted(() => {
       <button v-if="anyFilter" class="btn btn-ghost" @click="clearFilters">清空筛选</button>
     </div>
 
-    <!-- 海报网格 -->
+    <!-- 海报网格：PT 信息叠加在海报图片上 -->
     <ul v-else class="pt-grid">
       <li v-for="g in items" :key="g.number" class="pt-card">
-        <button
-          class="pt-hit"
-          type="button"
-          @click="openTorrent(g.best || (g.torrents || [])[0], g)"
-        >
-          <span class="pt-cover">
-            <img
-              v-if="coverOf(g)"
-              :src="mediaUrl(coverOf(g))"
-              :alt="g.number"
-              referrerpolicy="no-referrer"
-              loading="lazy"
-            />
-            <span v-else class="pt-cover-ph">{{ g.number }}</span>
+        <div class="pt-cover">
+          <img
+            v-if="coverOf(g)"
+            :src="mediaUrl(coverOf(g))"
+            :alt="g.number"
+            referrerpolicy="no-referrer"
+            loading="lazy"
+          />
+          <div v-else class="pt-cover-ph">
+            <span class="pt-ph-num">{{ g.number }}</span>
+            <span class="pt-ph-sub">{{ subOf(g) }}</span>
+          </div>
 
-            <span class="pt-badges">
-              <span v-if="g.best?.has_sub" class="pt-badge pt-badge--cn">中字</span>
-              <span v-if="g.best?.is_ai" class="pt-badge pt-badge--ai">AI</span>
-              <span v-if="g.best?.is_uncensored" class="pt-badge pt-badge--unc">无码</span>
-              <span
-                v-if="(g.best?.resolution || '').toLowerCase() === '4k'"
-                class="pt-badge pt-badge--4k"
-              >4K</span>
-            </span>
+          <!-- 顶部角标 -->
+          <div class="pt-top-badges">
+            <span v-if="g.best?.has_sub" class="pt-badge pt-badge--cn">中字</span>
+            <span v-if="g.best?.is_ai" class="pt-badge pt-badge--ai">AI</span>
+            <span v-if="g.best?.is_uncensored" class="pt-badge pt-badge--unc">无码</span>
+            <span v-if="(g.best?.resolution || '').toLowerCase() === '4k'" class="pt-badge pt-badge--4k">4K</span>
+            <span v-if="g.torrent_count > 1" class="pt-badge pt-badge--count">{{ g.torrent_count }} 版</span>
+          </div>
 
-            <span class="pt-badges pt-badges--right">
-              <span v-if="g.torrent_count > 1" class="pt-badge pt-badge--count">
-                {{ g.torrent_count }} 版
-              </span>
-            </span>
-          </span>
-        </button>
-
-        <div class="pt-info">
-          <p class="pt-num-row">
-            <span class="pt-num">{{ g.number }}</span>
-            <span
-              v-if="g.discount_label"
-              class="pt-discount"
-              :class="g.discount_label === 'FREE' ? 'is-free' : 'is-cut'"
-            >{{ g.discount_label }}</span>
-          </p>
-
-          <p class="pt-sub" :title="g.title">{{ subOf(g) }}</p>
-
-          <p class="pt-foot-row">
-            <span class="pt-spec">{{ fmtSize(g.best?.size) }} · ↑{{ fmtSeeds(g.best?.seeders) }}</span>
+          <!-- 底部信息浮层：番号 / 折扣 / 大小·做种 / 下载 -->
+          <div class="pt-overlay">
             <button
-              class="pt-dl-btn"
-              :class="[
-                'tone-' + (dlTone(g) || 'idle'),
-                { 'is-busy': submitting[dlKey(g.best)], 'is-done': submitted.has(dlKey(g.best)) },
-              ]"
-              :disabled="dlDisabled(g.best, g)"
-              @click.stop="download(g.best, g)"
+              class="pt-cover-hit"
+              type="button"
+              :aria-label="'查看 ' + g.number + ' 详情'"
+              @click="openTorrent(g.best || (g.torrents || [])[0], g)"
             >
-              <span v-if="submitting[dlKey(g.best)]" class="dl-spin" />
-              {{ dlLabel(g.best, g) }}
+              <span class="pt-num-row">
+                <span class="pt-num">{{ g.number }}</span>
+                <span
+                  v-if="g.discount_label"
+                  class="pt-discount"
+                  :class="g.discount_label === 'FREE' ? 'is-free' : 'is-cut'"
+                >{{ g.discount_label }}</span>
+              </span>
+              <span class="pt-sub" :title="g.title">{{ subOf(g) }}</span>
             </button>
-          </p>
+            <div class="pt-foot-row">
+              <span class="pt-spec">{{ fmtSize(g.best?.size) }} · ↑{{ fmtSeeds(g.best?.seeders) }}</span>
+              <button
+                class="pt-dl-btn pt-dl-icon"
+                :class="[
+                  'tone-' + (dlTone(g) || 'idle'),
+                  { 'is-busy': submitting[dlKey(g.best)], 'is-done': submitted.has(dlKey(g.best)) },
+                ]"
+                :disabled="dlDisabled(g.best, g)"
+                :title="dlLabel(g.best, g)"
+                :aria-label="dlLabel(g.best, g)"
+                @click.stop="download(g.best, g)"
+              >
+                <span v-if="submitting[dlKey(g.best)]" class="dl-spin" />
+                <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M4 17v3h16v-3" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+            </div>
+          </div>
         </div>
       </li>
     </ul>
@@ -612,23 +643,52 @@ onMounted(() => {
   padding: 12px 16px 32px;
 }
 
-/* 筛选栏 */
-.bar {
+/* 筛选栏：与发现页同款骨架（sticky 吸顶 + 玻璃悬浮 + 维度前缀） */
+.filters {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
-  margin-bottom: 12px;
+  margin: 0 0 12px;
+  padding: 4px 0;
+  transition: padding var(--t-fast) var(--ease);
 }
-.chips {
+.filters.stuck {
+  margin-inline: -16px;
+  padding: 8px 16px;
+  background: var(--glass-1);
+  backdrop-filter: saturate(140%) blur(16px);
+  -webkit-backdrop-filter: saturate(140%) blur(16px);
+  border-bottom: 1px solid var(--bd);
+}
+@media (prefers-reduced-motion: reduce) {
+  .filters { transition: none; }
+}
+.filters-inner {
   flex: 1;
+  min-width: 0;
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+  overflow: hidden;
+}
+.filters-row {
+  display: flex;
+  flex: none;
   gap: 6px;
+  align-items: center;
   overflow-x: auto;
   scrollbar-width: none;
 }
-.chips::-webkit-scrollbar {
-  display: none;
+.filters-row::-webkit-scrollbar { display: none; }
+.dim-tag {
+  flex: none;
+  font-size: var(--fs-caption1);
+  color: var(--tx-4);
+  font-weight: 600;
 }
 
 /* 刷新按钮：与发现页同一套外观 */
@@ -707,8 +767,8 @@ onMounted(() => {
 /* ================= 海报网格 ================= */
 .pt-grid {
   display: grid;
-  gap: 18px 12px;
-  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 14px 10px;
+  grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
   list-style: none;
   padding: 0;
   margin: 0;
@@ -736,17 +796,17 @@ onMounted(() => {
   overflow: hidden;
 }
 
-.pt-hit {
-  display: block;
-  width: 100%;
-  padding: 0;
-  min-height: 0;
-}
-.pt-hit:active .pt-cover img {
-  opacity: 0.86;
+/* 海报卡片：封面铺满，PT 信息浮在图片上 */
+.pt-card {
+  position: relative;
+  min-width: 0;
+  border-radius: var(--r-m);
+  overflow: hidden;
+  background: var(--bg-3);
+  box-shadow: var(--sh-1);
 }
 
-/* 封面：377/538 竖版 + 贴右裁切（封套展开图取右半边封面） */
+/* 封面：377/538 竖版 + 贴右裁切 */
 .pt-cover {
   position: relative;
   display: block;
@@ -762,24 +822,37 @@ onMounted(() => {
   display: block;
   transition: opacity var(--t-fast);
 }
+.pt-cover:active img { opacity: 0.86; }
 .pt-cover-ph {
   position: absolute;
   inset: 0;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 8px;
+  gap: 6px;
+  padding: 30px 10px 60px; /* 上下留白：避开顶部角标和底部信息浮层 */
   text-align: center;
+  word-break: break-all;
+}
+.pt-ph-num {
   font-family: var(--font-code);
   font-size: var(--fs-caption1);
-  font-weight: 600;
+  font-weight: 700;
+  color: var(--tx-2);
+}
+.pt-ph-sub {
+  font-size: var(--fs-caption2);
   color: var(--tx-4);
-  word-break: break-all;
-  line-height: 1.35;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
-/* 封面徽标 */
-.pt-badges {
+/* 顶部角标 */
+.pt-top-badges {
   position: absolute;
   top: 6px;
   left: 6px;
@@ -789,45 +862,42 @@ onMounted(() => {
   gap: 3px;
   flex-wrap: wrap;
   pointer-events: none;
-}
-.pt-badges--right {
-  justify-content: flex-end;
+  z-index: 2;
 }
 .pt-badge {
-  padding: 1px 5px;
-  font-size: 10px;
+  padding: 1px 4px;
+  font-size: 9px;
   font-weight: 600;
   line-height: 1.5;
   border-radius: var(--r-s);
   background: rgba(6, 8, 10, 0.72);
   color: #fff;
 }
-.pt-badge--cn {
-  background: var(--verd);
-  color: var(--ink);
-}
-.pt-badge--ai {
-  background: var(--purple);
-  color: #fff;
-}
-.pt-badge--4k {
-  background: var(--lamp);
-  color: var(--ink);
-}
-.pt-badge--unc {
-  background: var(--signal);
-  color: #fff;
-}
-.pt-badge--count {
-  font-family: var(--font-code);
-}
+.pt-badge--cn { background: var(--verd); color: var(--ink); }
+.pt-badge--ai { background: var(--purple); color: #fff; }
+.pt-badge--4k { background: var(--lamp); color: var(--ink); }
+.pt-badge--unc { background: var(--signal); color: #fff; }
+.pt-badge--count { font-family: var(--font-code); }
 
-/* 信息区 */
-.pt-info {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 9px 10px;
+/* 底部信息浮层：深色渐变 + 白色文字 */
+.pt-overlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  padding: 20px 6px 6px;
+  background: linear-gradient(to top, rgba(4, 5, 7, 0.94) 0%, rgba(4, 5, 7, 0.78) 42%, transparent 100%);
+}
+.pt-cover-hit {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 0 0 5px;
+  border: 0;
+  background: none;
+  color: inherit;
+  min-height: 0;
 }
 .pt-num-row {
   display: flex;
@@ -838,17 +908,20 @@ onMounted(() => {
 .pt-num {
   font-family: var(--font-code);
   font-variant-numeric: tabular-nums;
-  font-size: var(--fs-footnote);
-  font-weight: 600;
-  color: var(--tx-1);
+  font-size: var(--fs-caption1);
+  font-weight: 700;
+  color: #fff;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
 }
 .pt-sub {
-  font-size: var(--fs-caption2);
-  line-height: 1.45;
-  color: var(--tx-3);
+  display: block;
+  margin-top: 1px;
+  font-size: 10px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.82);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -858,13 +931,12 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  margin-top: 2px;
 }
 .pt-spec {
   font-family: var(--font-code);
   font-variant-numeric: tabular-nums;
-  font-size: var(--fs-caption2);
-  color: var(--tx-4);
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.9);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -875,9 +947,9 @@ onMounted(() => {
   flex: none;
   padding: 0 5px;
   font-family: var(--font-code);
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 700;
-  line-height: 16px;
+  line-height: 14px;
   border-radius: var(--r-s);
   font-variant-numeric: tabular-nums;
 }
@@ -890,22 +962,51 @@ onMounted(() => {
   color: var(--ink);
 }
 
-/* 卡片下载按钮 */
+/* 海报浮层上的下载按钮：弱化的透明描边图标，不抢海报视觉 */
 .pt-dl-btn {
   flex: none;
-  padding: 3px 9px;
+  padding: 3px 11px;
   font-size: var(--fs-caption2);
-  font-weight: 600;
+  font-weight: 700;
   font-family: inherit;
-  border: 1px solid var(--bd-2);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: var(--r-s);
   cursor: pointer;
-  background: transparent;
-  color: var(--tx-2);
+  background: rgba(0, 0, 0, 0.18);
+  color: rgba(255, 255, 255, 0.7);
   white-space: nowrap;
-  min-height: 24px;
-  transition: opacity var(--t-fast), border-color var(--t-fast), color var(--t-fast);
+  min-height: 28px;
+  transition: opacity var(--t-fast), border-color var(--t-fast), color var(--t-fast), background var(--t-fast);
 }
+.pt-dl-btn:hover {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.5);
+  background: rgba(0, 0, 0, 0.32);
+}
+/* tone 只给图标一点状态色，底保持透明 */
+.pt-overlay .pt-dl-btn.tone-ok,
+.pt-overlay .pt-dl-btn.tone-warn,
+.pt-overlay .pt-dl-btn.tone-muted,
+.pt-overlay .pt-dl-btn.tone-busy {
+  background: rgba(0, 0, 0, 0.18);
+}
+.pt-dl-icon {
+  min-width: 26px;
+  width: 26px;
+  min-height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.pt-dl-icon svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+.pt-overlay .pt-dl-btn.tone-ok { color: rgba(150, 220, 170, 0.9); }
+.pt-overlay .pt-dl-btn.tone-warn { color: rgba(240, 190, 110, 0.9); }
+.pt-overlay .pt-dl-btn.tone-busy { color: rgba(150, 210, 240, 0.9); }
 
 /*
  * tone 配色 —— 与发现页卡片按钮完全对应，两边共用 dlState.js 的 tone 语义：
@@ -992,7 +1093,7 @@ onMounted(() => {
 /* 平板/桌面：更宽的列 */
 @media (min-width: 768px) {
   .pt-grid {
-    grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
     gap: 22px 14px;
   }
 }
@@ -1009,11 +1110,27 @@ onMounted(() => {
     min-height: var(--touch-min);
     box-sizing: border-box;
   }
+  /* 触屏：视觉保持小图标，用透明伪元素扩展命中区到 44px */
+  .pt-overlay .pt-dl-btn {
+    position: relative;
+  }
+  .pt-overlay .pt-dl-btn::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: var(--touch-min);
+    height: var(--touch-min);
+    transform: translate(-50%, -50%);
+  }
+  .pt-cover-hit {
+    min-height: 44px;
+  }
 }
 
 @media (max-width: 360px) {
   .pt-grid {
-    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
   }
 }
 </style>
