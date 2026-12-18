@@ -1,6 +1,7 @@
 """订阅补封面的本地缓存链路：必须复用广场/详情缓存，失败也要记住（全程 mock，不联网）。"""
 
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import _helpers  # noqa: F401 - 先把 server 目录加入 sys.path
@@ -8,7 +9,28 @@ import _helpers  # noqa: F401 - 先把 server 目录加入 sys.path
 from backend import runtime
 from backend.api import compat
 from backend.clients import javdb
-from backend.services import pt_square
+from backend.services import pt_square, sub_scheduler
+
+
+class SubscriptionSnapshotProxyTests(unittest.TestCase):
+    """订阅命中快照里的封面必须是本地代理地址，不能是裸图床 URL。"""
+
+    def test_snapshot_wraps_raw_cover(self):
+        rows = [{
+            "number": "START-538",
+            "title": "START-538 测试",
+            "cover": "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/1start00538/1start00538pl.jpg",
+        }]
+        out = sub_scheduler.SubScheduler._snapshot(rows)
+        self.assertEqual(len(out), 1)
+        cov = out[0]["cover"]
+        self.assertTrue(cov.startswith("/api/img?url="), cov)
+        self.assertIn("number=START-538", cov)
+        self.assertIn("slot=poster", cov)
+
+    def test_proxy_cover_url_is_idempotent(self):
+        original = "/api/img?url=https%3A%2F%2Fx.example%2Fa.jpg&number=START-538&slot=poster"
+        self.assertEqual(sub_scheduler.proxy_cover_url(original, "START-538"), original)
 
 
 class FakeDb:
@@ -22,6 +44,16 @@ class FakeDb:
 
     def kv_set(self, key, value):
         self.data[key] = value
+
+
+class SubscriptionCoverUiTests(unittest.TestCase):
+    def test_subscription_cover_img_is_not_lazy(self):
+        """订阅卡片只有几张图，别用懒加载：嵌入式 WebView 可能不触发。"""
+        src = (Path(__file__).resolve().parents[2] / "frontend/src/views/SubsView.vue").read_text(encoding="utf-8")
+        i = src.index('<span class="pt-cover">')
+        block = src[i:i + 400]
+        self.assertNotIn('loading="lazy"', block)
+        self.assertIn('mediaUrl(coverOf(c))', block)
 
 
 class SubscriptionCoverCacheTests(unittest.TestCase):

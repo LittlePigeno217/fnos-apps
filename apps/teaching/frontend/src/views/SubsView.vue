@@ -392,7 +392,6 @@ onMounted(load)
               :src="mediaUrl(coverOf(c))"
               :alt="c.number"
               referrerpolicy="no-referrer"
-              loading="lazy"
             />
             <span v-else class="pt-cover-ph">{{ c.number }}</span>
 

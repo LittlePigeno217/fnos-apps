@@ -1,7 +1,7 @@
 {
   "version": "1.2.0",
-  "commit": "01c97d4",
-  "generated_at": "2026-12-18T05:26:57Z",
+  "commit": "cec0a1d",
+  "generated_at": "2026-12-18T05:38:28Z",
   "files": {
     "server/config_store.py": {
       "sha256": "b31d1f0c87ecc62d3314add412ed998bcbae9dbc8f96f4bc7e601fb0624027b9",
@@ -64,8 +64,8 @@
       "size": 0
     },
     "server/backend/api/compat.py": {
-      "sha256": "59cd79ded86b11954b422da3f5bca67f394d9d973cb7f5404366e189383f58ff",
-      "size": 130009
+      "sha256": "5660cf56a198116980b989158e568c2c2bf391d1540a43cac0cc00c81535837f",
+      "size": 130361
     },
     "server/backend/clients/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -248,16 +248,16 @@
       "size": 6339
     },
     "server/backend/services/sub_scheduler.py": {
-      "sha256": "79b3629ba780d9fa9592aa663519b3797a17a648b9edff69c512ac93bb6d1bc2",
-      "size": 12658
+      "sha256": "ee755655f440223c0c05c80bbc41ce02612f64df0d0e293227c327ab73757044",
+      "size": 13289
     },
     "server/backend/services/title_translate.py": {
       "sha256": "8335d7d3e95b548c73cedb05c8f284fe3ce1da6ab3efff7ac916f4315dce85c2",
       "size": 10610
     },
     "www/index.html": {
-      "sha256": "f263e47d722aa3f567c380ec9563ee0ef096b00f485a9abd5750dc349a160174",
-      "size": 506109
+      "sha256": "b063446ada0498c52f3b19c66e6af9571dc0f5523203c5ea5a543cd1ab0e4208",
+      "size": 506094
     }
   }
 }

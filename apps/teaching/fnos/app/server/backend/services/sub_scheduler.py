@@ -36,6 +36,8 @@ sub 表没有存历史种子 ID 列表。为了不引入新表，用 payload_jso
 
 import json
 import logging
+import re
+from urllib.parse import quote
 import threading
 from typing import Any, Dict, List, Optional
 
@@ -100,6 +102,22 @@ class _FakeKv:
 
     def kv_get(self, key: str, default: Any = None) -> Any:
         return self._data if key == CONF_KEY else default
+
+
+_PROXIED_RE = re.compile(r"^(?:[a-z]+://[^/]+)?(?:/app/teaching)?/api/img\?url=", re.I)
+
+
+def proxy_cover_url(url: str, number: str = "") -> str:
+    """订阅快照封面必须走本地 /api/img：裸图床地址浏览器直连 403。"""
+    text = str(url or "").strip()
+    if not text:
+        return ""
+    if text.startswith("/api/img?url=") or _PROXIED_RE.match(text):
+        return text
+    out = "/api/img?url=" + quote(text, safe="")
+    if number:
+        out += "&number=" + quote(str(number), safe="")
+    return out + "&slot=poster"
 
 
 class SubScheduler:
@@ -251,12 +269,13 @@ class SubScheduler:
             if not number:
                 continue
 
-            cov = (
+            cov = proxy_cover_url(
                 r.get("cover")
                 or r.get("cover_hint")
                 or parsed.get("cover")
                 or parsed.get("cover_hint")
-                or ""
+                or "",
+                number,
             )
             res = str(r.get("resolution") or parsed.get("resolution") or "")
 

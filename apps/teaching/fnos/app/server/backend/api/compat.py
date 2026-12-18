@@ -2178,12 +2178,19 @@ async def api_subs() -> Dict[str, Any]:
     from ..runtime import db
 
     subs = db.list_subs()
+    # 老快照里可能存的是裸图床地址（浏览器直连 403），读出来时统一补代理
+    from ..services import sub_scheduler as sub_mod
+
     out = []
     for s in subs:
         payload = db.get_sub_payload(s)
         row = dict(s)
         row.pop("payload_json", None)   # 内部存储格式，不给前端
-        row["items"] = payload.get("items") or []
+        items = payload.get("items") or []
+        for it in items:
+            if isinstance(it, dict) and it.get("cover"):
+                it["cover"] = sub_mod.proxy_cover_url(it["cover"], it.get("number") or "")
+        row["items"] = items
         row["new_count"] = int(s.get("new_count") or 0)
         out.append(row)
 
