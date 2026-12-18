@@ -96,6 +96,14 @@ function groupItems(items) {
   }))
 }
 
+/** 同一分类合并成一行：新增 / 改进 / 修复 各占一行。 */
+function groupLine(g) {
+  const parts = (g?.items || [])
+    .map((x) => String(x?.text || '').trim().replace(/[。；;]+$/, ''))
+    .filter(Boolean)
+  return parts.length ? parts.join('；') + '。' : ''
+}
+
 /** 版本倒序（最新在前），重复版本只保留第一条。 */
 const releases = computed(() => {
   const seen = new Set()
@@ -439,9 +447,7 @@ onUnmounted(() => {
               <p v-if="r.summary" class="un-summary">{{ r.summary }}</p>
               <div v-for="g in r.groups" :key="g.kind" class="un-group">
                 <span class="un-kind" :class="'k-' + g.kind">{{ g.label }}</span>
-                <ul class="un-items">
-                  <li v-for="(it, i) in g.items" :key="g.kind + i" class="un-item">{{ it.text }}</li>
-                </ul>
+                <p class="un-item" :title="groupLine(g)">{{ groupLine(g) }}</p>
               </div>
               <p v-if="!r.groups.length && !r.summary" class="un-empty-row">本版本暂无详细说明。</p>
             </div>
@@ -672,14 +678,16 @@ onUnmounted(() => {
   list-style: none;
 }
 .un-item {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
   font-size: var(--fs-footnote);
   line-height: 1.6;
   color: var(--tx-2);
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-.un-item + .un-item {
-  margin-top: 3px;
+  /* 每类固定一行，超出用省略号，完整文字在 title 里 */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .un-empty-row {
   margin: 0;

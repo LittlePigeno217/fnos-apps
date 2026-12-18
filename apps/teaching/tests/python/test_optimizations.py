@@ -1134,7 +1134,9 @@ class ReleaseNotesUiTests(unittest.TestCase):
     def test_notes_render_as_plain_text_only(self):
         for bad in (r'v-html\s*=', r'innerHTML\s*=', r'\bmarked\(', r'markdown-it'):
             self.assertIsNone(re.search(bad, self.dialog))
-        self.assertIn("{{ it.text }}", self.dialog)
+        # 每个分类合并成一行纯文本渲染（新增 / 改进 / 修复各一行）
+        self.assertIn("{{ groupLine(g) }}", self.dialog)
+        self.assertNotIn("v-for=\"(it, i) in g.items\"", self.dialog)
         template = self.dialog[self.dialog.index("<template>"):self.dialog.index("</template>")]
         self.assertIsNone(re.search(r'<Transition[\s>]', template))
 
