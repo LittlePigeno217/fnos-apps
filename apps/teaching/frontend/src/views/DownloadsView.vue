@@ -3,10 +3,10 @@
  * 下载 — 台账卡片墙。
  *
  * 卡片 = 封面帧（377/538）+ 状态徽标 + 进度条 + 番号/标题 + 操作行。
- * 封面字段 it.thumb 是 /api/img?url=... 代理地址，直接 <img src>。
+ * 封面字段 it.thumb 经 imgUrl() 统一走本地 /api/img 代理。
  */
-import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { api, mediaUrl } from '../api'
+import { ref, computed, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
+import { api, imgUrl } from '../api'
 import { toast } from '../store'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 
@@ -15,7 +15,6 @@ const loading = ref(false)
 const error = ref('')
 const tab = ref('all')
 const busy = ref('')
-let timer = null
 
 const confirmOpen = ref(false)
 const confirmItem = ref(null)
@@ -30,40 +29,45 @@ const TABS = [
 ]
 
 /**
- * 是否算「已完成」：后端台账里完成标记是 finished，
- * state 可能仍是 downloading 之类，统一按 finished 判断，
- * 避免卡片显示已完成、tab 里却筛不到。
+ * 统一状态归一（filtered / counts / stateLabel / stateClass / 按钮判断共用）：
+ * - finished 标记或 completed 状态 → 'completed'
+ * - error → 'failed'（以前 error 不会进「失败」Tab，计数也漏掉）
  */
-function isFinished(x) {
-  return !!x.finished || x.state === 'completed'
+function normalizeState(x) {
+  const s = String(x?.state || '')
+  if (s === 'deleted') return 'deleted'
+  if (x?.finished || s === 'completed' || s === 'finished') return 'completed'
+  if (s === 'error') return 'failed'
+  return s
 }
+
+/** 进行中状态集合（下载中 / 排队 / 推送中 / 暂停，同归「下载中」Tab） */
+const ACTIVE_STATES = ['downloading', 'queued', 'pushing', 'paused']
 
 const filtered = computed(() => {
   // 「全部」页过滤掉 deleted：删了但卡片还在，用户会以为没删掉
   const list = items.value
-  if (tab.value === 'all') return list.filter((x) => x.state !== 'deleted')
-  if (tab.value === 'completed') return list.filter((x) => x.state !== 'deleted' && isFinished(x))
-  return list.filter((x) => x.state === tab.value)
+  if (tab.value === 'all') return list.filter((x) => normalizeState(x) !== 'deleted')
+  if (tab.value === 'completed') return list.filter((x) => normalizeState(x) === 'completed')
+  if (tab.value === 'failed') return list.filter((x) => normalizeState(x) === 'failed')
+  if (tab.value === 'downloading') {
+    return list.filter((x) => ACTIVE_STATES.includes(normalizeState(x)))
+  }
+  return list.filter((x) => normalizeState(x) === tab.value)
 })
 
 const counts = computed(() => {
-  const c = { all: 0, downloading: 0, completed: 0, failed: 0, deleted: 0, paused: 0 }
+  const c = { all: 0, downloading: 0, completed: 0, failed: 0, deleted: 0 }
   for (const x of items.value) {
-    if (x.state === 'deleted') {
+    const ns = normalizeState(x)
+    if (ns === 'deleted') {
       c.deleted++
       continue
     }
     c.all++
-    if (isFinished(x)) {
-      c.completed++
-      continue
-    }
-    if (['queued', 'pushing', 'paused'].includes(x.state)) {
-      c.downloading++
-      if (c[x.state] !== undefined) c[x.state]++
-      continue
-    }
-    if (c[x.state] !== undefined) c[x.state]++
+    if (ns === 'completed') c.completed++
+    else if (ns === 'failed') c.failed++
+    else if (ACTIVE_STATES.includes(ns)) c.downloading++
   }
   return c
 })
@@ -94,25 +98,26 @@ function stateClass(s) {
 
 /** 进度百分比。未完成最高 99，避免四舍五入成 100% 的错觉。 */
 function pct(it) {
-  if (it.state === 'completed') return 100
+  const ns = normalizeState(it)
+  if (ns === 'completed') return 100
   const p = Number(it.last_progress ?? it.progress ?? 0)
   if (!isFinite(p) || p <= 0) return 0
   const v = Math.floor(p * 100)
-  return Math.min(v, it.state === 'completed' ? 100 : 99)
+  return Math.min(v, ns === 'completed' ? 100 : 99)
 }
 
 function showProgress(it) {
-  return ['downloading', 'paused', 'queued', 'pushing'].includes(it.state)
+  return ACTIVE_STATES.includes(normalizeState(it))
 }
 
 function canPause(it) {
-  return ['downloading', 'queued', 'pushing'].includes(it.state)
+  return ['downloading', 'queued', 'pushing'].includes(normalizeState(it))
 }
 function canResume(it) {
-  return it.state === 'paused'
+  return normalizeState(it) === 'paused'
 }
 function canRemove(it) {
-  return it.state !== 'deleted'
+  return normalizeState(it) !== 'deleted'
 }
 
 /* 「已删除」记录：可单条清除，也可整个分页清空（只删台账行，不动文件） */
@@ -226,11 +231,55 @@ async function doRemove() {
   }
 }
 
+const POLL_MS = 10000
+let timer = null
+let viewActive = false
+
+function stopPolling() {
+  if (timer) {
+    clearInterval(timer)
+    timer = null
+  }
+}
+function startPolling() {
+  stopPolling()
+  if (!viewActive || document.hidden) return
+  timer = setInterval(() => {
+    if (document.hidden) {
+      stopPolling()
+      return
+    }
+    load(true)
+  }, POLL_MS)
+}
+/** 页面切到后台就停轮询，回到前台且当前在下载栏时立刻刷新并恢复 */
+function onVisibilityChange() {
+  if (document.hidden) {
+    stopPolling()
+  } else if (viewActive) {
+    load(true)
+    startPolling()
+  }
+}
+
 onMounted(() => {
   load()
-  timer = setInterval(() => load(true), 10000)
+  document.addEventListener('visibilitychange', onVisibilityChange)
 })
-onUnmounted(() => clearInterval(timer))
+// KeepAlive：切走栏目时暂停轮询，切回来再恢复
+onActivated(() => {
+  viewActive = true
+  startPolling()
+})
+onDeactivated(() => {
+  viewActive = false
+  stopPolling()
+})
+onUnmounted(() => {
+  viewActive = false
+  stopPolling()
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+})
 
 function fmtSize(b) {
   if (!b) return '—'
@@ -247,6 +296,7 @@ function fmtSize(b) {
         v-for="t in TABS"
         :key="t.k"
         class="chip"
+        type="button"
         :class="{ active: tab === t.k }"
         role="tab"
         :aria-selected="tab === t.k"
@@ -259,7 +309,7 @@ function fmtSize(b) {
 
     <div v-if="tab === 'deleted' && counts.deleted" class="deleted-bar">
       <span class="deleted-note">{{ counts.deleted }} 条已删除记录</span>
-      <button class="btn btn-sm btn-ghost" @click="clearOpen = true">清空已删除</button>
+      <button class="btn btn-sm btn-ghost" type="button" @click="clearOpen = true">清空已删除</button>
     </div>
 
     <div v-if="loading && !items.length" class="loading-row">
@@ -268,32 +318,34 @@ function fmtSize(b) {
 
     <div v-else-if="error" class="errbar">
       <span>{{ error }}</span>
-      <button class="btn btn-sm btn-ghost" @click="load()">重试</button>
+      <button class="btn btn-sm btn-ghost" type="button" @click="load()">重试</button>
     </div>
 
     <div v-else-if="!filtered.length" class="empty">
       <p class="empty-title">{{ tab === 'all' ? '还没有下载记录' : '没有这类记录' }}</p>
-      <p class="empty-desc">在搜索、广场或详情页点「下载」，任务就会出现在这里。</p>
+      <p class="empty-desc">在搜索、广场、发现或详情页点「下载」，任务就会出现在这里。</p>
     </div>
 
-    <ul v-else class="dl-grid">
-      <li v-for="it in filtered" :key="it.key || it.hash" class="dl-card">
+    <ul v-else class="dl-grid archive-grid">
+      <li v-for="(it, i) in filtered" :key="it.key || it.hash" class="dl-card">
         <div class="card-poster">
           <img
-            v-if="it.thumb && !imgFailed[it.key]"
-            :src="mediaUrl(it.thumb)"
+            v-if="it.thumb && !imgFailed[it.key || it.hash]"
+            :src="imgUrl(it.thumb)"
             :alt="it.number || ''"
-            loading="lazy"
+            :loading="i < 6 ? 'eager' : 'lazy'"
+            :fetchpriority="i === 0 ? 'high' : null"
+            decoding="async"
             referrerpolicy="no-referrer"
-            @error="onImgError(it.key)"
+            @error="onImgError(it.key || it.hash)"
           />
           <div v-else class="poster-ph">
             <span>{{ (it.number || '?').slice(0, 2) }}</span>
           </div>
 
           <!-- 状态徽标：左上角，与广场角标同语言 -->
-          <span class="card-state" :class="stateClass(it.state)">
-            {{ stateLabel(it.state) }}
+          <span class="card-state" :class="stateClass(normalizeState(it))">
+            {{ stateLabel(normalizeState(it)) }}
           </span>
 
           <!-- 底部信息浮层：与广场海报同款（渐变底 + 白字），信息全叠在海报上 -->
@@ -302,7 +354,7 @@ function fmtSize(b) {
               <div class="prog-track">
                 <div
                   class="prog-fill"
-                  :class="{ 'is-paused': it.state === 'paused' }"
+                  :class="{ 'is-paused': normalizeState(it) === 'paused' }"
                   :style="{ width: pct(it) + '%' }"
                 ></div>
               </div>
@@ -322,6 +374,7 @@ function fmtSize(b) {
                 <button
                   v-if="canPause(it)"
                   class="act"
+                  type="button"
                   :disabled="busy === it.key"
                   aria-label="暂停"
                   title="暂停"
@@ -335,6 +388,7 @@ function fmtSize(b) {
                 <button
                   v-if="canResume(it)"
                   class="act is-primary"
+                  type="button"
                   :disabled="busy === it.key"
                   aria-label="开始下载"
                   title="开始"
@@ -347,6 +401,7 @@ function fmtSize(b) {
                 <button
                   v-if="canRemove(it)"
                   class="act is-danger"
+                  type="button"
                   :disabled="busy === it.key"
                   aria-label="删除任务"
                   title="删除"
@@ -357,8 +412,9 @@ function fmtSize(b) {
                   </svg>
                 </button>
                 <button
-                  v-if="it.state === 'deleted'"
+                  v-if="normalizeState(it) === 'deleted'"
                   class="act is-danger"
+                  type="button"
                   :disabled="busy === it.key"
                   aria-label="清除这条记录"
                   title="清除记录"
@@ -467,11 +523,8 @@ function fmtSize(b) {
   color: var(--tx-3);
 }
 
-/* ================= 卡片网格（对齐广场海报：126px / 138px / 104px，浮层融合） ================= */
+/* ================= 卡片网格（列数/间距统一用全局 .archive-grid，浮层融合） ================= */
 .dl-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
-  gap: 14px 10px;
   list-style: none;
   padding: 0;
   margin: 0;
@@ -522,7 +575,7 @@ function fmtSize(b) {
   left: 5px;
   z-index: 2;
   padding: 1px 4px;
-  font-size: 9px;
+  font-size: var(--fs-caption2);
   font-weight: 600;
   line-height: 1.5;
   border-radius: var(--r-s);
@@ -601,7 +654,7 @@ function fmtSize(b) {
 }
 
 .card-title {
-  font-size: 10px;
+  font-size: var(--fs-caption2);
   line-height: 1.4;
   color: rgba(255, 255, 255, 0.82);
 }
@@ -619,7 +672,7 @@ function fmtSize(b) {
   align-items: center;
   gap: 4px;
   min-width: 0;
-  font-size: 10px;
+  font-size: var(--fs-caption2);
   color: rgba(255, 255, 255, 0.88);
   overflow: hidden;
   white-space: nowrap;
@@ -668,7 +721,8 @@ function fmtSize(b) {
   cursor: default;
 }
 .act.is-primary {
-  color: var(--verd);
+  /* 动作键用纸白，金色只留给强调/选中/番号 */
+  color: var(--paper);
 }
 .act.is-danger {
   color: #ff9298;
@@ -690,23 +744,7 @@ function fmtSize(b) {
   }
 }
 
-/* 断点：与广场 .pt-grid 完全一致 */
-@media (min-width: 768px) {
-  .dl-grid {
-    grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
-    gap: 22px 14px;
-  }
-}
-@media (max-width: 420px) {
-  .dl-grid {
-    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
-  }
-}
-@media (max-width: 360px) {
-  .dl-grid {
-    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
-  }
-}
+/* 断点统一走全局 .archive-grid（P2-2），不再各写一套 */
 
 .opt-row {
   display: flex;
@@ -718,9 +756,4 @@ function fmtSize(b) {
   cursor: pointer;
 }
 
-@media (max-width: 360px) {
-  .dl-grid {
-    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-  }
-}
 </style>

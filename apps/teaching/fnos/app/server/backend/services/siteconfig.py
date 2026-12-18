@@ -136,6 +136,8 @@ def global_proxy() -> Dict[str, Any]:
             v = json.loads(v)
         except Exception:
             v = {}
+    if not isinstance(v, dict):
+        v = {}
 
     return {
         "url": str(v.get("url") or ""),

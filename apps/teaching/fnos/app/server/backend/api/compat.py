@@ -243,7 +243,8 @@ async def api_javdb_captcha(body: Optional[Dict[str, Any]] = Body(default=None))
     try:
         from ..clients import javdb_web
 
-        res = javdb_web.captcha()
+        # 取验证码含 2 次 HTTP + 4 秒限速间隔，同步调用会冻结事件循环 → 丢线程池
+        res = await asyncio.to_thread(javdb_web.captcha)
     except Exception as e:
         logger.warning("取 JavDB 验证码失败：%s", e)
         return ok({"ok": False, "message": "取验证码失败：%s" % type(e).__name__})
@@ -266,7 +267,9 @@ async def api_javdb_login_captcha(body: Dict[str, Any]) -> Dict[str, Any]:
     try:
         from ..clients import javdb_web
 
-        res = javdb_web.login(
+        # 登录含多次 HTTP + 4 秒限速间隔，最坏十几秒；同步调用会冻结全站 → 丢线程池
+        res = await asyncio.to_thread(
+            javdb_web.login,
             str(body.get("username") or ""),
             str(body.get("password") or ""),
             str(body.get("captchaKey") or body.get("ticket") or ""),
@@ -452,13 +455,21 @@ def _proxy_url(url: str, number: str = "", slot: str = "") -> str:
     return out
 
 
-def _poster_url(number: str, upstream: str, thumb_cache: Optional[Dict[str, str]] = None) -> str:
-    """海报地址：先查本地 num2thumb 缓存，没命中再用源站地址包代理。"""
+def _poster_url(number: str, upstream: str, thumb_cache: Optional[Dict[str, str]] = None,
+                slot: str = "poster") -> str:
+    """
+    海报/缩略图地址：先查本地 num2thumb 缓存，没命中再用源站地址包代理。
+
+    ⚠️ 2026-12-18 P1-4：封面与竖版缩略图必须用不同 slot（poster / thumb）。
+      磁盘缓存按 number+slot 定位文件，之前两者都是 poster —— 先请求的那张
+      会占据缓存位，后请求的直接拿到错尺寸的图。
+      命中 num2thumb 时两者统一复用缓存里的封面地址（同一张图，不重复取）。
+    """
     if number and thumb_cache:
         hit = thumb_cache.get(pt_square._norm_for_thumb(number))
         if isinstance(hit, str) and hit.strip():
             return hit.strip()
-    return _proxy_url(upstream, number=number, slot="poster")
+    return _proxy_url(upstream, number=number, slot=slot)
 
 
 def _avatar_url(name: str, upstream: str, thumb_cache: Optional[Dict[str, str]] = None,
@@ -507,7 +518,7 @@ def _proxy_images(m: Dict[str, Any], thumb_cache: Optional[Dict[str, str]] = Non
     cover = m.get("cover_url") or ""
     thumb = m.get("thumb_url") or ""
     out["cover"] = _poster_url(_num, cover, thumb_cache)
-    out["thumb"] = _poster_url(_num, thumb, thumb_cache)
+    out["thumb"] = _poster_url(_num, thumb, thumb_cache, slot="thumb")
 
     # 标题
     out["title_ja"] = m.get("origin_title") or m.get("title") or ""
@@ -851,7 +862,8 @@ async def api_actor(name: str = "", page: int = 1, limit: int = 30) -> Dict[str,
             # 番号用于图片缓存分目录（<cache>/images/SSIS-001/...）
             _num = str(m.get("number") or item.get("number") or "").strip()
             item["cover_url"] = _poster_url(_num, m.get("cover_url") or "", thumbs)
-            item["thumb_url"] = _poster_url(_num, m.get("thumb_url") or "", thumbs)
+            item["thumb_url"] = _poster_url(
+                _num, m.get("thumb_url") or "", thumbs, slot="thumb")
             # 作品卡片也可能带预览图，一并代理（详情页复用同一份数据时不再重复转）
             pi = m.get("preview_images")
             if isinstance(pi, list):
@@ -1086,7 +1098,7 @@ async def api_detail(
                     x.get("cover_url") or x.get("thumb_url") or "", thumbs),
                 "thumb": _poster_url(
                     str(x.get("number") or x.get("code") or ""),
-                    x.get("thumb_url") or "", thumbs),
+                    x.get("thumb_url") or "", thumbs, slot="thumb"),
             }
             if isinstance(x, dict)
             else x
@@ -1624,32 +1636,51 @@ async def api_downloads_retry(body: Dict[str, Any] = Body(...)) -> Dict[str, Any
     if not key:
         return fail("缺少 key")
 
-    if not db.query_one("SELECT key FROM downloads WHERE key = ?", (key,)):
+    row = db.query_one("SELECT key, state FROM downloads WHERE key = ?", (key,))
+    if not row:
         return fail("记录不存在")
 
+    # 只允许重试「推送失败/排队/出错」的记录；下载中、已暂停、已完成（以及
+    # 用户已删除）的任务不能从这里重新推送，避免重复消耗站点额度或复活已删任务。
+    state = str(row.get("state") or "")
+    if state in ("downloading", "paused"):
+        return fail("任务正在下载/暂停中，不能重试", {"state": state})
+    if state == "completed":
+        return fail("任务已下载完成，不能重试", {"state": state})
+    if state == "deleted":
+        return fail("任务已删除，如需重新下载请回到详情页操作", {"state": state})
+    if state not in ("failed", "queued", "pushing", "error"):
+        return fail("当前状态不能重试", {"state": state})
+
     db.execute(
-        "UPDATE downloads SET attempts = 0, next_try_at = '', state = 'queued', "
-        "updated_at = ? WHERE key = ?",
+        "UPDATE downloads SET attempts = 0, next_try_at = '', failed_reason = '', "
+        "state = 'queued', updated_at = ? WHERE key = ?",
         (
             __import__("datetime").datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
             key,
         ),
     )
     res = await asyncio.to_thread(push_queue.push_now, key)
+    if res.get("skipped"):
+        return fail(res.get("error") or "当前状态不能重试", res)
     return ok(res, "已重新推送" if res.get("ok") else "推送失败，稍后自动重试")
 
 
 @router.post("/magnet/download")
 async def api_magnet_download(body: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     """
-    磁力直推 qB。
+    磁力下载（统一走推送队列）。
 
     和 /pt-square/download 的区别：那个要 site_id + torrent_id 去站点取种子，
     这个直接用 magnet URI 让 qB 自己下载 —— 磁力本来就是完整信息，不用回源。
 
+    现在与 /pt-square/download 走同一条 push_queue 状态机：
+    记账（state=queued）→ 后台线程推送 → 推失败由巡检重试，不再在请求里
+    直接操作 qB 并手写台账。
+
     body: {"magnet": "magnet:?xt=urn:btih:...", "title": "...", "number": "...", "size_mb": 5560}
     """
-    from ..runtime import downloader
+    from ..runtime import push_queue
 
     magnet = str((body or {}).get("magnet") or "").strip()
     if not magnet:
@@ -1659,76 +1690,52 @@ async def api_magnet_download(body: Dict[str, Any] = Body(...)) -> Dict[str, Any
 
     title = str(body.get("title") or "").strip()
     number = str(body.get("number") or "").strip()
-
-    qb, err = downloader._get_qb()
-    if not qb:
-        return fail(err or "qBittorrent 不可用")
-
-    rule = downloader._rule()
-    save_path = str(rule.get("savePath") or "").strip()
-    category = str(rule.get("category") or "").strip()
-
-    # 分类不存在时 qB 会静默忽略，先确保存在
-    if category:
-        try:
-            cats, _ = qb.categories()
-            if category not in (cats or {}):
-                qb.create_category(category, save_path)
-        except Exception:
-            pass
-
-    ok_add, msg = qb.add_torrent_url(magnet, save_path=save_path, category=category)
-    if not ok_add:
-        return fail(msg or "推送失败")
-
-    # 记一条下载台账，让「下载」页立刻能看到（后续状态由 sync_states 同步）
     try:
-        from datetime import datetime
+        size = int(float(body.get("size_mb") or 0) * 1024 * 1024)
+    except (TypeError, ValueError):
+        size = 0
 
-        from ..core import recognize
+    t_hash = str(body.get("hash") or "").strip().lower()
+    if not t_hash:
+        m = re.search(r"btih:([0-9a-fA-F]{40})", magnet)
+        if m:
+            t_hash = m.group(1).lower()
 
-        db = downloader.db
-        t_hash = str(body.get("hash") or "")
-        if not t_hash:
-            # 从 magnet 里抠 btih
-            import re as _re
+    queued = push_queue.enqueue(
+        number=number,
+        title=title or number or "磁力任务",
+        site_id="bt:javdb",
+        torrent_id=magnet,
+        size=size,
+        source="javdb",
+        need_magnet=True,
+        hash=t_hash,
+    )
+    if not queued.get("ok"):
+        return fail(queued.get("message") or "该磁力已在队列中", queued)
 
-            m = _re.search(r"btih:([0-9a-zA-Z]+)", magnet)
-            t_hash = m.group(1) if m else ""
+    # 后台立刻推一次（不阻塞请求），失败交给巡检重试
+    import threading
 
-        key = recognize.normalize_key(number) or t_hash or title[:40]
-        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        db.execute(
-            """
-            INSERT INTO downloads
-                (key, number, title, actor, thumb, size, hash, path, downloader,
-                 state, source, created_at, updated_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
-            ON CONFLICT(key) DO UPDATE SET
-                hash=excluded.hash,
-                state=excluded.state,
-                updated_at=excluded.updated_at
-            """,
-            (
-                key,
-                number,
-                title or number or "磁力任务",
-                "",
-                "",
-                int(float(body.get("size_mb") or 0) * 1024 * 1024),
-                t_hash,
-                save_path,
-                "",
-                "downloading",
-                "javdb",
-                now,
-                now,
-            ),
-        )
-    except Exception:
-        logger.debug("磁力下载台账写入失败（不影响推送）", exc_info=True)
+    def _kick():
+        try:
+            push_queue.push_now(queued["key"])
+        except Exception as e:
+            logger.warning(f"磁力任务首次推送失败（交给巡检重试）：{e}")
 
-    return ok({"pushed": True, "title": title}, "已推送到下载器")
+    threading.Thread(target=_kick, daemon=True).start()
+
+    msg = "重新开始下载" if queued.get("reactivated") else "已加入下载队列，正在推送"
+    return ok(
+        {
+            "queued": True,
+            "key": queued["key"],
+            "pushed": False,
+            "title": title,
+            "reactivated": bool(queued.get("reactivated")),
+        },
+        msg,
+    )
 
 
 # ---------------------------------------------------------------- 任务 / 队列
@@ -1999,7 +2006,7 @@ async def api_downloads_pause(body: Dict[str, Any]) -> Dict[str, Any]:
     key = str((body or {}).get("key") or "").strip()
     if not key:
         return fail("缺少 key")
-    res = downloader.pause_task(key)
+    res = await asyncio.to_thread(downloader.pause_task, key)
     if not res.get("ok"):
         return fail(res.get("error") or "暂停失败")
     return ok(res, res.get("message") or "已暂停")
@@ -2013,7 +2020,7 @@ async def api_downloads_resume(body: Dict[str, Any]) -> Dict[str, Any]:
     key = str((body or {}).get("key") or "").strip()
     if not key:
         return fail("缺少 key")
-    res = downloader.resume_task(key)
+    res = await asyncio.to_thread(downloader.resume_task, key)
     if not res.get("ok"):
         return fail(res.get("error") or "继续失败")
     return ok(res, res.get("message") or "已开始")
@@ -2033,7 +2040,7 @@ async def api_downloads_remove(body: Dict[str, Any]) -> Dict[str, Any]:
     if not key:
         return fail("缺少 key")
     delete_files = bool((body or {}).get("delete_files"))
-    res = downloader.remove_task(key, delete_files=delete_files)
+    res = await asyncio.to_thread(downloader.remove_task, key, delete_files=delete_files)
     if not res.get("ok"):
         return fail(res.get("error") or "删除失败")
     return ok(res, res.get("message") or "已删除")
@@ -2062,7 +2069,7 @@ async def api_downloads(limit: int = 100, fresh: int = 0) -> Dict[str, Any]:
     from ..runtime import db, downloader
 
     try:
-        downloader.sync_states()
+        await asyncio.to_thread(downloader.sync_states)
     except Exception as e:                                  # noqa: BLE001
         logger.warning(f"下载状态同步失败（忽略，照常返回台账）：{e}")
 
@@ -2261,10 +2268,7 @@ async def api_subs_check(body: Dict[str, Any]) -> Dict[str, Any]:
     不传 id = 检查全部（受 max_per_round 限制）；
     传 id  = 只检查这一个（不受开关限制，用户主动点的）。
     """
-    from ..runtime import db
-
-    # ⚠️ main.sub_scheduler 是实例；构造新引擎要走模块类
-    from ..services import sub_scheduler as sub_mod
+    from ..runtime import db, sub_scheduler
 
     sid = str(body.get("id") or "").strip()
 
@@ -2272,12 +2276,13 @@ async def api_subs_check(body: Dict[str, Any]) -> Dict[str, Any]:
         row = db.query_one("SELECT * FROM sub WHERE id = ?", (sid,))
         if not row:
             return fail("订阅不存在")
-        try:
-            eng = sub_mod.SubScheduler(db, _get_searcher())
-            res = eng._check_one(dict(row))
-        except Exception as e:
-            logger.exception("订阅检查失败")
-            return fail(f"检查失败：{e}")
+        # 检查是同步网络调用（逐站点 urllib），丢线程池且走运行时单例的串行入口
+        res = await asyncio.to_thread(sub_scheduler.check_sub, sid)
+        if not res.get("ok"):
+            err = res.get("error") or "搜索失败"
+            if err == "订阅不存在":
+                return fail("订阅不存在")
+            return fail(f"检查失败：{err}")
         return ok(
             {
                 "id": sid,
@@ -2290,8 +2295,7 @@ async def api_subs_check(body: Dict[str, Any]) -> Dict[str, Any]:
 
     # 全部检查
     try:
-        eng = sub_mod.SubScheduler(db, _get_searcher())
-        stats = eng.check_once(force=True)
+        stats = await asyncio.to_thread(sub_scheduler.check_once, force=True)
     except Exception as e:
         logger.exception("订阅批量检查失败")
         return fail(f"检查失败：{e}")
@@ -2412,13 +2416,14 @@ async def api_cache_save(body: Dict[str, Any]) -> Dict[str, Any]:
             root = cache_service.validate_cache_root(body.get("cache_root"))
         except ValueError as exc:
             return fail(str(exc))
-        # 换目录：先把旧位置的 images 内容记住，切完后台搬过去（不阻塞保存）
+        # 换目录：先把旧位置的缓存内容记住，切完后台搬过去（不阻塞保存）
         old_root = cache_service.configured_root()
-        new_root = Path(root) if root else cache_service.default_root()
-        dir_changed = new_root != old_root
-        # 空值 = 恢复默认；写空串进规则，重启后也不会覆盖环境默认。
+        # 空值 = 恢复部署默认：set_configured_root 会还原启动时的 CACHE_ROOT
+        # （没有部署环境值时回落到 default_root），再按实际生效目录判断是否迁移。
         patch["cache_root"] = root
         effective = cache_service.set_configured_root(root)
+        new_root = cache_service.configured_root()
+        dir_changed = new_root != old_root
         messages.append(f"缓存目录已设为 {effective}")
         if dir_changed:
             # 旧目录里只要有任一缓存分区有内容，就后台整组搬过去
@@ -2549,6 +2554,7 @@ async def api_scrape_get() -> Dict[str, Any]:
                 "running": st.get("running"),
                 "done": st.get("done"),
                 "failed": st.get("failed"),
+                "partial": st.get("partial", 0),
                 "pending": st.get("pending", 0),
                 "last_run": st.get("last_run") or {},
             },
@@ -2570,9 +2576,37 @@ async def api_scrape_save(body: Dict[str, Any]) -> Dict[str, Any]:
     return ok({"conf": saved}, "已保存")
 
 
-# ⚠️ 2026-12-16：这里原来的 @router.post("/scrape/run") 已删除。
-#   main.py 的原生 @app.post("/api/scrape/run") 先注册，同路径会把它遮蔽成
-#   死代码；扫盘逻辑统一走 main.py 的 api_scrape_run（scraper.archive 链路）。
+@router.post("/scrape/run")
+async def api_scrape_run(body: Optional[Dict[str, Any]] = Body(default=None)) -> Dict[str, Any]:
+    """
+    手动触发一轮刮削检查（前端「现在检查」/「重新处理全部」）。
+
+    force=true 忽略已处理记录与失败退避，重新刮已归档文件。
+    扫描是同步阻塞流程（qB + 外部源），丢线程池避免卡事件循环。
+    """
+    from ..runtime import scrape_monitor
+
+    force = bool((body or {}).get("force"))
+    try:
+        res = await asyncio.to_thread(scrape_monitor.scan_once, force=force)
+    except Exception as e:
+        logger.exception("手动刮削扫描失败")
+        return fail(f"扫描失败：{e}")
+
+    if res.get("error"):
+        return fail(str(res.get("error")), res)
+    if res.get("skipped"):
+        return ok(res, str(res.get("reason") or "刮削未启用"))
+
+    processed = int(res.get("processed") or 0)
+    failed = int(res.get("failed") or 0)
+    partial = int(res.get("partial") or 0)
+    msg = f"扫描完成：补资料 {processed} 个，失败 {failed} 个"
+    if partial:
+        msg += f"，未归档 {partial} 个"
+    if res.get("deferred"):
+        msg += f"，另有 {res.get('deferred')} 个留待下轮"
+    return ok(res, msg)
 
 
 @router.post("/scrape/test")
@@ -3227,48 +3261,71 @@ async def api_actor_img(path: str = ""):
     """
     本地演员头像（匿名）。
 
-    ⚠️ 2026-12-13 新增（配合飞牛影视头像）
-    ------------------------------------------------------------
-    背景：飞牛影视（fnOS trim.media）的 person 头像只认 NFO 里
-    `<actor><thumb>` 的 **http(s) URL** —— 它按 URL 算 hash，下载到自己的
-    `@appmeta/trim.media/img/<hash>.jpg`，再写进 person.profile_path。
-    相对路径（如 `actors/xxx.jpg`）它直接跳过，头像留空。
+    NFO 里 `<actor><thumb>` 只在头像真落盘时写路径：
+      · 默认写相对路径 `actors/<演员名>.jpg`（Emby/Kodi 约定）；
+      · 若刮削设置里填了「演员头像外链前缀」，则写成
+        `<前缀>/api/actor-img?path=<归档目录内相对路径>/actors/<演员名>.jpg`，
+        给只认 http(s) 头像地址的媒体服务器用。
 
-    而 javbus 直连不通（NAS 上 10 秒超时），飞牛按外链下载必然失败，
-    于是 person.profile_path 里只留下指向不存在文件的坏记录。
-
-    解法：把已经下载到本地 `actors/` 目录的头像，通过这个路由以内网 HTTP
-    暴露出去。NFO 里 thumb 写成：
-        http://<NAS内网IP>:14501/api/actor-img?path=<影片目录相对媒体库的路径>/actors/<演员名>.jpg
-    飞牛直连内网秒下，头像立刻出来。
+    本路由按刮削配置的「归档目录 / 海报镜像目录」作为白名单根目录取图
+    （不再写死 /媒体库，fnOS 下目录授权路径通常不同）。
 
     安全：
-      - 只允许读媒体库根下的 *.jpg/*.jpeg/*.png/*.webp
-      - 路径做 realpath 校验，禁止 .. 逃逸到媒体库之外
-      - 匿名（飞牛不带 Authorization，和 /api/img 同理）
+      - 只允许读白名单根目录下 `actors/` 里的 *.jpg/*.jpeg/*.png/*.webp
+      - 路径做 realpath 校验，禁止 .. 逃逸到根目录之外
+      - 匿名（媒体服务器不带 Authorization，和 /api/img 同理）
     """
     from pathlib import Path as _Path
     from fastapi.responses import FileResponse, Response
 
+    from ..services import scrape
+
     if not path:
         return Response(status_code=400, content=b"")
 
-    # 媒体库在容器内的挂载点（compose: /vol2/1000/媒体库 -> /媒体库, ro）
-    root = _Path("/媒体库").resolve()
-    try:
-        target = (root / path.lstrip("/")).resolve()
-    except Exception:
+    rel = str(path).lstrip("/")
+    if not rel or "\x00" in rel or "\\" in rel:
         return Response(status_code=400, content=b"")
+    if "actors" not in _Path(rel).parts:
+        return Response(status_code=403, content=b"")
 
-    # 防目录穿越：target 必须真在 root 之下（用 pathlib 判断，避免依赖 os 导入）
-    if root not in target.parents:
-        return Response(status_code=403, content=b"")
-    if target.suffix.lower() not in (".jpg", ".jpeg", ".png", ".webp"):
-        return Response(status_code=403, content=b"")
-    if not target.is_file():
+    conf = scrape.get_conf()
+    roots = []
+    for key in ("archive_dir", "sidecar_dir"):
+        raw = str(conf.get(key) or "").strip()
+        if not raw:
+            continue
+        try:
+            root = _Path(raw).resolve()
+        except Exception:
+            continue
+        if root.is_dir() and root not in roots:
+            roots.append(root)
+    if not roots:
         return Response(status_code=404, content=b"")
 
-    return FileResponse(target, media_type="image/jpeg")
+    target = None
+    for root in roots:
+        try:
+            cand = (root / rel).resolve()
+        except Exception:
+            continue
+        # 防目录穿越：target 必须在白名单根目录之下
+        if root not in cand.parents:
+            continue
+        if cand.is_file():
+            target = cand
+            break
+    if target is None:
+        return Response(status_code=404, content=b"")
+    suffix = target.suffix.lower()
+    if suffix not in (".jpg", ".jpeg", ".png", ".webp"):
+        return Response(status_code=403, content=b"")
+    media = {
+        ".png": "image/png",
+        ".webp": "image/webp",
+    }.get(suffix, "image/jpeg")
+    return FileResponse(target, media_type=media)
 
 
 @public_router.get("/img")

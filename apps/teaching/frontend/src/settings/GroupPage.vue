@@ -1,18 +1,15 @@
 <script setup>
 /**
- * 设置分组页 — 只显示一个分组下的条目。
+ * 设置分组页 — 旧分组入口兼容页。
  *
- * 为什么需要这一层：
- *   如果从「设置」点「下载」只是滚到设置首页的下载分组，
- *   用户看到的是全部四组，和点「数据源」进去长得一模一样，
- *   完全感受不到层级差别。
- *
- *   所以必须真的只渲染这一组，标题也换成组名，
- *   返回时回到设置首页 —— 这才是 iOS 的两级设置结构。
+ * 2026-12-16 设置层级压成「设置总览 → 面板」两级后，分组只作为设置总览里的
+ * 归类标题存在，不再有独立分组页；SettingsSheet 也不再引用本组件。
+ * 这里保留组件以兼容历史引用，状态摘要与状态灯直接复用
+ * `views/SettingsView.vue` 导出的 usePanelSummary()（唯一事实源），不再另抄一份。
  */
 import { computed } from 'vue'
 import { GROUPS } from './meta'
-import { store } from '../store'
+import { usePanelSummary } from '../views/SettingsView.vue'
 
 const props = defineProps({
   groupKey: { type: String, required: true },
@@ -21,56 +18,7 @@ const props = defineProps({
 const emit = defineEmits(['open', 'back'])
 
 const group = computed(() => GROUPS.find((g) => g.slug === props.groupKey))
-
-/** 每个面板右侧的当前值摘要，让用户不点进去也能看到关键状态 */
-const summary = computed(() => {
-  const r = store.rule || {}
-  const sites = store.sites || []
-  const usable = sites.filter((s) => s.has_apikey || s.has_cookie || s.available).length
-  const dls = store.downloaders || []
-  const j = store.javdb || {}
-
-  return {
-    rule: [
-      r.res === 'only4k' ? '仅 4K' : r.res ? `${r.res} 优先` : '分辨率未设',
-      `至少 ${r.minSeeders ?? 0} 个种`,
-      r.mustCnsub ? '只要中字' : '',
-      r.onlyFree ? '仅免费' : '',
-    ]
-      .filter(Boolean)
-      .join(' · '),
-
-    sites: sites.length ? `${sites.length} 个 · ${usable} 可用` : '未配置',
-    downloader: dls.length ? `${dls.length} 个` : '未配置',
-
-    /*
-     * BT 源：显示「N 个 · M 启用」。
-     * 只数 enabled 的，因为关掉的源不会参与检索 ——
-     * 把「配了 4 个但全关着」显示成「4 个」会让用户以为 BT 兜底可用。
-     */
-    bt: (() => {
-      const list = store.btSources || []
-      if (!list.length) return '未配置'
-      const on = list.filter((s) => s.enabled).length
-      const protos = [...new Set(list.map((s) => s.protocol).filter(Boolean))]
-      const protoLabel = protos.length === 1 ? protos[0] : ''
-      return on
-        ? `${list.length} 个${protoLabel ? ' · ' + protoLabel : ''} · ${on} 启用`
-        : `${list.length} 个 · 全部关闭`
-    })(),
-
-    // ⚠️ 2026-12-10 notify 摘要已移除（通知推送面板整个删掉了）
-
-    general: j.auth?.ok
-      ? 'JavDB 已登录'
-      : j.banned
-        ? 'JavDB 封禁中'
-        : j.available
-          ? 'JavDB 未登录'
-          : 'JavDB 离线',
-    about: store.version ? `v${store.version}` : '',
-  }
-})
+const { summary, tone } = usePanelSummary()
 </script>
 
 <template>
@@ -85,9 +33,10 @@ const summary = computed(() => {
           class="row"
           @click="emit('open', it.k)"
         >
+          <span class="tone" :class="'tone-' + tone[it.k]" aria-hidden="true"></span>
           <span class="row-label">{{ it.label }}</span>
           <span class="row-value">{{ summary[it.k] || '' }}</span>
-          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <path d="M9 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
         </button>
@@ -107,13 +56,14 @@ const summary = computed(() => {
   overflow: hidden;
 }
 
+/* 行高与字号对齐设置总览（44px / 14px 主标签 + 12px 摘要） */
 .row {
   display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 48px;
-  padding: 8px 14px;
+  min-height: 44px;
+  padding: 9px 14px;
   border-bottom: 1px solid var(--bd);
   background: transparent;
   text-align: left;
@@ -126,9 +76,34 @@ const summary = computed(() => {
 .row:active {
   background: var(--bg-3);
 }
+@media (hover: hover) {
+  .row:hover {
+    background: var(--bg-3);
+  }
+}
+
+.tone {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.tone-ok {
+  background: var(--ok);
+}
+.tone-warn {
+  background: var(--lamp);
+}
+.tone-err {
+  background: var(--err);
+}
+.tone-idle {
+  background: var(--tx-4);
+}
 
 .row-label {
-  font-size: var(--fs-body);
+  flex: none;
+  font-size: var(--fs-subhead);
   color: var(--tx-1);
 }
 
@@ -136,7 +111,7 @@ const summary = computed(() => {
   flex: 1;
   min-width: 0;
   text-align: right;
-  font-size: var(--fs-footnote);
+  font-size: var(--fs-caption1);
   color: var(--tx-4);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -148,12 +123,6 @@ const summary = computed(() => {
   width: 15px;
   height: 15px;
   color: var(--tx-4);
-  opacity: 0.6;
-}
-
-/* 触屏：整行可点区域不小于 44px */
-@media (pointer: coarse) {
-  .row { min-height: var(--touch-min); box-sizing: border-box; }
 }
 
 .empty {

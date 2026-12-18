@@ -1,7 +1,7 @@
 {
-  "version": "1.2.0",
-  "commit": "cec0a1d",
-  "generated_at": "2026-12-18T05:38:28Z",
+  "version": "1.2.1",
+  "commit": "8829750",
+  "generated_at": "2026-12-18T09:16:18Z",
   "files": {
     "server/config_store.py": {
       "sha256": "b31d1f0c87ecc62d3314add412ed998bcbae9dbc8f96f4bc7e601fb0624027b9",
@@ -12,12 +12,12 @@
       "size": 4833
     },
     "server/hotfix.py": {
-      "sha256": "74a413ce11d829b2c77fd37acc672e97bf2c4d4e2d97ff7bf2be3c45db163787",
-      "size": 28497
+      "sha256": "f6a21bf53a20aa61e4685246b621e9376e60065d3e1258781ef58d38b954e226",
+      "size": 36759
     },
     "server/main.py": {
-      "sha256": "0572fd4b060822694e85addd6f8e806ec4d182eb7c29c3341866cdebe0d4ab24",
-      "size": 28121
+      "sha256": "0d555defe90bbf2c3eab44308c54518c61417d8010d564cfb07741b611b6cf30",
+      "size": 28985
     },
     "server/ptsearch.py": {
       "sha256": "1b7f3df363e73ef82a4bc8d6d25171fd1e7f574cd4a5895f111fc809e509754f",
@@ -32,7 +32,7 @@
       "size": 24901
     },
     "server/version.py": {
-      "sha256": "7625c3ae693592bf6228b729b444144b02f06265194e6f3c3be11651e47824bc",
+      "sha256": "a35df5cba818208a39b4586602a592d0bb87e166b6844c7f93ba066945b40658",
       "size": 231
     },
     "server/backend/__init__.py": {
@@ -56,16 +56,16 @@
       "size": 1962
     },
     "server/backend/runtime.py": {
-      "sha256": "d0236786d2458727f35a453ef8f5d9d90c9f6962df6289a4b82994c7ca1d94e8",
-      "size": 6461
+      "sha256": "d2837be32f2ad1a83d7320af4a2e0a7bb2178459503a9b28f8c4a24b96ec7838",
+      "size": 6435
     },
     "server/backend/api/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "size": 0
     },
     "server/backend/api/compat.py": {
-      "sha256": "5660cf56a198116980b989158e568c2c2bf391d1540a43cac0cc00c81535837f",
-      "size": 130361
+      "sha256": "ca18739717f593efd3cdd84a70a29a9c8094e9d824ef8cdf1adc3662d001ed5f",
+      "size": 132946
     },
     "server/backend/clients/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -76,12 +76,12 @@
       "size": 16000
     },
     "server/backend/clients/javdb.py": {
-      "sha256": "d8587bd9d7b415f28a57fdd53bf7ef1b8a7d9ff81d6330a5772e2b73ac059843",
-      "size": 50123
+      "sha256": "649610d19ce8b419a3b5452d0aa0e0af6ed9c8b33923ddf3f4b3bf47e2e8e6f8",
+      "size": 52548
     },
     "server/backend/clients/javdb_web.py": {
-      "sha256": "c9fa2c471ba1dd203458f1de1730bc05c3bf6c7edeaba37e9661ca8defb5831a",
-      "size": 43403
+      "sha256": "525689d941d1aec981b9324fe306ba7a47af4eb5a9d2e11de497e63b94ebbe86",
+      "size": 46308
     },
     "server/backend/clients/qbittorrent.py": {
       "sha256": "2b63ece2a7fd942ade84ff509a4f9ccf16a3c077fb2348ecd7dfb7e6c030d6e0",
@@ -128,8 +128,8 @@
       "size": 0
     },
     "server/backend/db/conn.py": {
-      "sha256": "95a70fbbe10bd502a00db257ce35901eb7980bff90108b3b1dc2cec4419fb639",
-      "size": 41913
+      "sha256": "396de27a0034efee35bea18bd62322ff3fd79f8bdc358d42748516d57738cc1c",
+      "size": 44553
     },
     "server/backend/scrapers/__init__.py": {
       "sha256": "bab4d81aca69e33616cd2eceb6bd1bd278904b908a053107bcbfe1857f5dbb19",
@@ -200,20 +200,20 @@
       "size": 25940
     },
     "server/backend/services/cache.py": {
-      "sha256": "fd2b18f605c4b53cfe206daa1916530310a27c46908a100019996cc2130f0217",
-      "size": 22323
+      "sha256": "a2385bf77a110796a6c86b9b6b7f6ba4908862444383d8afc6035d7df4e9274f",
+      "size": 22612
     },
     "server/backend/services/download.py": {
-      "sha256": "d21c2fe1d42685dbda39ddcb303d93a915f73119e4269a6796114a2112f5b050",
-      "size": 41446
+      "sha256": "7b72c2509a424aed7a90d4e99ea20f4580c97e5537215aadd24cd399124d3898",
+      "size": 44053
     },
     "server/backend/services/downloader_sync.py": {
       "sha256": "9944c3a3f4f10c0bbd944b8870cd36152f75f0158f3ab05b4fd4c84ad6048bd4",
       "size": 4571
     },
     "server/backend/services/imgproxy.py": {
-      "sha256": "15bbcd960a1726d06ad571bb055a8eeb3f673efea212397d7a9a6964113fa2ca",
-      "size": 37899
+      "sha256": "08af5553d185c540e2d6dad03af35800ea81a7620d227c7385e7ce4bfaf5e782",
+      "size": 41453
     },
     "server/backend/services/longimage.py": {
       "sha256": "5e29319a865579eed848251228552c4728c209bfc85a143fa9ef81acf0150e71",
@@ -228,36 +228,72 @@
       "size": 65143
     },
     "server/backend/services/push_queue.py": {
-      "sha256": "4cb2531c3842cc646efb27b5a95847937f4f1155ba2e122cfb13c451d03fe4b2",
-      "size": 22310
+      "sha256": "f1c386f186e2ee0cc8e23ec519f25656527a33c9926fa480692dbbcb683f5877",
+      "size": 24153
     },
     "server/backend/services/scrape.py": {
-      "sha256": "dbcd252ab004dd778cfbe2a58f230b22ad20ad66f4a06c72a9b589f659519bbf",
-      "size": 50841
+      "sha256": "40a95fec47a355c384fe1cd15c02fbd4c85659000781a5857c7cdc9c53820c86",
+      "size": 52624
     },
     "server/backend/services/scrape_monitor.py": {
-      "sha256": "cb85d7b703be7808b66b6b2f63a3dfeeb03e1cb5d3b565a1c9afda29f7accb5a",
-      "size": 20980
+      "sha256": "cf27e41784db4bea60bc3863a9c26f0071b67e95bd8bb007f1d7e4254fde48f2",
+      "size": 22810
     },
     "server/backend/services/search.py": {
-      "sha256": "2c5a84e0e36887c2c1aad94b9157ed53cfc8e099f74bb23a8172080868bee32a",
-      "size": 9928
+      "sha256": "831f017b758612829bcf9ab2329ab3f2f0f3cdaf512a02c148f9854f5e8ddafb",
+      "size": 12259
     },
     "server/backend/services/siteconfig.py": {
-      "sha256": "75c9f2c266707f3acdae7778e3b14fb76ecd821623cd69fbbbc6c4c74e636c35",
-      "size": 6339
+      "sha256": "ad91bb93f826b3a1e4f75c2e6d8fe1d7bd5b05da2d893d2332f30c698300e7c1",
+      "size": 6386
     },
     "server/backend/services/sub_scheduler.py": {
-      "sha256": "ee755655f440223c0c05c80bbc41ce02612f64df0d0e293227c327ab73757044",
-      "size": 13289
+      "sha256": "60d4589d805d17e3a9ccb386927f8522bff296c4ec779dd957d90038de3fce46",
+      "size": 18104
     },
     "server/backend/services/title_translate.py": {
       "sha256": "8335d7d3e95b548c73cedb05c8f284fe3ce1da6ab3efff7ac916f4315dce85c2",
       "size": 10610
     },
     "www/index.html": {
-      "sha256": "b063446ada0498c52f3b19c66e6af9571dc0f5523203c5ea5a543cd1ab0e4208",
-      "size": 506094
+      "sha256": "641b75f60ead380c5b9855e39b73ccb12862f38ffa4b37dee8656e2553ab365a",
+      "size": 552601
     }
-  }
+  },
+  "notes_schema": 1,
+  "notes_url": "https://github.com/LittlePigeno217/fnos-apps/blob/main/apps/teaching/release-notes.json",
+  "notes": [
+    {
+      "version": "1.2.1",
+      "date": "2026-12-18",
+      "title": "更新前能看更新内容",
+      "summary": "更新前可以先看这次改了什么，更新后首次打开会展示一次更新内容；同时修复了图片缓存与安全方面的问题。",
+      "items": [
+        {
+          "kind": "new",
+          "text": "设置页发现新版本时显示更新摘要，点更新前可先查看完整更新内容。"
+        },
+        {
+          "kind": "new",
+          "text": "更新并重启后首次打开会弹出本次更新内容，看完后不再重复打扰。"
+        },
+        {
+          "kind": "new",
+          "text": "设置页随时可以再次查看当前版本和近期版本的更新内容，离线也能看。"
+        },
+        {
+          "kind": "improve",
+          "text": "更新内容只按普通文字显示，不解析链接和网页代码，避免被恶意内容利用。"
+        },
+        {
+          "kind": "fix",
+          "text": "订阅页个别海报一直显示裂图的问题已修复，封面统一走应用图片代理。"
+        },
+        {
+          "kind": "fix",
+          "text": "剧照灯箱的小图与大图分开缓存，点开大图不再显示成缩略图；图片缓存命中时直接返回，加载更快也更省流量。"
+        }
+      ]
+    }
+  ]
 }

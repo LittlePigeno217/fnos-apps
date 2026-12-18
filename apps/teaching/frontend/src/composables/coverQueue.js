@@ -34,6 +34,12 @@ const CONCURRENCY = 6
 const queue = []
 const tried = new Set()
 let inflight = 0
+/**
+ * 代际令牌：每次 resetCoverQueue() 递增。
+ * 旧代际的在途请求回来后只归还并发额度，绝不回写 covers ——
+ * 否则切筛选后上一次的补图结果会把新列表的封面覆盖掉。
+ */
+let generation = 0
 
 /**
  * 补图结果：number → 封面地址。响应式，模板里直接 `covers[num]` 取。
@@ -67,35 +73,40 @@ export function queueMissing(items) {
 async function pump() {
   while (inflight < CONCURRENCY && queue.length) {
     const num = queue.shift()
+    const gen = generation
     pending.value = queue.length + inflight
     inflight += 1
-    void fillOne(num)
+    void fillOne(num, gen)
   }
   if (!inflight) pending.value = queue.length
 }
 
-async function fillOne(num) {
+async function fillOne(num, gen) {
   try {
     const d = await api.ptSquareCover(num)
+    if (gen !== generation) return // 旧代际结果作废，不回写
     const url = String(d?.cover || '')
     // 补不到也记空串：不再重复请求同一个番号
     covers.value = { ...covers.value, [num]: url }
   } catch {
+    if (gen !== generation) return
     // 补图失败不打扰用户，下次刷新可再试
     covers.value = { ...covers.value, [num]: '' }
   } finally {
     inflight -= 1
     pending.value = queue.length + inflight
+    // 旧代际请求只归还并发额度；若新队列因此腾出槽位，继续推进新队列
     if (queue.length) void pump()
   }
 }
 
 /** 清掉「补过」的记忆（切筛选/刷新列表时用，让新一批能重新排）。 */
 export function resetCoverQueue() {
+  generation += 1 // 让 reset 之前发出的在途请求结果作废
   queue.length = 0
   tried.clear()
   covers.value = {}
-  pending.value = 0
+  pending.value = inflight
 }
 
 /** 取某个番号的补图结果（undefined = 尚未补）。 */

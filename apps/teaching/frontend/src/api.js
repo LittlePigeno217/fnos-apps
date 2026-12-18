@@ -19,29 +19,65 @@ export function apiUrl(path = '') {
 /**
  * 图片代理地址（<img> 无法带自定义头，后端 /api/img 是匿名路由）。
  * 必须带应用前缀，否则会打到站点根的 /api/img。
+ * 已是本地代理地址（带或不带前缀）时归一化返回，绝不二次包裹。
  */
 export function imgProxyUrl(url) {
   const raw = String(url || '')
   if (!raw) return ''
+  if (raw.startsWith(APP_PREFIX + '/api/img')) return raw
+  if (raw.startsWith('/api/img')) return APP_PREFIX + raw
   return apiUrl('/img') + '?url=' + encodeURIComponent(raw)
 }
 
 /**
- * 归一化后端返回的图片地址。
+ * 图片地址统一入口：所有 <img src> 都走这里。
  *
- * 后端 `_proxy_url` 给的是站点根的 `/api/img?...`、`/api/actor-img?...`，
- * 但 fnOS 网关只在 `/app/teaching` 前缀下转发，直接当 img src 会 404。
- * 这里统一补前缀；外链 http(s) 与 data: 原样返回。
+ * 规则：
+ * - data: / blob: 本地数据原样返回（不进代理）；
+ * - 已带 /app/teaching 前缀的本地地址原样返回（含本地 /api/img 代理，绝不二次包裹）；
+ * - 站点根相对 /api/...（后端给的 /api/img?...、/api/actor-img?... 等）补应用前缀；
+ * - http(s) 外链统一走本地 /api/img 代理，不再让浏览器直连外链
+ *   （读后端缓存、绕开图床防盗链、省移动端流量）；
+ * - 协议相对 //host/... 按 https 外链处理；
+ * - 其它相对路径原样返回。
  */
-export function mediaUrl(url) {
+export function imgUrl(url) {
   const raw = String(url || '')
   if (!raw) return ''
+  if (raw.startsWith('data:') || raw.startsWith('blob:')) return raw
   if (raw.startsWith(APP_PREFIX + '/')) return raw
   if (raw.startsWith('/api/')) return APP_PREFIX + raw
+  if (/^https?:\/\//i.test(raw)) return imgProxyUrl(raw)
+  if (raw.startsWith('//')) return imgProxyUrl('https:' + raw)
   return raw
 }
 
+/**
+ * 历史名称：原用于给后端返回的图片地址补前缀。
+ * 现有调用点全部是图片地址，统一委托给 imgUrl ——
+ * 外链也会走 /api/img 本地代理，不再原样透传。
+ * 非图片资源请直接用 apiUrl() 或相对路径，不要借用这里。
+ */
+export function mediaUrl(url) {
+  return imgUrl(url)
+}
+
 const TOKEN_KEY = 'avh_token'
+
+/** 会话失效（401）回调：由 App.vue 注册，用来退回令牌登录页。 */
+let _onUnauthorized = null
+export function setUnauthorizedHandler(fn) {
+  _onUnauthorized = typeof fn === 'function' ? fn : null
+}
+
+function _handleUnauthorized() {
+  clearToken()
+  try {
+    _onUnauthorized?.()
+  } catch {
+    /* 回调异常不影响抛出 401 错误 */
+  }
+}
 
 export function getToken() {
   return localStorage.getItem(TOKEN_KEY) || ''
@@ -97,7 +133,7 @@ async function req(path, { method = 'GET', body, params, timeout = 90000 } = {})
     })
 
     if (r.status === 401) {
-      clearToken()
+      _handleUnauthorized()
       throw new ApiError('登录已失效', 401, 'unauthorized')
     }
 
@@ -372,11 +408,17 @@ export const api = {
 
   // 功能热更（后端 main.py 路由，返回 {ok,data} 而非 {success,data}，
   // 所以这里单独处理，不走上面的信封解包）
+  // check / apply / applied-notes 的新增字段（notes、versions_between、relation、
+  // from_version、noop、notes_url 等）由 reqRaw 原样透传。
   updateCheck: () => updateCheckWithRetry(),
   updateApply: (creds = null) =>
     reqRaw('/update/apply', { method: 'POST', body: creds || undefined }),
   updateRestart: (creds = null) =>
     reqRaw('/update/restart', { method: 'POST', body: creds || undefined }),
+  /** 本地只读：读取已应用清单里的更新说明（离线可用，不访问网络） */
+  updateAppliedNotes: () => reqRaw('/update/applied-notes', { timeout: 15000 }),
+  /** 轻量健康检查：安装重启后由前端轮询确认服务已恢复且版本到位 */
+  updateHealth: () => reqRaw('/health', { timeout: 6000 }),
 }
 
 /**
@@ -400,6 +442,10 @@ async function reqRaw(path, { method = 'GET', body, timeout = 60000 } = {}) {
       body: body ? JSON.stringify(body) : undefined,
       signal: ctrl.signal,
     })
+    if (r.status === 401) {
+      _handleUnauthorized()
+      throw new ApiError('登录已失效', 401, 'unauthorized')
+    }
     let d = null
     try {
       d = await r.json()
@@ -419,8 +465,9 @@ async function reqRaw(path, { method = 'GET', body, timeout = 60000 } = {}) {
 }
 
 /** 检查更新时的「临时故障」：网关 502/503/504、网络断开、超时。
- *  这些多数是应用正在自动重启造成的，等一下重试就能成功。 */
-function isTransientUpdateError(e) {
+ *  这些多数是应用正在自动重启造成的，等一下重试就能成功。
+ *  导出给更新卡片复用：重启瞬间请求断开时，用来判断「不是失败，继续轮询」。 */
+export function isTransientUpdateError(e) {
   const s = e?.status
   if (s === 0 || s === 502 || s === 503 || s === 504) return true
   const msg = String(e?.message || '')

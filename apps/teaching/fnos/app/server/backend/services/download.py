@@ -4,6 +4,7 @@
 
 import logging
 import re
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -68,6 +69,8 @@ class DownloadService:
 
     def __init__(self, db: Database):
         self.db = db
+        #: sync_states 进程内互斥：HTTP /downloads 与刮削监控可能同时触发同步
+        self._sync_lock = threading.Lock()
 
     # ------------------------------------------------------------------
 
@@ -142,14 +145,16 @@ class DownloadService:
         return self._global_proxy()
 
     def _global_proxy(self) -> str:
-        """读全局代理配置，返回可用代理 URL（未启用则空串）。"""
+        """读全局代理配置，返回可用代理 URL。
+
+        与 siteconfig.global_proxy() 统一口径：全局只提供地址，走不走由调用方决定，
+        不再要求额外的 enabled 字段（设置面板保存的也只有 url/no_proxy）。
+        """
         try:
             # ⚠️ 用 get_setting，不是 kv_get ——
             #    代理配置在 settings 表（key='proxy'），kv_get 读的是 kv 表，读不到。
             cfg = self.db.get_setting("proxy") or {}
             if not isinstance(cfg, dict):
-                return ""
-            if not cfg.get("enabled"):
                 return ""
             return str(cfg.get("url") or "").strip()
         except Exception:
@@ -321,6 +326,8 @@ class DownloadService:
                     ELSE COALESCE(downloads.hash_history, '')
                 END,
                 state=excluded.state,
+                miss=0,
+                last_progress=0,
                 updated_at=excluded.updated_at
             """,
             (
@@ -670,7 +677,29 @@ class DownloadService:
         """
         h, err, row = self._row_hash(key)
         if err:
-            # 没有 hash 的记录（推送失败）直接删台账即可
+            if not row:
+                # 记录本来就不存在：幂等返回成功
+                return {"ok": True, "message": "已删除记录（无种子）"}
+            state = str(row.get("state") or "")
+            # 在途行（排队/推送中/下载中/暂停）即使还没 hash，也不能直接删台账行：
+            # 标成 deleted 终态，PushQueue 的 _push_row 状态前提会拒绝继续推送，
+            # 避免已启动的推送线程把种子推进 qB 变成孤儿任务。
+            if state in ("queued", "pushing", "downloading", "paused"):
+                self.db.execute(
+                    "UPDATE downloads SET state='deleted', hash='', last_progress=0, "
+                    "miss=0, updated_at=? WHERE key=?",
+                    (_now(), key),
+                )
+                logger.info(
+                    f"[下载] 删除 {row.get('number') or key}"
+                    f"（无 hash 在途任务 → 标记 deleted）"
+                )
+                return {
+                    "ok": True,
+                    "state": "deleted",
+                    "message": "已删除记录（无种子，已取消后续推送）",
+                }
+            # 终态记录（failed/deleted/error 等）直接清掉台账行即可
             self.db.execute("DELETE FROM downloads WHERE key = ?", (key,))
             return {"ok": True, "message": "已删除记录（无种子）"}
 
@@ -684,8 +713,11 @@ class DownloadService:
 
         # 台账保留记录，状态标 deleted —— 用户能看到「曾经下过」，
         # 也避免重复推送同番号时被当成新任务。
+        # min 2026-12-18：hash 清空时同时清零 last_progress/miss，
+        # 避免残留的 1.0 进度在后续同步里把已删除行推导成 completed。
         self.db.execute(
-            "UPDATE downloads SET state='deleted', hash='', updated_at=? WHERE key=?",
+            "UPDATE downloads SET state='deleted', hash='', last_progress=0, miss=0, "
+            "updated_at=? WHERE key=?",
             (_now(), key),
         )
         logger.info(
@@ -725,21 +757,31 @@ class DownloadService:
     #: 没有这条就会漏记。
     GONE_DONE_PROGRESS = 0.995
 
+    #: 只有这些活跃状态才需要与 qB 比对并同步。
+    #: queued/pushing 由 PushQueue 负责（推送生效前 qB 里本来就可能没有）；
+    #: failed/error/cancelled/deleted/completed 都是终态，sync_states 不改写：
+    #:   · deleted 不能被复活成 completed（否则会误触发自动退订）；
+    #:   · completed 不被反复 UPDATE（避免写放大，也避免被推导回 deleted）。
+    SYNC_ACTIVE_STATES = ("downloading", "paused")
+
     def sync_states(self) -> Dict[str, int]:
+        """从 qB 同步下载状态到台账（进程内互斥，避免并发同步互相覆盖）。"""
+        with self._sync_lock:
+            return self._sync_states_locked()
+
+    def _sync_states_locked(self) -> Dict[str, int]:
         """
         从 qB 同步下载状态到台账。
 
-        ⚠️ 三种「qB 里找不到」的情况必须区分（2026-12-05 修）：
+        只处理活跃状态（downloading / paused）：
+          · queued / pushing 归 PushQueue 管，推送成功前不参与 qB 比对；
+          · failed / error / cancelled / deleted / completed 是终态，直接跳过。
 
-          1. 台账有 hash，qB 里没有 → 用户在 qB 删了种子 → **deleted**
-             之前这里直接 `continue` 跳过，状态永远停在 downloading，
-             用户删完再打开还是「下载中」。
-
-          2. 台账 hash 为空 → 加种后没找到 hash（qB 改名/延迟）
-             不能判 deleted，保留原状态，下次再试。
-
+        三种「qB 里找不到」的情况必须区分：
+          1. 台账有 hash，qB 里没有 → 连续 MISS_LIMIT 轮后判 deleted/completed
+          2. 台账 hash 为空（如外部 BT 磁力未解析出 hash）→ 只尝试按番号/标题
+             回补 hash；回补不到保持原状态，不做「查不到 → 删」推导
           3. qB 整体取不到 → 直接返回 error，绝不能把所有记录刷成 deleted
-             （qB 挂了不等于用户删了种子）。
 
         qB 状态映射（实测 qB 4.6 的状态名）：
           uploading/stalledUP/queuedUP    prog>=1   → completed
@@ -758,14 +800,17 @@ class DownloadService:
 
         by_hash = {(t.get("hash") or "").lower(): t for t in items if t.get("hash")}
 
+        placeholders = ",".join("?" for _ in self.SYNC_ACTIVE_STATES)
         rows = self.db.query(
-            "SELECT key, hash, hash_history, state, miss, last_progress, number, title FROM downloads"
+            "SELECT key, hash, hash_history, state, miss, last_progress, number, title "
+            f"FROM downloads WHERE state IN ({placeholders})",
+            self.SYNC_ACTIVE_STATES,
         )
         updated = 0
         deleted = 0
         counts: Dict[str, int] = {}
-        # 本轮新完成的番号（old_state != completed → new_state == completed）。
-        # 自动退订只针对这些，避免每轮重复处理历史 completed 记录。
+        # 本轮新完成的番号（old_state != completed → new_state == completed，
+        # 且必须是本轮 qB 中明确在种、progress=1 的转换）。
         newly_completed: List[str] = []
 
         for row in rows:
@@ -794,68 +839,55 @@ class DownloadService:
                 h = matched_h
 
             if not h:
-                # 没有 hash：加种时没找到（qB 延迟/改名）。
-                #
-                # ⚠️ 之前这里直接 continue，导致这类记录**永远**停在 downloading：
-                #    即使种子早就被删了，因为没有 hash 就永远匹配不上「qB 里没有」。
-                #    实测 MNGS-058 就是这种情况 —— qB 里没有它，台账却一直是下载中。
-                #
-                # 现在按标题回补 hash：用同样的归一化口径去 qB 里捞一次。
-                # 捞到就补上（下一轮起正常同步）；捞不到就累加 miss，够数判 deleted。
-                recovered = self._recover_hash(by_hash, row.get("title") or "", row.get("number") or "")
-                if recovered:
+                # 没有 hash（典型：外部 BT 磁力没解析出 40 位 hash）。
+                # 只尝试按标题/番号从本轮 qB 列表回补；回补不到就保持原状态，
+                # 不能像有 hash 的行那样累加 miss 推导 deleted —— 否则下载中的
+                # 磁力行两轮后会被误标 deleted。
+                recovered = self._recover_hash(
+                    by_hash, row.get("title") or "", row.get("number") or ""
+                )
+                if not recovered:
+                    counts[old_state] = counts.get(old_state, 0) + 1
+                    continue
+
+                self.db.execute(
+                    "UPDATE downloads SET hash=?, miss=0, updated_at=? WHERE key=?",
+                    (recovered, _now(), row["key"]),
+                )
+                h = recovered
+                t = by_hash.get(recovered)
+                if t is None:
+                    counts[old_state] = counts.get(old_state, 0) + 1
+                    continue
+
+                progress = float(t.get("progress") or 0)
+                qb_state = str(t.get("state") or "")
+                if qb_state in ("error", "missingFiles"):
+                    new_state = "error"
+                elif progress >= 1.0:
+                    new_state = "completed"
+                elif qb_state in ("pausedDL", "stoppedDL"):
+                    new_state = "paused"
+                else:
+                    new_state = "downloading"
+                counts[new_state] = counts.get(new_state, 0) + 1
+                prog_changed = abs(progress - float(row.get("last_progress") or 0)) >= 0.001
+                if new_state != old_state or prog_changed:
                     self.db.execute(
-                        "UPDATE downloads SET hash=?, miss=0, updated_at=? WHERE key=?",
-                        (recovered, _now(), row["key"]),
+                        """UPDATE downloads
+                           SET state=?, last_progress=?, updated_at=?,
+                               completed_at=CASE WHEN ?='completed' AND completed_at IS NULL
+                                                 THEN ? ELSE completed_at END
+                           WHERE key=?""",
+                        (new_state, progress, _now(),
+                         new_state, _now(), row["key"]),
                     )
-                    t = by_hash.get(recovered)
-                    if t is not None:
-                        progress = float(t.get("progress") or 0)
-                        qb_state = str(t.get("state") or "")
-                        if qb_state in ("error", "missingFiles"):
-                            new_state = "error"
-                        elif progress >= 1.0:
-                            new_state = "completed"
-                        elif qb_state in ("pausedDL", "stoppedDL"):
-                            new_state = "paused"
-                        else:
-                            new_state = "downloading"
-                        counts[new_state] = counts.get(new_state, 0) + 1
-                        # ⚠️ 2026-12-10 同主流程：进度变了就要写，不能只看状态
-                        prog_changed = abs(progress - float(row.get("last_progress") or 0)) >= 0.001
-                        if new_state != old_state or prog_changed:
-                            self.db.execute(
-                                "UPDATE downloads SET state=?, last_progress=?, updated_at=? WHERE key=?",
-                                (new_state, progress, _now(), row["key"]),
-                            )
-                            updated += 1
-                        if new_state == "completed" and old_state != "completed":
+                    if new_state != old_state:
+                        updated += 1
+                        if new_state == "completed" and old_state != "completed" and progress >= 1.0:
                             num = str(row.get("number") or "").strip()
                             if num:
                                 newly_completed.append(num)
-                        continue
-
-                miss += 1
-                if miss < self.MISS_LIMIT:
-                    self.db.execute(
-                        "UPDATE downloads SET miss=?, updated_at=? WHERE key=?",
-                        (miss, _now(), row["key"]),
-                    )
-                    counts[old_state] = counts.get(old_state, 0) + 1
-                    continue
-                new_state = "completed" if last_prog >= self.GONE_DONE_PROGRESS else "deleted"
-                counts[new_state] = counts.get(new_state, 0) + 1
-                self.db.execute(
-                    "UPDATE downloads SET state=?, miss=?, updated_at=? WHERE key=?",
-                    (new_state, miss, _now(), row["key"]),
-                )
-                updated += 1
-                if new_state == "deleted":
-                    deleted += 1
-                elif new_state == "completed" and old_state != "completed":
-                    num = str(row.get("number") or "").strip()
-                    if num:
-                        newly_completed.append(num)
                 continue
 
             t = by_hash.get(h)
@@ -876,26 +908,42 @@ class DownloadService:
                 #   消失前进度已经跑满 → 是「下完才清理种子」，按 completed 记
                 #   否则                → 没下成 / 用户中途取消，按 deleted 记
                 new_state = "completed" if last_prog >= self.GONE_DONE_PROGRESS else "deleted"
-            else:
-                miss = 0
-                progress = float(t.get("progress") or 0)
-                qb_state = str(t.get("state") or "")
-                last_prog = progress
+                counts[new_state] = counts.get(new_state, 0) + 1
+                self.db.execute(
+                    """UPDATE downloads
+                       SET state=?, miss=?, updated_at=?,
+                           completed_at=CASE WHEN ?='completed' AND completed_at IS NULL
+                                             THEN ? ELSE completed_at END
+                       WHERE key=?""",
+                    (new_state, miss, _now(),
+                     new_state, _now(), row["key"]),
+                )
+                updated += 1
+                if new_state == "deleted":
+                    deleted += 1
+                # 注意：这是「种子已不在 qB」的推导完成，不是本轮 qB 明确在种，
+                # 不触发自动退订，避免误退订。
+                continue
 
-                if qb_state in ("error", "missingFiles"):
-                    new_state = "error"
-                elif progress >= 1.0:
-                    # ⚠️ 顺序要紧：先判完成再判暂停。
-                    # qB 里「下完且暂停做种」是 pausedUP/stalledUP，
-                    # 如果先判暂停会把它错记成 paused。
-                    new_state = "completed"
-                elif qb_state in ("pausedDL", "stoppedDL"):
-                    new_state = "paused"
-                elif qb_state in ("pausedUP", "stoppedUP", "queuedUP", "uploading",
-                                  "stalledUP", "forcedUP"):
-                    new_state = "completed"
-                else:
-                    new_state = "downloading"
+            miss = 0
+            progress = float(t.get("progress") or 0)
+            qb_state = str(t.get("state") or "")
+            last_prog = progress
+
+            if qb_state in ("error", "missingFiles"):
+                new_state = "error"
+            elif progress >= 1.0:
+                # ⚠️ 顺序要紧：先判完成再判暂停。
+                # qB 里「下完且暂停做种」是 pausedUP/stalledUP，
+                # 如果先判暂停会把它错记成 paused。
+                new_state = "completed"
+            elif qb_state in ("pausedDL", "stoppedDL"):
+                new_state = "paused"
+            elif qb_state in ("pausedUP", "stoppedUP", "queuedUP", "uploading",
+                              "stalledUP", "forcedUP"):
+                new_state = "completed"
+            else:
+                new_state = "downloading"
 
             counts[new_state] = counts.get(new_state, 0) + 1
 
@@ -923,9 +971,11 @@ class DownloadService:
                     if new_state == "deleted":
                         deleted += 1
                     elif new_state == "completed" and old_state != "completed":
-                        num = str(row.get("number") or "").strip()
-                        if num:
-                            newly_completed.append(num)
+                        # 自动退订只在「本轮由 qB 明确在种且 progress=1」的转换上触发
+                        if progress >= 1.0:
+                            num = str(row.get("number") or "").strip()
+                            if num:
+                                newly_completed.append(num)
 
         # ---------------------------------------------------------------
         # 下完自动退订（2026-12-15 用户要求）
@@ -936,7 +986,8 @@ class DownloadService:
         # 调 del_sub_by_number，结果是：
         #   · 早已退订过的番号每轮都重扫一遍；
         #   · 用户手动重新加回某已完成番号的订阅，下一轮又被立刻删掉。
-        # 现在只处理**本轮由非 completed 变为 completed** 的番号。
+        # 现在只处理**本轮由非 completed 变为 completed** 的番号，且必须
+        # 是本轮 qB 明确在种且 progress=1 的转换。
         #
         # ⚠️ 用 del_sub_by_number 而不是直接 DELETE keyword=?：
         #    订阅关键词是手输的（大小写/空格/短横线各异），台账番号

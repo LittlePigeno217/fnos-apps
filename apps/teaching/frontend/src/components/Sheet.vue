@@ -1,56 +1,149 @@
+<script>
+/* 弹层实例序号（模块作用域，跨实例唯一，用于生成 aria-labelledby 的 id） */
+let sheetSeq = 0
+</script>
+
 <script setup>
 /**
  * 底部抽屉 — 手机上从底部升起，桌面上居中为对话框。
  *
- * 支持下滑关闭（手势，仅手机）；Esc 关闭；打开时锁 body 滚动。
+ * 支持下滑关闭（手势，仅手机）；Esc 关闭；打开时锁 body 滚动并让背景 inert。
  * 关闭按钮用文字「关闭」，不用裸 ✕ 图标 —— 语义比符号更清楚。
+ *
+ * 结构分两层，避免动画、拖拽与桌面居中互相覆盖：
+ *   .sheet        只负责固定定位与桌面居中（transform 恒为 translate(-50%,-50%)）
+ *   .sheet-panel  负责背景/圆角，以及入场、离场、拖拽的 translateY
+ * 入场动画不带 fill-mode，结束后交回行内 transform，手指拖动才跟手。
  */
-import { ref, watch, onUnmounted, onMounted, nextTick } from 'vue'
+import { ref, computed, watch, onUnmounted, onMounted, nextTick } from 'vue'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
   title: { type: String, default: '' },
+  /** 没有可见标题时给读屏用的对话框名称（如「选择资源」） */
+  label: { type: String, default: '' },
   /** 桌面端铺满整个窗口（手机端仍为底部抽屉）。仅详情页用。 */
   full: { type: Boolean, default: false },
 })
 const emit = defineEmits(['update:modelValue'])
+const uid = ++sheetSeq
+const titleId = `sheet-title-${uid}`
 
+const rootEl = ref(null)
+const panelEl = ref(null)
+/** 焦点落在抽屉内；sheetEl 与 panelEl 指向同一元素 */
+const sheetEl = panelEl
+
+const leaving = ref(false)
+let leaveTimer = null
+let wasOpen = false
+
+/* ---------------------------------------------------------------
+ * 弹层栈：与 ConfirmDialog / Lightbox 共享（Symbol 挂在 document 上），
+ * 用来判断谁在最上层（只让最上层响应 Esc/Tab），并统一管理背景 inert。
+ * --------------------------------------------------------------- */
+const STACK_KEY = Symbol.for('teaching.modalStack')
+function modalStack() {
+  if (!document[STACK_KEY]) document[STACK_KEY] = []
+  return document[STACK_KEY]
+}
+function syncModalLayers() {
+  const stack = modalStack()
+  const top = stack[stack.length - 1]
+  for (const el of document.querySelectorAll('[data-modal-layer]')) {
+    if (top && top.el && el === top.el) {
+      el.removeAttribute('inert')
+      el.removeAttribute('aria-hidden')
+    } else {
+      el.setAttribute('inert', '')
+      el.setAttribute('aria-hidden', 'true')
+    }
+  }
+  const app = document.querySelector('#app')
+  if (app) {
+    if (stack.length) {
+      app.setAttribute('inert', '')
+      app.setAttribute('aria-hidden', 'true')
+    } else {
+      app.removeAttribute('inert')
+      app.removeAttribute('aria-hidden')
+    }
+  }
+  document.body.style.overflow = stack.length ? 'hidden' : ''
+}
+let stackEntry = null
+function openLayer() {
+  if (stackEntry) return
+  stackEntry = { token: Symbol('sheet'), el: null }
+  modalStack().push(stackEntry)
+  nextTick(() => {
+    if (!stackEntry) return
+    stackEntry.el = rootEl.value
+    syncModalLayers()
+  })
+}
+function closeLayer() {
+  if (!stackEntry) return
+  const i = modalStack().indexOf(stackEntry)
+  if (i >= 0) modalStack().splice(i, 1)
+  stackEntry = null
+  syncModalLayers()
+}
+function isTopLayer() {
+  const stack = modalStack()
+  return !!stackEntry && stack[stack.length - 1] === stackEntry
+}
+
+/* ---------------------------------------------------------------
+ * 拖拽关闭：仅手机（<768px）生效，位移夹在抽屉高度内
+ * --------------------------------------------------------------- */
 const startY = ref(0)
 const dragging = ref(false)
 const offset = ref(0)
+
+function canDrag() {
+  return typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
+}
+
+const panelStyle = computed(() =>
+  offset.value > 0 ? { transform: `translateY(${offset.value}px)` } : null,
+)
+
+function onTouchStart(e) {
+  if (!canDrag() || !props.modelValue || leaving.value) return
+  startY.value = e.touches[0].clientY
+  dragging.value = true
+  offset.value = 0
+}
+
+function onTouchMove(e) {
+  if (!dragging.value) return
+  const dy = e.touches[0].clientY - startY.value
+  const max = panelEl.value?.offsetHeight || window.innerHeight || 600
+  offset.value = Math.max(0, Math.min(dy, max))
+}
+
+function onTouchEnd() {
+  if (!dragging.value) return
+  dragging.value = false
+  const shouldClose = offset.value > 100
+  offset.value = 0
+  if (shouldClose) close()
+}
+
+function onTouchCancel() {
+  if (!dragging.value) return
+  dragging.value = false
+  offset.value = 0
+}
 
 function close() {
   emit('update:modelValue', false)
 }
 
-/** 关闭动画期间保留 DOM；用 setTimeout 兜底，不依赖 rAF */
-const leaving = ref(false)
-let leaveTimer = null
-let wasOpen = false
-watch(
-  () => props.modelValue,
-  (v) => {
-    if (leaveTimer) {
-      clearTimeout(leaveTimer)
-      leaveTimer = null
-    }
-    if (v) {
-      wasOpen = true
-      leaving.value = false
-    } else if (wasOpen) {
-      wasOpen = false
-      leaving.value = true
-      leaveTimer = setTimeout(() => { leaving.value = false }, 320)
-    }
-  },
-  { immediate: true },
-)
-onUnmounted(() => {
-  if (leaveTimer) clearTimeout(leaveTimer)
-})
-
-/** 焦点管理：打开时记住触发元素并把焦点移入弹层，关闭时归还 */
-const sheetEl = ref(null)
+/* ---------------------------------------------------------------
+ * 焦点管理：打开时记住触发元素并把焦点移入弹层，关闭时归还
+ * --------------------------------------------------------------- */
 let restoreEl = null
 const FOCUSABLE =
   'button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'
@@ -88,57 +181,61 @@ function trapTab(e) {
   }
 }
 
-function onTouchStart(e) {
-  startY.value = e.touches[0].clientY
-  dragging.value = true
-  offset.value = 0
-}
-
-function onTouchMove(e) {
-  if (!dragging.value) return
-  const dy = e.touches[0].clientY - startY.value
-  if (dy > 0) offset.value = dy
-}
-
-function onTouchEnd() {
-  if (!dragging.value) return
-  dragging.value = false
-  if (offset.value > 100) close()
-  offset.value = 0
-}
-
 function onKey(e) {
-  // 上层弹层（灯箱 / 确认框）已经处理过这次按键：不要重复关闭抽屉。
-  // 它们都在捕获阶段或 document 冒泡里先 preventDefault，这里据此让路。
+  if (!props.modelValue) return
+  // 更高层弹层（确认框/灯箱）在上面时不响应
+  if (!isTopLayer()) return
+  // 上层弹层已经处理过这次按键：不要重复关闭抽屉。
   if (e.defaultPrevented) return
-  if (e.key === 'Escape' && props.modelValue) close()
+  if (e.key === 'Escape') {
+    close()
+    return
+  }
   trapTab(e)
 }
 
 watch(
   () => props.modelValue,
   (v) => {
-    document.body.style.overflow = v ? 'hidden' : ''
+    if (leaveTimer) {
+      clearTimeout(leaveTimer)
+      leaveTimer = null
+    }
     if (v) {
-      // 打开：记住触发元素（焦点归还用），等 DOM 渲染完把焦点移入弹层
+      wasOpen = true
+      leaving.value = false
+      dragging.value = false
+      offset.value = 0
       restoreEl = document.activeElement
+      openLayer()
+      // 等 DOM 渲染完再把焦点移入弹层
       nextTick(() => {
-        if (props.modelValue) focusFirst()
+        if (!props.modelValue) return
+        focusFirst()
+        syncModalLayers()
       })
-    } else {
+    } else if (wasOpen) {
+      wasOpen = false
+      closeLayer()
+      leaving.value = true
+      leaveTimer = setTimeout(() => { leaving.value = false }, 320)
       // 关闭：焦点归还触发元素；元素已消失时归还 body
       nextTick(() => {
-        if (restoreEl && document.contains(restoreEl)) restoreEl.focus()
+        if (restoreEl && document.contains(restoreEl)) {
+          try { restoreEl.focus() } catch { /* 元素不可聚焦时忽略 */ }
+        }
         restoreEl = null
       })
     }
   },
+  { immediate: true },
 )
 
 onMounted(() => document.addEventListener('keydown', onKey))
 onUnmounted(() => {
   document.removeEventListener('keydown', onKey)
-  document.body.style.overflow = ''
+  if (leaveTimer) clearTimeout(leaveTimer)
+  closeLayer()
 })
 </script>
 
@@ -147,32 +244,41 @@ onUnmounted(() => {
     <div v-if="modelValue || leaving" class="sheet-mask" :class="{ 'is-leaving': leaving }" @click="close"></div>
     <div
       v-if="modelValue || leaving"
-      ref="sheetEl"
+      ref="rootEl"
       class="sheet"
       :class="{ 'is-full': full, 'is-leaving': leaving }"
-      role="dialog"
+      data-modal-layer
+    >
+      <div
+        ref="panelEl"
+        class="sheet-panel"
+        :class="{ 'is-dragging': dragging }"
+        role="dialog"
         aria-modal="true"
         tabindex="-1"
-        :aria-label="title || '详情'"
-        :style="{ transform: offset ? `translateY(${offset}px)` : '' }"
+        :aria-label="title ? null : (label || '详情')"
+        :aria-labelledby="title ? titleId : null"
+        :style="panelStyle"
       >
-      <div
-        class="sheet-drag-area"
-        @touchstart="onTouchStart"
-        @touchmove="onTouchMove"
-        @touchend="onTouchEnd"
-      >
-        <div class="sheet-handle"></div>
-      </div>
+        <div
+          class="sheet-drag-area"
+          @touchstart="onTouchStart"
+          @touchmove="onTouchMove"
+          @touchend="onTouchEnd"
+          @touchcancel="onTouchCancel"
+        >
+          <div class="sheet-handle"></div>
+        </div>
 
-      <div v-if="title || $slots.head" class="sheet-head">
-        <div class="sheet-title">{{ title }}</div>
-        <slot name="head"></slot>
-        <button class="sheet-close" type="button" @click="close">关闭</button>
-      </div>
+        <div v-if="title || $slots.head" class="sheet-head">
+          <div :id="title ? titleId : null" class="sheet-title">{{ title }}</div>
+          <slot name="head"></slot>
+          <button class="sheet-close" type="button" @click="close">关闭</button>
+        </div>
 
-      <div class="sheet-body scroll-y">
-        <slot></slot>
+        <div class="sheet-body scroll-y">
+          <slot></slot>
+        </div>
       </div>
     </div>
   </Teleport>
@@ -182,5 +288,142 @@ onUnmounted(() => {
 .sheet-drag-area {
   cursor: grab;
   touch-action: none;
+}
+.sheet-drag-area:active {
+  cursor: grabbing;
+}
+
+/* 外层 .sheet：只保留定位与桌面居中；视觉盒子交给 .sheet-panel。
+   用 .sheet.sheet 提高优先级，确保覆盖 app.css 里的入场/离场动画与盒子样式。 */
+.sheet.sheet {
+  display: flex;
+  flex-direction: column;
+  max-height: none;
+  padding-bottom: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  animation: none;
+}
+.sheet.sheet.is-leaving {
+  animation: none;
+}
+
+/* 内层 .sheet-panel：真正可见的抽屉面板，承担位移与动画 */
+.sheet-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  max-height: 92dvh;
+  background: var(--bg-1);
+  border-top: 1px solid var(--bd-2);
+  border-radius: var(--r-xl) var(--r-xl) 0 0;
+  box-shadow: var(--sh-3);
+  padding-bottom: var(--safe-b);
+  outline: none;
+  touch-action: pan-y;
+}
+
+/* 手机端：入场从下升起（无 fill-mode，结束后交回行内拖拽 transform）；
+   离场原路滑出。只在允许动效时启用。 */
+@media (prefers-reduced-motion: no-preference) {
+  .sheet-panel {
+    animation: sheet-slide-up var(--t-mid) var(--ease-ios);
+    transition: transform var(--t-fast) var(--ease);
+  }
+  .sheet-panel.is-dragging {
+    transition: none;
+  }
+  .sheet.is-leaving .sheet-panel {
+    animation: sheet-slide-down var(--t-mid) var(--ease-ios) both;
+    transition: none;
+  }
+}
+
+@media (min-width: 768px) {
+  /* 桌面：外层居中（transform 始终 translate(-50%,-50%)），内层只做淡入/微缩放 */
+  .sheet.sheet {
+    left: 50%;
+    right: auto;
+    bottom: auto;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(680px, 88vw);
+  }
+  .sheet-panel {
+    width: 100%;
+    max-height: 86dvh;
+    border: 1px solid var(--bd-2);
+    border-radius: var(--r-xl);
+    padding-bottom: 0;
+  }
+  .sheet.sheet.is-full {
+    inset: 18px;
+    left: 18px;
+    right: 18px;
+    top: 18px;
+    bottom: 18px;
+    width: auto;
+    height: auto;
+    max-height: none;
+    transform: none;
+  }
+  .sheet.is-full .sheet-panel {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+  }
+}
+
+@media (min-width: 1024px) {
+  .sheet.sheet {
+    width: min(760px, 82vw);
+  }
+  .sheet.sheet.is-full {
+    width: auto;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and (min-width: 768px) {
+  .sheet-panel {
+    animation: sheet-modal-in var(--t-mid) var(--ease);
+    transition: none;
+  }
+  .sheet.is-leaving .sheet-panel {
+    animation: sheet-modal-out var(--t-mid) var(--ease) both;
+  }
+  .sheet.is-full .sheet-panel {
+    animation: sheet-pop-in var(--t-mid) var(--ease-ios);
+  }
+  .sheet.is-full.is-leaving .sheet-panel {
+    animation: sheet-pop-out var(--t-mid) var(--ease-ios) both;
+  }
+}
+
+@keyframes sheet-slide-up {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+@keyframes sheet-slide-down {
+  from { transform: translateY(0); }
+  to { transform: translateY(100%); }
+}
+@keyframes sheet-modal-in {
+  from { opacity: 0; transform: scale(0.97); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes sheet-modal-out {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(0.97); }
+}
+@keyframes sheet-pop-in {
+  from { opacity: 0; transform: scale(0.985); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes sheet-pop-out {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(0.985); }
 }
 </style>

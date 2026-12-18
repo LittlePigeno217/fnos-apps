@@ -1,10 +1,7 @@
 <script>
 /*
- * ESC 顶层栈：必须放普通 <script> 块（模块作用域），不能放 <script setup>。
- * <script setup> 的顶层代码每个组件实例都会执行一遍，栈会变成各管各的，
- * 叠着多个确认框时就无法判断谁在最上层。
+ * 弹窗实例序号（模块作用域）：用于生成稳定的 aria-labelledby / aria-describedby id。
  */
-const dialogStack = []
 let dialogSeq = 0
 </script>
 
@@ -28,7 +25,7 @@ let dialogSeq = 0
  *     @confirm="doDelete"
  *   />
  */
-import { ref, watch, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onUnmounted } from 'vue'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -45,38 +42,129 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue', 'confirm', 'cancel'])
 
-/*
- * ESC 支持 + 顶层判定。
- *
- * 为什么用 window 捕获阶段：
- *   Sheet 的 keydown 挂在 document 冒泡阶段，Lightbox 挂在 document 捕获阶段。
- *   window 捕获阶段先于它们执行，这里 preventDefault + stopImmediatePropagation
- *   后，底层的抽屉/灯箱就不会跟着响应。
- *
- * 为什么用模块级栈（见上方 dialogStack）：
- *   同一时刻可能叠着多个 ConfirmDialog（设置页自带的 + ConfirmHost）。
- *   只有最后打开的那个（栈顶）响应 ESC，其余一律不处理。
- */
 const uid = ++dialogSeq
+const titleId = `cd-title-${uid}`
+const msgId = `cd-msg-${uid}`
+const detailId = `cd-detail-${uid}`
+const describedBy = computed(() => {
+  const ids = []
+  if (props.message) ids.push(msgId)
+  if (props.detail) ids.push(detailId)
+  return ids.join(' ') || null
+})
+
+const maskEl = ref(null)
+const boxEl = ref(null)
+const cancelBtn = ref(null)
+
+/*
+ * 弹层栈：与 Sheet / Lightbox 共享（Symbol 挂在 document 上），
+ * 只有栈顶弹窗响应 Esc / Tab，并统一管理背景 inert 与 body 滚动锁。
+ *
+ * 键盘事件挂在 window 捕获阶段：比 document 捕获（Lightbox）和
+ * document 冒泡（Sheet / SettingsSheet）都早；处理 Tab/Esc 时
+ * preventDefault + stopImmediatePropagation，底层弹层和设置页的
+ * 焦点陷阱都不会抢焦点。
+ */
+const STACK_KEY = Symbol.for('teaching.modalStack')
+function modalStack() {
+  if (!document[STACK_KEY]) document[STACK_KEY] = []
+  return document[STACK_KEY]
+}
+function syncModalLayers() {
+  const stack = modalStack()
+  const top = stack[stack.length - 1]
+  for (const el of document.querySelectorAll('[data-modal-layer]')) {
+    if (top && top.el && el === top.el) {
+      el.removeAttribute('inert')
+      el.removeAttribute('aria-hidden')
+    } else {
+      el.setAttribute('inert', '')
+      el.setAttribute('aria-hidden', 'true')
+    }
+  }
+  const app = document.querySelector('#app')
+  if (app) {
+    if (stack.length) {
+      app.setAttribute('inert', '')
+      app.setAttribute('aria-hidden', 'true')
+    } else {
+      app.removeAttribute('inert')
+      app.removeAttribute('aria-hidden')
+    }
+  }
+  document.body.style.overflow = stack.length ? 'hidden' : ''
+}
+let stackEntry = null
+function openLayer() {
+  if (stackEntry) return
+  stackEntry = { token: Symbol('confirm'), el: null }
+  modalStack().push(stackEntry)
+  nextTick(() => {
+    if (!stackEntry) return
+    stackEntry.el = maskEl.value
+    syncModalLayers()
+  })
+}
+function closeLayer() {
+  if (!stackEntry) return
+  const i = modalStack().indexOf(stackEntry)
+  if (i >= 0) modalStack().splice(i, 1)
+  stackEntry = null
+  syncModalLayers()
+}
+function isTopLayer() {
+  const stack = modalStack()
+  return !!stackEntry && stack[stack.length - 1] === stackEntry
+}
+
+const FOCUSABLE =
+  'button:not([disabled]),[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'
+
+function focusables() {
+  if (!boxEl.value) return []
+  return [...boxEl.value.querySelectorAll(FOCUSABLE)].filter(
+    (el) => el.offsetParent !== null || el === document.activeElement,
+  )
+}
+
+/** Tab / Shift+Tab 在弹窗内循环（WCAG 2.1.2 无键盘陷阱） */
+function trapTab(shiftKey) {
+  const els = focusables()
+  if (!els.length) {
+    boxEl.value?.focus?.()
+    return
+  }
+  let i = els.indexOf(document.activeElement)
+  if (shiftKey) i = i <= 0 ? els.length - 1 : i - 1
+  else i = i < 0 || i === els.length - 1 ? 0 : i + 1
+  els[i].focus()
+}
 
 function onKey(e) {
-  if (e.key !== 'Escape') return
-  if (dialogStack[dialogStack.length - 1] !== uid) return
-  // 忙时不可取消：拦住事件，但什么都不做（底层弹层也不该趁机关掉）
-  e.preventDefault()
-  e.stopImmediatePropagation()
-  if (props.loading) return
-  close()
+  if (!props.modelValue) return
+  if (!isTopLayer()) return
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    // 忙时不可取消：拦住事件，但什么都不做（底层弹层也不该趁机关掉）
+    if (props.loading) return
+    close()
+    return
+  }
+  if (e.key === 'Tab') {
+    // 圈定焦点，同时拦住底层（Sheet / SettingsSheet）的 Tab 处理
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    trapTab(e.shiftKey)
+  }
 }
 
 function bindKey() {
-  if (!dialogStack.includes(uid)) dialogStack.push(uid)
   window.addEventListener('keydown', onKey, true)
 }
 
 function unbindKey() {
-  const i = dialogStack.indexOf(uid)
-  if (i >= 0) dialogStack.splice(i, 1)
   window.removeEventListener('keydown', onKey, true)
 }
 
@@ -94,8 +182,18 @@ function onConfirm() {
 const leaving = ref(false)
 let leaveTimer = null
 let wasOpen = false
+let restoreEl = null
 
-// 打开时锁 body 滚动 + 监听 ESC
+function focusIntoDialog() {
+  if (props.loading) {
+    boxEl.value?.focus?.()
+    return
+  }
+  const target = cancelBtn.value || focusables()[0] || boxEl.value
+  target?.focus?.()
+}
+
+// 打开：锁 body / 注册弹层栈 / 移入焦点；关闭：解绑并归还焦点
 watch(
   () => props.modelValue,
   (v) => {
@@ -103,36 +201,76 @@ watch(
       clearTimeout(leaveTimer)
       leaveTimer = null
     }
-    document.body.style.overflow = v ? 'hidden' : ''
     if (v) {
       wasOpen = true
       leaving.value = false
+      restoreEl = document.activeElement
+      openLayer()
       bindKey()
+      nextTick(() => {
+        if (!props.modelValue) return
+        syncModalLayers()
+        focusIntoDialog()
+      })
     } else if (wasOpen) {
       wasOpen = false
       unbindKey()
+      closeLayer()
       leaving.value = true
       leaveTimer = setTimeout(() => { leaving.value = false }, 260)
+      nextTick(() => {
+        if (restoreEl && document.contains(restoreEl)) {
+          try { restoreEl.focus() } catch { /* 元素不可聚焦时忽略 */ }
+        }
+        restoreEl = null
+      })
     }
   },
   { immediate: true },
 )
 
+// loading 时按钮会 disabled，焦点不能掉到弹窗外：收回容器
+watch(
+  () => props.loading,
+  (v) => {
+    if (!v || !props.modelValue) return
+    nextTick(() => {
+      if (!props.modelValue) return
+      if (!boxEl.value?.contains(document.activeElement)) boxEl.value?.focus?.()
+    })
+  },
+)
+
 onUnmounted(() => {
   unbindKey()
+  closeLayer()
   if (leaveTimer) clearTimeout(leaveTimer)
-  document.body.style.overflow = ''
 })
 </script>
 
 <template>
   <Teleport to="body">
-    <div v-if="modelValue || leaving" class="cd-mask" :class="{ 'is-leaving': leaving }" @click.self="close">
-        <div class="cd-box" role="alertdialog" aria-modal="true">
+    <div
+      v-if="modelValue || leaving"
+      ref="maskEl"
+      class="cd-mask"
+      :class="{ 'is-leaving': leaving }"
+      data-modal-layer
+      @click.self="close"
+    >
+        <div
+          ref="boxEl"
+          class="cd-box"
+          role="alertdialog"
+          aria-modal="true"
+          tabindex="-1"
+          :aria-labelledby="titleId"
+          :aria-describedby="describedBy"
+        >
           <div class="cd-head">
-            <div class="cd-title">{{ title }}</div>
-            <div v-if="message" class="cd-msg">{{ message }}</div>
-            <div v-if="detail" class="cd-detail">{{ detail }}</div>
+            <h2 :id="titleId" class="cd-title">{{ title }}</h2>
+            <p v-if="message" :id="msgId" class="cd-msg">{{ message }}</p>
+            <p v-if="detail" :id="detailId" class="cd-detail">{{ detail }}</p>
             <!--
               ⚠️ 2026-12-10 加默认插槽
               删除下载任务需要「同时删除文件」勾选框。原来这个组件只有
@@ -144,10 +282,17 @@ onUnmounted(() => {
             </div>
           </div>
           <div class="cd-actions">
-            <button class="cd-btn cd-cancel" :disabled="loading" @click="close">
+            <button
+              ref="cancelBtn"
+              type="button"
+              class="cd-btn cd-cancel"
+              :disabled="loading"
+              @click="close"
+            >
               {{ cancelText }}
             </button>
             <button
+              type="button"
               class="cd-btn cd-ok"
               :class="{ 'is-danger': danger }"
               :disabled="loading"
@@ -180,10 +325,12 @@ onUnmounted(() => {
 .cd-box {
   width: 100%;
   max-width: 300px;
-  background: var(--bg-1, #1c1c1e);
-  border-radius: 16px;
+  background: var(--bg-1);
+  border: 1px solid var(--bd-2);
+  border-radius: var(--r-xl);
   overflow: hidden;
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--sh-3);
+  outline: none;
 }
 
 .cd-head {
@@ -192,24 +339,25 @@ onUnmounted(() => {
 }
 
 .cd-title {
-  font-size: var(--fs-headline, 1rem);
+  margin: 0;
+  font-size: var(--fs-headline);
   font-weight: 600;
-  color: var(--tx-1, #fff);
+  color: var(--tx-1);
   line-height: 1.35;
 }
 
 .cd-msg {
-  margin-top: 8px;
-  font-size: var(--fs-footnote, 0.82rem);
-  color: var(--tx-2, #aeaeb2);
+  margin: 8px 0 0;
+  font-size: var(--fs-footnote);
+  color: var(--tx-2);
   line-height: 1.5;
   word-break: break-word;
 }
 
 .cd-detail {
-  margin-top: 6px;
-  font-size: var(--fs-caption1, 0.75rem);
-  color: var(--tx-4, #8e8e93);
+  margin: 6px 0 0;
+  font-size: var(--fs-caption1);
+  color: var(--tx-4);
   line-height: 1.45;
 }
 
@@ -220,7 +368,7 @@ onUnmounted(() => {
 
 .cd-actions {
   display: flex;
-  border-top: 1px solid var(--bd, rgba(255, 255, 255, 0.1));
+  border-top: 1px solid var(--bd);
 }
 
 .cd-btn {
@@ -228,32 +376,45 @@ onUnmounted(() => {
   min-height: 50px;
   border: none;
   background: transparent;
-  font-size: var(--fs-body, 1rem);
-  color: var(--ac, #0a84ff);
+  font-family: inherit;
+  font-size: var(--fs-body);
+  color: var(--tx-2);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-.cd-btn:active {
-  background: rgba(255, 255, 255, 0.06);
-}
 .cd-btn:disabled {
   opacity: 0.5;
+  cursor: default;
+}
+.cd-btn:focus-visible {
+  outline: 2px solid var(--verd);
+  outline-offset: -2px;
 }
 
 .cd-cancel {
-  border-right: 1px solid var(--bd, rgba(255, 255, 255, 0.1));
-  font-weight: 400;
+  border-right: 1px solid var(--bd);
+  font-weight: 500;
+}
+.cd-cancel:active {
+  background: var(--bg-2);
 }
 
+/* 主操作：纸白填充 + 墨色字；危险操作用朱色强调 */
 .cd-ok {
-  font-weight: 600;
+  background: var(--paper);
+  color: var(--ink);
+  font-weight: 650;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
 }
+.cd-ok:active {
+  opacity: 0.85;
+}
 .cd-ok.is-danger {
-  color: var(--err, #ff453a);
+  background: var(--err);
+  color: var(--paper);
 }
 
 .cd-spin {

@@ -5,12 +5,12 @@
  * 数据来源 /api/detail（javdb 网页通道），含封面、剧照、演员、磁力。
  *
  * 两个和窗口高度有关的设计决定：
- * 1. 主操作（订阅 / 一键下载）吸在抽屉底部，不随内容滚走 ——
- *    飞牛内置窗口比浏览器矮，滚到剧情长图时按钮就找不到了。
+ * 1. 主操作（订阅 / 一键下载）放在信息流末尾，随内容滚动，不悬浮遮挡；
+ *    按钮带图标和文字，状态直接写在按钮上（无悬停提示也能看懂）。
  * 2. 长图默认折叠到 380px，点击展开；不展开时整页高度可控。
  */
 import { ref, computed, watch } from 'vue'
-import { api, mediaUrl, imgProxyUrl } from '../api'
+import { api, imgUrl } from '../api'
 import { pushBackLayer, popBackLayer } from '../composables/mobileBack'
 import { toast } from '../store'
 import { getDetail, putDetail } from '../composables/detailCache'
@@ -67,6 +67,18 @@ const dlMeta = computed(() => {
     }
   }
   return DL_META[dlState.value] || DL_META['']
+})
+
+/** 主按钮上的可见文案：状态一目了然，不依赖悬停提示与颜色 */
+const acquireLabel = computed(() => {
+  if (acquiring.value) return '推送中…'
+  if (noSource.value) return '无下载链接'
+  if (!dlState.value) return '一键下载'
+  return (
+    String(dlMeta.value.label || '')
+      .replace(/^[^\p{L}\p{N}]+/u, '')
+      .trim() || '一键下载'
+  )
 })
 
 /* ---------------------------------------------------------------
@@ -141,7 +153,7 @@ async function doTranslate() {
 }
 
 const number = computed(() => detail.value?.number || props.number)
-const cover = computed(() => mediaUrl(detail.value?.cover || props.seed?.cover || ''))
+const cover = computed(() => imgUrl(detail.value?.cover || props.seed?.cover || ''))
 const previews = computed(() => detail.value?.preview_images || [])
 const actors = computed(() => detail.value?.actors || [])
 const magnets = computed(() => detail.value?.magnets || [])
@@ -284,9 +296,8 @@ const lbImages = computed(() => {
   if (c) list.push(c)
   for (const p of previews.value) {
     const u = p?.large_url || p?.thumb_url || ''
-    // 后端给的是站点根相对地址 /api/img?...，灯箱的 <img> 同样要补 /app/teaching 前缀，
-    // 否则点开剧照会请求到根 /api（404 → 加载失败）。外链 http(s) 原样返回。
-    if (u) list.push(mediaUrl(u))
+    // 灯箱图片同样走 imgUrl()：本地 /api/img 补 /app/teaching 前缀，外链走本地代理。
+    if (u) list.push(imgUrl(u))
   }
   return list
 })
@@ -377,6 +388,19 @@ async function loadBt(num) {
   }
 }
 
+/** 是否已有任意可展示的下载链接（PT / BT / 磁力） */
+const hasLinks = computed(
+  () => ptTorrents.value.length + magnets.value.length + btTorrents.value.length > 0,
+)
+const linksLoading = computed(() => ptLoading.value || btLoading.value)
+
+/** 空态「重新搜索」：重新拉一遍 PT 与 BT 链接 */
+function retryLinks() {
+  if (!number.value || linksLoading.value) return
+  loadPt(number.value)
+  loadBt(number.value)
+}
+
 /* ---------------------------------------------------------------
  * 长缩略图
  * --------------------------------------------------------------- */
@@ -393,9 +417,9 @@ function resetLong() {
 
 /**
  * 预载长图：拿到像素才画。
- * 直连失败 → 换图片代理再试一次；代理也失败才判失败。
+ * 所有图片地址统一走 imgUrl()（本地 /api/img 代理；外链也由代理取，不再直连图床）。
  */
-function paintLong(url, useProxy = false) {
+function paintLong(url) {
   const raw = String(url || '')
   if (!raw) return
 
@@ -405,21 +429,12 @@ function paintLong(url, useProxy = false) {
   longError.value = ''
   longLoading.value = true
 
-  // 后端 /api/longimage 返回的已是 /api/img?... 代理地址（站点根相对路径）。
-  // 真机网关只在 /app/teaching 前缀下转发：直接当 src 会打到站点根 /api（别的服务）→ 裂图。
-  // 这类地址只需 mediaUrl 补前缀；绝不能再套一层图片代理（内层变相对路径，被白名单拒）。
-  // 只有外链图床才需要「直连失败→代理重试」那套逻辑。
-  const isLocalProxy = /^\/(?:api|app)\//.test(raw)
-  const needsProxy =
-    !isLocalProxy &&
-    !useProxy &&
-    /(^https?:\/\/)?(images\.projectjav\.com|cf\.javfree\.me)\//i.test(raw)
-  const viaProxy = useProxy || needsProxy
-
-  const target = isLocalProxy ? mediaUrl(raw) : viaProxy ? proxySrcOf(raw) : raw
+  // 后端 /api/longimage 返回 /api/img?... 代理地址（补 /app/teaching 前缀）；
+  // 外链图床也经 imgUrl() 走本地代理，避免防盗链 403 与移动端直连流量。
+  const target = imgUrl(raw)
   if (!target) {
     longLoading.value = false
-    longFail('长缩略图加载失败：直连与图片代理都没取到')
+    longFail('剧情长图没加载出来，点重试再试一次')
     return
   }
 
@@ -438,13 +453,8 @@ function paintLong(url, useProxy = false) {
 
   probe.onerror = () => {
     if (token !== longLoadId) return
-    // 本地代理地址已补前缀、本身就是代理，失败也不能再套一层；只有外链才重试代理
-    if (!isLocalProxy && !viaProxy && proxySrcOf(raw)) {
-      paintLong(raw, true)
-      return
-    }
     longLoading.value = false
-    longFail('长缩略图加载失败：直连与图片代理都没取到')
+    longFail('剧情长图没加载出来，点重试再试一次')
   }
 
   probe.src = target
@@ -453,14 +463,9 @@ function paintLong(url, useProxy = false) {
 function longFail(text) {
   longError.value = text
   if (!longFailedUrl.value) longFailedUrl.value = longSrc.value
+  // 原始地址只留在调试日志里，界面不向用户暴露技术细节
+  if (longFailedUrl.value) console.warn('[longimage] 加载失败：', longFailedUrl.value)
   longSrc.value = ''
-}
-
-/** 图片代理地址（<img> 无法带 Authorization，走匿名 /api/img） */
-function proxySrcOf(url) {
-  const raw = String(url || '')
-  if (!raw) return ''
-  return imgProxyUrl(raw)
 }
 
 /**
@@ -492,7 +497,8 @@ async function loadLong(num, force = false) {
   } catch (e) {
     if (myToken !== longLoadId) return
     longLoading.value = false
-    longFail(e.message || '长缩略图获取失败')
+    console.warn('[longimage] 获取失败：', e)
+    longFail('剧情长图没加载出来，点重试再试一次')
   }
 }
 
@@ -654,12 +660,17 @@ function actorAvatar(a) {
   const url = String(a?.avatar_url || '')
   if (!url) return ''
   if (badAvatars.value[String(a?.name || '')]) return ''
-  return mediaUrl(url)
+  return url
 }
 </script>
 
 <template>
-  <Sheet :model-value="modelValue" full @update:model-value="close">
+  <Sheet
+    :model-value="modelValue"
+    full
+    :label="number ? '影片详情 ' + number : '影片详情'"
+    @update:model-value="close"
+  >
     <template #head>
       <span class="d-num">{{ number }}</span>
     </template>
@@ -706,7 +717,7 @@ function actorAvatar(a) {
     <div v-else-if="detail" class="d-wrap">
       <!-- 降级提示：javdb 查不到这个番号，只用 PT 站信息拼出来 -->
       <p v-if="detail.degraded" class="d-degraded">
-        {{ detail.degraded_reason || 'javdb 无此条目，仅显示 PT 站信息' }}
+        这部片暂时没取到详细资料，先显示种子信息
       </p>
 
       <!-- Hero 区：背景 = 封面放大模糊暗化；前景 = 大海报 + 信息流 -->
@@ -782,10 +793,11 @@ function actorAvatar(a) {
                 <img
                   v-if="actorAvatar(a)"
                   class="d-actor-av"
-                  :src="actorAvatar(a)"
+                  :src="imgUrl(actorAvatar(a))"
                   :alt="''"
                   referrerpolicy="no-referrer"
                   loading="lazy"
+                  decoding="async"
                   @error="onActorImgError(a.name)"
                 />
                 <span class="d-actor-nm">{{ a.name }}</span>
@@ -806,10 +818,11 @@ function actorAvatar(a) {
 
           <!--
             主操作：订阅 + 一键下载，放在信息流末尾（跟随内容，不悬浮遮挡）。
+            按钮带图标 + 文字：不依赖悬停提示，触屏也能直接看懂动作与状态。
           -->
           <div class="d-actions" role="group" aria-label="主操作">
             <button
-              class="btn d-sub d-icon-btn"
+              class="btn d-sub"
               :class="{ 'is-sub': subscribed }"
               :disabled="subBusy"
               :title="subscribed ? '已订阅 · 点击取消订阅' : '订阅后定期检查是否有新资源'"
@@ -821,14 +834,15 @@ function actorAvatar(a) {
                 <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" stroke-linecap="round" stroke-linejoin="round" />
                 <path d="M10 21h4" stroke-linecap="round" />
               </svg>
+              <span>{{ subBusy ? '处理中…' : subscribed ? '已订阅' : '订阅' }}</span>
             </button>
 
             <button
-              class="btn btn-primary d-acquire d-icon-btn"
+              class="btn btn-primary d-acquire"
               :class="'tone-' + (dlMeta.tone || 'idle')"
               :disabled="acquiring || !dlMeta.canDownload"
               :title="dlMeta.hint"
-              :aria-label="acquiring ? '搜索中' : '一键下载'"
+              :aria-busy="acquiring || undefined"
               @click="acquire"
             >
               <span v-if="acquiring" class="spinner spinner-sm" />
@@ -836,6 +850,7 @@ function actorAvatar(a) {
                 <path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke-linecap="round" stroke-linejoin="round" />
                 <path d="M4 17v3h16v-3" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
+              <span>{{ acquireLabel }}</span>
             </button>
           </div>
         </div>
@@ -864,9 +879,10 @@ function actorAvatar(a) {
             @click="openPreview(i)"
           >
             <img
-              :src="mediaUrl(p.thumb_url || p.large_url)"
+              :src="imgUrl(p.thumb_url || p.large_url)"
               referrerpolicy="no-referrer"
               loading="lazy"
+              decoding="async"
               alt=""
             />
           </button>
@@ -892,8 +908,7 @@ function actorAvatar(a) {
 
         <div v-if="longError" class="d-longerr">
           <p>{{ longError }}</p>
-          <p v-if="longFailedUrl" class="d-longerr-url">{{ longFailedUrl }}</p>
-          <button class="btn btn-sm btn-ghost" @click="loadLong(number, true)">重试</button>
+          <button class="btn btn-sm btn-ghost" type="button" @click="loadLong(number, true)">重试</button>
         </div>
 
         <p v-else-if="longLoading && !longSrc" class="d-note">正在获取剧情长图…</p>
@@ -923,14 +938,12 @@ function actorAvatar(a) {
           <span class="d-sec-count">{{ ptTorrents.length + magnets.length + btTorrents.length }}</span>
         </header>
 
-        <p
-          v-if="!ptTorrents.length && !magnets.length && !btTorrents.length && !btLoading && !ptLoading"
-          class="d-note"
-        >暂无下载链接。PT 站和 BT 源都没搜到，可以稍后点上面的重试。</p>
+        <!-- 已有链接：PT 搜索中只在列表顶部加行内提示，不替换已有列表 -->
+        <div v-if="hasLinks" class="d-magnets">
+          <p v-if="ptLoading && !ptTorrents.length" class="d-note d-note--inline">
+            <span class="d-bt-spin d-pt-spin" />正在搜索 PT 站点…
+          </p>
 
-        <p v-else-if="ptLoading && !ptTorrents.length" class="d-note">正在搜索 PT 站点…</p>
-
-        <div v-else class="d-magnets">
           <!-- ① PT 站种子 -->
           <article v-for="(t, i) in ptTorrents" :key="'pt' + i" class="d-mag d-mag--pt">
             <div class="d-mag-main">
@@ -1067,6 +1080,18 @@ function actorAvatar(a) {
             </div>
           </article>
         </div>
+
+        <!-- 一个链接都没有：检索中显示进度，都搜完仍为空给「重新搜索」 -->
+        <template v-else>
+          <p v-if="linksLoading" class="d-note d-note--inline">
+            <span class="d-bt-spin" />正在搜索下载资源…
+          </p>
+          <div v-else class="d-links-empty">
+            <p class="d-note">暂无下载链接。PT 站和 BT 源都没搜到，可以重新搜索试试。</p>
+            <p v-if="btError" class="d-note d-note--inline">{{ btError }}</p>
+            <button class="btn btn-sm btn-ghost" type="button" @click="retryLinks">重新搜索</button>
+          </div>
+        </template>
       </section>
 
     </div>
@@ -1452,18 +1477,13 @@ function actorAvatar(a) {
 .d-longerr {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
   padding: 12px;
   border-radius: var(--r-s);
   background: var(--bg-2);
   font-size: var(--fs-caption1);
   color: var(--tx-2);
-}
-.d-longerr-url {
-  font-size: 11px;
-  color: var(--tx-4);
-  word-break: break-all;
-  line-height: 1.5;
 }
 
 /* ---------- 说明行 ---------- */
@@ -1478,6 +1498,15 @@ function actorAvatar(a) {
   align-items: center;
   gap: 8px;
   padding: 8px 0;
+}
+.d-links-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.d-pt-spin {
+  border-top-color: var(--verd);
 }
 
 /* ---------- 种子行 ---------- */
@@ -1576,45 +1605,29 @@ function actorAvatar(a) {
   line-height: 1.55;
 }
 
-/* ---------- 底部主操作（sticky） ---------- */
-/*
- * 吸在滚动容器底部：内容滚到哪都看得见。
- * 负外边距让底色铺满抽屉两侧，不露出一条缝。
- */
-/* 主操作条：信息流末尾的通栏按钮组（不悬浮、不遮挡内容） */
+/* ---------- 主操作条：信息流末尾的通栏按钮组（不悬浮、不遮挡内容） ---------- */
 .d-actions {
   display: flex;
   gap: 8px;
   margin-top: 6px;
 }
-.d-actions .d-sub {
-  min-width: 44px;
-}
-.d-actions .d-acquire {
-  flex: 1;
-  min-height: 44px;
-}
 .d-sub {
   flex: 0 0 auto;
-  min-width: 92px;
-  padding: 0 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--touch-min);
+  padding: 0 14px;
   background: transparent;
   color: var(--tx-2);
   border: 1px solid var(--bd-2);
 }
-/* 图标按钮：方形、图标居中，文案移到 title/aria-label */
-.d-icon-btn {
-  min-width: 38px;
-  width: 38px;
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.d-icon-btn svg {
-  width: 18px;
-  height: 18px;
+.d-sub svg {
+  width: 16px;
+  height: 16px;
   display: block;
+  flex: none;
 }
 .d-mini-icon {
   min-width: 28px;
@@ -1631,29 +1644,37 @@ function actorAvatar(a) {
 }
 /* 触屏命中区仍达标 */
 @media (pointer: coarse) {
-  .d-icon-btn { min-width: var(--touch-min); width: var(--touch-min); }
   .d-mini-icon { min-width: var(--touch-min); width: var(--touch-min); }
 }
-.d-acquire.d-icon-btn {
-  flex: 0 0 auto;
-}
 /*
- * 已订阅：描边 + 灰字（视觉上「已完成」），但**仍然可点** ——
+ * 已订阅：描边 + 金边（视觉上「已完成」），但**仍然可点** ——
  * 点它就是取消订阅。真 disabled 的话用户只能跑去订阅页删。
  */
 .d-sub.is-sub {
   color: var(--verd);
-  border-color: rgba(227, 179, 65, 0.5);
+  border-color: var(--ac-line);
   background: var(--ac-dim);
 }
 .d-sub:disabled {
   opacity: 0.55;
 }
 .d-acquire {
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: var(--touch-min);
   height: var(--touch-min);
+  padding: 0 16px;
   font-size: var(--fs-subhead);
   font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.d-acquire svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+  flex: none;
 }
 
 /*

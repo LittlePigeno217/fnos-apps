@@ -10,6 +10,7 @@ import { ref, computed, nextTick, onMounted, watch } from 'vue'
 import { api } from '../api'
 import { toast } from '../store'
 import PosterCard from '../components/PosterCard.vue'
+import { dlMeta, dlDisabled } from '../dlState'
 
 const emit = defineEmits(['open'])
 
@@ -23,9 +24,14 @@ const results = ref([])
 const ptResults = ref([])
 const ptMessages = ref([])
 const searched = ref(false)
-/** 下载中的种子下标，防重复点击 */
-const busyIdx = ref(-1)
+/** 每行种子的提交态：行 key → 'busy' | 'done'（不同行互不阻塞） */
+const rowStates = ref({})
 const searchInput = ref(null)
+
+/** 请求序号：新搜索/清空时递增，旧请求的响应回来发现序号不对就丢弃 */
+let searchToken = 0
+/** 当前正在进行的搜索关键词，用于忽略同一关键词的重复触发 */
+let activeKw = ''
 
 /** 热门番号：默认固定清单（首屏立即可见），挂载后尝试用真实榜单替换 */
 const FALLBACK_HOT = ['SSIS-001', 'IPZZ-236', 'MIDV', 'FC2', 'SSNI', 'ABW', 'STARS']
@@ -51,89 +57,144 @@ onMounted(() => {
 async function doSearch(kw) {
   const k = String(kw ?? keyword.value).trim()
   if (!k) return
+  // 同一关键词且仍在搜索中：忽略重复触发（连点热词 / 连按回车）
+  if (k === activeKw && (loading.value || searchingPt.value)) return
+  activeKw = k
 
+  const token = ++searchToken
   keyword.value = k
   loading.value = true
+  searchingPt.value = true
   error.value = ''
+  ptFailed.value = false
   searched.value = true
   userPicked = false // 新搜索重新允许自动切换
+  autoSwitchedToPt = false
   activeTab.value = 'num'
   results.value = []
   ptResults.value = []
   ptMessages.value = []
+  rowStates.value = {}
+
+  // 番号信息（快）和 PT 种子（慢）同时搜，互不阻塞：
+  // 番号结果先出、先停转圈；PT 好了再补上，用独立的 searchingPt 标记。
+  // 两边都按 token 校验：旧请求的响应不能覆盖新搜索，也不能提前把状态置回完成。
+  api.ptSquare({ page: 1, keyword: k, limit: 40, fresh: 1 })
+    .then((d) => {
+      if (token !== searchToken) return
+      ptResults.value = d.items || []
+      ptMessages.value = d.messages || []
+    })
+    .catch(() => {
+      if (token !== searchToken) return
+      ptFailed.value = true
+      // 番号没结果而 PT 失败时，直接落在 PT 栏让用户看到失败与重试
+      if (!userPicked && results.value.length === 0 && activeTab.value === 'num') {
+        activeTab.value = 'pt'
+        autoSwitchedToPt = true
+      }
+    })
+    .finally(() => {
+      if (token !== searchToken) return
+      searchingPt.value = false
+    })
 
   try {
-    // 番号信息（快）和 PT 种子（慢）同时搜，互不阻塞：
-    // 番号结果先出、先停转圈；PT 好了再补上，用独立的 searchingPt 标记
-    searchingPt.value = true
-    ptFailed.value = false
-    const ptTask = api.ptSquare({ page: 1, keyword: k, limit: 40, fresh: 1 })
-      .then(d => { ptResults.value = d.items || []; ptMessages.value = d.messages || [] })
-      .catch(() => { ptFailed.value = true })
-      .finally(() => { searchingPt.value = false })
-    void ptTask // 后台继续，不阻塞番号结果
     const d = await api.search(k)
+    if (token !== searchToken) return
     results.value = d.movies || []
   } catch (e) {
+    if (token !== searchToken) return
     error.value = e.message
   } finally {
-    loading.value = false // 只跟番号搜索绑定，PT 慢不阻塞主结果
+    if (token === searchToken) loading.value = false // 只跟番号搜索绑定，PT 慢不阻塞主结果
   }
 }
 
-/** 下载中的种子下标，防重复点击 */
-async function download(item, i) {
-  if (busyIdx.value >= 0) return
-  busyIdx.value = i
+/** PT 结果行的稳定 key：优先站点+种子 id，缺字段时退回数组索引以外的字段兜底 */
+function ptKey(item, i = 0) {
+  if (item?.site_id || item?.torrent_id) {
+    return `${item.site_id || ''}:${item.torrent_id || item.id || ''}`
+  }
+  return `${item?.hash || item?.title || ''}:${i}`
+}
+
+function rowStateOf(item, i = 0) {
+  return rowStates.value[ptKey(item, i)] || ''
+}
+
+/** 单行推送：只禁用当前行，成功后置 done 显示「已提交」，失败恢复可重试 */
+async function download(item, i = 0) {
+  const key = ptKey(item, i)
+  if (rowStates.value[key]) return
+  rowStates.value = { ...rowStates.value, [key]: 'busy' }
   try {
-    await api.taskDownload({
+    const r = await api.taskDownload({
       site_id: item.site_id,
       torrent_id: item.torrent_id || item.id,
       title: item.title || '',
       number: item.parsed?.number || item.number || '',
       size: item.size || 0,
     })
-    toast('已推送下载', 'ok')
+    rowStates.value = { ...rowStates.value, [key]: 'done' }
+    toast(r?.message || '已推送下载', 'ok')
   } catch (e) {
+    const next = { ...rowStates.value }
+    delete next[key]
+    rowStates.value = next
     toast(e.message, 'err', 4000)
-  } finally {
-    busyIdx.value = -1
   }
 }
 
 /** 清空搜索，回到「试试这些」 */
 async function reset() {
+  searchToken++ // 让在途请求的响应作废
+  activeKw = ''
   keyword.value = ''
   searched.value = false
+  loading.value = false
+  searchingPt.value = false
+  ptFailed.value = false
   results.value = []
   ptResults.value = []
   ptMessages.value = []
+  rowStates.value = {}
   error.value = ''
   await nextTick()
   searchInput.value?.focus()
 }
 
-const hasResult = computed(() =>
-  results.value.length + ptResults.value.length,
+const hasResult = computed(() => results.value.length + ptResults.value.length > 0)
+
+/** 结果区（双 tab）是否展示：有结果、PT 仍在搜、或 PT 失败（要显示失败原因与重试） */
+const showResultArea = computed(
+  () => searched.value && !loading.value && (hasResult.value || searchingPt.value || ptFailed.value),
 )
 
 /** 结果区 tab：'num' 番号 / 'pt' PT 种子（取代上下堆叠） */
 const activeTab = ref('num')
 /** 用户是否手动点过 tab；点过之后不再自动切换，尊重用户选择 */
 let userPicked = false
+/** 是否因为番号无结果而自动切到了 PT 栏（番号结果抵达时据此切回） */
+let autoSwitchedToPt = false
 function pickTab(t) {
   userPicked = true
+  autoSwitchedToPt = false
   activeTab.value = t
 }
 // PT 结果抵达时：若番号栏是空的，自动切到 PT 栏
 watch(ptResults, (r) => {
   if (r.length === 0) return
-  if (!userPicked && results.value.length === 0 && activeTab.value === 'num') activeTab.value = 'pt'
+  if (!userPicked && results.value.length === 0 && activeTab.value === 'num') {
+    activeTab.value = 'pt'
+    autoSwitchedToPt = true
+  }
 })
-// 番号结果抵达时：若当前是因自动切换而落在 PT 栏，切回番号（番号是主结果）
+// 番号结果抵达时：若之前是因自动切换而落在 PT 栏，切回番号（番号是主结果）
 watch(results, (r) => {
   if (r.length === 0) return
-  if (!userPicked && activeTab.value === 'pt' && ptResults.value.length === 0) activeTab.value = 'num'
+  if (!userPicked && autoSwitchedToPt && activeTab.value === 'pt') activeTab.value = 'num'
+  autoSwitchedToPt = false
 })
 </script>
 
@@ -174,13 +235,14 @@ watch(results, (r) => {
           {{ loading ? '搜索中' : '搜索' }}
         </button>
 
-        <!-- 试试这些：嵌在搜索栏内，与搜索框连成一体；点 chip 只填词不搜索 -->
+        <!-- 试试这些：嵌在搜索栏内，与搜索框连成一体；点热词直接发起搜索（必须 type="button"，否则会触发表单二次提交） -->
         <div v-if="!searched && !loading" class="hot">
           <span class="hot-title">试试这些</span>
           <div class="hot-list">
             <button
               v-for="h in HOT"
               :key="h"
+              type="button"
               class="chip"
               @click="doSearch(h)"
             >
@@ -201,13 +263,16 @@ watch(results, (r) => {
     <!-- 错误 -->
     <div v-else-if="error" class="errbar">
       <span>{{ error }}</span>
-      <button class="btn btn-sm btn-ghost" @click="doSearch()">
+      <button class="btn btn-sm btn-ghost" type="button" @click="doSearch()">
         重试
       </button>
     </div>
 
-    <!-- 无结果（番号和 PT 都没有；loading 时不显示，避免闪现） -->
-    <div v-if="searched && !loading && !hasResult" class="empty">
+    <!-- 无结果（番号和 PT 都搜完、都为空且无错误时才显示，避免 PT 搜索中/失败时误报） -->
+    <div
+      v-if="searched && !loading && !searchingPt && !error && !ptFailed && !hasResult"
+      class="empty"
+    >
       <p class="empty-title">
         没有找到「{{ keyword }}」
       </p>
@@ -215,15 +280,16 @@ watch(results, (r) => {
         试试完整番号，如 SSIS-001；演员名用中文或日文原名都可以。番号和 PT 种子都没找到时，换个关键词再试。
       </p>
       <div class="empty-actions">
-        <button class="btn btn-ghost" @click="reset">清空重搜</button>
+        <button class="btn btn-ghost" type="button" @click="reset">清空重搜</button>
       </div>
     </div>
 
     <!-- 结果区：双 tab 切换（番号 / PT 种子），取代上下堆叠 -->
-    <template v-if="hasResult">
+    <template v-if="showResultArea">
       <div class="result-tabs" role="tablist" aria-label="搜索结果分类">
         <button
           class="result-tab"
+          type="button"
           :class="{ active: activeTab === 'num' }"
           role="tab"
           :aria-selected="activeTab === 'num'"
@@ -234,6 +300,7 @@ watch(results, (r) => {
         </button>
         <button
           class="result-tab"
+          type="button"
           :class="{ active: activeTab === 'pt' }"
           role="tab"
           :aria-selected="activeTab === 'pt'"
@@ -246,11 +313,13 @@ watch(results, (r) => {
 
       <!-- 番号 tab -->
       <template v-if="activeTab === 'num'">
-        <div v-if="results.length" class="grid">
+        <div v-if="results.length" class="grid archive-grid">
           <PosterCard
-            v-for="m in results"
+            v-for="(m, i) in results"
             :key="m.id || m.number"
             :movie="m"
+            :eager="i < 6"
+            :priority="i === 0"
             @tap="emit('open', m)"
           />
         </div>
@@ -265,18 +334,25 @@ watch(results, (r) => {
       <!-- PT 种子 tab -->
       <template v-else>
         <!-- PT 后台搜索中 -->
-        <div v-if="searchingPt && !ptResults.length" class="empty">
+        <div v-if="searchingPt && !ptResults.length" class="empty" aria-live="polite">
           <span class="spinner"></span>
           <p class="empty-desc">PT 种子跨站搜索中，可能几十秒…</p>
         </div>
         <div v-else-if="ptFailed && !ptResults.length" class="empty">
-          <p class="empty-title">PT 这次没搜到</p>
-          <p class="empty-desc">番号信息照常可用，切回「番号」tab 查看。</p>
+          <p class="empty-title">PT 搜索失败</p>
+          <p class="empty-desc">站点这次没有响应，可以重试；番号信息照常可用，切回「番号」用来看。</p>
+          <div class="empty-actions">
+            <button class="btn btn-ghost" type="button" @click="doSearch(keyword)">重试 PT 搜索</button>
+          </div>
+        </div>
+        <div v-else-if="!ptResults.length" class="empty">
+          <p class="empty-title">没搜到 PT 种子</p>
+          <p class="empty-desc">换个关键词，或去「广场」看看最新发布。</p>
         </div>
         <!-- PT 结果列表 -->
-        <template v-else-if="ptResults.length">
+        <template v-else>
           <ul class="pt-list">
-            <li v-for="(it, i) in ptResults" :key="i" class="pt-item">
+            <li v-for="(it, i) in ptResults" :key="ptKey(it, i)" class="pt-item">
               <div class="pt-main">
                 <p class="pt-title clamp-2">{{ it.title }}</p>
                 <ul class="pt-meta">
@@ -291,11 +367,14 @@ watch(results, (r) => {
                 </ul>
               </div>
               <button
-                class="btn btn-sm btn-primary"
-                :disabled="busyIdx >= 0"
+                class="btn btn-sm pt-dl"
+                type="button"
+                :class="rowStateOf(it, i) === 'done' ? 'pt-dl-done' : 'btn-primary'"
+                :disabled="dlDisabled(rowStateOf(it, i))"
                 @click="download(it, i)"
               >
-                {{ busyIdx === i ? '推送中…' : '下载' }}
+                <span v-if="rowStateOf(it, i) === 'busy'" class="spinner spinner-sm" />
+                {{ dlMeta(rowStateOf(it, i)).label }}
               </button>
             </li>
           </ul>
@@ -391,13 +470,6 @@ watch(results, (r) => {
   font-size: var(--fs-subhead);
 }
 
-.pt-pending {
-  margin: 12px 0 0;
-  font-size: var(--fs-caption1);
-  color: var(--tx-4);
-  font-style: italic;
-}
-
 /* ---------- 试试这些：与搜索栏连成一体的填词建议 ---------- */
 .hot {
   flex: 1 0 100%; /* 占满一行，落到搜索框下方 */
@@ -444,18 +516,6 @@ watch(results, (r) => {
 @media (prefers-reduced-motion: reduce) {
   .hot-list .chip { transition: none; }
   .hot-list .chip:active { transform: none; }
-}
-
-.result-note {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  margin-bottom: 14px;
-  padding-bottom: 11px;
-  border-bottom: 1px solid var(--bd); /* 与结果分隔，形成层级 */
-  font-family: var(--font-code);
-  font-size: var(--fs-caption1);
-  color: var(--tx-4);
 }
 
 /* ---------- 结果双 tab（番号 / PT 种子） ---------- */
@@ -527,28 +587,14 @@ watch(results, (r) => {
   .tab-spin { animation-duration: 2s; }
 }
 
-/* ---------- 网格：与广场同款（auto-fill 自适应列宽 + 统一间距） ---------- */
+/* ---------- 网格：列数/间距统一用全局 .archive-grid（P2-2）；这里只保留整批进场 ---------- */
 .grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
-  gap: 14px 10px;
   /* 整批淡入，不逐卡 stagger：搜索结果是一次动作的结果 */
   animation: results-in 0.26s var(--ease) both;
 }
 @keyframes results-in {
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
-}
-@media (min-width: 768px) {
-  .grid {
-    grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
-    gap: 22px 14px;
-  }
-}
-@media (max-width: 360px) {
-  .grid {
-    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
-  }
 }
 
 /* ---------- PT 结果 ---------- */
@@ -599,6 +645,16 @@ watch(results, (r) => {
 .pt-seed {
   font-family: var(--font-code);
   color: var(--ok);
+}
+/* 行内下载键：动作按钮纸白+墨字；已提交用完成态色，不用金色 */
+.pt-dl {
+  flex: none;
+  min-width: 78px;
+}
+.pt-dl-done {
+  background: var(--ok-dim);
+  color: var(--ok);
+  border-color: var(--ok-line);
 }
 
 .pt-msgs {

@@ -31,6 +31,11 @@
   - 子目录会映射到安装路径的子目录：app/ui/assets/x.js → www/assets/x.js，
     app/server/a/b.py → server/a/b.py（与 hotfix.js rawRel 反向一致）。
 
+更新说明（可选）：apps/<slug>/release-notes.json
+  - 存在则该应用把校验、清洗后的最近版本说明投影进清单顶层 notes / notes_schema /
+    notes_url；notes 不进 files 哈希表，不参与文件校验。其它应用缺文件时跳过。
+  - 显式写版本时要求该版本存在说明；--check 校验当前版本说明存在且清单 notes 一致。
+
 应用私有常量全部由 slug 推导：
   ROOT          = apps/<slug>/fnos
   MANIFEST_PATH = apps/<slug>/runtime-manifest.json
@@ -47,6 +52,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -59,6 +65,187 @@ POLICY_FILE = "runtime-files.json"
 
 # 策略文件中的块名（与安装前缀 server/www 不同，单独映射）
 POLICY_KEYS = {"app/server": "server", "app/ui": "ui"}
+
+RELEASE_NOTES_FILE = "release-notes.json"
+NOTES_SCHEMA = 1
+NOTES_MAX_VERSIONS = 20
+NOTES_MAX_BYTES = 16 * 1024
+NOTES_MAX_ITEMS = 8
+NOTES_MAX_TITLE = 60
+NOTES_MAX_SUMMARY = 160
+NOTES_MAX_ITEM_TEXT = 200
+NOTES_KINDS = ("new", "improve", "fix", "other")
+NOTES_URL_TEMPLATE = "https://github.com/LittlePigeno217/fnos-apps/blob/main/apps/{slug}/release-notes.json"
+
+# 疑似凭据形态统一替换为 [REDACTED]，避免令牌/口令进入公开清单
+_SECRET_RULES = [
+    (re.compile(r"gh[pous]_[A-Za-z0-9]{16,}"), "[REDACTED]"),
+    (re.compile(r"github_pat_[A-Za-z0-9_]{16,}"), "[REDACTED]"),
+    (re.compile(r"(\bBearer\s+)(?!\[REDACTED\])\S+", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"(://)[^/\s:@]+:[^/\s@]+@"), r"\1[REDACTED]@"),
+    (
+        re.compile(
+            r"(\b(?:token|password|passwd|secret|api[_-]?key|access[_-]?token)\s*[=:]\s*)(?!\[REDACTED\])\S+",
+            re.IGNORECASE,
+        ),
+        r"\1[REDACTED]",
+    ),
+]
+
+_HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>")
+
+
+class ReleaseNotesError(ValueError):
+    """release-notes.json 校验/归一化失败。"""
+
+
+def release_notes_url(slug: str) -> str:
+    return NOTES_URL_TEMPLATE.format(slug=slug)
+
+
+def _notes_size(notes) -> int:
+    return len(json.dumps(notes, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
+def _clean_text(value: str) -> str:
+    out = []
+    for ch in value:
+        cat = unicodedata.category(ch)
+        if cat in ("Cc", "Zl", "Zp"):
+            out.append(" ")
+        elif cat == "Cf":
+            out.append(" ")
+        else:
+            out.append(ch)
+    return re.sub(r"\s+", " ", "".join(out)).strip()
+
+
+def _redact_secrets(text: str) -> str:
+    for rule, repl in _SECRET_RULES:
+        text = rule.sub(repl, text)
+    return text
+
+
+def _normalize_note_text(value, field: str, limit: int) -> str:
+    if not isinstance(value, str):
+        raise ReleaseNotesError(f"{field} 必须是字符串")
+    text = _redact_secrets(_clean_text(value))
+    if _HTML_TAG_RE.search(text):
+        raise ReleaseNotesError(f"{field} 含 HTML 标签，请改写为纯文本")
+    if len(text) > limit:
+        text = text[: max(0, limit - 1)].rstrip() + "…"
+    return text
+
+
+def _version_key(version: str):
+    return tuple(int(x) for x in version.split("."))
+
+
+def normalize_release_notes(data) -> list:
+    """校验并归一化 release-notes.json 内容，返回版本倒序的清洗后说明列表。"""
+    if not isinstance(data, dict):
+        raise ReleaseNotesError("release-notes.json 顶层必须是对象")
+    schema = data.get("schema")
+    if isinstance(schema, bool) or schema != NOTES_SCHEMA:
+        raise ReleaseNotesError(f"release-notes.json 的 schema 必须为 {NOTES_SCHEMA}")
+    releases = data.get("releases")
+    if not isinstance(releases, list) or not releases:
+        raise ReleaseNotesError("release-notes.json 的 releases 必须是非空数组")
+
+    normalized = {}
+    for idx, rel in enumerate(releases):
+        if not isinstance(rel, dict):
+            raise ReleaseNotesError(f"releases[{idx}] 必须是对象")
+        raw_version = rel.get("version")
+        if not isinstance(raw_version, str):
+            raise ReleaseNotesError(f"releases[{idx}].version 缺失或不是字符串")
+        version = raw_version.strip()
+        verr = validate_version_line(version)
+        if verr:
+            raise ReleaseNotesError(f"releases[{idx}]：{verr}")
+        if version in normalized:
+            raise ReleaseNotesError(f"release-notes.json 版本重复：{version}")
+
+        entry = {"version": version}
+
+        date = rel.get("date")
+        if date is not None and date != "":
+            if not isinstance(date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date.strip()):
+                raise ReleaseNotesError(f"版本 {version} 的 date 格式应为 YYYY-MM-DD")
+            date = date.strip()
+            try:
+                datetime.date.fromisoformat(date)
+            except ValueError:
+                raise ReleaseNotesError(f"版本 {version} 的 date 不是有效日期：{date}")
+            entry["date"] = date
+
+        title = rel.get("title")
+        if title is not None and title != "":
+            title = _normalize_note_text(title, f"版本 {version} 的 title", NOTES_MAX_TITLE)
+            if title:
+                entry["title"] = title
+
+        summary = rel.get("summary")
+        if summary is not None and summary != "":
+            summary = _normalize_note_text(summary, f"版本 {version} 的 summary", NOTES_MAX_SUMMARY)
+            if summary:
+                entry["summary"] = summary
+
+        raw_items = rel.get("items")
+        if raw_items is None:
+            raw_items = []
+        if not isinstance(raw_items, list):
+            raise ReleaseNotesError(f"版本 {version} 的 items 必须是数组")
+        items = []
+        for j, item in enumerate(raw_items[:NOTES_MAX_ITEMS]):
+            if not isinstance(item, dict):
+                raise ReleaseNotesError(f"版本 {version} 的 items[{j}] 必须是对象")
+            raw_kind = item.get("kind")
+            kind = raw_kind if raw_kind in NOTES_KINDS else "other"
+            raw_text = item.get("text")
+            if not isinstance(raw_text, str) or not raw_text.strip():
+                raise ReleaseNotesError(f"版本 {version} 的 items[{j}].text 缺失或为空")
+            text = _normalize_note_text(raw_text, f"版本 {version} 的 items[{j}].text", NOTES_MAX_ITEM_TEXT)
+            if not text:
+                raise ReleaseNotesError(f"版本 {version} 的 items[{j}].text 为空")
+            items.append({"kind": kind, "text": text})
+        if items:
+            entry["items"] = items
+        if not entry.get("summary") and not entry.get("items"):
+            raise ReleaseNotesError(f"版本 {version} 至少需要 summary 或 items 之一")
+        normalized[version] = entry
+
+    ordered = sorted(normalized.values(), key=lambda r: _version_key(r["version"]), reverse=True)
+    ordered = ordered[:NOTES_MAX_VERSIONS]
+    while ordered and _notes_size(ordered) > NOTES_MAX_BYTES:
+        ordered.pop()
+    return ordered
+
+
+def parse_release_notes_file(path: str) -> list:
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        raise ReleaseNotesError(f"读取 release-notes.json 失败：{e}")
+    return normalize_release_notes(data)
+
+
+def load_release_notes(slug: str):
+    """读取 apps/<slug>/release-notes.json；不存在返回 None（该应用不启用说明）。"""
+    fp = os.path.join(REPO_ROOT, "apps", slug, RELEASE_NOTES_FILE)
+    if not os.path.isfile(fp):
+        return None
+    return parse_release_notes_file(fp)
+
+
+def verify_release_note_for_version(version: str, notes):
+    """校验指定版本存在说明；notes 为 None（应用未启用说明）时直接通过。"""
+    if notes is None:
+        return []
+    if not any(r.get("version") == version for r in notes):
+        return [f"release-notes.json 缺少版本 {version} 的更新说明"]
+    return []
 
 
 def slug_to_env(slug: str) -> str:
@@ -252,12 +439,18 @@ def build_manifest(version, slug):
         }
     if missing:
         print(f"警告：无法映射的仓库文件：{', '.join(missing)}")
-    return {
+    manifest = {
         "version": version,
         "commit": git_commit_sha(),
         "generated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "files": files,
     }
+    notes = load_release_notes(slug)
+    if notes is not None:
+        manifest["notes_schema"] = NOTES_SCHEMA
+        manifest["notes_url"] = release_notes_url(slug)
+        manifest["notes"] = notes
+    return manifest
 
 
 def load_version(slug):
@@ -331,6 +524,17 @@ def verify_manifest(expected, slug):
                 errors.append(f"清单非法路径（不在 server/ www/ 白名单）：{rel}")
             elif not os.path.isfile(os.path.join(app_paths(slug)["ROOT"], repo_rel)):
                 errors.append(f"清单指向仓库不存在文件：{rel} → {repo_rel}")
+    if "notes" in expected:
+        if m.get("notes_schema") != expected["notes_schema"]:
+            errors.append("清单更新说明 schema 与仓库 release-notes.json 不一致（重新生成清单）")
+        if m.get("notes_url") != expected["notes_url"]:
+            errors.append("清单更新说明地址与仓库不一致（重新生成清单）")
+        if m.get("notes") != expected["notes"]:
+            errors.append("清单更新说明（notes）与仓库 release-notes.json 不一致（重新生成清单）")
+    else:
+        for key in ("notes_schema", "notes_url", "notes"):
+            if key in m:
+                errors.append(f"清单含 {key}，但仓库没有 release-notes.json（重新生成清单）")
     return errors
 
 
@@ -356,7 +560,11 @@ def main():
     version_env = slug_to_env(slug)
 
     if args.check:
-        expected = build_manifest("check", slug)
+        try:
+            expected = build_manifest("check", slug)
+        except ReleaseNotesError as e:
+            print(f"❌ {e}")
+            sys.exit(1)
         errors = verify_manifest(expected, slug)
         manifest_path = paths["MANIFEST_PATH"]
         cur = json.load(open(manifest_path, encoding="utf-8")) if os.path.isfile(manifest_path) else {}
@@ -368,6 +576,8 @@ def main():
                     errors.append(verr)
         if declared and declared != load_version(slug):
             errors.append(f"版本不一致：VERSION={load_version(slug)} ≠ manifest={declared}（发布前运行 --bump）")
+        if "notes" in expected:
+            errors.extend(verify_release_note_for_version(load_version(slug), expected["notes"]))
         if errors:
             print("❌ 清单校验失败：")
             for e in errors:
@@ -387,6 +597,16 @@ def main():
         if verr:
             print(f"❌ {verr}")
             sys.exit(1)
+        try:
+            notes = load_release_notes(slug)
+        except ReleaseNotesError as e:
+            print(f"❌ {e}")
+            sys.exit(1)
+        if notes is not None:
+            missing = verify_release_note_for_version(version, notes)
+            if missing:
+                print("❌ " + "；".join(missing) + "（请先补齐说明再发布）")
+                sys.exit(1)
         write_version(slug, version)
         sync_source_literals(version, slug, version_env)
     else:
@@ -396,7 +616,11 @@ def main():
             print(f"❌ {verr}")
             sys.exit(1)
 
-    manifest = build_manifest(version, slug)
+    try:
+        manifest = build_manifest(version, slug)
+    except ReleaseNotesError as e:
+        print(f"❌ {e}")
+        sys.exit(1)
     errors = []
     if os.path.isfile(paths["MANIFEST_PATH"]):
         errors = verify_manifest(manifest, slug)
@@ -404,7 +628,8 @@ def main():
         json.dump(manifest, f, ensure_ascii=False, indent=2)
         f.write("\n")
     ok = "（与仓库一致 ✅）" if not errors else f"（校验提示 {len(errors)} 项，见下）"
-    print(f"已生成 {paths['MANIFEST_PATH']}（{manifest['version']}，{len(manifest['files'])} 文件）{ok}")
+    notes_extra = f"，{len(manifest['notes'])} 个版本说明" if "notes" in manifest else ""
+    print(f"已生成 {paths['MANIFEST_PATH']}（{manifest['version']}，{len(manifest['files'])} 文件{notes_extra}）{ok}")
     for e in errors:
         print("  - " + e)
 

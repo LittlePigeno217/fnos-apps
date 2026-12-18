@@ -5,20 +5,21 @@
 
    三条纪律（改样式前先读）：
    1. 封面以外的装饰一律克制：发丝线编码「档案条目」，圆角比旧版柔和
-      （卡片 10px），金色只给选中/强调/番号，绝不铺大面积渐变。
+      （主卡片 10px），金色只给选中/强调/番号，绝不铺大面积渐变。
    2. 状态用色，动作不用色：主按钮是纸白填充 + 墨色字；
-      金 = 强调/焦点/番号，铜绿 = 已完成，琥珀 = 待办，朱 = 危险。
+      金 = 强调/焦点/番号，铜绿 = 已完成，琥珀 = 待办，朱 = 危险，
+      蓝灰 = 信息/字幕。动作按钮（含弹窗主操作）不用金色。
    3. 番号是这套界面的「字」：窄体 + 等宽数字，构成目录行的节奏。
 
-   断点表（全局布局只在 md/lg 切换；页内 xs/sm/xl/xxl 是局部列数微调，
-   粒度更细属正常。新增断点请先对照下表归入语义档，勿散落新魔数）：
+   断点表（全局布局只在 md/lg 切换；页内列数统一走 .archive-grid，
+   新增断点请先对照下表归入语义档，勿散落新魔数）：
      档位     宽度         用途                              全局/页内
-     xs       <420        超窄手机，封面卡片再收一档           页内 360/400/420
+     xs       <420        超窄手机（≤360 封面再收一档 104px）  页内 360（统一）
      sm       420–767     手机单栏，卡片 2–3 列               页内 560
      md       768–1023    平板：底部条→左侧图标栏，卡片 3 列   全局 768 ✓
      lg       1024–1279   桌面：左侧索引栏 + 限宽内容         全局 1024 ✓
-     xl       1280–1439   大屏：卡片 4 列                    页内 1300/1100
-     xxl      ≥1440       超大屏：卡片 5 列封顶，内容封顶 1680  ✓
+     xl       1280–1439   大屏：海报卡片 4 列                 .archive-grid 1280
+     xxl      ≥1440       超大屏：海报卡片 5 列封顶，内容封顶 1680  .archive-grid 1440
    注：CSS @media 条件不支持变量，断点值为固定数字；统一靠此表约束，
        不强行把页内列数档并到全局断点，避免破坏已验证的多端布局。
    ============================================================================ */
@@ -62,16 +63,26 @@
   --ac-2: #f0cb6e;
   --ac-dim: rgba(227, 179, 65, 0.16);
   --ac-dim-strong: rgba(227, 179, 65, 0.45);
+  --ac-line: rgba(227, 179, 65, 0.5);
   --ac-glow: rgba(227, 179, 65, 0.4);
 
   --ok: #7cbf8e;
   --ok-dim: rgba(124, 191, 142, 0.16);
+  --ok-line: rgba(124, 191, 142, 0.45);
   --warn: var(--lamp);
   --warn-dim: rgba(217, 138, 61, 0.16);
+  --warn-line: rgba(224, 164, 88, 0.45);
   --err: var(--signal);
   --err-dim: rgba(208, 87, 95, 0.16);
+  --err-line: rgba(206, 95, 102, 0.5);
   --hot: var(--lamp);
   --purple: #a89bd8;
+  --purple-dim: rgba(156, 143, 214, 0.2);
+  --lamp-dim: rgba(224, 164, 88, 0.2);
+  /* 信息色：中文字幕等中性状态，不借用金色 */
+  --info: #7aa7c7;
+  --info-dim: rgba(122, 167, 199, 0.16);
+  --info-line: rgba(122, 167, 199, 0.45);
 
   /* ---------- 分隔线 ---------- */
   --bd: rgba(245, 243, 240, 0.1);
@@ -79,14 +90,14 @@
   --line: rgba(245, 243, 240, 0.1);
   --line-1: rgba(245, 243, 240, 0.16);
 
-  /* ---------- 圆角：影院柔和感，3/6/10 ---------- */
+  /* ---------- 圆角：影院柔和感，3/6/10/14 ---------- */
   --r-s: 3px;
   --r-m: 6px;
   --r-l: 10px;
   --r-xl: 14px;
   --r-full: 999px;
 
-  /* ---------- 阴影：只在浮层用 ---------- */
+  /* ---------- 阴影：只在浮层用（卡片只用发丝边框，不用投影） ---------- */
   --sh-1: 0 1px 2px rgba(0, 0, 0, 0.5);
   --sh-2: 0 8px 24px rgba(0, 0, 0, 0.55);
   --sh-3: 0 24px 64px rgba(0, 0, 0, 0.7);
@@ -99,10 +110,15 @@
   /* ---------- 字体 ---------- */
   /* 中文人文无衬线：正文、标题 */
   --font-ui: 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC',
-    'Source Han Sans SC', system-ui, -apple-system, 'Segoe UI', sans-serif;
-  /* 窄体工业字：番号、数字、名次 */
+    'Noto Sans SC', 'Source Han Sans SC', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  /* 窄体工业字：番号、数字、名次。
+     按平台依次回退：Windows Bahnschrift / macOS DIN / Android Roboto Condensed /
+     Linux 窄体（Liberation Sans Narrow、DejaVu Sans Condensed）/ 等宽兜底，
+     避免 fnOS WebView 上全部缺失后退回普通 sans-serif 丢失窄体节奏。 */
   --font-code: 'Bahnschrift', 'DIN Alternate', 'Roboto Condensed',
-    'Arial Narrow', 'Helvetica Neue', sans-serif;
+    'Arial Narrow', 'Liberation Sans Narrow', 'DejaVu Sans Condensed',
+    'Noto Sans Mono', 'DejaVu Sans Mono', 'Liberation Mono',
+    'Helvetica Neue', monospace;
 
   /* ---------- 字阶（基准 16px） ---------- */
   --fs-large-title: 1.75rem;   /* 28 */
@@ -115,16 +131,22 @@
   --fs-subhead: 0.875rem;      /* 14 */
   --fs-footnote: 0.8125rem;    /* 13 */
   --fs-caption1: 0.75rem;      /* 12 */
-  --fs-caption2: 0.6875rem;    /* 11 */
+  --fs-caption2: 0.6875rem;    /* 11 —— 最小字号下限：任何文字不得低于此值 */
 
   /* ---------- 尺寸 ---------- */
   --nav-h: 52px;
   --tabbar-h: 56px;
   --touch-min: 44px;
+  --touch-secondary: 32px;     /* 次级可点目标最小高度（桌面紧凑档） */
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-t: env(safe-area-inset-top, 0px);
   /* 内容限宽：随视口放宽，宽屏不再空两大片；封顶避免超大屏拉伸过度。仅在 ≥1024 的 .app-main/.topbar 使用 */
   --content-max: clamp(1160px, calc(100vw - 280px), 1680px);
+  /* 横向留白：--main-pad 是 .app-main 自身内边距；--view-pad 是从 .app-main 边缘
+     到视图内容起点的总留白（= --main-pad + 视图自身 16px 内边距）。
+     吸顶通栏用 margin-inline: calc(-1 * var(--view-pad)) 抵消，padding-inline 同值对齐内容。 */
+  --main-pad: 0px;
+  --view-pad: 16px;
 
   /* ---------- 动效 ---------- */
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
@@ -136,7 +158,8 @@
 /* ============================================================================
    主题：深色为默认（上面的 :root 就是深色），浅色只在语义令牌层换值。
    优先级：:root[data-theme] 手动覆盖 > 系统 prefers-color-scheme。
-   下面两块浅色令牌必须保持一致；改一处记得同步另一处。
+   下面两块浅色令牌必须逐项一致（test_optimizations.py 会比对令牌集与值）；
+   改一处记得同步另一处。
    ============================================================================ */
 
 /* 浅色令牌（系统浅色 + 未手动指定深色时生效） */
@@ -170,16 +193,27 @@
     --ac: var(--verd);
     --ac-2: #a8842c;
     --ac-dim: rgba(138, 106, 30, 0.14);
+    --ac-dim-strong: rgba(138, 106, 30, 0.45);
+    --ac-line: rgba(138, 106, 30, 0.5);
     --ac-glow: rgba(138, 106, 30, 0.3);
 
     --ok: #3f8a56;
     --ok-dim: rgba(63, 138, 86, 0.14);
+    --ok-line: rgba(63, 138, 86, 0.45);
     --warn: var(--lamp);
     --warn-dim: rgba(176, 106, 26, 0.14);
+    --warn-line: rgba(176, 106, 26, 0.45);
     --err: var(--signal);
     --err-dim: rgba(192, 74, 82, 0.14);
+    --err-line: rgba(192, 74, 82, 0.5);
     --hot: var(--lamp);
     --purple: #6f5fc0;
+    --purple-dim: rgba(111, 95, 192, 0.14);
+    --lamp-dim: rgba(165, 95, 20, 0.14);
+    /* 信息色：中文字幕等中性状态，不借用金色 */
+    --info: #2f6b8f;
+    --info-dim: rgba(47, 107, 143, 0.14);
+    --info-line: rgba(47, 107, 143, 0.45);
 
     /* 分隔线 */
     --bd: rgba(28, 25, 23, 0.12);
@@ -230,16 +264,26 @@
   --ac-2: #a8842c;
   --ac-dim: rgba(138, 106, 30, 0.14);
   --ac-dim-strong: rgba(138, 106, 30, 0.45);
+  --ac-line: rgba(138, 106, 30, 0.5);
   --ac-glow: rgba(138, 106, 30, 0.3);
 
   --ok: #3f8a56;
   --ok-dim: rgba(63, 138, 86, 0.14);
+  --ok-line: rgba(63, 138, 86, 0.45);
   --warn: var(--lamp);
   --warn-dim: rgba(176, 106, 26, 0.14);
+  --warn-line: rgba(176, 106, 26, 0.45);
   --err: var(--signal);
   --err-dim: rgba(192, 74, 82, 0.14);
+  --err-line: rgba(192, 74, 82, 0.5);
   --hot: var(--lamp);
   --purple: #6f5fc0;
+  --purple-dim: rgba(111, 95, 192, 0.14);
+  --lamp-dim: rgba(165, 95, 20, 0.14);
+  /* 信息色：中文字幕等中性状态，不借用金色 */
+  --info: #2f6b8f;
+  --info-dim: rgba(47, 107, 143, 0.14);
+  --info-line: rgba(47, 107, 143, 0.45);
 
   /* 分隔线 */
   --bd: rgba(28, 25, 23, 0.12);
@@ -415,6 +459,7 @@ img {
   overflow-anchor: none;
   /* 顶栏移除后，安全区（刘海/状态栏）改由内容区顶层承担 */
   padding-top: var(--safe-t);
+  padding-inline: var(--main-pad);
   padding-bottom: calc(var(--tabbar-h) + var(--safe-b) + 8px);
 }
 
@@ -574,12 +619,59 @@ img {
   border-radius: 3px;
 }
 
-/* 卡片：档案条目 —— 发丝边框，不用投影 */
+/* 卡片：档案条目 —— 发丝边框，不用投影；主卡片统一 10px 圆角 */
 .card {
   background: var(--bg-2);
   border: 1px solid var(--bd);
   border-radius: var(--r-l);
   overflow: hidden;
+}
+
+/* 海报/作品网格：全站统一断点与列数（P2-2），各视图不要再各写一套
+   - 手机 2–3 列（auto-fill 126px）；≤360 超窄档 104px
+   - 平板/桌面 auto-fill 138px；xl 4 列；xxl 5 列封顶（与设计文档一致） */
+.archive-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+  gap: 14px 10px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+@media (min-width: 768px) {
+  .archive-grid {
+    grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
+    gap: 22px 14px;
+  }
+}
+@media (min-width: 1280px) {
+  .archive-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1440px) {
+  .archive-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 24px 16px;
+  }
+}
+@media (max-width: 360px) {
+  .archive-grid {
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  }
+}
+
+/* 吸顶工具栏统一骨架（P2-3）：顶部避开安全区，玻璃条横向通栏到 .app-main 边缘 */
+.sticky-bar {
+  position: sticky;
+  top: var(--safe-t);
+  z-index: var(--z-sticky);
+  margin-inline: calc(-1 * var(--view-pad));
+  padding-inline: var(--view-pad);
+  background: var(--glass-1);
+  backdrop-filter: saturate(140%) blur(16px);
+  -webkit-backdrop-filter: saturate(140%) blur(16px);
+  border-bottom: 1px solid var(--bd);
 }
 
 /* ---------- 按钮 ---------- */
@@ -670,12 +762,12 @@ img {
 .btn-danger {
   background: transparent;
   color: var(--err);
-  border-color: rgba(206, 95, 102, 0.45);
+  border-color: var(--err-line);
 }
 
 .btn-sm {
-  height: 32px;
-  min-height: 32px;
+  height: var(--touch-secondary);
+  min-height: var(--touch-secondary);
   padding: 0 12px;
   font-size: var(--fs-footnote);
   border-radius: var(--r-s);
@@ -743,8 +835,8 @@ img {
 
 /* ---------- 分段 chip ---------- */
 .chip {
-  height: 32px;
-  min-height: 32px;
+  height: var(--touch-secondary);
+  min-height: var(--touch-secondary);
   padding: 0 12px;
   border-radius: var(--r-s);
   background: transparent;
@@ -764,7 +856,7 @@ img {
 }
 .chip.active {
   background: var(--ac-dim);
-  border-color: rgba(227, 179, 65, 0.5);
+  border-color: var(--ac-line);
   color: var(--verd);
   font-weight: 600;
 }
@@ -788,15 +880,15 @@ img {
   letter-spacing: 0;
 }
 .badge-cnsub {
-  background: rgba(227, 179, 65, 0.2);
-  color: var(--verd);
+  background: var(--info-dim);
+  color: var(--info);
 }
 .badge-uncensored {
-  background: rgba(224, 164, 88, 0.2);
+  background: var(--lamp-dim);
   color: var(--lamp);
 }
 .badge-crack {
-  background: rgba(156, 143, 214, 0.2);
+  background: var(--purple-dim);
   color: var(--purple);
 }
 .badge-new {
@@ -807,14 +899,14 @@ img {
   background: var(--bg-3);
   color: var(--tx-3);
 }
-/* 状态徽标：可用 / 警告（之前只有个别面板自己定义，全局补上） */
+/* 状态徽标：可用 / 警告（语义令牌随主题切换，不写死深色 rgba） */
 .badge-ok {
   color: var(--ok);
-  background: rgba(48, 209, 88, 0.14);
+  background: var(--ok-dim);
 }
 .badge-warn {
-  color: var(--warn, #ff9f0a);
-  background: rgba(255, 159, 10, 0.14);
+  color: var(--warn);
+  background: var(--warn-dim);
 }
 
 /* ---------- 空态：给下一步动作 ---------- */
@@ -973,15 +1065,15 @@ img {
 }
 .toast.ok,
 .toast.success {
-  border-color: rgba(124, 191, 142, 0.45);
+  border-color: var(--ok-line);
   color: var(--ok);
 }
 .toast.err {
-  border-color: rgba(206, 95, 102, 0.5);
+  border-color: var(--err-line);
   color: var(--err);
 }
 .toast.warn {
-  border-color: rgba(224, 164, 88, 0.45);
+  border-color: var(--warn-line);
   color: var(--warn);
 }
 
@@ -1010,8 +1102,11 @@ img {
    移动端过渡：只动 transform / opacity，尊重「减少动态效果」
    ============================================================================ */
 @media (prefers-reduced-motion: no-preference) {
-  /* 栏目切换：整块视图淡入上浮（进场一次性动画，不依赖 rAF） */
-  .app-main.is-swapping > .view {
+  /* 栏目切换：整块视图淡入上浮（进场一次性动画，不依赖 rAF）。
+     直接子元素兜底：KeepAlive 下的视图根节点即使没挂 .view 类（演员/订阅）
+     也吃同一条动画，节奏一致。 */
+  .app-main.is-swapping > .view,
+  .app-main.is-swapping > :not(.sr-only) {
     animation: view-in var(--t-fast) var(--ease) both;
   }
 
@@ -1037,8 +1132,9 @@ img {
     animation: lb-pop-out var(--t-mid) var(--ease-ios) both;
   }
 
-  /* 设置全屏页：淡入 + 卡片轻微上浮；关闭原路退回 */
-  .settings-sheet-enter .sheet-card,
+  /* 设置全屏页：卡片轻微上浮；关闭原路退回
+     （打开动画由 .sheet-full:not(.settings-sheet-leave) 承担，
+      不再保留从未挂载的 .settings-sheet-enter 选择器） */
   .sheet-full:not(.settings-sheet-leave) .sheet-card {
     animation: settings-card-in var(--t-mid) var(--ease-ios) both;
   }
@@ -1232,6 +1328,11 @@ img {
    ============================================================================ */
 
 @media (min-width: 768px) {
+  :root {
+    --main-pad: 20px;
+    --view-pad: 36px; /* 20px 主区留白 + 16px 视图留白 */
+  }
+
   .app {
     flex-direction: row;
   }
@@ -1275,7 +1376,6 @@ img {
 
   .app-main {
     padding-bottom: 24px;
-    padding-inline: 20px;
   }
   .topbar {
     padding-inline: 20px;
@@ -1318,6 +1418,11 @@ img {
    ============================================================================ */
 
 @media (min-width: 1024px) {
+  :root {
+    --main-pad: 28px;
+    --view-pad: 44px; /* 28px 主区留白 + 16px 视图留白 */
+  }
+
   .tabbar {
     width: 208px;
     padding: 16px 12px;
@@ -1342,7 +1447,6 @@ img {
   }
 
   .app-main {
-    padding-inline: 28px;
     max-width: var(--content-max);
     width: 100%;
     margin: 0 auto;
@@ -1409,12 +1513,35 @@ img {
   }
 }
 
+/* 高对比：按主题分别给暖调高对比值（与纸面/绒幕同一色温，不用冷灰）。
+   选择器与主题块同优先级且声明在后，浅色/深色都能覆盖生效。 */
 @media (prefers-contrast: more) {
-  :root {
-    --tx-3: #a9b2b7;
-    --tx-4: #8d969b;
-    --bd: rgba(233, 228, 217, 0.28);
-    --bd-2: rgba(233, 228, 217, 0.45);
+  :root,
+  :root[data-theme='dark'] {
+    --tx-3: #d6d0c6;
+    --tx-4: #b8b0a5;
+    --bd: rgba(245, 243, 240, 0.3);
+    --bd-2: rgba(245, 243, 240, 0.5);
+    --ac-dim-strong: rgba(227, 179, 65, 0.7);
+    --ac-line: rgba(227, 179, 65, 0.75);
+  }
+  :root[data-theme='light'] {
+    --tx-3: #3a352f;
+    --tx-4: #514b44;
+    --bd: rgba(28, 25, 23, 0.3);
+    --bd-2: rgba(28, 25, 23, 0.5);
+    --ac-dim-strong: rgba(138, 106, 30, 0.7);
+    --ac-line: rgba(138, 106, 30, 0.75);
+  }
+}
+@media (prefers-contrast: more) and (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) {
+    --tx-3: #3a352f;
+    --tx-4: #514b44;
+    --bd: rgba(28, 25, 23, 0.3);
+    --bd-2: rgba(28, 25, 23, 0.5);
+    --ac-dim-strong: rgba(138, 106, 30, 0.7);
+    --ac-line: rgba(138, 106, 30, 0.75);
   }
 }
 

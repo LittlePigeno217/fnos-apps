@@ -7,13 +7,17 @@
  */
 import { computed, ref } from 'vue'
 import { dlMeta, dlDisabled } from '../dlState'
-import { mediaUrl } from '../api'
+import { imgUrl } from '../api'
 
 const props = defineProps({
   movie: { type: Object, required: true },
   showBadges: { type: Boolean, default: true },
   /** 是否显示下载按钮（发现页/搜索页传 true） */
   showDownload: { type: Boolean, default: false },
+  /** 首屏前几张传 true：不懒加载，避免 WebView 首屏迟迟不出图 */
+  eager: { type: Boolean, default: false },
+  /** 首屏第一张传 true：fetchpriority=high */
+  priority: { type: Boolean, default: false },
   /**
    * 下载状态，与广场页同一套语义（见 dlState.js）：
    *   '' | completed | paused | deleted | downloading | busy | done | nodl
@@ -27,7 +31,7 @@ const imgFailed = ref(false)
 const imgLoaded = ref(false)
 
 const number = computed(() => props.movie.number || '')
-const cover = computed(() => mediaUrl(props.movie.cover || props.movie.thumb || ''))
+const cover = computed(() => imgUrl(props.movie.cover || props.movie.thumb || ''))
 const title = computed(
   () => props.movie.title_zh || props.movie.title || props.movie.origin_title || '',
 )
@@ -46,61 +50,75 @@ const dlOff = computed(() => dlDisabled(props.dlState))
 </script>
 
 <template>
-  <article class="pcard">
-    <button class="pcard-hit" type="button" @click="emit('tap', movie)">
-      <span class="pcard-cover">
-        <img
-          v-if="hasImg"
-          :src="cover"
-          :alt="number || title"
-          referrerpolicy="no-referrer"
-          loading="lazy"
-          decoding="async"
-          :class="{ loaded: imgLoaded }"
-          @load="imgLoaded = true"
-          @error="imgFailed = true"
-        />
-        <span v-else class="pcard-noimg">{{ number || '无封面' }}</span>
-
-        <!-- 左上角标 -->
-        <span v-if="showBadges" class="pcard-badges">
-          <span v-if="cnsub" class="badge badge-cnsub">中字</span>
-          <span v-if="isUncensored" class="badge badge-uncensored">无码</span>
-          <span v-if="crack" class="badge badge-crack">{{ crack }}</span>
-        </span>
-
-        <!-- 右上 NEW -->
-        <span v-if="isNew" class="pcard-new">NEW</span>
-
-        <!-- 底部信息浮层：标题 / 番号+时长 / 下载（与广场海报同款融合式） -->
-        <span class="pcard-foot">
-          <span v-if="title" class="pcard-foot-title clamp-2">{{ title }}</span>
-          <span class="pcard-foot-row">
-            <span class="pcard-num">{{ number }}<template v-if="duration"> · {{ duration }}分钟</template></span>
-            <button
-              v-if="showDownload"
-              class="pcard-dl pcard-dl-icon"
-              :class="'tone-' + (dl.tone || 'idle')"
-              :disabled="dlOff"
-              :title="dl.hint"
-              :aria-label="dl.hint || '下载'"
-              @click.stop="emit('download', movie)"
-            >
-              <span v-if="dlState === 'busy'" class="pcard-dl-spin" />
-              <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke-linecap="round" stroke-linejoin="round" />
-                <path d="M4 17v3h16v-3" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-            </button>
-          </span>
+  <!--
+    整卡点击层与下载按钮是同级 <button>，不能嵌套（HTML 规范禁止按钮里再放按钮，
+    读屏与键盘焦点会不可预测）。点击层铺满整卡（z-index:1），下载按钮绝对定位右下（z-index:3）。
+  -->
+  <article class="pcard" :class="{ 'has-dl': showDownload }">
+    <button
+      class="pcard-hit"
+      type="button"
+      :aria-label="`查看 ${number || title || '详情'}`"
+      @click="emit('tap', movie)"
+    >
+      <!-- 底部信息浮层：标题 / 番号+时长 -->
+      <span class="pcard-foot">
+        <span v-if="title" class="pcard-foot-title clamp-2">{{ title }}</span>
+        <span class="pcard-foot-row">
+          <span class="pcard-num">{{ number }}<template v-if="duration"> · {{ duration }}分钟</template></span>
         </span>
       </span>
+    </button>
+
+    <div class="pcard-cover">
+      <img
+        v-if="hasImg"
+        :src="cover"
+        :alt="number || title"
+        referrerpolicy="no-referrer"
+        :loading="eager ? 'eager' : 'lazy'"
+        :fetchpriority="priority ? 'high' : null"
+        decoding="async"
+        :class="{ loaded: imgLoaded }"
+        @load="imgLoaded = true"
+        @error="imgFailed = true"
+      />
+      <span v-else class="pcard-noimg">{{ number || '无封面' }}</span>
+
+      <!-- 左上角标 -->
+      <span v-if="showBadges" class="pcard-badges">
+        <span v-if="cnsub" class="badge badge-cnsub">中字</span>
+        <span v-if="isUncensored" class="badge badge-uncensored">无码</span>
+        <span v-if="crack" class="badge badge-crack">{{ crack }}</span>
+      </span>
+
+      <!-- 右上 NEW -->
+      <span v-if="isNew" class="pcard-new">NEW</span>
+    </div>
+
+    <!-- 下载按钮：同级按钮，不再需要 @click.stop -->
+    <button
+      v-if="showDownload"
+      class="pcard-dl pcard-dl-icon"
+      type="button"
+      :class="'tone-' + (dl.tone || 'idle')"
+      :disabled="dlOff"
+      :title="dl.hint"
+      :aria-label="dl.hint || '下载'"
+      @click="emit('download', movie)"
+    >
+      <span v-if="dlState === 'busy'" class="pcard-dl-spin" />
+      <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M4 17v3h16v-3" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
     </button>
   </article>
 </template>
 
 <style scoped>
 .pcard {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -112,20 +130,34 @@ const dlOff = computed(() => dlDisabled(props.dlState))
   box-shadow: var(--sh-1);
 }
 
+/* 整卡点击层：铺满卡片，作为独立按钮盖在封面上 */
 .pcard-hit {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
   display: block;
   width: 100%;
   padding: 0;
-  min-height: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  font: inherit;
+  color: inherit;
   text-align: left;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
-.pcard-hit:active .pcard-cover {
+.pcard-hit:focus-visible {
+  outline: 2px solid var(--verd);
+  outline-offset: -2px;
+}
+.pcard-hit:active ~ .pcard-cover {
   opacity: 0.86;
 }
 
 .pcard-cover {
   position: relative;
+  z-index: 1;
   display: block;
   /* 377/538 竖版：图源是 DVD 封套展开图，贴右裁切取右半边封面
    * （居中会切在折痕上，看到「半张封底 + 半张封面」）
@@ -198,7 +230,10 @@ const dlOff = computed(() => dlDisabled(props.dlState))
   flex-direction: column;
   gap: 2px;
   background: linear-gradient(to top, rgba(6, 8, 10, 0.94) 30%, transparent);
-  pointer-events: none;
+}
+/* 有下载按钮时给右侧留出按钮位，避免番号被压住 */
+.pcard.has-dl .pcard-foot {
+  padding-right: 42px;
 }
 /* 融合式标题：白字压在海报渐变上（与广场 pt-num 同语言） */
 .pcard-foot-title {
@@ -206,17 +241,12 @@ const dlOff = computed(() => dlDisabled(props.dlState))
   line-height: 1.35;
   color: #fff;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
-  pointer-events: none;
 }
 .pcard-foot-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-}
-/* 下载按钮在浮层里要可点：仅按钮放开 pointer-events */
-.pcard-foot .pcard-dl {
-  pointer-events: auto;
 }
 
 .pcard-num {
@@ -234,8 +264,12 @@ const dlOff = computed(() => dlDisabled(props.dlState))
 
 
 
-/* 下载按钮：小胶囊，状态用色，动作不用色 */
+/* 下载按钮：小胶囊，状态用色，动作不用色；绝对定位在卡片右下角 */
 .pcard-dl {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  z-index: 3;
   padding: 3px 9px;
   font-size: var(--fs-caption2);
   font-weight: 600;
@@ -256,6 +290,10 @@ const dlOff = computed(() => dlDisabled(props.dlState))
 .pcard-dl:active:not(:disabled) {
   opacity: 0.7;
 }
+.pcard-dl:focus-visible {
+  outline: 2px solid var(--verd);
+  outline-offset: 2px;
+}
 
 .pcard-dl-icon {
   min-width: 28px;
@@ -273,6 +311,7 @@ const dlOff = computed(() => dlDisabled(props.dlState))
 }
 @media (pointer: coarse) {
   .pcard-dl-icon { min-width: var(--touch-min); min-height: var(--touch-min); width: var(--touch-min); }
+  .pcard.has-dl .pcard-foot { padding-right: calc(var(--touch-min) + 14px); }
 }
 .pcard-dl.tone-ok {
   border-color: rgba(124, 191, 142, 0.5);
@@ -315,24 +354,6 @@ const dlOff = computed(() => dlDisabled(props.dlState))
 @media (prefers-reduced-motion: reduce) {
   .pcard-dl-spin {
     animation-duration: 2s;
-  }
-}
-
-/* 触屏命中区 ≥44px：视觉保持小胶囊，用透明伪元素向外扩展点击区，
-   不影响卡片排版（伪元素 absolute，不占文档流）。 */
-@media (pointer: coarse) {
-  .pcard-dl {
-    position: relative;
-  }
-  .pcard-dl::after {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    width: 100%;
-    min-width: 44px;
-    height: 44px;
-    transform: translate(-50%, -50%);
   }
 }
 </style>

@@ -6,6 +6,7 @@ trim-cli 凭据不外泄、热更拒绝降级。
 
 import json
 import os
+import re
 import stat
 from pathlib import Path
 import unittest
@@ -50,8 +51,8 @@ class RouteDedupTests(unittest.TestCase):
         self.assertIn(("POST", "/api/javdb/cache/clean"), self.pairs)
         self.assertNotIn(("POST", "/api/javdb/cache/clean"), [])
 
-    def test_scrape_run_removed_from_compat(self):
-        self.assertNotIn(("POST", "/api/scrape/run"), self.pairs)
+    def test_scrape_run_defined_once_in_compat(self):
+        self.assertEqual(self.pairs.count(("POST", "/api/scrape/run")), 1)
 
 
 class AuthTokenSourceTests(TempDirMixin):
@@ -365,7 +366,8 @@ class SettingsViewPolishTests(unittest.TestCase):
     def test_empty_summaries_show_real_state(self):
         src = (Path(__file__).resolve().parents[2] / "frontend/src/views/SettingsView.vue").read_text(encoding="utf-8")
         self.assertIn("proxy: proxyCfg.value.url ? '已配置' : '未配置'", src)
-        self.assertIn("translate: translateCfg.value.enabled ? '已开启' : '未配置'", src)
+        self.assertIn("translateCfg.value.has_api_key", src)
+        self.assertIn("'已关闭'", src)
         self.assertIn("cache: '可用'", src)
 
     def test_panels_tone_by_real_config(self):
@@ -463,7 +465,7 @@ class SettingsSheetTouchTests(unittest.TestCase):
         """剧照灯箱地址也要补 /app/teaching 前缀，否则点开加载失败。"""
         base = Path(__file__).resolve().parents[2] / "frontend/src/components"
         src = (base / "DetailSheet.vue").read_text(encoding="utf-8")
-        self.assertIn("if (u) list.push(mediaUrl(u))", src)
+        self.assertRegex(src, r"if \(u\) list\.push\((?:imgUrl|mediaUrl)\(u\)\)")
         self.assertNotIn("if (u) list.push(u)", src)
 
     def test_sticky_filter_scrolls_as_one_row(self):
@@ -927,18 +929,226 @@ class MobileBackNavigationTests(unittest.TestCase):
         """所有海报/头像的 <img src> 都经本地代理，才能吃到 /api/img 缓存。"""
         root = Path(__file__).resolve().parents[2] / "frontend/src"
         checks = {
-            "components/PosterCard.vue": ["mediaUrl(props.movie.cover"],
-            "components/DetailSheet.vue": ["mediaUrl(detail.value?.cover", "if (u) list.push(mediaUrl(u))"],
-            "views/PtSquareView.vue": ["mediaUrl(coverOf(g))"],
-            "views/SubsView.vue": ["mediaUrl(coverOf(c))"],
-            "views/DownloadsView.vue": ["mediaUrl(it.thumb)"],
-            "views/ActorsView.vue": ["mediaUrl(a?.avatar", "mediaUrl(m.cover"],
-            "components/TorrentDetail.vue": ["mediaUrl(t.cover_hint)"],
+            "components/PosterCard.vue": [r"(?:imgUrl|mediaUrl)\(props\.movie\.cover"],
+            "components/DetailSheet.vue": [
+                r"(?:imgUrl|mediaUrl)\(detail\.value\?\.cover",
+                r"list\.push\((?:imgUrl|mediaUrl)\(u\)\)",
+            ],
+            "views/PtSquareView.vue": [r"(?:imgUrl|mediaUrl)\(coverOf\(g\)\)"],
+            "views/SubsView.vue": [r"(?:imgUrl|mediaUrl)\(coverOf\(c\)\)"],
+            "views/DownloadsView.vue": [r"(?:imgUrl|mediaUrl)\(it\.thumb\)"],
+            "views/ActorsView.vue": [
+                r"(?:imgUrl|mediaUrl)\(a\?\.avatar",
+                r"(?:imgUrl|mediaUrl)\(m\.cover",
+            ],
+            "components/TorrentDetail.vue": [r"(?:imgUrl|mediaUrl)\(t\.cover_hint\)"],
         }
-        for name, needles in checks.items():
+        for name, patterns in checks.items():
             src = (root / name).read_text(encoding="utf-8")
-            for needle in needles:
-                self.assertIn(needle, src, f"{name} 缺少 {needle}")
+            for pat in patterns:
+                self.assertRegex(src, pat, f"{name} 缺少 {pat}")
+
+
+class FrontendDesignAuditTests(unittest.TestCase):
+    """前端审计回归：主题令牌完整、字号下限、图片代理入口、触控与布局令牌。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = Path(__file__).resolve().parents[2] / "frontend/src"
+        cls.css = (cls.root / "styles/app.css").read_text(encoding="utf-8")
+        cls.api_js = (cls.root / "api.js").read_text(encoding="utf-8")
+
+    @staticmethod
+    def _tokens(block: str) -> dict:
+        out = {}
+        for name, value in re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", block):
+            out[name] = " ".join(value.split())
+        return out
+
+    def _light_blocks(self):
+        system = re.search(
+            r"@media \(prefers-color-scheme: light\)\s*\{\s*"
+            r":root:not\(\[data-theme='dark'\]\)\s*\{(.*?)\n  \}\s*\}",
+            self.css,
+            re.S,
+        )
+        manual = re.search(r":root\[data-theme='light'\]\s*\{(.*?)\n\}", self.css, re.S)
+        self.assertIsNotNone(system, "缺少系统浅色令牌块")
+        self.assertIsNotNone(manual, "缺少手动浅色令牌块")
+        return self._tokens(system.group(1)), self._tokens(manual.group(1))
+
+    # ---- P1-7：浅色主题令牌缺口与硬编码深色 rgba ----
+    def test_light_theme_token_blocks_match(self):
+        system, manual = self._light_blocks()
+        self.assertEqual(set(system), set(manual))
+        self.assertEqual(system, manual)
+        for name in ("--ac-dim-strong", "--ac-line", "--ok-line", "--err-line",
+                     "--warn-line", "--ok-dim", "--warn-dim", "--err-dim", "--info"):
+            self.assertIn(name, manual)
+
+    def test_dark_theme_defines_line_and_info_tokens(self):
+        dark = self._tokens(re.search(r":root\s*\{(.*?)\n\}", self.css, re.S).group(1))
+        for name in ("--ac-dim-strong", "--ac-line", "--ok-line", "--err-line",
+                     "--warn-line", "--ok-dim", "--warn-dim", "--err-dim",
+                     "--purple-dim", "--lamp-dim", "--info", "--info-dim"):
+            self.assertIn(name, dark)
+
+    def test_no_hardcoded_dark_rgba_outside_tokens(self):
+        stripped = re.sub(r"--[\w-]+\s*:[^;]+;", "", self.css)
+        for literal in ("rgba(227, 179, 65", "rgba(206, 95, 102", "rgba(48, 209, 88",
+                        "rgba(255, 159, 10", "rgba(224, 164, 88", "rgba(156, 143, 214",
+                        "rgba(124, 191, 142"):
+            self.assertNotIn(literal, stripped)
+        self.assertIn("border-color: var(--ac-line)", self.css)
+        self.assertIn("border-color: var(--err-line)", self.css)
+
+    def test_high_contrast_matches_both_themes_warm(self):
+        idx = self.css.index("@media (prefers-contrast: more)")
+        block = self.css[idx:]
+        self.assertNotIn("#a9b2b7", self.css)
+        self.assertIn(":root[data-theme='light']", block[:900])
+        self.assertIn(
+            "@media (prefers-contrast: more) and (prefers-color-scheme: light)", self.css
+        )
+        tail = self.css[self.css.index("@media (prefers-contrast: more) and"):]
+        self.assertIn(":root:not([data-theme='dark'])", tail)
+        # 高对比块必须在浅色主题块之后，才能覆盖同优先级选择器
+        self.assertGreater(idx, self.css.index(":root[data-theme='light']"))
+
+    # ---- P1-11：字号不得低于 11px 令牌下限 ----
+    def test_no_hardcoded_font_below_caption2(self):
+        self.assertIn("--fs-caption2: 0.6875rem", self.css)
+        pat = re.compile(r"font-size\s*:\s*([0-9]*\.?[0-9]+)\s*(px|rem)\b")
+        bad = []
+        for p in sorted(list(self.root.rglob("*.vue")) + list(self.root.rglob("*.css"))):
+            text = p.read_text(encoding="utf-8")
+            for m in pat.finditer(text):
+                val = float(m.group(1))
+                px = val if m.group(2) == "px" else val * 16
+                if px < 11 - 1e-6:
+                    bad.append(f"{p.relative_to(self.root)}: {m.group(0)}")
+        self.assertEqual(bad, [], "字号低于 11px 下限，改用 var(--fs-caption2) 及以上令牌")
+
+    # ---- P1-12：状态徽标回归语义令牌，动作按钮保持纸白+墨字 ----
+    def test_status_badges_use_semantic_tokens(self):
+        def rule(sel):
+            m = re.search(re.escape(sel) + r"\s*\{([^}]*)\}", self.css)
+            self.assertIsNotNone(m, sel)
+            return m.group(1)
+
+        self.assertIn("var(--info)", rule(".badge-cnsub"))
+        self.assertIn("var(--info-dim)", rule(".badge-cnsub"))
+        self.assertIn("var(--ok-dim)", rule(".badge-ok"))
+        self.assertIn("var(--warn-dim)", rule(".badge-warn"))
+        self.assertIn("background: var(--paper)", rule(".btn-primary"))
+        self.assertIn("color: var(--ink)", rule(".btn-primary"))
+
+    # ---- P1-17：图片统一走 imgUrl()，外链经本地 /api/img 代理 ----
+    def test_img_url_routes_external_through_local_proxy(self):
+        self.assertIn("export function imgUrl(url)", self.api_js)
+        start = self.api_js.index("export function imgUrl(url)")
+        end = self.api_js.index("export function mediaUrl(url)")
+        block = self.api_js[start:end]
+        self.assertIn("imgProxyUrl(raw)", block)
+        self.assertIn(r"/^https?:\/\//i.test(raw)", block)
+        self.assertIn("data:", block)
+        self.assertIn("blob:", block)
+        self.assertIn("startsWith(APP_PREFIX + '/')", block)
+        self.assertIn("startsWith('/api/')", block)
+        self.assertNotIn("外链 http(s) 与 data: 原样返回", self.api_js)
+        # mediaUrl 委托给 imgUrl，旧调用点也不会把外链原样透传
+        media = self.api_js[end:self.api_js.index("const TOKEN_KEY")]
+        self.assertIn("return imgUrl(url)", media)
+
+    def test_img_proxy_does_not_double_wrap(self):
+        start = self.api_js.index("export function imgProxyUrl(url)")
+        end = self.api_js.index("export function imgUrl(url)")
+        block = self.api_js[start:end]
+        self.assertIn("startsWith(APP_PREFIX + '/api/img')", block)
+        self.assertIn("startsWith('/api/img')", block)
+
+    def test_img_tags_do_not_use_media_url_or_raw_external(self):
+        img_re = re.compile(r"<img\b[^>]*>", re.S | re.I)
+        bad = []
+        for p in sorted(self.root.rglob("*.vue")):
+            text = p.read_text(encoding="utf-8")
+            if "<template>" not in text:
+                continue
+            tmpl = text.split("<template>", 1)[1].rsplit("</template>", 1)[0]
+            for tag in img_re.findall(tmpl):
+                m = re.search(r':src\s*=\s*"([^"]*)"', tag)
+                if not m:
+                    continue
+                expr = m.group(1)
+                if "mediaUrl(" in expr or (
+                    "imgUrl(" not in expr and re.search(r"https?://", expr)
+                ):
+                    bad.append(f"{p.relative_to(self.root)}: {expr}")
+        self.assertEqual(
+            bad, [], "模板 <img :src> 不得直接调用 mediaUrl() 或裸外链，统一走 imgUrl()"
+        )
+
+    # ---- P1-18：触控基线令牌 ----
+    def test_touch_target_tokens_and_coarse_rules(self):
+        self.assertIn("--touch-min: 44px", self.css)
+        self.assertIn("--touch-secondary: 32px", self.css)
+        self.assertIn("height: var(--touch-secondary)", self.css)
+        self.assertGreaterEqual(self.css.count("@media (pointer: coarse)"), 2)
+        coarse = self.css[self.css.index("@media (pointer: coarse)"):]
+        self.assertIn("min-height: var(--touch-min)", coarse)
+
+    # ---- P2-2 / P2-3：统一网格与吸顶栏令牌 ----
+    def test_archive_grid_and_sticky_bar_share_breakpoints(self):
+        self.assertIn(".archive-grid {", self.css)
+        self.assertIn("repeat(4, minmax(0, 1fr))", self.css)
+        self.assertIn("repeat(5, minmax(0, 1fr))", self.css)
+        self.assertIn("--view-pad: 16px", self.css)
+        self.assertIn("--view-pad: 36px", self.css)
+        self.assertIn("--view-pad: 44px", self.css)
+        self.assertIn(".sticky-bar {", self.css)
+        sticky = self.css[self.css.index(".sticky-bar {"):]
+        self.assertIn("top: var(--safe-t)", sticky[:200])
+        self.assertIn("margin-inline: calc(-1 * var(--view-pad))", sticky[:300])
+
+    # ---- P2-5：栏目切换覆盖全部视图根节点；清理未使用选择器 ----
+    def test_view_swap_covers_all_view_roots_and_removes_dead_selector(self):
+        self.assertIn(".app-main.is-swapping > :not(.sr-only)", self.css)
+        self.assertNotIn(".settings-sheet-enter .sheet-card", self.css)
+        self.assertNotIn("\n  .settings-sheet-enter", self.css)
+
+    # ---- P2-21：番号字体补齐 Linux 回退 ----
+    def test_font_code_has_linux_fallbacks(self):
+        block = self.css[self.css.index("--font-code:"):self.css.index("/* ---------- 字阶")]
+        for font in ("'Noto Sans Mono'", "'DejaVu Sans Condensed'",
+                     "'Liberation Sans Narrow'", "monospace"):
+            self.assertIn(font, block)
+
+
+class ReleaseNotesUiTests(unittest.TestCase):
+    def setUp(self):
+        src = Path(__file__).parents[2] / "frontend" / "src"
+        self.dialog = (src / "components" / "UpdateNotesDialog.vue").read_text(encoding="utf-8")
+        self.app = (src / "App.vue").read_text(encoding="utf-8")
+        self.api = (src / "api.js").read_text(encoding="utf-8")
+
+    def test_notes_render_as_plain_text_only(self):
+        for bad in (r'v-html\s*=', r'innerHTML\s*=', r'\bmarked\(', r'markdown-it'):
+            self.assertIsNone(re.search(bad, self.dialog))
+        self.assertIn("{{ it.text }}", self.dialog)
+        template = self.dialog[self.dialog.index("<template>"):self.dialog.index("</template>")]
+        self.assertIsNone(re.search(r'<Transition[\s>]', template))
+
+    def test_whats_new_dialog_is_mounted(self):
+        self.assertIn("<UpdateNotesDialog", self.app)
+        self.assertIn('mode="whats-new"', self.app)
+        self.assertIn("@close=\"closeWhatsNew\"", self.app)
+        self.assertIn(".seenVersion", self.app)
+        self.assertIn("fromCharCode(116, 101, 97, 99, 104, 105, 110, 103)", self.app)
+        self.assertNotIn("debugWhatsNew", self.app)
+
+    def test_applied_notes_api_exists(self):
+        self.assertIn("updateAppliedNotes", self.api)
+        self.assertIn("/update/applied-notes", self.api)
 
 
 if __name__ == "__main__":

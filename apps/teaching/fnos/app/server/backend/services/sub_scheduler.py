@@ -59,6 +59,22 @@ MAX_INTERVAL = 86400 * 7     # 最长 7 天
 #: 50 条 ≈ 12KB/订阅；20 个订阅约 240KB，SQLite 单行上限 1GB 完全够
 MAX_SNAPSHOT = 50
 
+_ERR_MSG_HINTS = (
+    "失败", "异常", "错误", "未配置", "无法", "不支持", "缺少",
+    "超时", "timeout", "无响应", "HTTP 4", "HTTP 5", "拒绝", "解析失败",
+)
+
+
+def _is_error_message(msg: str) -> bool:
+    """判断搜索提示语是不是失败信息（成功提示统一带「命中/未命中」）。"""
+    text = str(msg or "").strip()
+    if not text:
+        return False
+    if "命中" in text:
+        return False
+    low = text.lower()
+    return any(k.lower() in low for k in _ERR_MSG_HINTS)
+
 
 def get_conf(db: Any) -> Dict[str, Any]:
     """读调度配置，缺字段用默认值补齐并夹到合法区间。"""
@@ -128,7 +144,8 @@ class SubScheduler:
         self._searcher = searcher
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
-        self._lock = threading.Lock()
+        # RLock：check_once / check_sub 串行，避免手动检查与定时检查并发写同一条订阅
+        self._lock = threading.RLock()
         self._last_run: str = ""
         self._last_result: Dict[str, Any] = {}
 
@@ -139,56 +156,68 @@ class SubScheduler:
         跑一轮检查。返回 {checked, hit, new, skipped, errors}。
 
         force=True 时忽略 enabled 开关（用户点「立即检查全部」走这条路）。
+        整轮持锁：与手动单条检查串行，避免同一条订阅被并发写快照。
         """
-        conf = get_conf(self._db)
-        if not conf.get("enabled") and not force:
-            return {"checked": 0, "hit": 0, "new": 0, "skipped": 0, "errors": 0,
-                    "reason": "订阅检查未启用"}
+        with self._lock:
+            conf = get_conf(self._db)
+            if not conf.get("enabled") and not force:
+                return {"checked": 0, "hit": 0, "new": 0, "skipped": 0, "errors": 0,
+                        "reason": "订阅检查未启用"}
 
-        subs = self._db.list_auto_subs()
-        if not subs:
-            return {"checked": 0, "hit": 0, "new": 0, "skipped": 0, "errors": 0,
-                    "reason": "没有开启检查的订阅"}
+            subs = self._db.list_auto_subs()
+            if not subs:
+                return {"checked": 0, "hit": 0, "new": 0, "skipped": 0, "errors": 0,
+                        "reason": "没有开启检查的订阅"}
 
-        limit = int(conf.get("max_per_round") or 5)
-        todo = subs[:limit]
+            limit = int(conf.get("max_per_round") or 5)
+            todo = subs[:limit]
 
-        stats = {"checked": 0, "hit": 0, "new": 0, "skipped": 0, "errors": 0}
+            stats = {"checked": 0, "hit": 0, "new": 0, "skipped": 0, "errors": 0}
 
-        for sub in todo:
-            sid = str(sub.get("id") or "")
-            kw = str(sub.get("keyword") or "").strip()
-            if not sid or not kw:
-                stats["skipped"] += 1
-                continue
+            for sub in todo:
+                sid = str(sub.get("id") or "")
+                kw = str(sub.get("keyword") or "").strip()
+                if not sid or not kw:
+                    stats["skipped"] += 1
+                    continue
 
-            try:
-                result = self._check_one(sub)
-            except Exception as e:
-                logger.warning("[订阅] 检查 %s 异常（跳过）：%s", kw, e)
-                stats["errors"] += 1
-                continue
+                try:
+                    result = self._check_one(sub)
+                except Exception as e:
+                    logger.warning("[订阅] 检查 %s 异常（跳过）：%s", kw, e)
+                    stats["errors"] += 1
+                    continue
 
-            stats["checked"] += 1
-            if result.get("total"):
-                stats["hit"] += 1
-            if result.get("new"):
-                stats["new"] += 1
-                logger.info(
-                    "[订阅] %s 发现 %d 条新资源", kw, len(result.get("new_ids") or [])
-                )
+                if not result.get("ok"):
+                    # 搜索失败/站点全挂：不写台账，保留上次快照与去重基线
+                    logger.warning(
+                        "[订阅] %s 检查失败（保留上次快照）：%s",
+                        kw, result.get("error") or "搜索失败",
+                    )
+                    stats["errors"] += 1
+                    continue
 
-        import datetime
+                stats["checked"] += 1
+                if result.get("total"):
+                    stats["hit"] += 1
+                if result.get("new"):
+                    stats["new"] += 1
+                    logger.info(
+                        "[订阅] %s 发现 %d 条新资源", kw, len(result.get("new_ids") or [])
+                    )
 
-        self._last_run = datetime.datetime.now().isoformat(timespec="seconds")
-        self._last_result = {**stats, "at": self._last_run}
-        return stats
+            import datetime
+
+            self._last_run = datetime.datetime.now().isoformat(timespec="seconds")
+            self._last_result = {**stats, "at": self._last_run}
+            return stats
 
     def _check_one(self, sub: Dict[str, Any]) -> Dict[str, Any]:
         """
-        检查单个订阅。
+        检查单个订阅（调用方需持有 self._lock）。
 
-        返回 {total, new, new_ids}。new 为本轮相比上次新增的 torrent_id 列表。
+        返回 {ok, total, new, new_ids, first, snapshot}。
+        搜索失败时返回 ok=False，不 touch_sub，保留原快照与 ids。
         """
         sid = str(sub.get("id"))
         kw = str(sub.get("keyword") or "").strip()
@@ -199,8 +228,31 @@ class SubScheduler:
         from ..core import rule_defaults
 
         rule = rule_defaults.normalize_rule(self._db.kv_get("rule"))
-        data = self._searcher.search(kw, rule=rule)
+        data = self._searcher.search(kw, rule=rule) or {}
+
+        def _fail(err: str) -> Dict[str, Any]:
+            return {
+                "ok": False,
+                "error": str(err or "搜索失败"),
+                "total": 0,
+                "new": [],
+                "new_ids": [],
+                "first": False,
+                "snapshot": 0,
+            }
+
+        if not data.get("ok"):
+            return _fail(data.get("error") or "搜索失败")
+
         rows: List[Dict[str, Any]] = list(data.get("items") or [])
+        messages = [str(m) for m in (data.get("messages") or []) if str(m).strip()]
+
+        # 兼容旧搜索实现：ok 为真但所有提示都是失败信息且无结果，不能清空快照。
+        if not rows and messages and all(_is_error_message(m) for m in messages):
+            return _fail("搜索站点均失败：" + "；".join(messages)[:200])
+        if not rows and data.get("degraded"):
+            return _fail("搜索部分失败且无结果，保留上次快照")
+
         total = int(data.get("total") or len(rows) or 0)
 
         # 本轮的种子 ID 集合
@@ -210,14 +262,26 @@ class SubScheduler:
             if tid and tid not in cur_ids:
                 cur_ids.append(tid)
 
+        # 读最新行：上次结果和 check_count 以库里为准，避免调用方传入旧 dict。
+        fresh = None
+        try:
+            fresh = self._db.query_one("SELECT * FROM sub WHERE id = ?", (sid,))
+        except Exception:
+            fresh = None
+        cur_sub = dict(fresh) if fresh else dict(sub)
+
         # 上次的集合（payload_json 兼容老格式纯数组 / 新格式 {ids, items}）
-        payload = self._db.get_sub_payload(sub)
+        payload = self._db.get_sub_payload(cur_sub)
         prev_ids = payload.get("ids") or []
         prev_set = set(prev_ids)
         new_ids = [t for t in cur_ids if t not in prev_set]
 
-        # 首次检查（prev 为空）不算「新」—— 否则一加订阅就报全是新的
-        is_first = not prev_ids
+        # 首次检查不能只看 prev_ids 是否为空 —— 上次成功检查结果是 0 条时
+        # prev_ids 同样为空，再成功检查会把全部命中误当首次基线。
+        # check_count 只在成功检查时由 touch_sub 累加；老数据里已有 ids 也算检查过。
+        check_count = int(cur_sub.get("check_count") or 0)
+        initialized = bool(payload.get("initialized"))
+        is_first = (not initialized) and check_count == 0 and not prev_ids
 
         # 保存快照（卡片渲染要番号/标题/封面，光存 ID 画不出来）
         snapshot = self._snapshot(rows)
@@ -231,12 +295,62 @@ class SubScheduler:
         )
 
         return {
+            "ok": True,
             "total": total,
             "new": (new_ids if not is_first else []),
             "new_ids": (new_ids if not is_first else []),
             "first": is_first,
             "snapshot": len(snapshot),
         }
+
+    def check_sub(self, sub_id: str) -> Dict[str, Any]:
+        """手动检查单条订阅（入口持锁，记录到 status 的 last_run/last_result）。"""
+        import datetime
+
+        sid = str(sub_id or "").strip()
+        with self._lock:
+            row = self._db.query_one("SELECT * FROM sub WHERE id = ?", (sid,))
+            if not row:
+                return {
+                    "ok": False,
+                    "error": "订阅不存在",
+                    "total": 0,
+                    "new": [],
+                    "new_ids": [],
+                    "first": False,
+                    "snapshot": 0,
+                }
+            kw = str(row.get("keyword") or "").strip()
+            try:
+                res = self._check_one(dict(row))
+            except Exception as e:
+                logger.warning("[订阅] 检查 %s 异常：%s", kw, e)
+                res = {
+                    "ok": False,
+                    "error": str(e),
+                    "total": 0,
+                    "new": [],
+                    "new_ids": [],
+                    "first": False,
+                    "snapshot": 0,
+                }
+
+            now = datetime.datetime.now().isoformat(timespec="seconds")
+            ok = bool(res.get("ok"))
+            stats: Dict[str, Any] = {
+                "checked": 1 if ok else 0,
+                "hit": 1 if ok and res.get("total") else 0,
+                "new": 1 if ok and res.get("new_ids") else 0,
+                "skipped": 0,
+                "errors": 0 if ok else 1,
+                "single": sid,
+                "at": now,
+            }
+            if not ok:
+                stats["error"] = res.get("error") or "检查失败"
+            self._last_run = now
+            self._last_result = stats
+            return res
 
     @staticmethod
     def _snapshot(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

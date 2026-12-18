@@ -306,10 +306,13 @@ class ScrapeMonitor:
             "sync": sync_info,
             "tasks": len(rows),
             "skipped_done": 0,
+            "skipped_failed": 0,
+            "skipped_retry_wait": 0,
             "no_hash": 0,
             "no_file": 0,
             "processed": 0,
             "failed": 0,
+            "partial": 0,
             "results": [],
         }
 
@@ -336,6 +339,17 @@ class ScrapeMonitor:
             if not force and key in self._done:
                 stats["skipped_done"] += 1
                 continue
+
+            # 失败/未归档按次数上限与退避时间重试，避免源站故障时每轮重复打外部源
+            prev = self._state.get(key) or {}
+            if not force and prev.get("state") in ("failed", "partial"):
+                if int(prev.get("attempts") or 0) >= MAX_ATTEMPTS:
+                    stats["skipped_failed"] += 1
+                    continue
+                next_at = float(prev.get("next_retry_at") or 0)
+                if next_at and time.time() < next_at:
+                    stats["skipped_retry_wait"] += 1
+                    continue
 
             if not h:
                 stats["no_hash"] += 1
@@ -393,7 +407,8 @@ class ScrapeMonitor:
                 raw_code = meta["code"] or ""
                 code = scrape.extract_code(raw_code) or scrape.extract_code(video.name) or raw_code
                 prev = self._state.get(key) or {}
-                attempts = int(prev.get("attempts") or 0) + 1
+                # 手动强制重刮时重置重试计数，让失败退避重新开始
+                attempts = 1 if force else int(prev.get("attempts") or 0) + 1
 
                 try:
                     res = loop.run_until_complete(
@@ -416,6 +431,8 @@ class ScrapeMonitor:
                         "archived_to": res.get("archived_to", ""),
                         "archive_mode": res.get("archive_mode", ""),
                         "actors": res.get("actors", ""),
+                        "next_retry_at": 0,
+                        "exhausted": False,
                     }
                     self._done.add(key)
                     logger.info(
@@ -425,19 +442,33 @@ class ScrapeMonitor:
                         f" {res.get('archived_to') or ''}"
                     )
                 else:
-                    stats["failed"] += 1
+                    partial = bool(res.get("partial"))
+                    state = "partial" if partial else "failed"
+                    exhausted = attempts >= MAX_ATTEMPTS
+                    if partial:
+                        stats["partial"] += 1
+                    else:
+                        stats["failed"] += 1
                     self._state[key] = {
-                        "state": "failed",
+                        "state": state,
                         "at": time.time(),
                         "attempts": attempts,
                         "code": res.get("code") or code,
                         "error": res.get("error", ""),
                         "title": meta["title"],
                         "path": str(video),
+                        "next_retry_at": 0 if exhausted else time.time() + RETRY_AFTER,
+                        "exhausted": exhausted,
                     }
-                    # 失败不加入 _done，下轮会重试
+                    # 失败/未归档不加入 _done：退避到期后重试，达到上限停止自动重试
                     logger.warning(
-                        f"[刮削] ✗ {code or video.name}：{res.get('error')}"
+                        f"[刮削] {'未归档' if partial else '✗'} {code or video.name}："
+                        f"{res.get('error')}"
+                        + (
+                            f"（已尝试 {attempts} 次，达到上限，停止自动重试）"
+                            if exhausted
+                            else ""
+                        )
                     )
 
                 stats["results"].append(res)
@@ -458,10 +489,11 @@ class ScrapeMonitor:
                 conf = scrape.get_conf()
                 if conf.get("enabled"):
                     res = self.scan_once()
-                    if res.get("processed") or res.get("failed"):
+                    if res.get("processed") or res.get("failed") or res.get("partial"):
                         logger.info(
                             f"[刮削] 本轮：台账 {res.get('tasks', 0)} 个已完成任务，"
-                            f"刮削 {res.get('processed', 0)}，失败 {res.get('failed', 0)}"
+                            f"刮削 {res.get('processed', 0)}，未归档 {res.get('partial', 0)}，"
+                            f"失败 {res.get('failed', 0)}"
                         )
             except Exception:
                 logger.exception("[刮削] 巡检异常")
@@ -496,6 +528,7 @@ class ScrapeMonitor:
         conf = scrape.get_conf()
         done = sum(1 for v in self._state.values() if v.get("state") == "done")
         failed = sum(1 for v in self._state.values() if v.get("state") == "failed")
+        partial = sum(1 for v in self._state.values() if v.get("state") == "partial")
 
         # 台账里已完成但还没刮的数量（给用户看「还有多少待刮」）
         pending = 0
@@ -514,6 +547,7 @@ class ScrapeMonitor:
             "running": bool(self._thread and self._thread.is_alive()),
             "done": done,
             "failed": failed,
+            "partial": partial,
             "pending": pending,
             "last_run": self.last_run,
             "recent": self.recent(20),

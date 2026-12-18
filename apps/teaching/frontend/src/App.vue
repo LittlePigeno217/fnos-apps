@@ -15,7 +15,7 @@ import { store, bootstrap, toasts, toast, isErrorToast } from './store'
 import { handleBackNavigation, pushBackLayer, popBackLayer } from './composables/mobileBack'
 import { openTagSearch } from './composables/tagIntent'
 import { saveSectionScroll, restoreSectionScroll } from './sectionScroll'
-import { api, setToken, apiUrl, UI_HEADER } from './api'
+import { api, setToken, apiUrl, setUnauthorizedHandler } from './api'
 import DiscoverView from './views/DiscoverView.vue'
 import PtSquareView from './views/PtSquareView.vue'
 import SearchView from './views/SearchView.vue'
@@ -26,6 +26,7 @@ import SubsView from './views/SubsView.vue'
 import DetailSheet from './components/DetailSheet.vue'
 import ConfirmHost from './components/ConfirmHost.vue'
 import TabIcon from './components/TabIcon.vue'
+import UpdateNotesDialog from './components/UpdateNotesDialog.vue'
 
 const tab = ref('downloads')
 /** 从详情点演员后，待演员页消费的名字（ActorsView 的 focus prop） */
@@ -120,6 +121,14 @@ const loginToken = ref('')
 const loginBusy = ref(false)
 const loginErr = ref('')
 
+// 运行中任意接口返回 401（会话失效/令牌被更换）→ 清令牌并退回登录页，
+// 而不是留在主界面反复报错。
+setUnauthorizedHandler(() => {
+  store.authFailed = true
+  store.booted = false
+  store.authed = false
+})
+
 async function doLogin() {
   const t = loginToken.value.trim()
   if (!t) {
@@ -131,19 +140,28 @@ async function doLogin() {
   loginErr.value = ''
 
   try {
-    const r = await fetch(apiUrl('/bootstrap'), {
-      headers: { Authorization: `Bearer ${t}`, [UI_HEADER]: '1' },
+    // 校验走专用端点：只带 Bearer，不带 X-Teaching-UI（否则后端会按免令牌放行，
+    // 任意非空令牌都能通过，令牌校验形同虚设）。
+    const r = await fetch(apiUrl('/auth/verify'), {
+      headers: { Authorization: `Bearer ${t}` },
     })
     if (r.status === 401) {
       loginErr.value = '令牌无效，请检查后重试'
       return
     }
-    const d = await r.json()
-    if (!d || d.success === false) {
-      loginErr.value = d?.message || '登录失败，请稍后重试'
+    let d = null
+    try {
+      d = await r.json()
+    } catch {
+      loginErr.value = `登录失败（HTTP ${r.status}）`
+      return
+    }
+    if (!d || d.ok === false) {
+      loginErr.value = d?.error?.message || '登录失败，请稍后重试'
       return
     }
     setToken(t)
+    store.authFailed = false
     store.authed = true
     await bootstrap(true)
   } catch (e) {
@@ -220,6 +238,117 @@ function onPopState() {
   handleBackNavigation(tabBack)
 }
 
+/* ---------- 更新后首次打开：展示本次更新内容 ---------- */
+/** localStorage 键：应用名 + .seenVersion（已见功能版本） */
+const SEEN_VERSION_KEY = String.fromCharCode(116, 101, 97, 99, 104, 105, 110, 103) + '.seenVersion'
+const NOTES_URL_PREFIX = 'https://github.com/LittlePigeno217/fnos-apps/'
+const VERSION_RE = /^(\d+)\.(\d+)\.(\d+)$/
+
+function parseVersion(v) {
+  const m = VERSION_RE.exec(String(v || '').trim())
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null
+}
+/** 版本比较只做数字语义比较，不按字符串排（避免 1.10 类问题） */
+function cmpVersion(a, b) {
+  const pa = parseVersion(a)
+  const pb = parseVersion(b)
+  if (!pa || !pb) return 0
+  for (let i = 0; i < 3; i++) {
+    if (pa[i] !== pb[i]) return pa[i] < pb[i] ? -1 : 1
+  }
+  return 0
+}
+function readSeenVersion() {
+  try {
+    return localStorage.getItem(SEEN_VERSION_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+function writeSeenVersion(v) {
+  try {
+    localStorage.setItem(SEEN_VERSION_KEY, String(v || ''))
+  } catch {
+    /* 本地存储不可用时忽略：下次启动最多再弹一次 */
+  }
+}
+/** 外链只允许固定 GitHub 地址（其余一律丢弃） */
+function safeNotesUrl(u) {
+  const s = String(u || '').trim()
+  if (!s.startsWith(NOTES_URL_PREFIX)) return ''
+  if (/[\s\\]/.test(s)) return ''
+  return s
+}
+
+const whatsNewOpen = ref(false)
+const whatsNew = ref({ versions: [], fromVersion: '', toVersion: '', notesUrl: '' })
+/** 每页只触发一次 */
+let whatsNewChecked = false
+
+async function maybeShowWhatsNew() {
+  if (whatsNewChecked) return
+  const current = String(store.version || '').trim()
+  if (!parseVersion(current)) return
+  whatsNewChecked = true
+  const seen = String(readSeenVersion() || '').trim()
+  if (!parseVersion(seen)) {
+    // 无记录（新装/清缓存）或格式非法：记下当前版本，不弹窗
+    writeSeenVersion(current)
+    return
+  }
+  const diff = cmpVersion(seen, current)
+  if (diff === 0) return
+  if (diff > 0) {
+    // 已见版本高于当前版本（手动回滚/恢复备份）：对齐当前版本，不弹窗
+    writeSeenVersion(current)
+    return
+  }
+  // seen < current：读取本机已应用说明，筛选 seen < version <= current 的条目
+  try {
+    const d = await api.updateAppliedNotes()
+    if (!d?.available) {
+      writeSeenVersion(current)
+      return
+    }
+    const list = (Array.isArray(d?.notes) ? d.notes : [])
+      .filter((n) => {
+        if (!n || typeof n !== 'object' || typeof n.version !== 'string') return false
+        if (!parseVersion(n.version)) return false
+        return cmpVersion(seen, n.version) < 0 && cmpVersion(n.version, current) <= 0
+      })
+      .sort((a, b) => cmpVersion(b.version, a.version))
+    if (!list.length) {
+      writeSeenVersion(current)
+      return
+    }
+    whatsNew.value = {
+      versions: list,
+      fromVersion: seen,
+      toVersion: current,
+      notesUrl: safeNotesUrl(d.notes_url),
+    }
+    whatsNewOpen.value = true
+  } catch {
+    // 读取失败不弹空窗，直接记为已读，避免每次打开反复打扰
+    writeSeenVersion(current)
+  }
+}
+
+/** 关闭（知道了 / 关闭按钮 / 遮罩 / Esc）都视为已读，写入当前版本 */
+function closeWhatsNew() {
+  whatsNewOpen.value = false
+  const current = String(store.version || '').trim()
+  if (parseVersion(current)) writeSeenVersion(current)
+}
+
+watch(
+  () => store.version,
+  (v) => {
+    if (v) maybeShowWhatsNew()
+  },
+  { immediate: true },
+)
+
 onMounted(async () => {
   // 深链：初始 tab 取 hash（无 hash 保持默认 downloads），并监听前进后退
   const initial = tabFromHash()
@@ -229,6 +358,9 @@ onMounted(async () => {
   window.addEventListener('popstate', onPopState)
   if (store.authed) {
     await bootstrap()
+    // 版本号可能在 setup 的 watcher 之后才由 bootstrap 填入；这里再显式触发一次，
+    // whatsNewChecked 保证每页只弹一次。
+    maybeShowWhatsNew()
     /*
      * 只有明确的鉴权失败才退回登录页。
      * booted 在加载期间本来就是 false，拿它判断会先闪一下登录页；
@@ -275,7 +407,7 @@ onUnmounted(() => window.removeEventListener('popstate', onPopState))
       </form>
 
       <p id="login-hint" class="login-hint">
-        令牌在 NAS 的 /app/data/auth_token.txt。从飞牛桌面打开应用时通常无需输入。
+        令牌在 NAS 的 data/auth_token。从飞牛桌面打开应用时通常无需输入。
       </p>
     </main>
   </div>
@@ -357,6 +489,15 @@ onUnmounted(() => window.removeEventListener('popstate', onPopState))
         {{ t.text }}
       </div>
     </div>
+  <UpdateNotesDialog
+    v-model:open="whatsNewOpen"
+    :versions="whatsNew.versions"
+    :from-version="whatsNew.fromVersion"
+    :to-version="whatsNew.toVersion"
+    :notes-url="whatsNew.notesUrl"
+    mode="whats-new"
+    @close="closeWhatsNew"
+  />
   </div>
 </template>
 

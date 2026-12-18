@@ -403,11 +403,17 @@ def _cache_set(key: str, data: bytes, ctype: str) -> None:
 #
 # 改成按番号分目录，一眼能看出是什么：
 #
-#   <CACHE_ROOT>/images/SSIS-001/poster.jpg      封面（3:4 竖版）
-#   <CACHE_ROOT>/images/SSIS-001/fanart.jpg      剧照（样品图第一张）
-#   <CACHE_ROOT>/images/SSIS-001/sample-1.jpg    样品图
-#   <CACHE_ROOT>/images/SSIS-001/long.jpg        长缩略图
-#   <CACHE_ROOT>/images/SSIS-001/<sha1>.jpg      无番号兜底（演员头像等）
+#   <CACHE_ROOT>/images/SSIS-001/poster.<url短hash>.jpg      封面（3:4 竖版）
+#   <CACHE_ROOT>/images/SSIS-001/fanart.<url短hash>.jpg      剧照（样品图第一张）
+#   <CACHE_ROOT>/images/SSIS-001/sample-1.<url短hash>.jpg    样品图
+#   <CACHE_ROOT>/images/SSIS-001/sample-1-large.<url短hash>.jpg 大图
+#   <CACHE_ROOT>/images/SSIS-001/long.<url短hash>.jpg        长缩略图
+#   <CACHE_ROOT>/images/SSIS-001/<sha1>.jpg               无番号兜底（演员头像等）
+#
+# ⚠️ 2026-12-18 P1-4：带 slot 的文件名必须拼 URL 短哈希 ——
+#   之前只按 number+slot 命名，同一番号换了源地址（或 poster/thumb 共用一个
+#   slot）会直接命中旧文件，24 小时内一直返回错图。短哈希后不同源地址落到
+#   不同文件；读取时按全部已知扩展名探测，WebP/PNG/GIF 写入后也能读回。
 #
 # CACHE_ROOT 默认 /cache（compose 挂到 /vol1/1000/Docker缓存/avhelper-standalone）。
 # 放在 Docker 配置目录之外，是为了让它能被单独清理/迁移，
@@ -431,6 +437,9 @@ _EXT_BY_CTYPE = {
     "image/webp": ".webp",
     "image/gif": ".gif",
 }
+
+#: 读取磁盘缓存时按这些扩展名逐个探测（_disk_set 会按真实类型写不同后缀）
+_EXT_VALUES = tuple(dict.fromkeys(_EXT_BY_CTYPE.values()))
 
 #: 番号清洗：只留字母数字和连字符，避免路径穿越和非法字符
 _RE_NUMBER_SAFE = re.compile(r"[^A-Za-z0-9\-]")
@@ -500,31 +509,48 @@ def _sha1_dir(key: str) -> str:
 ACTOR_PREFIX = "actor:"
 
 
+def _disk_tag(key: str) -> str:
+    """
+    URL 缓存键的短标签（前 8 位）。
+
+    key 正常是 URL 的 sha1 十六进制串；万一调用方传了别的字符串，
+    再哈希一次保证仍是稳定的 8 位十六进制，避免文件名里出现非法字符。
+    """
+    k = str(key or "").strip()
+    if not k:
+        return ""
+    if re.fullmatch(r"[0-9a-fA-F]{40}", k):
+        return k[:8].lower()
+    return hashlib.sha1(k.encode("utf-8")).hexdigest()[:8]
+
+
 def _resolve_target(number: str, slot: str, key: str, ctype: str) -> Optional[Tuple[str, str]]:
     """
     把 (number, slot, key) 解析成 (目录名, 文件名)。返回 None 表示只能走 sha1 兜底。
 
-    规则：
-      番号 SSIS-001 + slot poster  → (SSIS-001, poster.jpg)
-      演员 actor:三上悠亜 + avatar → (actors/三上悠亜, avatar.jpg)
-      只有番号没 slot             → (<番号>, <sha1>.jpg)
+    规则（⚠️ 2026-12-18 P1-4：slot 文件名拼 URL 短哈希，防止同 slot 不同源串图）：
+      番号 SSIS-001 + slot poster  → (SSIS-001, poster.<key8>.jpg)
+      演员 actor:三上悠亜 + avatar → (actors/三上悠亜, avatar.<key8>.jpg)
+      只有番号没 slot             → (<番号>, <完整sha1>.jpg)（本身就按 URL 区分）
       都没有                      → sha1 分桶
     """
     raw = str(number or "").strip()
     ext = _EXT_BY_CTYPE.get(ctype or "image/jpeg", ".jpg")
+    tag = _disk_tag(key)
+    suffix = ("." + tag) if tag else ""
 
-    # ---- 演员头像：actors/<名字>/avatar.jpg ----
+    # ---- 演员头像：actors/<名字>/avatar.<key8>.jpg ----
     if raw.lower().startswith(ACTOR_PREFIX):
         nm = safe_actor(raw[len(ACTOR_PREFIX):])
         if not nm:
             return None
-        return ("actors/" + nm, (slot or "avatar") + ext)
+        return ("actors/" + nm, (slot or "avatar") + suffix + ext)
 
     # ---- 番号 ----
     num = safe_number(raw)
     if num:
         if slot:
-            return (num, slot + ext)
+            return (num, slot + suffix + ext)
         return (num, key + ext)
 
     return None
@@ -537,7 +563,7 @@ def _disk_path(key: str, ctype: str = "", number: str = "", slot: str = "") -> O
     :param key:    URL 的 sha1（无番号时的文件名）
     :param ctype:  给了就带对应扩展名；不给则由读取方逐个试
     :param number: 番号（有则用番号做目录名并直接用固定文件名）
-    :param slot:   poster / fanart / long / sample-1 等用途名
+    :param slot:   poster / thumb / fanart / long / sample-1 等用途名
     """
     root = cache_root()
     if root is None:
@@ -551,6 +577,30 @@ def _disk_path(key: str, ctype: str = "", number: str = "", slot: str = "") -> O
     return None
 
 
+def _disk_candidates(root: Path, key: str, number: str = "", slot: str = ""):
+    """
+    依次产出 (候选文件路径, 扩展名)。
+
+    番号/演员目录模式下按 _EXT_BY_CTYPE 的全部扩展名探测 ——
+    之前固定拼 .jpg，图床返回 WebP/PNG/GIF 时 _disk_set 写进了 .webp，
+    _disk_get 却只找 .jpg，写进去的图永远读不回来。
+    没番号时退回 sha1 分桶，规则相同。
+    """
+    hit = _resolve_target(number, slot, key, "image/jpeg")
+    if hit:
+        d, fname = hit
+        base = fname[:-len(".jpg")] if fname.endswith(".jpg") else fname
+        for ext in _EXT_VALUES:
+            yield root / d / (base + ext), ext
+        return
+
+    sub = root / _sha1_dir(key)
+    if not sub.is_dir():
+        return
+    for ext in _EXT_VALUES:
+        yield sub / (key + ext), ext
+
+
 def _disk_get(key: str, number: str = "", slot: str = "") -> Optional[Tuple[bytes, str]]:
     """
     读磁盘缓存。命中返回 (data, ctype)，否则 None。
@@ -560,32 +610,14 @@ def _disk_get(key: str, number: str = "", slot: str = "") -> Optional[Tuple[byte
 
     ⚠️ 2026-12-15：解析规则统一交给 _resolve_target，
        这样番号目录、演员目录、sha1 兜底三种情况只有一份逻辑。
+    ⚠️ 2026-12-18 P1-4：按全部已知扩展名探测，非 JPEG 也能读回。
     """
     root = cache_root()
     if root is None:
         return None
     now = time.time()
 
-    hit = _resolve_target(number, slot, key, "")
-    if hit:
-        f = root / hit[0] / hit[1]
-        try:
-            st = f.stat()
-            if now - st.st_mtime <= DISK_TTL:
-                data = f.read_bytes()
-                if data:
-                    mt = media_type(data)
-                    return data, mt if mt != "application/octet-stream" else "image/jpeg"
-        except OSError:
-            pass
-        return None
-
-    # 没有番号/演员名 → 只在 sha1 分桶里找
-    sub = root / _sha1_dir(key)
-    if not sub.is_dir():
-        return None
-    for ext in _EXT_BY_CTYPE.values():
-        f = sub / (key + ext)
+    for f, _ext in _disk_candidates(root, key, number, slot):
         try:
             st = f.stat()
         except OSError:
@@ -600,6 +632,38 @@ def _disk_get(key: str, number: str = "", slot: str = "") -> Optional[Tuple[byte
             mt = media_type(data)
             return data, mt if mt != "application/octet-stream" else "image/jpeg"
     return None
+
+
+def etag_for(url: str, number: str = "", slot: str = "") -> str:
+    """
+    图片的 ETag：由 URL + 番号 + slot + 磁盘缓存写入状态（大小/mtime）算出来。
+
+    ⚠️ 2026-12-18 P1-4：之前只按 URL 算 ETag ——
+      · 同一源地址被 poster/thumb 两个 slot 使用时 ETag 撞在一起；
+      · 同一 URL 的缓存换图/重新取图后 ETag 不变，浏览器带旧 If-None-Match
+        永远收到 304，拿不到新图（超过 max-age 也一样）。
+    把 number/slot 和缓存文件写入状态一起算进去，缓存内容一变 ETag 就变。
+    过期缓存（超过 DISK_TTL）不参与计算，避免 304 把过期副本继续续命。
+    """
+    key = _cache_key(url)
+    state = ""
+    try:
+        root = cache_root()
+    except Exception:
+        root = None
+    if root is not None:
+        now = time.time()
+        for f, ext in _disk_candidates(root, key, number, slot):
+            try:
+                st = f.stat()
+            except OSError:
+                continue
+            if now - st.st_mtime > DISK_TTL:
+                continue
+            state = f"{ext}:{st.st_size}:{st.st_mtime_ns}"
+            break
+    raw = f"{url}\n{number}\n{slot}\n{state}"
+    return '"' + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16] + '"'
 
 
 #: 缓存目录/文件的属主（PUID:PGID，和 compose 保持一致）
@@ -647,6 +711,19 @@ def _disk_set(key: str, data: bytes, ctype: str, number: str = "", slot: str = "
         tmp = target.with_suffix(target.suffix + ".tmp")
         tmp.write_bytes(data)
         tmp.replace(target)
+        # 同一 URL 的旧文件可能是另一种扩展名（图床改了返回格式）：
+        # 删掉兄弟扩展名，避免读取时按探测顺序撞回旧图。
+        try:
+            for ext in _EXT_VALUES:
+                if ext == target.suffix.lower():
+                    continue
+                alt = target.with_suffix(ext)
+                try:
+                    alt.unlink()
+                except OSError:
+                    pass
+        except Exception:
+            pass
         _fix_mode(target)
     except Exception:
         _disk_warn_until[0] = time.time() + 300

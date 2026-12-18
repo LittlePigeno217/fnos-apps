@@ -2,49 +2,43 @@
 /**
  * 设置首页 — 分组入口 + 运行状态摘要。
  *
- * 设计要求：
- *   1. 右侧摘要必须是**真实有用的信息**，不是「3 项设置」这种废话。
- *   2. 分组入口的摘要回答「这一组现在是什么状态」。
- *   3. 首页顶部给一条总览：下载统计 + JavDB 登录态。
+ * 设计说明：设置总览已改为 views/SettingsView.vue 的平铺直达页，
+ * 本组件不再被引用；保留仅作历史兼容，摘要/状态灯复用 SettingsView
+ * 导出的 usePanelSummary()，不再另抄一套。
  */
 import { computed } from 'vue'
 import { GROUPS } from './meta'
 import { store } from '../store'
+import { usePanelSummary } from '../views/SettingsView.vue'
 
 const emit = defineEmits(['open-group'])
 
 /**
- * 每个分组右侧的状态摘要 —— 一眼看出这组配好了没。
+ * 分组摘要/状态灯 —— 复用 SettingsView 导出的唯一实现（usePanelSummary），
+ * 不再另维护一套分组摘要规则。
  */
-const groupSummary = computed(() => {
-  const sites = store.sites || []
-  const siteCount = sites.length
-  const siteUsable = sites.filter((s) => s.available || s.has_apikey || s.has_cookie).length
-  const dlCount = (store.downloaders || []).length
+const { summary: panelSummary, tone: panelTone } = usePanelSummary()
 
+const groupSummary = computed(() => ({
+  'g-download': panelSummary.value.rule,
+  'g-source': panelSummary.value.sites,
+  'g-system': panelSummary.value.general,
+}))
+
+const groupTone = computed(() => {
+  const pick = (keys) => {
+    const vals = keys.map((k) => panelTone.value[k])
+    if (vals.includes('err')) return 'err'
+    if (vals.includes('warn')) return 'warn'
+    if (vals.includes('ok')) return 'ok'
+    return 'idle'
+  }
   return {
-    download: [
-      store.rule?.res === 'only4k' ? '仅4K' : store.rule?.res || '—',
-      `种${store.rule?.minSeeders ?? 0}+`,
-      store.rule?.trigger === 'auto' ? '自动下单' : '待确认',
-    ].join(' · '),
-
-    source: siteCount ? `${siteCount} 个站点 · ${siteUsable} 可用` : '未配置站点',
-
-    system: store.javdb?.auth?.ok
-      ? 'JavDB 已登录'
-      : store.javdb?.available
-        ? 'JavDB 未登录'
-        : 'JavDB 离线',
+    'g-download': pick(['rule', 'downloader']),
+    'g-source': pick(['sites', 'bt', 'proxy']),
+    'g-system': pick(['general', 'translate', 'cache']),
   }
 })
-
-/** 分组状态灯：正常/警告/未配置 */
-const groupTone = computed(() => ({
-  download: store.rule?.res ? 'ok' : 'idle',
-  source: (store.sites || []).length ? 'ok' : 'warn',
-  system: store.javdb?.auth?.ok ? 'ok' : 'warn',
-}))
 
 /** 顶部总览 */
 const overview = computed(() => {
@@ -172,7 +166,7 @@ const banText = computed(() => {
   color: var(--ok);
 }
 .ov-javdb.is-off {
-  color: var(--warn, #ff9f0a);
+  color: var(--lamp);
 }
 
 /* 分组 */
@@ -217,8 +211,11 @@ const banText = computed(() => {
 .tone-ok {
   background: var(--ok);
 }
+.tone-err {
+  background: var(--err);
+}
 .tone-warn {
-  background: var(--warn, #ff9f0a);
+  background: var(--lamp);
 }
 .tone-idle {
   background: var(--tx-4);

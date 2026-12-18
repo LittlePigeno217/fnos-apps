@@ -105,7 +105,7 @@ function submit(t) {
 </script>
 
 <template>
-  <Sheet :model-value="modelValue" @update:model-value="close">
+  <Sheet :model-value="modelValue" label="选择资源" @update:model-value="close">
     <template #head>
       <span class="pk-title">选择资源</span>
     </template>
@@ -230,8 +230,8 @@ function submit(t) {
 }
 .pk-tag {
   padding: 1px 6px;
-  font-size: 10px;
-  border-radius: 4px;
+  font-size: var(--fs-caption2);
+  border-radius: var(--r-s);
   background: var(--bg-3);
   color: var(--tx-3);
 }
@@ -252,36 +252,57 @@ function submit(t) {
   margin-top: 2px;
 }
 
+/* 动作按钮：纸白填充 + 墨色字（金色只留给选中态） */
 .pk-btn {
   flex: none;
-  min-width: 58px;
-  min-height: 34px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 7px;
-  background: var(--ac);
-  color: #fff;
+  min-width: 64px;
+  min-height: var(--touch-secondary);
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-m);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: inherit;
   font-size: var(--fs-caption1);
-  font-weight: 600;
+  font-weight: 650;
   cursor: pointer;
+}
+.pk-btn:focus-visible {
+  outline: 2px solid var(--verd);
+  outline-offset: 2px;
 }
 .pk-btn:disabled {
   cursor: default;
   opacity: 0.62;
 }
 .pk-btn.is-done {
-  background: var(--ok);
+  background: var(--ok-dim);
+  color: var(--ok);
+  border-color: var(--ok-line);
 }
 
 .pk-spin {
   display: inline-block;
   width: 10px;
   height: 10px;
-  margin-right: 4px;
-  border: 1.6px solid rgba(255, 255, 255, 0.4);
-  border-top-color: #fff;
+  border: 1.6px solid currentColor;
+  border-top-color: transparent;
   border-radius: 50%;
   animation: pk-rot 0.7s linear infinite;
+}
+@media (pointer: coarse) {
+  .pk-btn {
+    min-height: var(--touch-min);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pk-spin {
+    animation-duration: 2s;
+  }
 }
 @keyframes pk-rot {
   to {

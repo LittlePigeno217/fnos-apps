@@ -100,7 +100,7 @@ onMounted(load)
       <select v-model="source" class="sel" aria-label="日志来源">
         <option v-for="s in sources" :key="s" :value="s">{{ sourceLabel(s) }}</option>
       </select>
-      <input v-model="q" class="inp search" type="search" placeholder="搜索日志内容" />
+      <input v-model="q" class="inp search" type="search" placeholder="搜索日志内容" aria-label="搜索日志内容" />
       <button class="btn btn-sm btn-ghost" :disabled="loading" @click="load">
         {{ loading ? '读取中' : '刷新' }}
       </button>
@@ -113,7 +113,10 @@ onMounted(load)
       显示 {{ filtered.length }} / {{ lines.length }} 条 · 最新在最后
     </div>
 
-    <div v-if="error" class="errbar">{{ error }} · <button @click="load">重试</button></div>
+    <div v-if="error" class="errbar">
+      <span>{{ error }}</span>
+      <button class="btn btn-sm btn-ghost" @click="load">重试</button>
+    </div>
     <div v-else-if="loading && !lines.length" class="empty">读取中…</div>
     <div v-else-if="!lines.length" class="empty">还没有日志</div>
     <div v-else-if="!filtered.length" class="empty">没有匹配的日志（当前筛选条件）</div>
@@ -163,6 +166,13 @@ onMounted(load)
   border: 1px solid var(--bd); background: var(--bg-2);
   color: var(--tx-1); font-size: var(--fs-caption1);
 }
+.sel:focus, .inp:focus {
+  border-color: var(--verd);
+}
+.sel:focus-visible, .inp:focus-visible {
+  outline: 2px solid var(--verd);
+  outline-offset: 2px;
+}
 .search { flex: 1 1 140px; min-width: 120px; }
 .count { padding: 0 2px 8px; font-size: var(--fs-caption2); color: var(--tx-4); }
 
@@ -193,12 +203,11 @@ onMounted(load)
   scrollbar-width: thin;
 }
 
-.empty, .errbar {
+/* 空态本地留白；错误条直接复用全局 .errbar（朱色语义 + flex 布局 + .btn 重试按钮） */
+.empty {
   padding: 28px 12px; text-align: center;
   font-size: var(--fs-footnote); color: var(--tx-4);
 }
-.errbar { color: var(--err); }
-.errbar button { color: var(--ac); text-decoration: underline; }
 
 @media (max-width: 560px) {
   .log-line { grid-template-columns: auto 52px 1fr; gap: 5px; }

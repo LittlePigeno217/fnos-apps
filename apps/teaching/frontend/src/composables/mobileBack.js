@@ -7,6 +7,8 @@
  * 做法：弹层打开时往 history 压一条同 URL 记录；系统返回时先关栈顶弹层，
  * 弹层自己关闭时再把这条多余记录退掉。这样"返回"永远是逐层回退，不会越级。
  */
+import { watch } from 'vue'
+
 const layers = []
 let seq = 0
 
@@ -27,6 +29,28 @@ export function popBackLayer(id) {
   if (i < 0) return
   layers.splice(i, 1)
   if (history.state?.teachingBackLayer === id) history.back()
+}
+
+/**
+ * 把页面内的弹层开关（ref<boolean>）接入系统返回层：
+ * - 打开时压一层，系统返回先关弹层（默认把 ref 置 false，也可传 onBack 自定义）；
+ * - 弹层由页面按钮/遮罩关闭时退掉那条历史记录。
+ */
+export function useBackLayer(openRef, onBack) {
+  let layerId = null
+  watch(openRef, (open) => {
+    if (open && !layerId) {
+      layerId = pushBackLayer(() => {
+        layerId = null
+        if (onBack) onBack()
+        else openRef.value = false
+      })
+    } else if (!open && layerId) {
+      const id = layerId
+      layerId = null
+      popBackLayer(id)
+    }
+  })
 }
 
 /**

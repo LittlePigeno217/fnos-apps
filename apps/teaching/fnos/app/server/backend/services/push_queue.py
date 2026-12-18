@@ -137,6 +137,17 @@ class PushQueue:
         self._lock = threading.Lock()
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
+        # 按台账 key 的推送互斥：手动重试 / 巡检 / 首次推送线程可能同时打到同一条
+        self._key_locks: Dict[str, threading.Lock] = {}
+        self._key_locks_guard = threading.Lock()
+
+    def _key_lock(self, key: str) -> threading.Lock:
+        with self._key_locks_guard:
+            lock = self._key_locks.get(key)
+            if lock is None:
+                lock = threading.Lock()
+                self._key_locks[key] = lock
+            return lock
 
     # ------------------------------------------------------------------ 记账
 
@@ -227,7 +238,7 @@ class PushQueue:
                 if state in ("deleted", "error", "cancelled"):
                     self.db.execute(
                         "UPDATE downloads SET state='queued', attempts=0, "
-                        "failed_reason='', miss=0, hash='', "
+                        "failed_reason='', miss=0, hash='', last_progress=0, "
                         "last_try_at='', next_try_at='', updated_at=? WHERE key=?",
                         (_now(), key),
                     )
@@ -290,101 +301,124 @@ class PushQueue:
         return self._push_row(row, force=True)
 
     def _push_row(self, row: Dict[str, Any], force: bool = False) -> Dict[str, Any]:
-        """执行一次推送，并更新排队状态。"""
+        """执行一次推送，并更新排队状态。
+
+        按 key 加互斥锁并重新读库校验状态：同一台账行同一时刻只允许一个推送在跑，
+        且只允许 queued/pushing 行被推送；已完成/下载中/已删除的行不会被重复推送。
+        """
         key = str(row.get("key") or "")
-        attempts = int(row.get("attempts") or 0)
+        if not key:
+            return {"ok": False, "error": "缺少 key"}
 
-        if not force and attempts >= MAX_ATTEMPTS:
-            self.db.execute(
-                "UPDATE downloads SET state='failed', updated_at=? WHERE key=?",
-                (_now(), key),
-            )
-            return {"ok": False, "error": f"已尝试 {attempts} 次，放弃"}
+        with self._key_lock(key):
+            fresh = self.db.query_one("SELECT * FROM downloads WHERE key = ?", (key,))
+            if not fresh:
+                return {"ok": False, "error": "记录不存在"}
+            fresh = dict(fresh)
 
-        attempts += 1
-        self.db.execute(
-            "UPDATE downloads SET state='pushing', attempts=?, last_try_at=?, "
-            "updated_at=? WHERE key=?",
-            (attempts, _now(), _now(), key),
-        )
+            state = str(fresh.get("state") or "")
+            if state not in ("queued", "pushing"):
+                return {
+                    "ok": False,
+                    "skipped": True,
+                    "state": state,
+                    "error": f"当前状态（{state or '未知'}）不允许推送",
+                }
 
-        site_id = str(row.get("site_id") or "")
-        torrent_id = str(row.get("torrent_id") or "")
-        try:
-            res = self.downloader.download(
-                site_id=int(site_id) if site_id.isdigit() else site_id,
-                torrent_id=torrent_id,
-                title=str(row.get("title") or ""),
-                number=str(row.get("number") or ""),
-                size=int(row.get("size") or 0),
-            )
-        except Exception as e:  # 推送本身不能把巡检线程打挂
-            logger.warning(f"[推送队列] {key} 推送异常：{e}")
-            res = {"ok": False, "error": str(e)}
+            row = fresh
+            attempts = int(row.get("attempts") or 0)
 
-        # 「qB 拒绝：种子可能已存在」不是失败 —— 这正是我们想要的结果。
-        #
-        # 实测（2026-12-07）：同一颗种子二次推送时 qB 报这句，但 qB 里
-        # 明明有那颗种子（uploading）。原来判成失败 → 巡检每 5 分钟重推一次
-        # → 白白消耗站点下载额度（M-Team 同种子 10 次/天）。
-        #
-        # 判据：错误信息里含「已存在/重复/exists/already」，就当作成功。
-        err_lower = str((res or {}).get("error") or "").lower()
-        dup = (
-            "已存在" in err_lower
-            or "重复" in err_lower
-            or "exists" in err_lower
-            or "already" in err_lower
-        )
-
-        if (res and res.get("ok")) or dup:
-            self.db.execute(
-                "UPDATE downloads SET state='downloading', hash=?, failed_reason='', "
-                "next_try_at='', updated_at=? WHERE key=?",
-                (str(res.get("hash") or row.get("hash") or ""), _now(), key),
-            )
-            logger.info(
-                f"[推送队列] {key} {'已存在，视为成功' if dup else '已推送'}（第 {attempts} 次）"
-            )
-        else:
-            err = (res or {}).get("error") or "推送失败"
-
-            # ---------------------------------------------------------
-            # ⚠️ 2026-12-08：不可重试的错误直接判 failed，不进重试队列
-            # ---------------------------------------------------------
-            # 实测事故（SDMM-231）：取种超时后进队列重试，每次重试都要
-            # 重新换票 + 取种，而 M-Team 限制「同一种子每天最多下载 10 次」——
-            # 3 次重试就把当天额度烧掉 1/3，用户还没下成。
-            #
-            # 判据（两类）：
-            #   ① 额度类：站点明确说额度用完了 → 重试只会继续撞墙
-            #   ② 内容类：返回的不是种子（HTML/JSON/校验失败）→ 重试拿到的还是垃圾
-            #
-            # 对照 MP：它的 is_expiring_download_url + cache_invalid 也是这个思路 ——
-            # 短时凭证链接失败后不再重试，避免白白消耗站点额度。
-            # ---------------------------------------------------------
-            if _is_no_retry_error(err):
+            if not force and attempts >= MAX_ATTEMPTS:
                 self.db.execute(
-                    "UPDATE downloads SET state='failed', failed_reason=?, "
-                    "next_try_at='', updated_at=? WHERE key=?",
-                    (err[:300], _now(), key),
+                    "UPDATE downloads SET state='failed', updated_at=? WHERE key=?",
+                    (_now(), key),
                 )
-                logger.warning(
-                    f"[推送队列] {key} 第 {attempts} 次推送失败（不可重试，不再排队）：{err[:100]}"
+                return {"ok": False, "error": f"已尝试 {attempts} 次，放弃"}
+
+            attempts += 1
+            self.db.execute(
+                "UPDATE downloads SET state='pushing', attempts=?, last_try_at=?, "
+                "updated_at=? WHERE key=?",
+                (attempts, _now(), _now(), key),
+            )
+
+            site_id = str(row.get("site_id") or "")
+            torrent_id = str(row.get("torrent_id") or "")
+            try:
+                res = self.downloader.download(
+                    site_id=int(site_id) if site_id.isdigit() else site_id,
+                    torrent_id=torrent_id,
+                    title=str(row.get("title") or ""),
+                    number=str(row.get("number") or ""),
+                    size=int(row.get("size") or 0),
+                )
+            except Exception as e:  # 推送本身不能把巡检线程打挂
+                logger.warning(f"[推送队列] {key} 推送异常：{e}")
+                res = {"ok": False, "error": str(e)}
+
+            # 「qB 拒绝：种子可能已存在」不是失败 —— 这正是我们想要的结果。
+            #
+            # 实测（2026-12-07）：同一颗种子二次推送时 qB 报这句，但 qB 里
+            # 明明有那颗种子（uploading）。原来判成失败 → 巡检每 5 分钟重推一次
+            # → 白白消耗站点下载额度（M-Team 同种子 10 次/天）。
+            #
+            # 判据：错误信息里含「已存在/重复/exists/already」，就当作成功。
+            err_lower = str((res or {}).get("error") or "").lower()
+            dup = (
+                "已存在" in err_lower
+                or "重复" in err_lower
+                or "exists" in err_lower
+                or "already" in err_lower
+            )
+
+            if (res and res.get("ok")) or dup:
+                self.db.execute(
+                    "UPDATE downloads SET state='downloading', hash=?, miss=0, "
+                    "failed_reason='', next_try_at='', updated_at=? WHERE key=?",
+                    (str(res.get("hash") or row.get("hash") or ""), _now(), key),
+                )
+                logger.info(
+                    f"[推送队列] {key} {'已存在，视为成功' if dup else '已推送'}（第 {attempts} 次）"
                 )
             else:
-                # 502 场景下「报错」不代表没推上去。
-                # 所以这里不直接判 failed，留在 queued 等巡检去 qB 核实。
-                self.db.execute(
-                    "UPDATE downloads SET state='queued', failed_reason=?, "
-                    "next_try_at=?, updated_at=? WHERE key=?",
-                    (err[:300], _now(), _now(), key),
-                )
-                logger.warning(f"[推送队列] {key} 第 {attempts} 次推送失败：{err[:120]}")
+                err = (res or {}).get("error") or "推送失败"
 
-        out = {"ok": bool(res and res.get("ok")), "attempts": attempts}
-        out.update(res or {})
-        return out
+                # ---------------------------------------------------------
+                # ⚠️ 2026-12-08：不可重试的错误直接判 failed，不进重试队列
+                # ---------------------------------------------------------
+                # 实测事故（SDMM-231）：取种超时后进队列重试，每次重试都要
+                # 重新换票 + 取种，而 M-Team 限制「同一种子每天最多下载 10 次」——
+                # 3 次重试就把当天额度烧掉 1/3，用户还没下成。
+                #
+                # 判据（两类）：
+                #   ① 额度类：站点明确说额度用完了 → 重试只会继续撞墙
+                #   ② 内容类：返回的不是种子（HTML/JSON/校验失败）→ 重试拿到的还是垃圾
+                #
+                # 对照 MP：它的 is_expiring_download_url + cache_invalid 也是这个思路 ——
+                # 短时凭证链接失败后不再重试，避免白白消耗站点额度。
+                # ---------------------------------------------------------
+                if _is_no_retry_error(err):
+                    self.db.execute(
+                        "UPDATE downloads SET state='failed', failed_reason=?, "
+                        "next_try_at='', updated_at=? WHERE key=?",
+                        (err[:300], _now(), key),
+                    )
+                    logger.warning(
+                        f"[推送队列] {key} 第 {attempts} 次推送失败（不可重试，不再排队）：{err[:100]}"
+                    )
+                else:
+                    # 502 场景下「报错」不代表没推上去。
+                    # 所以这里不直接判 failed，留在 queued 等巡检去 qB 核实。
+                    self.db.execute(
+                        "UPDATE downloads SET state='queued', failed_reason=?, "
+                        "next_try_at=?, updated_at=? WHERE key=?",
+                        (err[:300], _now(), _now(), key),
+                    )
+                    logger.warning(f"[推送队列] {key} 第 {attempts} 次推送失败：{err[:120]}")
+
+            out = {"ok": bool(res and res.get("ok")), "attempts": attempts}
+            out.update(res or {})
+            return out
 
     # ------------------------------------------------------------------ 巡检
 
@@ -483,7 +517,9 @@ class PushQueue:
                 continue
 
             logger.info(f"[推送队列] {key} 未在 qB 中找到，第 {attempts + 1} 次推送")
-            self._push_row(row)
+            res = self._push_row(row)
+            if res.get("skipped"):
+                continue
             retried += 1
 
         return {

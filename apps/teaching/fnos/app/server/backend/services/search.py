@@ -18,6 +18,24 @@ from ..core import recognize, scoring
 
 logger = logging.getLogger(__name__)
 
+#: 搜索提示语成功/失败判别：成功提示统一带「命中/未命中」，其余带错误特征。
+_OK_MSG_HINTS = ("命中", "未命中")
+_ERR_MSG_HINTS = (
+    "失败", "异常", "错误", "未配置", "无法", "不支持", "缺少",
+    "超时", "timeout", "无响应", "HTTP 4", "HTTP 5", "拒绝", "解析失败",
+)
+
+
+def _msg_is_error(msg: str) -> bool:
+    """判断站点/源的搜索提示是不是失败信息。"""
+    text = str(msg or "").strip()
+    if not text:
+        return False
+    if any(k in text for k in _OK_MSG_HINTS):
+        return False
+    low = text.lower()
+    return any(k.lower() in low for k in _ERR_MSG_HINTS)
+
 
 class SearchService:
     """搜索服务。"""
@@ -87,6 +105,8 @@ class SearchService:
 
         rows: List[Dict[str, Any]] = []
         messages: List[str] = []
+        errors: List[str] = []
+        ok_sources = 0
 
         # 1) 直连站点
         for site in native_sites:
@@ -95,10 +115,16 @@ class SearchService:
                     site, keyword, proxy=str(site.get("proxy_url") or "")
                 )
                 messages.append(msg)
-                rows.extend(site_rows)
+                if _msg_is_error(msg):
+                    errors.append(str(msg))
+                else:
+                    ok_sources += 1
+                    rows.extend(site_rows)
             except Exception as e:
                 logger.exception(f"搜索 {site.get('name')} 异常")
-                messages.append(f"{site.get('name')} 搜索异常：{e}")
+                err_msg = f"{site.get('name')} 搜索异常：{e}"
+                messages.append(err_msg)
+                errors.append(err_msg)
 
         # 2) 外部 BT / 资源库源（照原插件 btsources + btMode 三档）
         #
@@ -116,9 +142,16 @@ class SearchService:
                     keyword, number or keyword, prefer_pt=bool(rule_map.get("preferPtOverBt", True))
                 )
                 messages.extend(bt_msgs)
+                for m in bt_msgs:
+                    if _msg_is_error(m):
+                        errors.append(str(m))
+                    else:
+                        ok_sources += 1
             except Exception as e:
                 logger.exception("外部 BT 源搜索异常")
-                messages.append(f"外部 BT 源异常：{e}")
+                err_msg = f"外部 BT 源异常：{e}"
+                messages.append(err_msg)
+                errors.append(err_msg)
 
         # fallback 档：PT 已经有结果就不要 BT 了
         if bt_rows and bt_mode == "fallback" and rows:
@@ -128,9 +161,15 @@ class SearchService:
         # preferPtOverBt：同为候选时 PT 排前面 —— 先放 PT，再放 BT
         rows.extend(bt_rows)
 
-        if not rows:
+        # 所有参与搜索的站点/源都报错：不能当成「成功但 0 条」，否则订阅检查
+        # 会把空快照写回台账、清掉去重基线。
+        if ok_sources == 0 and not rows:
+            detail = "；".join(errors) or "所有站点均搜索失败"
             return {
-                "ok": True,
+                "ok": False,
+                "degraded": True,
+                "error": f"搜索失败：{detail}"[:500],
+                "errors": errors,
                 "number": number,
                 "keyword": keyword,
                 "total": 0,
@@ -138,22 +177,40 @@ class SearchService:
                 "messages": messages,
             }
 
-        # 4) 解析
-        parsed_map: Dict[str, Dict[str, Any]] = {}
-        for r in rows:
-            tid = str(r.get("torrent_id") or "")
-            parsed_map[tid] = recognize.enrich_from_site_row(r)
+        degraded = bool(errors)
 
-        # 5) 去重
+        if not rows:
+            return {
+                "ok": True,
+                "degraded": degraded,
+                "errors": errors,
+                "number": number,
+                "keyword": keyword,
+                "total": 0,
+                "items": [],
+                "messages": messages,
+            }
+
+        # 4) 解析 + 5) 去重
         before = len(rows)
         rows = scoring.dedupe_rows(rows)
         dedup_removed = before - len(rows)
 
         # 6) 评分排序
-        ranked = scoring.rank_torrents(rows, parsed_map, rule)
+        # 逐行解析评分，parsed_map 只用单行自身的 parsed —— 不同站点的
+        # torrent_id 可能撞键（比如都从 1 开始编号），共用一张 parsed_map
+        # 会让后一站点的解析结果覆盖前一个站点的。
+        ranked: List[Dict[str, Any]] = []
+        for r in rows:
+            tid = str(r.get("torrent_id") or "")
+            parsed = recognize.enrich_from_site_row(r)
+            ranked.extend(scoring.rank_torrents([r], {tid: parsed}, rule))
+        ranked.sort(key=lambda x: (-x.get("score", 0), -int(x.get("seeders") or 0)))
 
         return {
             "ok": True,
+            "degraded": degraded,
+            "errors": errors,
             "number": number,
             "keyword": keyword,
             "total": len(ranked),

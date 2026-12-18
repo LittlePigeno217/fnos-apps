@@ -25,6 +25,10 @@ import { pickDirectory } from './useDirPicker'
 const loading = ref(true)
 const saving = ref(false)
 const running = ref(false)
+/** 当前手动扫描模式：'' | 'check' | 'force'（驱动按钮加载文案） */
+const runMode = ref('')
+/** 最近一次手动扫描结果：{ ok, text } */
+const runResult = ref(null)
 const testing = ref(false)
 const testNum = ref('')
 const testResult = ref(null)
@@ -38,6 +42,7 @@ const form = ref({
   download_dir: '',
   archive_dir: '',
   sidecar_dir: '',
+  actor_thumb_base: '',
   interval: 60,
   folder_naming: 'code_title',
   folder_title_zh: true,
@@ -53,7 +58,7 @@ const form = ref({
   keep_on_fail: true,
 })
 
-const status = ref({ enabled: false, running: false, done: 0, failed: 0, pending: 0, last_run: {} })
+const status = ref({ enabled: false, running: false, done: 0, failed: 0, partial: 0, pending: 0, last_run: {} })
 const recent = ref([])
 
 /** 可选刮削源（顺序即优先级） */
@@ -119,6 +124,7 @@ async function load() {
       download_dir: c.download_dir || '',
       archive_dir: c.archive_dir || '',
       sidecar_dir: c.sidecar_dir || '',
+      actor_thumb_base: c.actor_thumb_base || '',
       interval: c.interval ?? 60,
       folder_naming: c.folder_naming || 'code_title',
       folder_title_zh: c.folder_title_zh !== false,
@@ -180,6 +186,55 @@ async function browseSidecarDir() {
   else if (r.msg) toast(r.msg, 'err')
 }
 
+/** 从 /api/scrape/run 返回体里取统计对象（兼容直接 stats 或 {stats} 包装）。 */
+function pickRunStats(d) {
+  if (d && typeof d === 'object') {
+    if (d.stats && typeof d.stats === 'object') return d.stats
+    if (d.data && typeof d.data === 'object' && d.data.stats && typeof d.data.stats === 'object') {
+      return d.data.stats
+    }
+    return d
+  }
+  return {}
+}
+
+function pickRunError(d) {
+  if (!d || typeof d !== 'object') return ''
+  if (typeof d.error === 'string' && d.error) return d.error
+  if (d.error && typeof d.error === 'object' && d.error.message) return String(d.error.message)
+  if (d.success === false && d.message) return String(d.message)
+  return ''
+}
+
+function summarizeRun(d, force) {
+  const root = d && typeof d === 'object' ? d : {}
+  const s = pickRunStats(d)
+  if (s.skipped) return s.reason || '刮削未启用，本次未扫描'
+  const processed = Number(s.processed || 0)
+  const partial = Number(s.partial || 0)
+  const failed = Number(s.failed || 0)
+  const deferred = Number(s.deferred || 0)
+  const skippedDone = Number(s.skipped_done || 0)
+  const skippedFailed = Number(s.skipped_failed || 0)
+  const skippedWait = Number(s.skipped_retry_wait || 0)
+  const applied = Array.isArray(root.applied) ? root.applied.length : 0
+  const pending = Number(root.pending ?? s.pending ?? 0)
+  const parts = []
+  if (applied) parts.push(`已处理 ${applied} 个`)
+  if (processed) parts.push(`补资料 ${processed} 个`)
+  if (partial) parts.push(`未归档 ${partial} 个`)
+  if (failed) parts.push(`失败 ${failed} 个`)
+  if (deferred) parts.push(`另有 ${deferred} 个留待下轮`)
+  if (pending) parts.push(`待处理 ${pending} 个`)
+  if (!parts.length) {
+    if (skippedDone) parts.push(`已刮过 ${skippedDone} 个，无新增`)
+    else parts.push('没有需要处理的已完成任务')
+    if (skippedFailed) parts.push(`已放弃 ${skippedFailed} 个`)
+    if (skippedWait) parts.push(`等待重试 ${skippedWait} 个`)
+  }
+  return `${force ? '重新处理' : '检查'}完成：${parts.join('，')}`
+}
+
 async function runNow(force = false) {
   if (running.value) return
   if (force) {
@@ -192,14 +247,25 @@ async function runNow(force = false) {
     if (!ok) return
   }
   running.value = true
+  runMode.value = force ? 'force' : 'check'
+  runResult.value = null
   try {
     const d = await api.runScrape(force)
-    toast(d?.message || '扫描完成', 'ok', 5000)
+    const errText = pickRunError(d)
+    if (errText) throw new Error(errText)
+    const s = pickRunStats(d)
+    const hasIssue = Number(s.failed || 0) > 0 || Number(s.partial || 0) > 0
+    const text = summarizeRun(d, force)
+    runResult.value = { ok: !hasIssue, text }
+    toast(d?.message || text, hasIssue ? 'err' : 'ok', 5000)
     await load()
   } catch (e) {
-    toast(e.message, 'err', 6000)
+    const msg = e?.message || '扫描失败，请稍后重试'
+    runResult.value = { ok: false, text: msg }
+    toast(msg, 'err', 6000)
   } finally {
     running.value = false
+    runMode.value = ''
   }
 }
 
@@ -258,7 +324,13 @@ const lastRunText = computed(() => {
   const hh = String(d.getHours()).padStart(2, '0')
   const mm = String(d.getMinutes()).padStart(2, '0')
   if (r.error) return `${hh}:${mm} 失败：${r.error}`
-  return `${hh}:${mm} 完成：下载 ${r.done || 0} · 补资料 ${r.processed || 0} · 失败 ${r.failed || 0}`
+  if (r.skipped) return `${hh}:${mm} 未扫描：${r.reason || '刮削未启用'}`
+  const parts = []
+  if (r.processed) parts.push(`补资料 ${r.processed}`)
+  if (r.partial) parts.push(`未归档 ${r.partial}`)
+  if (r.failed) parts.push(`失败 ${r.failed}`)
+  if (!parts.length) parts.push(`已完成任务 ${r.tasks ?? r.done ?? 0} 个，无新增`)
+  return `${hh}:${mm} 完成：${parts.join(' · ')}`
 })
 
 /** 文件名取末尾两段，避免路径太长撑破布局 */
@@ -285,17 +357,36 @@ function shortPath(p) {
         </div>
         <div class="stat-row">
           <span>已处理 {{ status.done }}</span>
+          <span v-if="status.partial" class="is-warn">未归档 {{ status.partial }}</span>
           <span v-if="status.failed" class="is-err">失败 {{ status.failed }}</span>
           <span v-if="status.pending" class="is-dim">待处理 {{ status.pending }}</span>
         </div>
 
         <div class="btn-row">
-          <button class="btn-test" :disabled="running" @click="runNow(false)">
-            {{ running ? '检查中…' : '现在检查' }}
+          <button
+            class="btn-test"
+            :disabled="running"
+            :aria-busy="running && runMode === 'check'"
+            @click="runNow(false)"
+          >
+            {{ running && runMode === 'check' ? '检查中…' : '现在检查' }}
           </button>
-          <button class="btn-ghost" :disabled="running" @click="runNow(true)">
-            重新处理全部
+          <button
+            class="btn-ghost"
+            :disabled="running"
+            :aria-busy="running && runMode === 'force'"
+            @click="runNow(true)"
+          >
+            {{ running && runMode === 'force' ? '重处理中…' : '重新处理全部' }}
           </button>
+        </div>
+        <div
+          v-if="runResult"
+          class="run-result"
+          :class="runResult.ok ? 'is-ok' : 'is-err'"
+          role="status"
+        >
+          {{ runResult.text }}
         </div>
       </section>
 
@@ -450,7 +541,7 @@ function shortPath(p) {
               <button type="button" class="dir-browse" @click="browseArchiveDir">浏览</button>
             </div>
             <span class="field-hint">
-              会按「年月/番号」建子目录，目录要挂载进容器。
+              会按上面的「文件夹命名」在这个目录里建番号子目录，目录要挂载进容器。
             </span>
           </div>
 
@@ -471,6 +562,22 @@ function shortPath(p) {
             </div>
             <span class="field-hint">
               只放海报、背景、NFO 和演员头像，<b>不放视频</b>。给 STRM 用：先出图再生成片子，避免出现没封面的空壳。留空关闭。
+            </span>
+          </div>
+
+          <div class="field">
+            <label class="field-label">演员头像外链前缀（可选）</label>
+            <input
+              v-model="form.actor_thumb_base"
+              class="inp"
+              type="text"
+              placeholder="例如 http://192.168.1.10:18780/app/teaching"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+            />
+            <span class="field-hint">
+              留空时 NFO 写相对路径 actors/演员名.jpg；填了则写 http(s) 地址，由本应用 /api/actor-img 从归档目录读头像，给只认网址头像的媒体服务器用。
             </span>
           </div>
         </div>
@@ -651,13 +758,32 @@ function shortPath(p) {
               <span class="rec-code">{{ r.code || '?' }}</span>
               <span
                 class="rec-badge"
-                :class="r.state === 'done' ? 'is-ok' : r.state === 'skipped' ? 'is-dim' : 'is-err'"
+                :class="
+                  r.state === 'done'
+                    ? 'is-ok'
+                    : r.state === 'partial'
+                      ? 'is-warn'
+                      : r.state === 'skipped'
+                        ? 'is-dim'
+                        : 'is-err'
+                "
               >
-                {{ r.state === 'done' ? '成功' : r.state === 'skipped' ? '没番号' : '失败' }}
+                {{
+                  r.state === 'done'
+                    ? '成功'
+                    : r.state === 'partial'
+                      ? '未归档'
+                      : r.state === 'skipped'
+                        ? '没番号'
+                        : '失败'
+                }}
               </span>
             </div>
             <div class="rec-path">{{ shortPath(r.path) }}</div>
-            <div v-if="r.error" class="rec-err">{{ r.error }}</div>
+            <div v-if="r.error" class="rec-err">
+              {{ r.error }}
+              <span v-if="r.exhausted">（已尝试 {{ r.attempts || 0 }} 次，停止自动重试）</span>
+            </div>
             <button class="rec-forget" @click="forget(r.path)">重来一次</button>
           </div>
         </div>
@@ -813,7 +939,10 @@ function shortPath(p) {
   color: var(--tx-4);
 }
 .stat-row .is-err {
-  color: var(--danger, #ff453a);
+  color: var(--err);
+}
+.stat-row .is-warn {
+  color: var(--lamp);
 }
 
 .btn-row {
@@ -841,6 +970,24 @@ function shortPath(p) {
 .btn-test:disabled,
 .btn-ghost:disabled {
   opacity: 0.4;
+}
+.run-result {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: var(--r-m);
+  font-size: var(--fs-caption1);
+  line-height: 1.5;
+  word-break: break-word;
+}
+.run-result.is-ok {
+  background: var(--bg-3);
+  border-left: 2px solid var(--ok);
+  color: var(--tx-1);
+}
+.run-result.is-err {
+  background: var(--err-dim);
+  border-left: 2px solid var(--err);
+  color: var(--tx-1);
 }
 
 .radio-list {
@@ -897,7 +1044,7 @@ function shortPath(p) {
 }
 
 .scope-row .scope-icon {
-  color: var(--ok, #30d158);
+  color: var(--ok);
 }
 
 .scope-row.is-off .scope-icon {
@@ -911,10 +1058,10 @@ function shortPath(p) {
 
 /* 危险选项（如「移动」会破坏做种）——文字整体染红，让用户看清代价 */
 .radio-row.is-danger .radio-text > span:first-child {
-  color: var(--danger, #ff453a);
+  color: var(--err);
 }
 .radio-row.is-danger .radio-eg {
-  color: var(--danger, #ff453a);
+  color: var(--err);
   opacity: 0.75;
 }
 
@@ -972,12 +1119,14 @@ function shortPath(p) {
   word-break: break-word;
 }
 .test-result.is-ok {
-  background: rgba(48, 209, 88, 0.1);
+  background: var(--bg-3);
+  border-left: 2px solid var(--ok);
   color: var(--tx-1);
 }
 .test-result.is-err {
-  background: rgba(255, 69, 58, 0.1);
-  color: var(--danger, #ff453a);
+  background: var(--err-dim);
+  border-left: 2px solid var(--err);
+  color: var(--err);
 }
 .tr-head {
   font-weight: 600;
@@ -1016,8 +1165,13 @@ function shortPath(p) {
   border-radius: 4px;
 }
 .rec-badge.is-ok {
-  background: rgba(48, 209, 88, 0.15);
+  background: var(--bg-3);
   color: var(--ok);
+}
+/* 未归档：已取到资料但图片不全/未完成归档，用警示色区别于成功与失败 */
+.rec-badge.is-warn {
+  background: var(--bg-3);
+  color: var(--lamp);
 }
 /* 无番号：不是故障，用灰色弱化，别和真失败混在一起 */
 .rec-badge.is-dim {
@@ -1030,8 +1184,8 @@ function shortPath(p) {
 }
 
 .rec-badge.is-err {
-  background: rgba(255, 69, 58, 0.15);
-  color: var(--danger, #ff453a);
+  background: var(--err-dim);
+  color: var(--err);
 }
 .rec-path {
   margin-top: 3px;
@@ -1042,7 +1196,7 @@ function shortPath(p) {
 .rec-err {
   margin-top: 2px;
   font-size: var(--fs-caption2);
-  color: var(--danger, #ff453a);
+  color: var(--err);
 }
 .rec-forget {
   margin-top: 6px;

@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import datetime
 import hashlib
 import json
 import os
@@ -25,6 +26,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import unicodedata
 import urllib.parse
 import urllib.request
 
@@ -48,6 +50,33 @@ FILE_MAX_BYTES = 8 * 1024 * 1024
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 _UA = f"{APP_NAME}-hotfix/1.0"
+
+# ── 更新说明（清单附加元数据，不可信输入）────────────────────────────────
+NOTES_SCHEMA = 1
+NOTES_MAX_VERSIONS = 20
+NOTES_MAX_BYTES = 16 * 1024
+NOTES_MAX_ITEMS = 8
+NOTES_MAX_TITLE = 60
+NOTES_MAX_SUMMARY = 160
+NOTES_MAX_ITEM_TEXT = 200
+NOTES_KINDS = ("new", "improve", "fix", "other")
+NOTES_URL = (
+    f"https://github.com/{REPO_OWNER}/{REPO_NAME}/blob/main/apps/{APP_NAME}/release-notes.json"
+)
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_SECRET_RULES = (
+    (re.compile(r"gh[pous]_[A-Za-z0-9]{16,}"), "[REDACTED]"),
+    (re.compile(r"github_pat_[A-Za-z0-9_]{16,}"), "[REDACTED]"),
+    (re.compile(r"(\bBearer\s+)(?!\[REDACTED\])\S+", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"(://)[^/\s:@]+:[^/\s@]+@"), r"\1[REDACTED]@"),
+    (
+        re.compile(
+            r"(\b(?:token|password|passwd|secret|api[_-]?key|access[_-]?token)\s*[=:]\s*)(?!\[REDACTED\])\S+",
+            re.IGNORECASE,
+        ),
+        r"\1[REDACTED]",
+    ),
+)
 
 _apply_lock = threading.Lock()
 _check_lock = threading.Lock()
@@ -76,6 +105,10 @@ def _resolve_proxy_url() -> str:
 
 class HotfixError(Exception):
     pass
+
+
+class HotfixFilesPendingError(HotfixError):
+    """所有下载源都未就绪（404 / SHA256 不匹配），通常是 CDN 还在传播。"""
 
 
 def manifest_url() -> str:
@@ -114,6 +147,102 @@ def is_version(value) -> bool:
 
 def _version_tuple(value: str) -> tuple[int, ...]:
     return tuple(int(part) for part in str(value).split("."))
+
+
+def _clean_note_text(value, limit: int) -> str:
+    """清洗说明文本：去除控制/双向字符、合并空白、替换疑似凭据、超长截断。"""
+    if not isinstance(value, str):
+        return ""
+    chars = []
+    for ch in value:
+        if unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp"):
+            chars.append(" ")
+        else:
+            chars.append(ch)
+    text = re.sub(r"\s+", " ", "".join(chars)).strip()
+    for rule, repl in _SECRET_RULES:
+        text = rule.sub(repl, text)
+    if len(text) > limit:
+        text = text[: max(0, limit - 1)].rstrip() + "…"
+    return text
+
+
+def _notes_size(notes: list[dict]) -> int:
+    return len(json.dumps(notes, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
+def sanitize_notes(raw) -> list[dict]:
+    """非致命清洗清单里的 notes：只投影白名单字段，坏条目丢弃，绝不抛错。"""
+    if not isinstance(raw, list):
+        return []
+    by_version: dict[str, dict] = {}
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        raw_version = entry.get("version")
+        if not isinstance(raw_version, str):
+            continue
+        ver = raw_version.strip()
+        if not is_version(ver) or ver in by_version:
+            continue
+        cleaned: dict = {"version": ver}
+        date = entry.get("date")
+        if isinstance(date, str) and _DATE_RE.fullmatch(date.strip()):
+            date = date.strip()
+            try:
+                datetime.date.fromisoformat(date)
+            except ValueError:
+                date = ""
+            if date:
+                cleaned["date"] = date
+        title = _clean_note_text(entry.get("title"), NOTES_MAX_TITLE)
+        if title:
+            cleaned["title"] = title
+        summary = _clean_note_text(entry.get("summary"), NOTES_MAX_SUMMARY)
+        if summary:
+            cleaned["summary"] = summary
+        items: list[dict] = []
+        raw_items = entry.get("items")
+        if isinstance(raw_items, list):
+            for item in raw_items[:NOTES_MAX_ITEMS]:
+                if not isinstance(item, dict):
+                    continue
+                text = _clean_note_text(item.get("text"), NOTES_MAX_ITEM_TEXT)
+                if not text:
+                    continue
+                kind = item.get("kind")
+                if kind not in NOTES_KINDS:
+                    kind = "other"
+                items.append({"kind": kind, "text": text})
+        if items:
+            cleaned["items"] = items
+        if not cleaned.get("summary") and not items:
+            continue
+        by_version[ver] = cleaned
+
+    ordered = sorted(by_version.values(), key=lambda e: _version_tuple(e["version"]), reverse=True)
+    ordered = ordered[:NOTES_MAX_VERSIONS]
+    while ordered and _notes_size(ordered) > NOTES_MAX_BYTES:
+        ordered.pop()
+    return ordered
+
+
+def _notes_between(notes: list[dict], current: str, remote: str) -> tuple[list[dict], list[str]]:
+    """筛选 current < version <= remote 的说明（倒序）及中间版本号（升序）。"""
+    if _version_tuple(remote) <= _version_tuple(current):
+        return [], []
+    cur = _version_tuple(current)
+    rem = _version_tuple(remote)
+    selected = [
+        dict(note) for note in notes
+        if cur < _version_tuple(note["version"]) <= rem
+    ]
+    selected.sort(key=lambda n: _version_tuple(n["version"]), reverse=True)
+    between = sorted(
+        (n["version"] for n in selected if _version_tuple(n["version"]) < rem),
+        key=_version_tuple,
+    )
+    return selected, between
 
 
 #: 单次请求允许的最大跳转次数（同主机 + 跨主机合计）。
@@ -268,6 +397,12 @@ def fetch_manifest(token: str = "") -> dict:
         size = info.get("size")
         if isinstance(size, bool) or not isinstance(size, int) or size < 0:
             raise HotfixError(f"清单字段非法（size）：{rel}")
+    # 更新说明是附加元数据：只做非致命清洗，损坏/超限只丢说明，不阻断更新。
+    if "notes" in manifest:
+        manifest["notes"] = sanitize_notes(manifest.get("notes"))
+        manifest["notes_schema"] = NOTES_SCHEMA
+    if "notes_url" in manifest:
+        manifest["notes_url"] = NOTES_URL
     return manifest
 
 
@@ -309,18 +444,65 @@ def _diff(manifest: dict, app_dir: str) -> list[dict]:
     return changed
 
 
+def _relation(current: str, remote: str) -> str:
+    cur_t, rem_t = _version_tuple(current), _version_tuple(remote)
+    if rem_t > cur_t:
+        return "newer"
+    if rem_t < cur_t:
+        return "older"
+    return "same"
+
+
 def _check_hotfix_uncached(app_dir: str, data_dir: str, token: str = "") -> dict:
     """真正执行远程清单比对；不做缓存。"""
     manifest = fetch_manifest(token)
     changed = _diff(manifest, app_dir)
     current = _local_version(data_dir)
+    remote = manifest["version"]
+    relation = _relation(current, remote)
+    up_to_date = len(changed) == 0 or relation == "older"
+    notes: list[dict] = []
+    versions_between: list[str] = []
+    if relation == "newer" and not up_to_date:
+        notes, versions_between = _notes_between(
+            sanitize_notes(manifest.get("notes")), current, remote
+        )
     return {
         "current_version": current,
-        "remote_version": manifest["version"],
+        "remote_version": remote,
         "changed": changed,
-        "up_to_date": len(changed) == 0,
+        "up_to_date": up_to_date,
         "pending_restart": pending_restart(data_dir),
+        "relation": relation,
+        "notes": notes,
+        "versions_between": versions_between,
+        "notes_url": NOTES_URL,
     }
+
+
+def applied_notes(data_dir: str) -> dict:
+    """只读本地 runtime-manifest.json 里的已应用更新说明；不访问网络，绝不抛错。"""
+    current = version.VERSION
+    result = {
+        "version": current,
+        "available": False,
+        "notes": [],
+        "notes_url": NOTES_URL,
+    }
+    try:
+        with open(os.path.join(data_dir, "runtime-manifest.json"), "r", encoding="utf-8") as fh:
+            saved = json.load(fh)
+    except (OSError, ValueError):
+        return result
+    if not isinstance(saved, dict):
+        return result
+    saved_version = saved.get("version")
+    if not is_version(saved_version) or saved_version != current:
+        return result
+    result["version"] = saved_version
+    result["available"] = True
+    result["notes"] = sanitize_notes(saved.get("notes"))
+    return result
 
 
 def check_hotfix(app_dir: str, data_dir: str, token: str = "", use_cache: bool = False) -> dict:
@@ -400,23 +582,48 @@ def _rollback(app_dir: str, backup_dir: str, rels: list[str]) -> list[str]:
     return rolled
 
 
+def _is_missing_error(exc: Exception) -> bool:
+    return "HTTP 404" in str(exc)
+
+
 def _download_verified(rel: str, expected_sha: str, token: str = "") -> bytes:
     if token and (urllib.parse.urlsplit(RAW_BASE).hostname or "") not in ALLOWED_TOKEN_HOSTS:
         raise HotfixError("令牌仅允许发送至 GitHub raw 主源")
     url = _bust(f"{RAW_BASE}/{raw_rel(rel)}")
-    data = _fetch_with_mirror(url, FILE_MAX_BYTES, token)
+    try:
+        data = _fetch_with_mirror(url, FILE_MAX_BYTES, token)
+    except HotfixError as exc:
+        if _is_missing_error(exc):
+            raise HotfixFilesPendingError(f"新版本文件未同步：{exc}") from exc
+        raise
     if _sha256_bytes(data) != expected_sha:
         # CDN 传播窗口：清单与文件异步传播时可能短暂不一致 → 这次只走镜像，不重试旧主源
-        data = _fetch_from_mirrors(url, FILE_MAX_BYTES)
+        try:
+            data = _fetch_from_mirrors(url, FILE_MAX_BYTES)
+        except HotfixError as exc:
+            if _is_missing_error(exc):
+                raise HotfixFilesPendingError(f"新版本文件未同步：{exc}") from exc
+            raise
     if _sha256_bytes(data) != expected_sha:
-        raise HotfixError(f"SHA-256 校验失败：{rel}（CDN 缓存未同步，请稍后重试）")
+        raise HotfixFilesPendingError(
+            f"SHA-256 校验失败：{rel}（CDN 缓存未同步，请稍后重试）"
+        )
     return data
 
 
 def apply_hotfix(app_dir: str, data_dir: str, creds: dict | None = None, token: str = "") -> dict:
     """下载变更文件并原子替换，然后触发自动重启。"""
     if not _apply_lock.acquire(timeout=5):
-        return {"success": False, "applied": [], "message": "已有热更任务在执行", "restarting": False, "version": ""}
+        return {
+            "success": False,
+            "applied": [],
+            "message": "已有热更任务在执行",
+            "restarting": False,
+            "version": "",
+            "from_version": "",
+            "noop": False,
+            "notes": [],
+        }
     try:
         manifest = fetch_manifest(token)
         # 版本单调性：远端版本低于本地 = 降级，拒绝（防止清单被回滚/误发）
@@ -433,8 +640,13 @@ def apply_hotfix(app_dir: str, data_dir: str, creds: dict | None = None, token: 
                 "applied": [],
                 "message": "已是最新功能版本",
                 "restarting": False,
-                "version": manifest["version"],
+                "version": remote_version,
+                "from_version": local_version,
+                "noop": True,
+                "notes": [],
             }
+        cleaned_notes = sanitize_notes(manifest.get("notes"))
+        notes, _ = _notes_between(cleaned_notes, local_version, remote_version)
         backup_dir = _backup(app_dir, data_dir, [item["rel"] for item in changed])
         applied: list[str] = []
         try:
@@ -444,12 +656,21 @@ def apply_hotfix(app_dir: str, data_dir: str, creds: dict | None = None, token: 
                 applied.append(item["rel"])
         except Exception as exc:  # noqa: BLE001 - 失败回滚后统一报错
             rolled = _rollback(app_dir, backup_dir, applied)
+            if isinstance(exc, HotfixFilesPendingError):
+                raise HotfixFilesPendingError(
+                    f"新版本文件还在同步，已回滚 {len(rolled)} 个文件：{exc}"
+                ) from exc
             raise HotfixError(f"热更失败，已回滚 {len(rolled)} 个文件：{exc}") from exc
 
+        manifest_to_save = dict(manifest)
+        if "notes" in manifest_to_save:
+            manifest_to_save["notes"] = cleaned_notes
+            manifest_to_save["notes_schema"] = NOTES_SCHEMA
+            manifest_to_save["notes_url"] = NOTES_URL
         try:
             _atomic_replace(
                 os.path.join(data_dir, "runtime-manifest.json"),
-                json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"),
+                json.dumps(manifest_to_save, ensure_ascii=False, indent=2).encode("utf-8"),
             )
         except Exception as exc:  # noqa: BLE001 - 清单写失败也要回滚已替换文件
             rolled = _rollback(app_dir, backup_dir, applied)
@@ -463,6 +684,9 @@ def apply_hotfix(app_dir: str, data_dir: str, creds: dict | None = None, token: 
                 "message": f"功能已更新并自动重启（v{manifest['version']}，{len(applied)} 文件）",
                 "restarting": True,
                 "version": manifest["version"],
+                "from_version": local_version,
+                "noop": False,
+                "notes": notes,
             }
         return {
             "success": True,
@@ -470,6 +694,9 @@ def apply_hotfix(app_dir: str, data_dir: str, creds: dict | None = None, token: 
             "message": f"功能已更新，但自动重启未生效（{restart_reason}）；可稍后在关于页点「重试重启」",
             "restarting": False,
             "version": manifest["version"],
+            "from_version": local_version,
+            "noop": False,
+            "notes": notes,
         }
     finally:
         _apply_lock.release()

@@ -190,7 +190,7 @@ def _friendly_auth_message(raw: str) -> str:
     # 去掉 [时间] [模块] [ERROR] [文件:行]: 这类日志前缀，只留正文第一行
     text = re.sub(r"^\[[^\]]+\]\s*", "", text)
     text = re.sub(r"\[[^\]]+\]\s*:\s*", "", text)
-    text = text.lstrip(":\s")
+    text = text.lstrip(":").strip()
     first = (text.splitlines() or [""])[0].strip()
     low = first.lower()
     if "account not found" in low or "no accounts" in low or "need to sign in" in low:
@@ -229,9 +229,13 @@ class JavDBClient:
 
     # ---------------------------------------------------------------- 基础设施
 
-    def available(self) -> bool:
-        """能否工作。网页通道只要装了 bs4 就可用，不依赖二进制。"""
+    def cli_available(self) -> bool:
+        """javdb-cli 二进制是否可用。"""
         return bool(self.binary) and Path(self.binary).is_file()
+
+    def available(self) -> bool:
+        """能否工作：命令行二进制或网页通道任一可用即可。"""
+        return self.cli_available() or self.web_available()
 
     def web_available(self) -> bool:
         """网页通道是否可用（不依赖 javdb-cli 二进制）。"""
@@ -244,23 +248,13 @@ class JavDBClient:
     @property
     def web_mode(self) -> bool:
         """
-        是否处于「网页优先」模式。
+        是否处于「网页优先」模式（网页失败不再回落 CLI）。
 
-        ⚠️ 2026-12-15 二次修正（重要）：
-        上一版我误判「App API 已被整体封禁」，于是把网页通道设成了默认。
-        实际查 javdb-cli 的 issue #114 后确认：
-
-            UpgradeRequired 不是「App API 死了」，而是**登录端点要求图形验证码**。
-            带上 captcha_key/captcha 就正常。javdb-cli v0.8.6+ 已经支持，
-            v0.9.0 更支持本地 OCR 自动填码。
-
-        所以现在 **cli 重新作为主线**（协议对齐、字段最全、有缓存、上游维护），
-        网页通道降级为**备用**：cli 失败时才切（例如上游又来一次协议改动，
-        cli 还没跟上时，网页能先顶着用）。
-
+        默认（未设置 JAVDB_WEB_MODE）：CLI 主线，CLI 失败/封禁时才用网页兜底。
         环境变量：
             JAVDB_WEB_MODE=only   强制只用网页（cli 出问题时的应急开关）
-            JAVDB_WEB_MODE=1/0    1=网页优先（旧行为），0=只用 cli
+            JAVDB_WEB_MODE=1/true/yes/on   网页优先（网页失败明确报错，不回落 CLI）
+            JAVDB_WEB_MODE=0/未设置         CLI 主线 + 网页兜底
         """
         flag = os.environ.get("JAVDB_WEB_MODE", "").strip().lower()
         if flag == "only":
@@ -279,33 +273,63 @@ class JavDBClient:
 
     def _upgrade_active(self) -> bool:
         """cli 是否处于 UpgradeRequired 降级窗口内。"""
-        if not self._upgrade_required_at:
+        at = getattr(self, "_upgrade_required_at", 0.0)
+        if not at:
             return False
-        if time.time() - self._upgrade_required_at > self.UPGRADE_HOLD:
+        if time.time() - at > self.UPGRADE_HOLD:
             self._upgrade_required_at = 0.0   # 窗口过了，重新试 cli
             return False
+        return True
+
+    def _ban_blocked(self) -> bool:
+        """封禁冷却期：命令行与网页读取通道都暂停（登录/验证码除外）。"""
+        if not is_banned():
+            return False
+        left = max(1, ban_seconds_left())
+        mins = max(1, (left + 59) // 60)
+        self._last_error = (
+            f"JavDB 账号封禁冷却中，还需 {mins} 分钟；"
+            "网页与命令行读取通道均已暂停，避免延长封禁"
+        )
         return True
 
     def _try_web(self) -> bool:
         """
         这次读请求该不该先走网页通道。
 
-        = 强制网页模式（env only）
-          或 cli 刚从 UpgradeRequired 里跌下来（自动降级）
+        策略：
+          · 封禁冷却期一律不发起任何读取（返回 False，随后 _web_mode_failed 会
+            给出统一封禁提示，不会继续打 CLI 或网页）；
+          · 网页优先模式（JAVDB_WEB_MODE=only/1）→ 走网页；
+          · 默认 CLI 主线 + UpgradeRequired 降级窗口内 → 先试网页兜底。
         """
+        if self._ban_blocked():
+            return False
         if self.web_mode:
             return True
         return self._upgrade_active() and self.web_available()
 
     def _web_mode_failed(self, label: str) -> bool:
-        """网页优先模式下网页通道失败：不再回落 CLI（App 接口已升级，回落只会打 ERROR）。"""
-        if not self.web_mode:
+        """
+        网页优先/降级通道失败时：不再回落 CLI，给出明确错误。
+
+        返回 True 表示调用方应直接返回 None（error 已写入 self._last_error）。
+        """
+        if self._ban_blocked():
+            return True
+        if not (self.web_mode or self._upgrade_active()):
             return False
-        self._last_error = (
-            f"{label}暂时不可用：JavDB 官网访问失败，请稍后重试"
-            "（App 接口已升级，已跳过 CLI 兜底）"
-        )
-        logger.debug("JavDB 网页通道失败，web 模式不再回落 CLI：%s", label)
+        if self.web_mode:
+            self._last_error = (
+                f"{label}暂时不可用：JavDB 网页通道访问失败，请稍后重试"
+                "（当前为网页优先模式，不回落命令行通道）"
+            )
+        else:
+            self._last_error = (
+                f"{label}暂时不可用：命令行通道要求升级，网页通道也访问失败，"
+                "请稍后重试（期间不反复重试，避免触发风控）"
+            )
+        logger.debug("JavDB 网页通道失败，不回落 CLI：%s", label)
         return True
 
     def _run(self, args: List[str], timeout: int = 0) -> Optional[Any]:
@@ -320,14 +344,12 @@ class JavDBClient:
           1. 全局串行（避免并发打爆）
           2. 两次调用之间至少间隔 MIN_INTERVAL 秒
         """
-        if not self.available():
+        if not self.cli_available():
             self._last_error = f"javdb 二进制不可用：{self.binary or '(未配置)'}"
             return None
 
-        # 熔断：检测到封禁后直接拒绝，不再打服务器
-        if _BAN_UNTIL[0] > time.time():
-            left = int(_BAN_UNTIL[0] - time.time())
-            self._last_error = f"JavDB 账号封禁冷却中，还需 {left // 60} 分钟"
+        # 熔断：检测到封禁后直接拒绝，不再打服务器（CLI 与网页读取都暂停）
+        if self._ban_blocked():
             return None
 
         # 全局限流：同一时刻只允许一个 javdb 进程，且间隔不小于 MIN_INTERVAL
@@ -511,6 +533,8 @@ class JavDBClient:
                     return data
             except Exception:
                 logger.debug("网页标签搜索失败", exc_info=True)
+            if self._web_mode_failed("标签搜索"):
+                return None
         return None
 
     def category_latest(self, kind: str = "censored", page: int = 1) -> Optional[Dict]:
@@ -696,12 +720,12 @@ class JavDBClient:
             args += ["--magnets"]
         args += ["--json"]
 
-        # 封禁期间不走 cli —— _run 会直接返回 None，白等。
-        # 直接落到下面的网页兜底。
+        # 封禁期间不走 cli —— _run 会直接返回 None，更不回落网页（避免延长封禁）。
+        self._ban_blocked()
         data = None if is_banned() else self._run(args, timeout=40)
 
         # 按 id 查失败时回落按番号查（前端偶尔把 id 传到 number 上）
-        if data is None and by_id and number and number != target:
+        if data is None and by_id and number and number != target and not is_banned():
             args2 = ["detail", number]
             if with_magnets:
                 args2 += ["--magnets"]
@@ -713,10 +737,8 @@ class JavDBClient:
             return data
 
         # ---- 网页兜底 ----
-        # cli 在两种情况下拿不到：① 账号被封 ② 登录态失效。
-        # 而 javdb 网页**匿名可读**（实测封号期间仍返回 200 + 18 条磁力），
-        # 所以切网页再试一次。限速由 javdb_web 内部管（4s/次 + 每日 300 次）。
-        if not by_id and number:
+        # 默认（CLI 主线）下 CLI 拿不到时用网页兜底一次；封禁期不兜底。
+        if not is_banned() and not by_id and number:
             data = self._web_detail(number, with_magnets=with_magnets)
             if data:
                 self.cache.set(key, data, TTL_DETAIL)
@@ -773,6 +795,8 @@ class JavDBClient:
 
         失败返回 None —— 宁可没数据，不要返回半成品。
         """
+        if self._ban_blocked():
+            return None
         try:
             from . import javdb_web
         except Exception:
@@ -821,7 +845,8 @@ class JavDBClient:
         args = ["magnets", number, "--json"]
         if cnsub:
             args += ["--cnsub"]
-        # 封禁期间跳过 cli，直接网页兜底
+        # 封禁期间跳过 cli，也不回落网页（读取通道统一暂停）
+        self._ban_blocked()
         data = None if is_banned() else self._run(args, timeout=40)
         if data:
             self.cache.set(key, data, TTL_DETAIL)
@@ -829,6 +854,8 @@ class JavDBClient:
 
         # ---- 网页兜底 ----
         # 只取网页的磁力列表，结构对齐 cli 的 magnets 输出。
+        if self._ban_blocked():
+            return None
         try:
             from . import javdb_web
 
@@ -913,7 +940,7 @@ class JavDBClient:
         pwd = str(password or "")
         if not user or not pwd:
             return {"ok": False, "logged_in": False, "message": "请填写账号和密码"}
-        if not self.available():
+        if not self.cli_available():
             return {"ok": False, "logged_in": False,
                     "message": f"javdb 二进制不可用：{self.binary or '(未配置)'}"}
 
@@ -993,7 +1020,7 @@ class JavDBClient:
         if not ch or not cd:
             return {"ok": False, "logged_in": False,
                     "reason": "invalid_input", "message": "验证码或挑战 ID 为空"}
-        if not self.available():
+        if not self.cli_available():
             return {"ok": False, "logged_in": False,
                     "message": f"javdb 二进制不可用：{self.binary or '(未配置)'}"}
 
@@ -1046,7 +1073,7 @@ class JavDBClient:
         pwd = str(password or "")
         if not user or not pwd:
             return {"ok": False, "logged_in": False, "message": "请填写账号和密码"}
-        if not self.available():
+        if not self.cli_available():
             return {"ok": False, "logged_in": False,
                     "message": f"javdb 二进制不可用：{self.binary or '(未配置)'}"}
 
@@ -1127,28 +1154,71 @@ class JavDBClient:
 
     def auth_check(self) -> Dict[str, Any]:
         """
-        检查登录态。返回 {ok, account, message}。
+        检查登录态。返回 {ok, account, message, source}。
 
-        ⚠️ 2026-12-15 二次修正：cli 重新作为主线（v0.9.0 已支持验证码登录）。
-        只有 JAVDB_WEB_MODE=only 时才优先看网页会话。
+        兜底策略：
+          · 网页优先模式（JAVDB_WEB_MODE=only/1）：始终以网页会话状态为主返回，
+            无会话或检查失败都明确报错，**不回落 CLI**；
+          · 默认 CLI 主线：走 CLI `auth check`；
+          · 封禁冷却期：两通道读取均暂停，直接返回封禁提示。
         """
+        if self._ban_blocked():
+            return {
+                "ok": False,
+                "account": "",
+                "message": self._last_error,
+                "source": "web" if self.web_mode else "cli",
+            }
+
         if self.web_mode:
             try:
                 from . import javdb_web
-
-                if javdb_web.has_session():
-                    r = javdb_web.check()
-                    if r.get("logged_in"):
-                        return {"ok": True, "account": r.get("username") or "",
-                                "message": "", "source": "web"}
-                    return {"ok": False, "account": r.get("username") or "",
-                            "message": r.get("message") or "网页会话已失效，请重新登录",
-                            "source": "web"}
+            except Exception:
+                return {
+                    "ok": False,
+                    "account": "",
+                    "message": "JavDB 网页通道不可用（缺少依赖）",
+                    "source": "web",
+                }
+            try:
+                if not javdb_web.has_session():
+                    return {
+                        "ok": False,
+                        "account": "",
+                        "message": "未登录：请到「设置 → JavDB 登录」用账号密码+验证码登录"
+                        "（当前网页优先，不回落命令行）",
+                        "source": "web",
+                    }
+                r = javdb_web.check()
+                if r.get("logged_in"):
+                    return {
+                        "ok": True,
+                        "account": r.get("username") or "",
+                        "message": "",
+                        "source": "web",
+                    }
+                return {
+                    "ok": False,
+                    "account": r.get("username") or "",
+                    "message": r.get("message") or "网页会话已失效，请重新登录",
+                    "source": "web",
+                }
             except Exception as e:
                 logger.debug("网页登录态检查失败：%s", e)
+                return {
+                    "ok": False,
+                    "account": "",
+                    "message": "网页登录态检查失败：%s" % type(e).__name__,
+                    "source": "web",
+                }
 
-        if not self.available():
-            return {"ok": False, "account": "", "message": "javdb 二进制不可用"}
+        if not self.cli_available():
+            return {
+                "ok": False,
+                "account": "",
+                "message": "javdb 二进制不可用",
+                "source": "cli",
+            }
 
         env = os.environ.copy()
         if self.proxy:

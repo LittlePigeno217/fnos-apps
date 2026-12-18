@@ -15,11 +15,44 @@ from typing import Any, Dict, Iterator, List, Optional
 from ..core.rule_defaults import DEFAULT_RULE, normalize_rule
 
 
-def _now() -> str:
-    """统一时间戳格式（与库内其它时间列一致：YYYY-MM-DDTHH:MM:SS）。"""
-    from datetime import datetime
+def now_iso() -> str:
+    """统一时间戳：带时区的 UTC ISO8601（秒级，如 2026-12-18T12:00:00+00:00）。
 
-    return datetime.now().isoformat(timespec="seconds")
+    全库新写入的时间列都走这里，避免同一张表混入本地 naive / UTC naive /
+    带时区三种格式导致排序错乱和重试间隔算偏。
+    """
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _now() -> str:
+    """统一时间戳入口（等价 now_iso，保留旧名兼容内部调用）。"""
+    return now_iso()
+
+
+def canonical_ts(value: Any) -> str:
+    """把历史混合格式时间归一成 UTC ISO（带 +00:00）。
+
+    兼容：带时区 ISO（+00:00 / Z）、UTC/本地 naive ISO（T 分隔）、
+    空格分隔的 `YYYY-MM-DD HH:MM:SS`。无法解析或空串原样返回空串。
+    naive 值按 UTC 解释（下载台账历史写入方 push_queue/download 均按 UTC）。
+    """
+    from datetime import datetime, timezone
+
+    s = str(value or "").strip()
+    if not s:
+        return ""
+    t = s
+    if " " in t and "T" not in t:
+        t = t.replace(" ", "T", 1)
+    try:
+        dt = datetime.fromisoformat(t.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).replace(microsecond=0).isoformat()
 
 SCHEMA_SQL = """
 -- ========== 核心业务表 ==========
@@ -466,6 +499,33 @@ class Database:
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
                 except sqlite3.Error:
                     pass
+        # 统一 downloads 历史时间戳为 UTC ISO（带 +00:00，秒级）。
+        # 幂等：已是规范格式的行不会再写；空串保持空串（如未完成/未重试）。
+        try:
+            info = {r["name"] for r in conn.execute("PRAGMA table_info(downloads)").fetchall()}
+            cols = [c for c in ("created_at", "updated_at", "completed_at",
+                                "last_try_at", "next_try_at") if c in info]
+            if cols:
+                rows = conn.execute(
+                    f"SELECT rowid, {', '.join(cols)} FROM downloads"
+                ).fetchall()
+                for row in rows:
+                    changes = {}
+                    for c in cols:
+                        old = row[c]
+                        if old in (None, ""):
+                            continue
+                        new = canonical_ts(old)
+                        if new and new != old:
+                            changes[c] = new
+                    if changes:
+                        sets = ", ".join(f"{c}=?" for c in changes)
+                        conn.execute(
+                            f"UPDATE downloads SET {sets} WHERE rowid=?",
+                            (*changes.values(), row["rowid"]),
+                        )
+        except sqlite3.Error:
+            pass
 
     @contextmanager
     def conn(self) -> Iterator[sqlite3.Connection]:
@@ -536,15 +596,13 @@ class Database:
         ⚠️ 照原插件的坑：冲突更新时 zh=excluded.zh，
            传空串会把已存的中文名清掉。调用方必须先兜底再落库。
         """
-        from datetime import datetime
-
         key = str(name or "").strip()
         if not key:
             return
         self.execute(
             "INSERT INTO actor_fav(name, zh, avatar, created_at) VALUES(?,?,?,?) "
             "ON CONFLICT(name) DO UPDATE SET zh=excluded.zh, avatar=excluded.avatar",
-            (key, str(zh or ""), str(avatar or ""), datetime.now().isoformat(timespec="seconds")),
+            (key, str(zh or ""), str(avatar or ""), now_iso()),
         )
 
     def fav_del(self, name: str) -> None:
@@ -1033,11 +1091,9 @@ class Database:
         这样前端编辑表单时可以只提交改过的字段，
         不用为了保留 cookie 而把明文回传一次。
         """
-        import datetime
-
         from ..core import secretbox
 
-        now = datetime.datetime.now().isoformat(timespec="seconds")
+        now = now_iso()
         sid = data.get("id")
 
         editable = (
@@ -1116,11 +1172,16 @@ class Database:
         return dls[0] if dls else None
 
     def upsert_downloader(self, data: Dict[str, Any]) -> int:
-        import datetime
+        """
+        新增或更新下载器。
 
+        password 更新语义：字段缺省或为空串 = **不修改**原密码；
+        只有提交非空新密码才覆盖（显式清空请走删除/重新创建）。
+        避免前端编辑名称/地址时误带空 password 把已存密码清空。
+        """
         from ..core import secretbox
 
-        now = datetime.datetime.now().isoformat(timespec="seconds")
+        now = now_iso()
         did = data.get("id")
         editable = ("name", "type", "host", "username", "is_default", "enabled")
 
@@ -1130,16 +1191,18 @@ class Database:
                 if f in data:
                     sets.append(f"{f}=?")
                     params.append(data[f])
-            if "password" in data:
+            pw = data.get("password")
+            if isinstance(pw, str) and pw != "":
                 sets.append("password=?")
-                params.append(secretbox.encrypt(str(data["password"] or "")))
+                params.append(secretbox.encrypt(pw))
             if not sets:
                 return int(did)
             sets.append("updated_at=?")
             params.append(now)
             params.append(did)
             self.execute(
-                f"UPDATE downloaders SET {', '.join(sets)} WHERE id=?", tuple(params)
+                f"UPDATE downloaders SET {', '.join(sets)} WHERE id=?",
+                tuple(params),
             )
             return int(did)
 

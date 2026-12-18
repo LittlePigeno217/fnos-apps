@@ -9,10 +9,12 @@
  * 卡片/封面/详情复用广场那套：coverQueue 串行补图 + emit('open') → 详情抽屉。
  */
 import { ref, computed, onMounted } from 'vue'
-import { api, mediaUrl } from '../api'
+import { api, imgUrl } from '../api'
 import { toast } from '../store'
 import { queueMissing, covers as fillCovers } from '../composables/coverQueue'
+import { useBackLayer } from '../composables/mobileBack'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
+import Sheet from '../components/Sheet.vue'
 
 const emit = defineEmits(['open'])
 
@@ -26,6 +28,14 @@ const checking = ref(false)
 
 const showManage = ref(false)
 const delTarget = ref(null)
+// 订阅管理弹层接入系统返回：返回键先关弹层，不把底层栏目切走
+useBackLayer(showManage)
+
+/** 封面加载失败记录：失败退回番号占位，不显示裂图 */
+const brokenCovers = ref({})
+function onCoverError(num) {
+  brokenCovers.value = { ...brokenCovers.value, [String(num || '')]: true }
+}
 
 const enabled = computed(() => !!status.value?.conf?.enabled)
 const autoCount = computed(() => subs.value.filter((s) => s.auto_check).length)
@@ -316,11 +326,11 @@ onMounted(load)
           {{ enabled ? '定时检查已开启' : '定时检查已关闭' }}
         </p>
         <div class="sched-btns">
-          <button class="btn btn-sm btn-ghost" :disabled="checking || !subs.length" @click="checkAll">
+          <button class="btn btn-sm btn-ghost" type="button" :disabled="checking || !subs.length" @click="checkAll">
             <span v-if="checking" class="spinner spinner-sm" />
             {{ checking ? '检查中' : '全部检查' }}
           </button>
-          <button class="btn btn-sm" :disabled="busy" @click="toggleScheduler">
+          <button class="btn btn-sm" type="button" :disabled="busy" @click="toggleScheduler">
             {{ enabled ? '关闭' : '开启' }}
           </button>
         </div>
@@ -370,7 +380,7 @@ onMounted(load)
 
     <div v-else-if="loadError" class="errbar">
       <span>{{ loadError }}</span>
-      <button class="btn btn-sm btn-ghost" @click="load">重试</button>
+      <button class="btn btn-sm btn-ghost" type="button" @click="load">重试</button>
     </div>
 
     <div v-else-if="!subs.length" class="empty">
@@ -378,8 +388,8 @@ onMounted(load)
       <p class="empty-desc">订阅番号后，可以定期检查有没有新的种子。订阅不会自动下载。</p>
     </div>
 
-    <ul v-else class="pt-grid">
-      <li v-for="c in cards" :key="c.number" class="pt-card" :class="{ 'is-empty': c.empty }">
+    <ul v-else class="pt-grid archive-grid">
+      <li v-for="(c, i) in cards" :key="c.number" class="pt-card" :class="{ 'is-empty': c.empty }">
         <button
           class="pt-hit"
           type="button"
@@ -388,10 +398,14 @@ onMounted(load)
         >
           <span class="pt-cover">
             <img
-              v-if="coverOf(c)"
-              :src="mediaUrl(coverOf(c))"
+              v-if="coverOf(c) && !brokenCovers[c.number]"
+              :src="imgUrl(coverOf(c))"
               :alt="c.number"
               referrerpolicy="no-referrer"
+              :loading="i < 6 ? 'eager' : 'lazy'"
+              :fetchpriority="i === 0 ? 'high' : null"
+              decoding="async"
+              @error="onCoverError(c.number)"
             />
             <span v-else class="pt-cover-ph">{{ c.number }}</span>
 
@@ -419,46 +433,43 @@ onMounted(load)
       </li>
     </ul>
 
-    <!-- ============== 订阅管理弹层 ============== -->
-    <Teleport to="body">
-      <div v-if="showManage" class="sheet-mask" @click.self="showManage = false">
-        <div class="mgr" role="dialog" aria-modal="true" aria-label="订阅管理">
-          <header class="mgr-head">
-            <h2 class="mgr-title">订阅管理</h2>
-            <button class="mgr-close" @click="showManage = false">关闭</button>
-          </header>
+    <!-- ============== 订阅管理弹层（统一 Sheet：返回层 / ESC / 焦点圈定 / 离场动画） ============== -->
+    <Sheet v-model="showManage" title="订阅管理">
+      <div class="mgr">
+        <p v-if="!subs.length" class="mgr-empty">还没有订阅</p>
 
-          <div class="mgr-body scroll-y">
-            <p v-if="!subs.length" class="mgr-empty">还没有订阅</p>
+        <ul v-else class="mgr-list">
+          <li v-for="s in subs" :key="s.id" class="mgr-row">
+            <div class="mgr-main">
+              <p class="mgr-kw">{{ s.keyword }}</p>
+              <p class="mgr-meta">
+                {{ s.items && s.items.length ? `${s.items.length} 条快照` : '无快照' }}
+                · 查过 {{ s.check_count || 0 }} 次 · {{ fmtTime(s.last_check) }}
+              </p>
+            </div>
 
-            <ul class="mgr-list">
-              <li v-for="s in subs" :key="s.id" class="mgr-row">
-                <div class="mgr-main">
-                  <p class="mgr-kw">{{ s.keyword }}</p>
-                  <p class="mgr-meta">
-                    {{ s.items && s.items.length ? `${s.items.length} 条快照` : '无快照' }}
-                    · 查过 {{ s.check_count || 0 }} 次 · {{ fmtTime(s.last_check) }}
-                  </p>
-                </div>
-
-                <div class="mgr-right">
-                  <label class="sw" :title="s.auto_check ? '参与定时检查' : '不参与定时检查'">
-                    <input type="checkbox" :checked="!!s.auto_check" @change="toggleAuto(s)" />
-                    <span>定时</span>
-                  </label>
-                  <button class="btn btn-sm btn-ghost" :disabled="checking" @click="checkOne(s)">
-                    检查
-                  </button>
-                  <button class="btn btn-sm btn-danger" :disabled="busy" @click="delTarget = s">
-                    删除
-                  </button>
-                </div>
-              </li>
-            </ul>
-          </div>
-        </div>
+            <div class="mgr-right">
+              <label class="auto-toggle" :title="s.auto_check ? '参与定时检查' : '不参与定时检查'">
+                <input
+                  type="checkbox"
+                  class="sw"
+                  :checked="!!s.auto_check"
+                  :aria-label="`定时检查 ${s.keyword}`"
+                  @change="toggleAuto(s)"
+                />
+                <span class="auto-label">定时</span>
+              </label>
+              <button class="btn btn-sm btn-ghost" type="button" :disabled="checking" @click="checkOne(s)">
+                检查
+              </button>
+              <button class="btn btn-sm btn-danger" type="button" :disabled="busy" @click="delTarget = s">
+                删除
+              </button>
+            </div>
+          </li>
+        </ul>
       </div>
-    </Teleport>
+    </Sheet>
 
     <ConfirmDialog
       :model-value="!!delTarget"
@@ -591,11 +602,8 @@ onMounted(load)
   white-space: nowrap;
 }
 
-/* ---------- 卡片墙：融合式海报（与广场一致） ---------- */
+/* ---------- 卡片墙：融合式海报（与广场一致，列数统一走全局 .archive-grid） ---------- */
 .pt-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
-  gap: 14px 10px;
   list-style: none;
   padding: 0;
   margin: 0;
@@ -669,7 +677,7 @@ onMounted(load)
   right: 4px;
 }
 .pt-badge {
-  font-size: 10px;
+  font-size: var(--fs-caption2);
   padding: 1px 4px;
   border-radius: var(--r-s);
   font-weight: 600;
@@ -743,63 +751,16 @@ onMounted(load)
 .pt-spec {
   font-family: var(--font-code);
   font-variant-numeric: tabular-nums;
-  font-size: 10px;
+  font-size: var(--fs-caption2);
   color: rgba(255, 255, 255, 0.9);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* ---------- 管理弹层 ---------- */
-.sheet-mask {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-popup);
-  background: rgba(6, 8, 10, 0.66);
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-}
-
+/* ---------- 管理弹层内容（外框/遮罩/动能由 Sheet 统一提供） ---------- */
 .mgr {
-  width: 100%;
-  max-width: 620px;
-  max-height: 82dvh;
-  display: flex;
-  flex-direction: column;
-  background: var(--bg-1);
-  border-top: 1px solid var(--bd-2);
-  border-radius: var(--r-xl) var(--r-xl) 0 0;
-  padding-bottom: var(--safe-b);
-}
-
-.mgr-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 14px 16px 12px;
-  border-bottom: 1px solid var(--bd);
-  flex: none;
-}
-.mgr-title {
-  font-size: var(--fs-headline);
-  font-weight: 600;
-}
-.mgr-close {
-  min-height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--bd-2);
-  border-radius: var(--r-s);
-  font-size: var(--fs-footnote);
-  color: var(--tx-2);
-}
-
-.mgr-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 4px 16px 16px;
+  padding-bottom: 4px;
 }
 .mgr-empty {
   padding: 30px 0;
@@ -850,35 +811,34 @@ onMounted(load)
   flex-wrap: wrap;
 }
 
-.sw {
-  display: flex;
+/* 定时开关：复用全局 .sw 胶囊开关（48×28 滑块），整行 label 可点、触屏 ≥44px */
+.auto-toggle {
+  display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 6px;
+  min-height: var(--touch-secondary);
+  padding: 0 2px;
   cursor: pointer;
   user-select: none;
-  font-size: var(--fs-caption2);
+  font-size: var(--fs-caption1);
   color: var(--tx-3);
 }
-.sw input {
-  width: 15px;
-  height: 15px;
-  cursor: pointer;
-  accent-color: var(--verd);
+.auto-label {
+  line-height: 1;
 }
-
-/* ---------- 平板 / 桌面 ---------- */
-@media (min-width: 560px) {
-  .pt-grid {
-    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
-    gap: 20px 12px;
+.auto-toggle .sw:focus-visible {
+  outline: 2px solid var(--verd);
+  outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  .auto-toggle {
+    min-height: var(--touch-min);
   }
-  .sheet-mask {
-    align-items: center;
-  }
-  .mgr {
-    border: 1px solid var(--bd-2);
-    border-radius: var(--r-l);
-    margin-bottom: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .auto-toggle .sw,
+  .auto-toggle .sw::after {
+    transition: none;
   }
 }
 </style>

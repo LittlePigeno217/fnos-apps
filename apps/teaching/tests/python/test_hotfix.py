@@ -77,11 +77,13 @@ class ManifestValidationTests(TempDirMixin):
         with open(os.path.join(app_dir, "server", "main.py"), "wb") as fh:
             fh.write(local)
         remote = b"new-content"
+        with open(os.path.join(self.tmp, "runtime-manifest.json"), "w", encoding="utf-8") as fh:
+            json.dump({"version": "0.1.0", "files": {}}, fh)
         manifest = {"version": "0.1.1", "files": {"server/main.py": {"sha256": sha(remote), "size": len(remote)}}}
         base, shutdown = serve_static_map({"/manifest.json": json.dumps(manifest).encode()})
         self.addCleanup(shutdown)
         with mock.patch.dict(os.environ, {"TEACHING_MANIFEST_URL": base + "/manifest.json"}):
-            result = hotfix.check_hotfix(app_dir, self.tmp)
+            result = hotfix.check_hotfix(app_dir, self.tmp, use_cache=False)
         self.assertFalse(result["up_to_date"])
         self.assertEqual(result["remote_version"], "0.1.1")
         self.assertEqual(result["changed"][0]["rel"], "server/main.py")

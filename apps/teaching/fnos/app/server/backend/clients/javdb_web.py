@@ -102,6 +102,66 @@ _lock = threading.Lock()
 _last_call = [0.0]
 _day = [""]
 _day_count = [0]
+#: 每日预算是否已从磁盘恢复（重启后不重置额度）
+_state_loaded = [False]
+
+
+def _state_path() -> Path:
+    """每日预算状态文件（与网页会话同目录，不含任何凭据）。"""
+    return _data_dir() / "javdb-web-state.json"
+
+
+def _load_budget_state_locked() -> None:
+    """从磁盘恢复当日已用次数（调用方必须持有 _lock）。"""
+    if _state_loaded[0]:
+        return
+    _state_loaded[0] = True
+    today = time.strftime("%Y-%m-%d")
+    try:
+        p = _state_path()
+        if not p.exists():
+            return
+        d = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(d, dict):
+            return
+        if str(d.get("day") or "") != today:
+            return
+        used = int(d.get("count") or 0)
+        _day[0] = today
+        _day_count[0] = max(0, min(used, WEB_DAILY_BUDGET))
+    except Exception as e:
+        logger.debug("读取网页抓取预算失败：%s", e)
+
+
+def _save_budget_state_locked() -> None:
+    """原子写入当日已用次数（调用方必须持有 _lock）。"""
+    try:
+        p = _state_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(
+            json.dumps({"day": _day[0], "count": int(_day_count[0])}),
+            encoding="utf-8",
+        )
+        os.replace(tmp, p)
+    except Exception as e:
+        logger.debug("保存网页抓取预算失败：%s", e)
+
+
+def _ban_block_message() -> str:
+    """封禁冷却中的拒绝文案；未封禁返回空串。"""
+    try:
+        from . import javdb as _javdb
+
+        if not _javdb.is_banned():
+            return ""
+        left = max(1, _javdb.ban_seconds_left())
+        return (
+            f"JavDB 账号封禁冷却中，还需 {max(1, (left + 59) // 60)} 分钟；"
+            "网页与命令行读取通道均已暂停，避免延长封禁"
+        )
+    except Exception:
+        return ""
 
 
 def _rl(count_budget: bool = True) -> Tuple[bool, str]:
@@ -110,11 +170,23 @@ def _rl(count_budget: bool = True) -> Tuple[bool, str]:
 
     `count_budget=False` 用于登录/取验证码 —— 它们不该吃掉抓取预算，
     否则用户多试几次验证码当天就没法抓详情了。
-    """
-    now = time.time()
-    today = time.strftime("%Y-%m-%d")
 
+    并发安全：判定、预占时间片、计数在**同一把锁**内完成，
+    锁外只做等待。并发请求会依次排到各自预占的时间片，
+    不会一起越过间隔闸同时打出去。
+
+    封禁策略：读请求（count_budget=True）在账号封禁冷却期直接拒绝；
+    登录/验证码（count_budget=False）仍放行，便于重新登录并清除熔断。
+    """
     with _lock:
+        _load_budget_state_locked()
+        if count_budget:
+            ban_msg = _ban_block_message()
+            if ban_msg:
+                return False, ban_msg
+
+        now = time.time()
+        today = time.strftime("%Y-%m-%d")
         if _day[0] != today:
             _day[0] = today
             _day_count[0] = 0
@@ -122,19 +194,17 @@ def _rl(count_budget: bool = True) -> Tuple[bool, str]:
         if count_budget and _day_count[0] >= WEB_DAILY_BUDGET:
             return False, "今日网页抓取额度已用完（%d 次），明天恢复" % WEB_DAILY_BUDGET
 
-        gap = now - _last_call[0]
-        need_wait = WEB_MIN_INTERVAL - gap
-
-    # ⚠️ 等待必须放在锁外，否则会把所有并发请求一起卡住。
-    #    这里选择「等」而不是「拒绝」：4 秒对一次详情请求可接受，
-    #    而拒绝会让用户看到「点了没反应」，体验更差。
-    if need_wait > 0:
-        time.sleep(need_wait)
-
-    with _lock:
-        _last_call[0] = time.time()
+        # 锁内预占下一个可用时间片：并发请求按间隔依次排队
+        slot = max(now, _last_call[0] + WEB_MIN_INTERVAL)
+        _last_call[0] = slot
         if count_budget:
             _day_count[0] += 1
+            _save_budget_state_locked()
+        wait = slot - now
+
+    # 等待放在锁外，避免把其它请求的判定一起卡住。
+    if wait > 0:
+        time.sleep(wait)
     return True, ""
 
 
@@ -283,7 +353,8 @@ def _request(
 
     ok, why = _rl(count_budget=count_budget)
     if not ok:
-        raise WebError(why, "rate_limited")
+        reason = "banned" if "封禁" in str(why) else "rate_limited"
+        raise WebError(why, reason)
 
     headers = {
         "User-Agent": UA,
@@ -1133,8 +1204,19 @@ def actor(name: str, page: int = 1, limit: int = 30) -> Optional[Dict[str, Any]]
 
 def status() -> Dict[str, Any]:
     """给设置页看的运行状态。"""
-    today = time.strftime("%Y-%m-%d")
-    used = _day_count[0] if _day[0] == today else 0
+    with _lock:
+        _load_budget_state_locked()
+        today = time.strftime("%Y-%m-%d")
+        used = _day_count[0] if _day[0] == today else 0
+    banned = False
+    ban_left_sec = 0
+    try:
+        from . import javdb as _javdb
+
+        banned = bool(_javdb.is_banned())
+        ban_left_sec = int(_javdb.ban_seconds_left()) if banned else 0
+    except Exception:
+        pass
     d = _load()
     return {
         "mode": "web",
@@ -1146,4 +1228,7 @@ def status() -> Dict[str, Any]:
         "left_today": max(WEB_DAILY_BUDGET - used, 0),
         "min_interval": WEB_MIN_INTERVAL,
         "proxy": bool(_proxy()),
+        "banned": banned,
+        "ban_left_sec": ban_left_sec,
+        "ban_policy": "read_paused_login_allowed",
     }

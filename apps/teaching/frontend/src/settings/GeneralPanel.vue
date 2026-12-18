@@ -4,8 +4,8 @@
  *
  * 契约：/api/bootstrap 的 javdb 字段 + /api/cache/clean
  */
-import { ref, computed, onMounted } from 'vue'
-import { api } from '../api'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { api, imgUrl } from '../api'
 import { store, toast } from '../store'
 
 const emit = defineEmits(['back'])
@@ -20,6 +20,8 @@ onMounted(load)
 
 async function load() {
   loading.value = true
+  stopCachePoll()
+  cacheTries = 0
   try {
     const d = await api.bootstrap()
     auth.value = d.javdb?.auth || { ok: false, message: '未检测' }
@@ -35,16 +37,37 @@ async function load() {
   }
 }
 
-/** 缓存占用：/api/cache 给的是快照；pending=true 表示后台还在扫描，稍后再拉一次 */
+/**
+ * 缓存占用：/api/cache 给的是快照；pending=true 表示后台还在扫描，稍后再拉一次。
+ * 最多补拉 8 次（约 12 秒，与缓存面板对齐），组件卸载时清掉定时器，避免泄漏。
+ */
+let cacheTimer = null
+let cacheTries = 0
+function stopCachePoll() {
+  if (cacheTimer) {
+    clearTimeout(cacheTimer)
+    cacheTimer = null
+  }
+}
 async function loadCacheSize() {
   try {
     const c = await api.cache()
     cacheSize.value = c.status?.size_text || '—'
-    if (c.status?.pending) setTimeout(loadCacheSize, 1500)
+    if (c.status?.pending && cacheTries < 8) {
+      stopCachePoll()
+      cacheTimer = setTimeout(() => {
+        cacheTimer = null
+        cacheTries++
+        loadCacheSize()
+      }, 1500)
+    } else {
+      stopCachePoll()
+    }
   } catch {
     /* 静默：占用读不到不影响本页 */
   }
 }
+onBeforeUnmount(stopCachePoll)
 
 /* ---------- 账号密码 + 验证码登录 ---------- */
 const showLogin = ref(false)
@@ -244,6 +267,7 @@ async function cleanCache() {
               type="text"
               inputmode="email"
               autocomplete="username"
+              aria-label="邮箱或用户名"
               placeholder="邮箱 / 用户名"
               :disabled="loginBusy"
             />
@@ -253,6 +277,7 @@ async function cleanCache() {
                 class="inp"
                 :type="showPass ? 'text' : 'password'"
                 autocomplete="current-password"
+                aria-label="密码"
                 placeholder="密码"
                 :disabled="loginBusy"
                 @keydown.enter="doLogin"
@@ -265,7 +290,7 @@ async function cleanCache() {
               >{{ showPass ? '隐藏' : '显示' }}</button>
             </div>
 
-            <div v-if="loginErr" class="warn-box">{{ loginErr }}</div>
+            <div v-if="loginErr" class="err-box" role="alert">{{ loginErr }}</div>
 
             <!-- 验证码：2026-12-15 起 JavDB 登录端点新增图形验证码 -->
             <div class="cap-row">
@@ -276,7 +301,7 @@ async function cleanCache() {
                 :title="capImage ? '点图换一张' : '点此获取验证码'"
                 @click="fetchCaptcha"
               >
-                <img v-if="capImage" :src="capImage" alt="验证码" />
+                <img v-if="capImage" :src="imgUrl(capImage)" alt="验证码" />
                 <span v-else class="cap-ph">{{ capBusy ? '获取中…' : '获取验证码' }}</span>
               </button>
               <input
@@ -285,6 +310,7 @@ async function cleanCache() {
                 type="text"
                 inputmode="text"
                 autocomplete="off"
+                aria-label="验证码"
                 placeholder="验证码"
                 maxlength="8"
                 :disabled="loginBusy || capBusy"
@@ -319,7 +345,7 @@ async function cleanCache() {
             <span class="row-label">
               走代理访问
               <span class="row-hint">
-                {{ proxyUrl ? proxyUrl : '未配置代理地址，去「数据源 → 网络代理」填' }}
+                {{ proxyUrl ? proxyUrl : '未配置代理地址，去「数据源 → 代理设置」填' }}
               </span>
             </span>
             <input
@@ -366,12 +392,27 @@ async function cleanCache() {
 .panel { padding: 4px 0 24px; }
 .sec { margin-bottom: 12px; }
 .sec-title {
-  padding: 0 2px 5px;
-  font-size: var(--fs-footnote);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px 6px;
+  font-size: var(--fs-caption1);
   font-weight: 600;
   color: var(--tx-3);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+}
+.sec-title::before {
+  content: "";
+  flex: none;
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--ac);
+}
+.sec-title::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--bd);
 }
 .card { background: var(--bg-2); border-radius: var(--r-l); overflow: hidden; }
 .row {
@@ -400,7 +441,7 @@ async function cleanCache() {
   flex-shrink: 0;
 }
 .dot.on { background: var(--ok); }
-.dot.off { background: var(--err); }
+.dot.off { background: var(--tx-4); } /* 未登录/失效 = 中性，与设置总览一致 */
 
 .warn-box {
   margin: 0 14px 12px;
@@ -408,6 +449,18 @@ async function cleanCache() {
   border-radius: var(--r-s);
   background: var(--warn-dim);
   color: var(--warn);
+  font-size: var(--fs-caption1);
+  line-height: 1.5;
+}
+
+/* 登录失败等错误态：朱色语义（与全站 .errbar 同一套 --err-dim / --err） */
+.err-box {
+  margin: 0 14px 12px;
+  padding: 10px 12px;
+  border-radius: var(--r-s);
+  background: var(--err-dim);
+  border-left: 2px solid var(--err);
+  color: var(--tx-2);
   font-size: var(--fs-caption1);
   line-height: 1.5;
 }
@@ -447,8 +500,11 @@ async function cleanCache() {
   appearance: none;
 }
 .inp:focus {
-  outline: none;
-  border-color: var(--ac);
+  border-color: var(--verd);
+}
+.inp:focus-visible {
+  outline: 2px solid var(--verd);
+  outline-offset: 2px;
 }
 .inp:disabled {
   opacity: 0.55;
@@ -531,8 +587,15 @@ async function cleanCache() {
 
 .login-note {
   margin: 4px 0 0;
-  font-size: 0.68rem;
+  font-size: var(--fs-caption1);
   line-height: 1.5;
   color: var(--tx-4);
+}
+
+/* 触屏：密码显示/隐藏按钮命中区抬到 44px（与主按钮一致） */
+@media (pointer: coarse) {
+  .pass-eye {
+    min-height: var(--touch-min);
+  }
 }
 </style>

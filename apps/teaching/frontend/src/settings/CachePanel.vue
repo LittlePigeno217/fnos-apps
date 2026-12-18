@@ -106,10 +106,11 @@ const barTone = computed(() => {
   return ''
 })
 
-/** 条宽：最少给 2%，让「几乎空」也能看见一点 */
+/** 条宽：占用 > 0 时最少给 2%，让「几乎空」也能看见一点；百分比文字仍显示真实值 */
 const barWidth = computed(() => {
   const p = Math.max(Number(status.value.used_pct) || 0, 0)
-  return `${Math.min(p, 100).toFixed(1)}%`
+  const shown = p > 0 ? Math.max(p, 2) : 0
+  return `${Math.min(shown, 100).toFixed(1)}%`
 })
 
 /** 缓存路径按用途标注：把后端给的完整路径整理成「用途 + 路径」清单 */
@@ -276,10 +277,11 @@ onMounted(load)
 
         <div class="card">
           <div class="field">
-            <label class="field-label">缓存文件夹</label>
+            <label class="field-label" for="cache-root">缓存文件夹</label>
             <div class="input-row">
               <div class="dir-pick-row">
                 <input
+                  id="cache-root"
                   v-model="cacheRoot"
                   type="text"
                   class="input"
@@ -306,9 +308,10 @@ onMounted(load)
           </div>
 
           <div class="field">
-            <label class="field-label">最多占多少空间</label>
+            <label class="field-label" for="cache-max-gb">最多占多少空间</label>
             <div class="input-row">
               <input
+                id="cache-max-gb"
                 v-model="maxGb"
                 type="number"
                 class="input"
@@ -324,7 +327,7 @@ onMounted(load)
           </div>
         </div>
 
-        <div class="btn-row" data-savebar>
+        <div class="btn-row" data-savebar :class="{ 'dirty-dock': dirty }">
           <button class="btn btn-primary btn-block" :disabled="saving" @click="save">
             {{ saving ? '保存中…' : '保存设置' }}
           </button>
@@ -394,11 +397,27 @@ onMounted(load)
 }
 
 .sec-title {
-  padding: 0 2px 5px;
-  font-size: var(--fs-caption);
-  color: var(--tx-4);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px 6px;
+  font-size: var(--fs-caption1);
+  font-weight: 600;
+  color: var(--tx-3);
+}
+.sec-title::before {
+  content: "";
+  flex: none;
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--ac);
+}
+.sec-title::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--bd);
 }
 
 .card {
@@ -441,16 +460,21 @@ onMounted(load)
 .bar-fill {
   height: 100%;
   border-radius: 4px;
-  background: var(--accent, #0a84ff);
-  transition: width 0.3s ease;
+  background: var(--verd);
 }
-
+/* 占用 >= 80% 变琥珀，>= 95% 变朱（阈值见 barTone） */
 .bar-fill.is-warn {
-  background: #ff9f0a;
+  background: var(--lamp);
 }
 
 .bar-fill.is-danger {
-  background: #ff453a;
+  background: var(--err);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bar-fill {
+    transition: width 0.3s ease;
+  }
 }
 
 .usage-pct {
@@ -491,7 +515,7 @@ onMounted(load)
 .path-value {
   flex: 1;
   min-width: 0;
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: var(--font-code);
   font-size: var(--fs-caption2);
   color: var(--tx-4);
   word-break: break-all;
@@ -568,8 +592,11 @@ onMounted(load)
 }
 
 .input:focus {
-  outline: none;
-  border-color: var(--accent, #0a84ff);
+  border-color: var(--verd);
+}
+.input:focus-visible {
+  outline: 2px solid var(--verd);
+  outline-offset: 2px;
 }
 
 .input-unit {
@@ -590,7 +617,7 @@ onMounted(load)
 .btn-row {
   margin-top: 10px;
 }
-/* 保存按钮走全局 .btn .btn-primary .btn-block（影院金主按钮），不再 scoped 自造样式 */
+/* 保存按钮走全局 .btn .btn-primary .btn-block（纸白填充 + 墨色字），不再 scoped 自造样式 */
 
 /* ---- 行按钮 ---- */
 .row-btn {
@@ -620,7 +647,7 @@ onMounted(load)
 }
 
 .row-btn.is-danger .row-label {
-  color: var(--danger, #ff453a);
+  color: var(--err);
 }
 
 .row-btn-text {
@@ -652,7 +679,7 @@ onMounted(load)
   margin: 8px 2px 0;
   padding: 8px 12px;
   border-radius: var(--r-m);
-  background: var(--ac-dim, rgba(227, 179, 65, 0.14));
+  background: var(--ac-dim);
   color: var(--tx-2);
   font-size: var(--fs-caption2);
   line-height: 1.5;

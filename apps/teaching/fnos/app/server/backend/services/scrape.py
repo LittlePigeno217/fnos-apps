@@ -102,6 +102,9 @@ def default_conf() -> Dict[str, Any]:
         "missav_enabled": False,
         "missav_base": "",
         "keep_on_fail": True,
+        # 演员头像外链前缀（可选）：留空时 NFO 写相对路径 actors/<演员名>.jpg；
+        # 填了（如 http://NAS:端口/app/teaching）则写 <前缀>/api/actor-img?path=... URL。
+        "actor_thumb_base": "",
     }
 
 
@@ -233,6 +236,8 @@ def build_nfo(
     plot_zh: str = "",
     hard_subtitle: bool = False,
     local_actors: Optional[Set[str]] = None,
+    actor_thumb_base: str = "",
+    actor_rel_dir: str = "",
 ) -> str:
     """
     生成 Emby/Kodi 标准 movie.nfo。
@@ -266,8 +271,13 @@ def build_nfo(
     所以改成：**只有头像确实下载到本地了才写 <thumb>，且写本地相对路径；
     没下到的干脆不写这个标签**（Emby 反正不看，飞牛也不会白跑一趟）。
 
+    若用户在刮削设置里填了「演员头像外链前缀」，则改写成指向本应用
+    /api/actor-img 的 http(s) 地址（给只认网址头像的媒体服务器用）。
+
     :param local_actors: 已成功落盘的演员名集合（_save_actor_images 的产物）。
                          为空/None 表示一个都没下到 → 不写任何 <thumb>。
+    :param actor_thumb_base: 外链前缀（如 http://NAS:端口/app/teaching），空则写相对路径。
+    :param actor_rel_dir: 影片目录相对归档根的路径，用于拼接外链 path 参数。
     """
     root = ET.Element("movie")
 
@@ -319,15 +329,26 @@ def build_nfo(
     if hard_subtitle:
         add("tag", "硬字幕")
 
+    thumb_base = str(actor_thumb_base or "").strip().rstrip("/")
+    rel_dir = str(actor_rel_dir or "").strip().strip("/")
     for actor in movie.get("actors") or []:
         name = actor.get("name", "")
         if not name:
             continue
         a_el = ET.SubElement(root, "actor")
         ET.SubElement(a_el, "name").text = name
-        # <thumb>：只在头像真落了盘时才写，且写本地相对路径（见函数 docstring）
+        # <thumb>：只在头像真落了盘时才写（见函数 docstring）
         if local_actors and name in local_actors:
-            ET.SubElement(a_el, "thumb").text = f"actors/{name}.jpg"
+            safe = _safe_filename(name)
+            if thumb_base and rel_dir:
+                from urllib.parse import quote
+
+                rel_path = f"{rel_dir}/actors/{safe}.jpg"
+                ET.SubElement(a_el, "thumb").text = (
+                    f"{thumb_base}/api/actor-img?path={quote(rel_path, safe='/')}"
+                )
+            else:
+                ET.SubElement(a_el, "thumb").text = f"actors/{safe}.jpg"
         ET.SubElement(a_el, "role").text = ""
         ET.SubElement(a_el, "order").text = "0"
 
@@ -1040,6 +1061,7 @@ class Scraper:
 
         result: Dict[str, Any] = {
             "ok": False,
+            "partial": False,
             "code": "",
             "title": "",
             "source": "",
@@ -1204,9 +1226,19 @@ class Scraper:
                 )
 
         # 7) NFO
+        actor_rel_dir = ""
+        if conf.get("archive"):
+            try:
+                actor_rel_dir = str(
+                    work_dir.relative_to(Path(conf["archive_dir"]))
+                ).replace("\\", "/")
+            except ValueError:
+                actor_rel_dir = ""
         nfo_text = build_nfo(
             movie, title_zh=final_title, plot_zh=plot_zh,
             local_actors=actor_local_names,
+            actor_thumb_base=str(conf.get("actor_thumb_base") or "").strip(),
+            actor_rel_dir=actor_rel_dir,
         )
         nfo_path = work_dir / f"{code}.nfo"
         try:
@@ -1247,8 +1279,11 @@ class Scraper:
                     f"[刮削] {code} 图片不全（poster={poster_ok} fanart={fanart_ok}），"
                     f"保留源文件不归档"
                 )
-                result["error"] = "图片不全，保留源文件"
-                result["ok"] = True  # NFO 已生成，算部分成功
+                # NFO 已生成但归档未完成：标记 partial 且 ok=False，
+                # 让监控按失败退避重试，而不是记成已完成永不重试。
+                result["error"] = "图片不全，未归档（保留源文件）"
+                result["partial"] = True
+                result["ok"] = False
                 return result
 
             target_video = work_dir / f"{code}{video.suffix}"

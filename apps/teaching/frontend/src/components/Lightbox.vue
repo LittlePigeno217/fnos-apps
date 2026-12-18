@@ -10,7 +10,10 @@
  *   · 滚轮以光标为锚点缩放，倍数夹在 [1, 8]
  *   · 放大后按住拖动平移
  *   · 双击：普通图放大到 2.5x，已放大则回到 1x
- *   · 图片加载失败只改计数文案，不关灯箱
+ *   · 图片加载失败只在图片区显示占位，不关灯箱
+ *
+ * 可访问性：role="dialog" + aria-modal，打开时聚焦关闭按钮并把 Tab 圈在灯箱内，
+ * 关闭后焦点归还触发元素；与抽屉/确认框共享弹层栈，按一次 Esc 只关最上层。
  *
  * 这里保留全部交互，实现上做了两处简化（不影响手感）：
  *   1. 用固定定位 + Teleport，不引入第三方 overlay 库；
@@ -20,7 +23,8 @@
  * 为什么必须有：剧照原图是 800×538 的实拍图，缩略图只有 200px 宽。
  * 不给放大，用户在手机上根本看不清内容。
  */
-import { computed, ref, watch, onBeforeUnmount } from 'vue'
+import { computed, ref, watch, onBeforeUnmount, nextTick } from 'vue'
+import { imgUrl } from '../api'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -69,6 +73,12 @@ let pinch = null
 const list = computed(() => (Array.isArray(props.images) ? props.images.filter(Boolean) : []))
 const total = computed(() => list.value.length)
 const current = computed(() => list.value[idx.value] || '')
+/** 所有图片地址统一走 imgUrl()（本地 /api/img 代理；外链也不直连） */
+const currentSrc = computed(() => imgUrl(current.value))
+
+const lbEl = ref(null)
+const closeBtn = ref(null)
+let restoreEl = null
 
 /** 缩放时是否已放大（决定双击是放大还是复位） */
 const zoomed = computed(() => scale.value > 1.01)
@@ -295,18 +305,84 @@ function onBackdropClick() {
   close()
 }
 
+/* ---------------------------------------------------------------
+ * 弹层栈（与 Sheet / ConfirmDialog 共享，Symbol 挂在 document 上）
+ * --------------------------------------------------------------- */
+const STACK_KEY = Symbol.for('teaching.modalStack')
+function modalStack() {
+  if (!document[STACK_KEY]) document[STACK_KEY] = []
+  return document[STACK_KEY]
+}
+function syncModalLayers() {
+  const stack = modalStack()
+  const top = stack[stack.length - 1]
+  for (const el of document.querySelectorAll('[data-modal-layer]')) {
+    if (top && top.el && el === top.el) {
+      el.removeAttribute('inert')
+      el.removeAttribute('aria-hidden')
+    } else {
+      el.setAttribute('inert', '')
+      el.setAttribute('aria-hidden', 'true')
+    }
+  }
+  const app = document.querySelector('#app')
+  if (app) {
+    if (stack.length) {
+      app.setAttribute('inert', '')
+      app.setAttribute('aria-hidden', 'true')
+    } else {
+      app.removeAttribute('inert')
+      app.removeAttribute('aria-hidden')
+    }
+  }
+  document.body.style.overflow = stack.length ? 'hidden' : ''
+}
+let stackEntry = null
+function openLayer() {
+  if (stackEntry) return
+  stackEntry = { token: Symbol('lightbox'), el: null }
+  modalStack().push(stackEntry)
+}
+function closeLayer() {
+  if (!stackEntry) return
+  const i = modalStack().indexOf(stackEntry)
+  if (i >= 0) modalStack().splice(i, 1)
+  stackEntry = null
+  syncModalLayers()
+}
+function isTopLayer() {
+  const stack = modalStack()
+  return !!stackEntry && stack[stack.length - 1] === stackEntry
+}
+
+const FOCUSABLE = 'button:not([disabled]),[href],[tabindex]:not([tabindex="-1"])'
+function trapTab(shiftKey) {
+  const els = lbEl.value
+    ? [...lbEl.value.querySelectorAll(FOCUSABLE)].filter((el) => el.offsetParent !== null)
+    : []
+  if (!els.length) {
+    lbEl.value?.focus?.()
+    return
+  }
+  let i = els.indexOf(document.activeElement)
+  if (shiftKey) i = i <= 0 ? els.length - 1 : i - 1
+  else i = i < 0 || i === els.length - 1 ? 0 : i + 1
+  els[i].focus()
+}
+
 /**
- * 键盘：Esc 关闭，左右切换。
+ * 键盘：Esc 关闭，左右切换，Tab 圈定焦点。
  *
  * ⚠️ 监听挂在 **document 的捕获阶段**：
  *   - 底层 Sheet 的 keydown 在 document 冒泡阶段，捕获先于冒泡，
  *     这里先 preventDefault，Sheet 开头检查 e.defaultPrevented 就会让路；
  *   - 更高层的 ConfirmDialog 监听 window 捕获阶段，比这里更早，
  *     它已处理并阻止传播时本函数根本不会执行。
- *   按一次 ESC 只关最上层，不会连抽屉一起关掉。
+ *   - 弹层栈再兜一层：不是最上层时一律不响应。
  */
 function onKey(e) {
   if (!props.modelValue || leaving.value) return
+  if (!isTopLayer()) return
   // 已有更高层弹层处理过这次按键：不再重复处理
   if (e.defaultPrevented) return
   if (e.key === 'Escape') {
@@ -318,6 +394,9 @@ function onKey(e) {
   } else if (e.key === 'ArrowRight') {
     e.preventDefault()
     step(1)
+  } else if (e.key === 'Tab') {
+    e.preventDefault()
+    trapTab(e.shiftKey)
   }
 }
 
@@ -338,12 +417,27 @@ watch(
       lbWasOpen = true
       leaving.value = false
       bindKey()
+      restoreEl = document.activeElement
+      if (total.value) openLayer()
+      nextTick(() => {
+        if (!props.modelValue || !total.value) return
+        if (stackEntry) stackEntry.el = lbEl.value
+        syncModalLayers()
+        ;(closeBtn.value || lbEl.value)?.focus?.()
+      })
     } else if (lbWasOpen) {
       lbWasOpen = false
       unbindKey()
+      closeLayer()
       // 关闭动画只走 320ms；不靠 rAF，用定时器兜底摘掉 DOM
       leaving.value = true
       leaveTimer = setTimeout(() => { leaving.value = false }, 320)
+      nextTick(() => {
+        if (restoreEl && document.contains(restoreEl)) {
+          try { restoreEl.focus() } catch { /* 元素不可聚焦时忽略 */ }
+        }
+        restoreEl = null
+      })
     }
   },
   { immediate: true },
@@ -352,12 +446,24 @@ onBeforeUnmount(() => {
   unbindKey()
   cancelTap()
   clearLeave()
+  closeLayer()
 })
 </script>
 
 <template>
   <Teleport to="body">
-    <div v-if="(modelValue || leaving) && total" class="lb" :class="{ 'is-leaving': leaving }" @click.self="onBackdropClick">
+    <div
+      v-if="(modelValue || leaving) && total"
+      ref="lbEl"
+      class="lb"
+      :class="{ 'is-leaving': leaving }"
+      role="dialog"
+      aria-modal="true"
+      aria-label="图片查看器"
+      tabindex="-1"
+      data-modal-layer
+      @click.self="onBackdropClick"
+    >
       <!-- 图片区 -->
       <div
         class="lb-stage"
@@ -371,8 +477,9 @@ onBeforeUnmount(() => {
       >
         <img
           v-if="current && !failed"
-          :src="current"
+          :src="currentSrc"
           class="lb-img"
+          :alt="`第 ${idx + 1} 张 / 共 ${total} 张`"
           :style="{
             transform: `translate(${panX}px, ${panY}px) scale(${scale})`,
             cursor: zoomed ? (dragging ? 'grabbing' : 'grab') : 'zoom-in',
@@ -384,31 +491,34 @@ onBeforeUnmount(() => {
         <div v-else class="lb-fail">图片加载失败</div>
       </div>
 
-      <!-- 计数 -->
-      <div class="lb-ctr">
-        {{ idx + 1 }} / {{ total }}<span v-if="failed">（图片加载失败）</span>
-      </div>
+      <!-- 计数（失败提示已在上方显示，这里不重复） -->
+      <div class="lb-ctr">{{ idx + 1 }} / {{ total }}</div>
 
       <!-- 左右切换：多张时才显示 -->
       <template v-if="total > 1">
-        <button class="lb-nav lb-prev" aria-label="上一张" @click.stop="step(-1)">‹</button>
-        <button class="lb-nav lb-next" aria-label="下一张" @click.stop="step(1)">›</button>
+        <button type="button" class="lb-nav lb-prev" aria-label="上一张" @click.stop="step(-1)">‹</button>
+        <button type="button" class="lb-nav lb-next" aria-label="下一张" @click.stop="step(1)">›</button>
       </template>
 
       <!-- 关闭 -->
-      <button class="lb-close" aria-label="关闭" @click.stop="close">✕</button>
+      <button ref="closeBtn" type="button" class="lb-close" aria-label="关闭" @click.stop="close">✕</button>
 
-      <!-- 操作提示 -->
-      <div class="lb-hint">点图片关闭 · 左右滑切换 · 双击/捏合缩放 · 滚轮缩放 · 拖动平移</div>
+      <!-- 操作提示：按输入方式区分触屏与桌面 -->
+      <div class="lb-hint lb-hint--touch">点图片关闭 · 左右滑切换 · 双击或捏合缩放</div>
+      <div class="lb-hint lb-hint--fine">滚轮缩放 · 拖动平移 · ← → 切换 · Esc 关闭</div>
     </div>
   </Teleport>
 </template>
 
 <style scoped>
+:global(:root) {
+  --z-lightbox: 500;
+}
+
 .lb {
   position: fixed;
   inset: 0;
-  z-index: 3000;
+  z-index: var(--z-lightbox, 500);
   background: rgba(0, 0, 0, 0.94);
   display: flex;
   align-items: center;
@@ -416,6 +526,7 @@ onBeforeUnmount(() => {
   /* 移动端不允许页面跟着滚 */
   overscroll-behavior: contain;
   touch-action: none;
+  outline: none;
 }
 
 .lb-stage {
@@ -425,7 +536,9 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  padding: 44px 8px;
+  /* 顶部让出关闭按钮 + 刘海安全区，底部让出计数/提示 + 底部安全区 */
+  padding: calc(44px + var(--safe-t)) calc(8px + env(safe-area-inset-right, 0px))
+    calc(72px + var(--safe-b)) calc(8px + env(safe-area-inset-left, 0px));
   box-sizing: border-box;
 }
 
@@ -440,20 +553,20 @@ onBeforeUnmount(() => {
 }
 
 .lb-fail {
-  color: rgba(255, 255, 255, 0.6);
-  font-size: 0.9rem;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: var(--fs-footnote);
 }
 
 .lb-ctr {
   position: absolute;
-  bottom: 52px;
+  bottom: calc(56px + var(--safe-b));
   left: 50%;
   transform: translateX(-50%);
   padding: 4px 12px;
   border-radius: 999px;
   background: rgba(0, 0, 0, 0.6);
   color: #fff;
-  font-size: 0.78rem;
+  font-size: var(--fs-caption1);
   font-variant-numeric: tabular-nums;
 }
 
@@ -478,18 +591,18 @@ onBeforeUnmount(() => {
   background: rgba(255, 255, 255, 0.28);
 }
 .lb-prev {
-  left: 10px;
+  left: calc(10px + env(safe-area-inset-left, 0px));
 }
 .lb-next {
-  right: 10px;
+  right: calc(10px + env(safe-area-inset-right, 0px));
 }
 
 .lb-close {
   position: absolute;
-  top: 12px;
-  right: 12px;
-  width: 40px;
-  height: 40px;
+  top: calc(12px + var(--safe-t));
+  right: calc(12px + env(safe-area-inset-right, 0px));
+  width: 44px;
+  height: 44px;
   border: 0;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.16);
@@ -500,18 +613,38 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
 }
+.lb-close:focus-visible,
+.lb-nav:focus-visible {
+  outline: 2px solid var(--paper);
+  outline-offset: 2px;
+}
 
 .lb-hint {
   position: absolute;
-  bottom: 22px;
+  bottom: calc(14px + var(--safe-b));
   left: 50%;
   transform: translateX(-50%);
-  color: rgba(255, 255, 255, 0.42);
-  font-size: 0.7rem;
-  white-space: nowrap;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  color: rgba(255, 255, 255, 0.64);
+  font-size: var(--fs-caption1);
+  line-height: 1.5;
+  text-align: center;
+  white-space: normal;
   pointer-events: none;
 }
-
+/* 触屏与桌面各显示对应输入方式的提示 */
+.lb-hint--fine {
+  display: none;
+}
+@media (pointer: fine) {
+  .lb-hint--touch {
+    display: none;
+  }
+  .lb-hint--fine {
+    display: block;
+  }
+}
 
 @media (pointer: coarse) {
   .lb-close {

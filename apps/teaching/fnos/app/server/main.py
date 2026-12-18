@@ -36,7 +36,6 @@ import config_store
 import hotfix
 import ptsearch
 import qbclient
-import scraper
 from version import VERSION
 
 logger = logging.getLogger("teaching")
@@ -224,20 +223,25 @@ def _load_auth_token(data_dir: Path) -> str:
     return token
 
 
+def _provided_token(request: Request) -> str:
+    """只从 Authorization: Bearer / X-Auth-Token 头取令牌。"""
+    auth = request.headers.get("authorization", "").strip()
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return (request.headers.get("x-auth-token", "") or "").strip()
+
+
+def _token_matches(provided: str, token: str) -> bool:
+    if not token or not provided:
+        return False
+    return hmac.compare_digest(provided, token)
+
+
 def _authorized(request: Request, token: str) -> bool:
     userid = request.headers.get(AUTH_HEADER, "").strip()
     if userid:
         return True
-    provided = ""
-    auth = request.headers.get("authorization", "").strip()
-    if auth.lower().startswith("bearer "):
-        provided = auth[7:].strip()
-    else:
-        # 与 backend/auth.py 对齐：也接受 X-Auth-Token 头
-        provided = (request.headers.get("x-auth-token", "") or "").strip()
-    if not token or not provided:
-        return False
-    return hmac.compare_digest(provided, token)
+    return _token_matches(_provided_token(request), token)
 
 
 #: fnOS 内置 WebView 调接口时携带的标记头（与 backend/auth.py 同一约定）。
@@ -368,6 +372,8 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
 
     @app.exception_handler(hotfix.HotfixError)
     async def _on_hotfix(_request: Request, exc: hotfix.HotfixError):
+        if isinstance(exc, hotfix.HotfixFilesPendingError):
+            return err(502, "hotfix_files_pending", str(exc))
         return err(502, "hotfix_failed", str(exc))
 
     @app.middleware("http")
@@ -377,8 +383,11 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
         if path == "/api/health":
             return await call_next(request)
         # ⚠️ 匿名图片端点豁免：/api/img、/api/actor-img 挂在 public_router（无鉴权），
-        # <img> 标签无法带 Authorization 头。安全性由 imgproxy 的 host 白名单保证。
+        # <img> 标签无法带 Authorization 头。安全性由 imgproxy 的 host 白名单 / 刮削目录白名单保证。
         if path in ("/api/img", "/api/actor-img"):
+            return await call_next(request)
+        # 手动令牌校验独立端点：自己校验 Bearer，不允许被 UI 头/网关头绕过。
+        if path == "/api/auth/verify":
             return await call_next(request)
         # 原版契约路由自带 Depends(require_auth)：网关身份（x-trim-userid）与
         # 同源 UI 头由 backend/auth.py 一并放行，这里只保留 Bearer 兜底。
@@ -398,6 +407,13 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
                 "python": platform.python_version(),
             }
         )
+
+    @app.get("/api/auth/verify")
+    async def auth_verify(request: Request):
+        """手动令牌登录校验：只认 Bearer / X-Auth-Token，不被 UI 头或网关头豁免。"""
+        if not _token_matches(_provided_token(request), auth_token):
+            return err(401, "unauthorized", "令牌无效")
+        return ok({"valid": True})
 
     # DEPRECATED(P2-6)：与 compat 的 /config 并行的第二套入口，前端未使用，保留兼容，勿新增依赖。
     @app.get("/api/config")
@@ -473,6 +489,20 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
             return err(504, "hotfix_check_timeout", "检查更新超时，请稍后重试")
         return ok(result)
 
+    @app.get("/api/update/applied-notes")
+    async def update_applied_notes():
+        """本地只读：读取已应用清单里的更新说明，不访问网络。"""
+        try:
+            result = await asyncio.to_thread(hotfix.applied_notes, str(data_path))
+        except Exception:  # noqa: BLE001 - 本地读取失败只降级为无说明
+            result = {
+                "version": VERSION,
+                "available": False,
+                "notes": [],
+                "notes_url": hotfix.NOTES_URL,
+            }
+        return ok(result)
+
     @app.post("/api/update/apply")
     async def update_apply(request: Request):
         creds = None
@@ -487,11 +517,17 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
         token = config_store.github_token(store.load())
         _inject_hotfix_proxy()
         # 下载 + 落盘 + 重启（子进程）都是阻塞操作，丢线程池
-        return ok(
-            await asyncio.to_thread(
-                hotfix.apply_hotfix, str(app_dir), str(data_path), creds, token=token
-            )
+        result = await asyncio.to_thread(
+            hotfix.apply_hotfix, str(app_dir), str(data_path), creds, token=token
         )
+        # apply_hotfix 用 success 字段表达失败（如锁冲突），不能一律包成 ok:true，
+        # 否则前端会把失败/无变更当成待重启状态。
+        if isinstance(result, dict) and result.get("success") is False:
+            msg = str(result.get("message") or "热更失败")
+            if "已有热更任务" in msg:
+                return err(409, "hotfix_busy", msg)
+            return err(502, "hotfix_failed", msg)
+        return ok(result)
 
     @app.post("/api/update/restart")
     async def update_restart(request: Request):
@@ -504,7 +540,12 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
                 return err(400, "bad_request", "请求体不是合法 JSON")
             if isinstance(body, dict):
                 creds = {"username": body.get("username", ""), "password": body.get("password", "")}
-        return ok(await asyncio.to_thread(hotfix.restart_apply, str(data_path), creds))
+        result = await asyncio.to_thread(hotfix.restart_apply, str(data_path), creds)
+        if isinstance(result, dict) and result.get("success") is False:
+            msg = str(result.get("message") or "重启失败")
+            status = 409 if "已有热更任务" in msg else 400
+            return err(status, "hotfix_restart_failed", msg)
+        return ok(result)
 
     # ── 业务：PT 搜索 / 推送下载 / 任务列表 / 刮削归档 ────────────────────
 
@@ -611,32 +652,6 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
             return ok({"tasks": tasks})
         finally:
             _close_quietly(client)
-
-    @app.post("/api/scrape/run")
-    async def api_scrape_run(request: Request):
-        body = await _read_json(request)
-        if body is None:
-            return err(400, "bad_request", "请求体不是合法 JSON 对象")
-        code = body.get("code") if isinstance(body.get("code"), str) else ""
-        title = body.get("title") if isinstance(body.get("title"), str) else ""
-        source_path = body.get("sourcePath") if isinstance(body.get("sourcePath"), str) else ""
-
-        code = code.strip()
-        if not code and title.strip():
-            code = (await asyncio.to_thread(scraper.recognize_code, title)).strip()
-        if not code:
-            return err(400, "bad_request", "无法识别番号")
-
-        meta = await asyncio.to_thread(scraper.fetch_metadata_multi, code, store.load())
-        if not isinstance(meta, dict) or meta.get("error"):
-            return ok({"code": code, "metadata": meta, "archived": None})
-
-        archived = None
-        if source_path.strip():
-            archived = await asyncio.to_thread(
-                scraper.archive, store.load(), code, meta, source_path=source_path.strip()
-            )
-        return ok({"code": code, "metadata": meta, "archived": archived})
 
     # 原版 standalone 的契约路由（前端 Console 那套 {success,data,message} 信封）。
     # 必须放在静态 catch-all 之前注册，否则 /api/* 会被静态路由吃掉。

@@ -53,7 +53,7 @@ class SubscriptionCoverUiTests(unittest.TestCase):
         i = src.index('<span class="pt-cover">')
         block = src[i:i + 400]
         self.assertNotIn('loading="lazy"', block)
-        self.assertIn('mediaUrl(coverOf(c))', block)
+        self.assertIn('imgUrl(coverOf(c))', block)
 
 
 class SubscriptionCoverCacheTests(unittest.TestCase):

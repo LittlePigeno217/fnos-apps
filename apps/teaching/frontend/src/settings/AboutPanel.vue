@@ -19,6 +19,54 @@
 import { ref, computed, onMounted } from 'vue'
 import { api } from '../api'
 import { store } from '../store'
+import UpdateNotesDialog from '../components/UpdateNotesDialog.vue'
+
+/* ---------- 更新内容（读取本机清单，离线可读） ---------- */
+const notesOpen = ref(false)
+const notesBusy = ref(false)
+const notesMsg = ref('')
+const notesData = ref({
+  versions: [],
+  fromVersion: '',
+  toVersion: '',
+  mode: 'current',
+  notesUrl: '',
+})
+
+/** 外链只允许固定 GitHub 地址（其余一律丢弃） */
+const NOTES_URL_PREFIX = 'https://github.com/LittlePigeno217/fnos-apps/'
+function safeNotesUrl(u) {
+  const s = String(u || '').trim()
+  if (!s.startsWith(NOTES_URL_PREFIX)) return ''
+  if (/[\s\\]/.test(s)) return ''
+  return s
+}
+
+async function openNotes() {
+  if (notesBusy.value) return
+  notesBusy.value = true
+  notesMsg.value = ''
+  try {
+    const d = await api.updateAppliedNotes()
+    const list = Array.isArray(d?.notes) ? d.notes : []
+    if (!d?.available || !list.length) {
+      notesMsg.value = '当前版本没有可查看的更新说明'
+      return
+    }
+    notesData.value = {
+      versions: list,
+      fromVersion: '',
+      toVersion: d.version || info.value.version || store.version || '',
+      mode: 'current',
+      notesUrl: safeNotesUrl(d.notes_url),
+    }
+    notesOpen.value = true
+  } catch {
+    notesMsg.value = '暂时无法读取更新说明，请稍后再试'
+  } finally {
+    notesBusy.value = false
+  }
+}
 
 const loading = ref(true)
 const info = ref({})
@@ -59,7 +107,8 @@ const javdbState = computed(() => {
   const j = info.value.javdb || {}
   if (j.banned) return { text: '封禁中', cls: 'badge-warn' }
   if (j.auth?.ok) return { text: '已登录', cls: 'badge-ok' }
-  return { text: '未登录', cls: 'badge-warn' }
+  // 未登录 = 中性（与设置总览 / 运行状态同一套状态语义）
+  return { text: '未登录', cls: 'badge-site' }
 })
 
 onMounted(async () => {
@@ -87,62 +136,106 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="panel">
+  <div class="panel" :aria-busy="loading">
     <div class="brand">
-      <div class="brand-logo">教</div>
+      <div class="brand-logo" aria-hidden="true">教</div>
       <div class="brand-name">教材管理</div>
-      <div class="brand-ver">独立版 v{{ info.version || store.version }}</div>
+      <div class="brand-ver">
+        <span>独立版 {{ (info.version || store.version) ? 'v' + (info.version || store.version) : '' }}</span>
+        <button
+          type="button"
+          class="brand-notes-btn"
+          :disabled="notesBusy"
+          @click="openNotes"
+        >{{ notesBusy ? '读取中…' : '查看更新内容' }}</button>
+      </div>
+      <p v-if="notesMsg" class="brand-notes-msg">{{ notesMsg }}</p>
     </div>
 
-    <div class="sec">
-      <div class="sec-title">组件状态</div>
-      <div class="card">
-        <div class="row">
-          <span class="row-label">PT 站点</span>
-          <span class="row-value">
-            <template v-if="sitesTotal">
-              <b :class="{ ok: sitesActive > 0 }">{{ sitesActive }}</b> / {{ sitesTotal }} 个启用
-            </template>
-            <template v-else>—</template>
-          </span>
-        </div>
-        <div class="row">
-          <span class="row-label">下载器</span>
-          <span class="row-value">{{ downloaderNames || '未配置' }}</span>
-        </div>
-        <div class="row">
-          <span class="row-label">JavDB</span>
-          <span class="badge" :class="javdbState.cls">{{ javdbState.text }}</span>
+    <!-- 首个请求完成前显示骨架，不先闪一屏假 0 / — -->
+    <template v-if="loading">
+      <div class="sec">
+        <div class="sec-title">组件状态</div>
+        <div class="card" role="status" aria-label="正在读取组件状态">
+          <div v-for="n in 3" :key="'cs' + n" class="row" aria-hidden="true">
+            <span class="skeleton skel-label"></span>
+            <span class="skeleton skel-value"></span>
+          </div>
         </div>
       </div>
-    </div>
+      <div class="sec">
+        <div class="sec-title">下载台账</div>
+        <div class="card" role="status" aria-label="正在读取下载台账">
+          <div v-for="n in 4" :key="'dl' + n" class="row" aria-hidden="true">
+            <span class="skeleton skel-label"></span>
+            <span class="skeleton skel-value"></span>
+          </div>
+        </div>
+      </div>
+    </template>
 
-    <div class="sec">
-      <div class="sec-title">下载台账</div>
-      <div class="card">
-        <div class="row">
-          <span class="row-label">总计</span>
-          <span class="row-value">{{ downloads.length }} 条</span>
-        </div>
-        <div class="row">
-          <span class="row-label">下载中</span>
-          <span class="row-value">{{ dlStat.downloading }} 条</span>
-        </div>
-        <div class="row">
-          <span class="row-label">已完成</span>
-          <span class="row-value">{{ dlStat.completed }} 条</span>
-        </div>
-        <div class="row">
-          <span class="row-label">已删除</span>
-          <span class="row-value">{{ dlStat.deleted }} 条</span>
+    <template v-else>
+      <div class="sec">
+        <div class="sec-title">组件状态</div>
+        <div class="card">
+          <div class="row">
+            <span class="row-label">PT 站点</span>
+            <span class="row-value">
+              <template v-if="sitesTotal">
+                <b :class="{ ok: sitesActive > 0 }">{{ sitesActive }}</b> / {{ sitesTotal }} 个启用
+              </template>
+              <template v-else>—</template>
+            </span>
+          </div>
+          <div class="row">
+            <span class="row-label">下载器</span>
+            <span class="row-value">{{ downloaderNames || '未配置' }}</span>
+          </div>
+          <div class="row">
+            <span class="row-label">JavDB</span>
+            <span class="badge" :class="javdbState.cls">{{ javdbState.text }}</span>
+          </div>
         </div>
       </div>
-    </div>
+
+      <div class="sec">
+        <div class="sec-title">下载台账</div>
+        <div class="card">
+          <div class="row">
+            <span class="row-label">总计</span>
+            <span class="row-value">{{ downloads.length }} 条</span>
+          </div>
+          <div class="row">
+            <span class="row-label">下载中</span>
+            <span class="row-value">{{ dlStat.downloading }} 条</span>
+          </div>
+          <div class="row">
+            <span class="row-label">已完成</span>
+            <span class="row-value">{{ dlStat.completed }} 条</span>
+          </div>
+          <div class="row">
+            <span class="row-label">已删除</span>
+            <span class="row-value">{{ dlStat.deleted }} 条</span>
+          </div>
+        </div>
+      </div>
+    </template>
 
     <div class="note">
       数据源：javdb-cli（元数据）+ PT 站点（种子）。
       所有配置保存在本服务自己的数据库里，独立运行，不依赖其它应用。
     </div>
+
+    <UpdateNotesDialog
+      :open="notesOpen"
+      :versions="notesData.versions"
+      :from-version="notesData.fromVersion"
+      :to-version="notesData.toVersion"
+      :mode="notesData.mode"
+      :notes-url="notesData.notesUrl"
+      @update:open="notesOpen = $event"
+      @close="notesOpen = false"
+    />
   </div>
 </template>
 
@@ -153,19 +246,21 @@ onMounted(async () => {
   text-align: center;
   padding: 18px 0 26px;
 }
+/* 品牌标与登录页 .login-mark 同一套：细边框 + 纸白字，不用金渐变 */
 .brand-logo {
-  width: 60px;
-  height: 60px;
+  width: 52px;
+  height: 52px;
   margin: 0 auto 10px;
-  border-radius: 15px;
-  background: linear-gradient(145deg, var(--ac), var(--ac-2));
-  color: #fff;
-  font-size: 24px;
-  font-weight: 800;
   display: flex;
   align-items: center;
   justify-content: center;
-  letter-spacing: -0.02em;
+  border: 1px solid var(--bd-2);
+  border-radius: var(--r-m);
+  font-family: var(--font-code);
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--paper);
+  background: transparent;
 }
 .brand-name {
   font-size: var(--fs-title3);
@@ -173,19 +268,62 @@ onMounted(async () => {
   color: var(--tx-1);
 }
 .brand-ver {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
   font-size: var(--fs-caption1);
   color: var(--tx-4);
   margin-top: 3px;
 }
+.brand-notes-btn {
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-s);
+  background: var(--bg-2);
+  color: var(--ac);
+  font-size: var(--fs-caption1);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.brand-notes-btn:disabled {
+  opacity: 0.5;
+}
+.brand-notes-btn:focus-visible {
+  outline: 2px solid var(--verd);
+  outline-offset: 2px;
+}
+.brand-notes-msg {
+  margin: 6px 0 0;
+  font-size: var(--fs-caption1);
+  color: var(--tx-4);
+}
 
 .sec { margin-bottom: 12px; }
 .sec-title {
-  padding: 0 2px 5px;
-  font-size: var(--fs-footnote);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px 6px;
+  font-size: var(--fs-caption1);
   font-weight: 600;
   color: var(--tx-3);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+}
+.sec-title::before {
+  content: "";
+  flex: none;
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--ac);
+}
+.sec-title::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--bd);
 }
 .card { background: var(--bg-2); border-radius: var(--r-l); overflow: hidden; }
 .row {
@@ -207,7 +345,19 @@ onMounted(async () => {
   color: var(--tx-2);
 }
 .row-value b.ok {
-  color: var(--ok, #30d158);
+  color: var(--ok);
+}
+
+/* 加载骨架：卡片内用 bg-3 才看得见 */
+.row .skeleton {
+  background: var(--bg-3);
+  height: 12px;
+  border-radius: var(--r-s);
+}
+.skel-label { width: 64px; }
+.skel-value { width: 96px; margin-left: auto; }
+@media (prefers-reduced-motion: reduce) {
+  .row .skeleton { animation: none; }
 }
 
 .note {

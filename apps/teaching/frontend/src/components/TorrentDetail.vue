@@ -14,9 +14,9 @@
  *
  * 所以这里是一个「信息汇总 + 跳站点」面板，零维护、改版不怕。
  */
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import Sheet from './Sheet.vue'
-import { mediaUrl } from '../api'
+import { imgUrl } from '../api'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -32,6 +32,14 @@ const open = computed({
 
 const t = computed(() => props.torrent || {})
 const parsed = computed(() => t.value.parsed || {})
+
+const coverFailed = ref(false)
+watch(
+  () => props.torrent,
+  () => {
+    coverFailed.value = false
+  },
+)
 
 function fmtSize(bytes) {
   const n = Number(bytes || 0)
@@ -77,16 +85,16 @@ const actresses = computed(() => {
 
 const director = computed(() => parsed.value.director || '')
 
-/** 标签：中字 / 4K / AI破解 / 无码 等 */
+/** 标签：沿用全局 .badge 语义类（中字/无码/AI 破解等），不写死霓虹色 */
 const tags = computed(() => {
   const out = []
   const p = parsed.value
-  if (p.has_sub) out.push({ text: '中字', tone: 'green' })
-  if (p.is_ai) out.push({ text: 'AI 破解', tone: 'purple' })
-  if (p.is_uncensored) out.push({ text: '无码', tone: 'orange' })
+  if (p.has_sub) out.push({ text: '中字', cls: 'badge-cnsub' })
+  if (p.is_ai) out.push({ text: 'AI 破解', cls: 'badge-crack' })
+  if (p.is_uncensored) out.push({ text: '无码', cls: 'badge-uncensored' })
   const r = String(p.resolution || '')
-  if (r) out.push({ text: r.toUpperCase(), tone: 'blue' })
-  if (p.video_codec) out.push({ text: String(p.video_codec).toUpperCase(), tone: 'gray' })
+  if (r) out.push({ text: r.toUpperCase(), cls: 'badge-site' })
+  if (p.video_codec) out.push({ text: String(p.video_codec).toUpperCase(), cls: 'badge-site' })
   return out
 })
 
@@ -111,8 +119,15 @@ function doDownload() {
   <Sheet v-model="open" title="种子详情">
     <div v-if="torrent" class="td">
       <!-- 封面 -->
-      <div v-if="t.cover_hint" class="td-cover">
-        <img :src="mediaUrl(t.cover_hint)" :alt="t.title" />
+      <div v-if="t.cover_hint && !coverFailed" class="td-cover">
+        <img
+          :src="imgUrl(t.cover_hint)"
+          :alt="t.title"
+          referrerpolicy="no-referrer"
+          loading="lazy"
+          decoding="async"
+          @error="coverFailed = true"
+        />
       </div>
 
       <!-- 标题 -->
@@ -124,10 +139,14 @@ function doDownload() {
 
       <!-- 标签 -->
       <div v-if="tags.length || t.discount_label" class="td-tags">
-        <span v-if="t.discount_label" class="td-tag" :class="t.discount_label === 'FREE' ? 'tone-green' : 'tone-orange'">
+        <span
+          v-if="t.discount_label"
+          class="badge"
+          :class="t.discount_label === 'FREE' ? 'badge-ok' : 'badge-warn'"
+        >
           {{ t.discount_label }}
         </span>
-        <span v-for="(g, i) in tags" :key="i" class="td-tag" :class="'tone-' + g.tone">{{ g.text }}</span>
+        <span v-for="(g, i) in tags" :key="i" class="badge" :class="g.cls">{{ g.text }}</span>
       </div>
 
       <!-- 关键数据 -->
@@ -138,7 +157,7 @@ function doDownload() {
         </div>
         <div class="td-stat">
           <div class="td-stat-k">做种</div>
-          <div class="td-stat-v c-green">↑{{ peers.s }}</div>
+          <div class="td-stat-v td-seed">↑{{ peers.s }}</div>
         </div>
         <div class="td-stat">
           <div class="td-stat-k">下载</div>
@@ -195,26 +214,26 @@ function doDownload() {
       </div>
 
       <!-- 说明 -->
-      <p class="td-note">
-        文件列表和截图请点「在站点打开」查看。馒头没有公开的详情接口，站内解析需要过 Cloudflare，容易失效，所以不在这里做。
-      </p>
+      <p class="td-note">更完整的文件列表和截图请在站点页面查看。</p>
 
       <!-- 操作 -->
       <div class="td-actions">
-        <button class="td-btn td-btn-ghost" @click="openSite" :disabled="!t.page_url">
+        <button class="btn btn-ghost td-act" type="button" @click="openSite" :disabled="!t.page_url">
           在站点打开
         </button>
         <button
-                  class="td-btn td-btn-primary td-icon-btn"
-                  @click="doDownload"
-                  title="推送下载"
-                  aria-label="推送下载"
-                >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                    <path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke-linecap="round" stroke-linejoin="round" />
-                    <path d="M4 17v3h16v-3" stroke-linecap="round" stroke-linejoin="round" />
-                  </svg>
-                </button>
+          class="btn btn-primary td-act"
+          type="button"
+          @click="doDownload"
+          title="推送下载"
+          aria-label="推送下载"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M4 17v3h16v-3" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span>推送下载</span>
+        </button>
       </div>
     </div>
 
@@ -232,8 +251,9 @@ function doDownload() {
   width: 100%;
   max-height: 220px;
   overflow: hidden;
-  border-radius: 10px;
-  background: var(--bg-2, #1c1c1e);
+  border: 1px solid var(--bd);
+  border-radius: var(--r-m);
+  background: var(--bg-2);
   margin-bottom: 14px;
   display: flex;
   justify-content: center;
@@ -248,22 +268,25 @@ function doDownload() {
   margin-bottom: 12px;
 }
 .td-num {
-  font-size: 0.82rem;
-  font-weight: 700;
-  color: var(--blue, #0a84ff);
-  letter-spacing: 0.3px;
+  font-family: var(--font-code);
+  font-size: var(--fs-subhead);
+  font-weight: 600;
+  color: var(--verd);
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
 }
 .td-title {
-  font-size: 0.94rem;
-  line-height: 1.4;
+  font-size: var(--fs-headline);
+  line-height: 1.45;
   margin-top: 4px;
+  color: var(--tx-1);
   word-break: break-word;
 }
 .td-desc {
-  font-size: 0.78rem;
-  color: var(--text-2, #8e8e93);
+  font-size: var(--fs-footnote);
+  color: var(--tx-3);
   margin-top: 6px;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 /* 标签 */
@@ -272,33 +295,6 @@ function doDownload() {
   flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 14px;
-}
-.td-tag {
-  font-size: 0.68rem;
-  padding: 3px 8px;
-  border-radius: 5px;
-  font-weight: 600;
-  line-height: 1.4;
-}
-.tone-green {
-  background: rgba(48, 209, 88, 0.15);
-  color: #30d158;
-}
-.tone-blue {
-  background: rgba(10, 132, 255, 0.15);
-  color: #0a84ff;
-}
-.tone-orange {
-  background: rgba(255, 159, 10, 0.15);
-  color: #ff9f0a;
-}
-.tone-purple {
-  background: rgba(191, 90, 242, 0.15);
-  color: #bf5af2;
-}
-.tone-gray {
-  background: rgba(142, 142, 147, 0.15);
-  color: #8e8e93;
 }
 
 /* 关键数据 */
@@ -309,49 +305,54 @@ function doDownload() {
   margin-bottom: 16px;
 }
 .td-stat {
-  background: var(--bg-2, #1c1c1e);
-  border-radius: 9px;
+  background: var(--bg-2);
+  border: 1px solid var(--bd);
+  border-radius: var(--r-m);
   padding: 10px 6px;
   text-align: center;
 }
 .td-stat-k {
-  font-size: 0.66rem;
-  color: var(--text-2, #8e8e93);
+  font-size: var(--fs-caption2);
+  color: var(--tx-4);
   margin-bottom: 3px;
 }
 .td-stat-v {
-  font-size: 0.82rem;
+  font-size: var(--fs-subhead);
   font-weight: 600;
+  color: var(--tx-1);
+  font-variant-numeric: tabular-nums;
 }
-.c-green {
-  color: #30d158;
+.td-seed {
+  color: var(--ok);
 }
 
 /* 明细 */
 .td-kv {
-  border-top: 1px solid var(--line, #2c2c2e);
+  border-top: 1px solid var(--bd);
 }
 .td-row {
   display: flex;
   gap: 12px;
   padding: 9px 0;
-  border-bottom: 1px solid var(--line, #2c2c2e);
-  font-size: 0.8rem;
+  border-bottom: 1px solid var(--bd);
+  font-size: var(--fs-footnote);
+  line-height: 1.5;
   align-items: baseline;
 }
 .td-k {
   flex: none;
-  width: 62px;
-  color: var(--text-2, #8e8e93);
+  width: 64px;
+  color: var(--tx-4);
 }
 .td-v {
   flex: 1;
   min-width: 0;
+  color: var(--tx-1);
   word-break: break-word;
 }
 .mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.76rem;
+  font-family: var(--font-code);
+  font-size: var(--fs-caption1);
 }
 
 /* 理由 */
@@ -359,8 +360,8 @@ function doDownload() {
   margin-top: 16px;
 }
 .td-r-title {
-  font-size: 0.72rem;
-  color: var(--text-2, #8e8e93);
+  font-size: var(--fs-caption1);
+  color: var(--tx-4);
   margin-bottom: 6px;
 }
 .td-r-list {
@@ -369,20 +370,20 @@ function doDownload() {
   gap: 6px;
 }
 .td-r {
-  font-size: 0.68rem;
+  font-size: var(--fs-caption2);
   padding: 3px 8px;
-  border-radius: 5px;
-  background: var(--bg-2, #1c1c1e);
-  color: var(--text-2, #8e8e93);
+  border: 1px solid var(--bd);
+  border-radius: var(--r-s);
+  background: var(--bg-2);
+  color: var(--tx-3);
 }
 
 /* 说明 */
 .td-note {
-  font-size: 0.7rem;
-  color: var(--text-2, #8e8e93);
-  line-height: 1.5;
+  font-size: var(--fs-caption1);
+  color: var(--tx-3);
+  line-height: 1.6;
   margin: 16px 0 20px;
-  opacity: 0.8;
 }
 
 /* 操作 */
@@ -390,45 +391,22 @@ function doDownload() {
   display: flex;
   gap: 10px;
 }
-.td-btn {
-  flex: 1;
-  min-height: 44px;
-  border-radius: 10px;
-  font-size: 0.88rem;
-  font-weight: 500;
-  cursor: pointer;
-  border: 0;
+.td-act {
+  flex: 1 1 0;
+  min-width: 0;
 }
-.td-icon-btn {
-  flex: 0 0 48px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-}
-.td-icon-btn svg {
-  width: 18px;
-  height: 18px;
+.td-act svg {
+  width: 16px;
+  height: 16px;
   display: block;
-}
-.td-btn-ghost {
-  background: var(--bg-2, #1c1c1e);
-  color: var(--blue, #0a84ff);
-}
-.td-btn-ghost:disabled {
-  color: var(--text-2, #8e8e93);
-  cursor: default;
-}
-.td-btn-primary {
-  background: var(--blue, #0a84ff);
-  color: #fff;
+  flex: none;
 }
 
 .td-empty {
   text-align: center;
-  padding: 40px;
-  color: var(--text-2, #8e8e93);
-  font-size: 0.86rem;
+  padding: 40px 16px;
+  color: var(--tx-3);
+  font-size: var(--fs-footnote);
 }
 
 @media (max-width: 360px) {

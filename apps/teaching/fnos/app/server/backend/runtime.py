@@ -54,15 +54,13 @@ scrape_monitor = ScrapeMonitor(db)
 
 
 def apply_configured_cache_root(database=None) -> str:
-    """把规则里保存的缓存目录应用到进程环境；空值不覆盖部署默认。"""
+    """把规则里保存的缓存目录应用到进程环境；空值恢复启动时的部署默认。"""
     target = database or db
     try:
         raw = str((target.get_rule() or {}).get("cache_root") or "").strip()
     except Exception:  # noqa: BLE001 - 老库/坏数据不应阻断启动
         logger.warning("读取缓存目录设置失败，使用默认目录", exc_info=True)
-        return ""
-    if not raw:
-        return ""
+        raw = ""
     try:
         return cache_service.set_configured_root(raw)
     except Exception:  # noqa: BLE001 - 失效路径不应阻断启动

@@ -277,10 +277,17 @@ def validate_cache_root(value: Any) -> str:
 
 
 def set_configured_root(value: Any) -> str:
-    """应用缓存根目录设置（空值 = 使用应用数据目录内的 cache 默认目录）。"""
+    """应用缓存根目录设置（空值 = 恢复启动时的部署默认）。
+
+    部署环境设置了 CACHE_ROOT 时，启动后留空保存会还原该部署值；
+    否则回落到应用数据目录内的 cache 默认目录。这样保存后与重启后的
+    实际生效目录保持一致。
+    """
     normalized = validate_cache_root(value)
     if normalized:
         os.environ["CACHE_ROOT"] = normalized
+    elif _BOOT_CACHE_ROOT:
+        os.environ["CACHE_ROOT"] = _BOOT_CACHE_ROOT
     else:
         # 留空即恢复默认：清除覆盖，configured_root 会回落到 default_root
         os.environ.pop("CACHE_ROOT", None)

@@ -15,9 +15,10 @@
  *   这里统一收进 avatarOf()，模板只读这一个函数。
  */
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
-import { api, mediaUrl } from '../api'
-import { pushBackLayer, popBackLayer } from '../composables/mobileBack'
+import { api, imgUrl } from '../api'
+import { pushBackLayer, popBackLayer, useBackLayer } from '../composables/mobileBack'
 import { toast } from '../store'
+import Sheet from '../components/Sheet.vue'
 
 // ---------------- 收藏列表 ----------------
 const favs = ref([])
@@ -149,10 +150,11 @@ function displayName(a) {
  *
  * 后端可能给 avatar（收藏）或 avatar_url（档案/详情演员），
  * 两者都可能已经是 /api/img?... 或原始图床地址。
- * mediaUrl() 负责补应用前缀；空串表示「没有头像」，模板走首字占位。
+ * imgUrl() 负责补应用前缀并把外链包进本地 /api/img 代理；
+ * 空串表示「没有头像」，模板走首字占位。
  */
 function avatarOf(a) {
-  return mediaUrl(a?.avatar || a?.avatar_url || '')
+  return imgUrl(a?.avatar || a?.avatar_url || '')
 }
 
 /** 头像加载失败的记录：失败的退回首字占位，不显示裂图 */
@@ -168,6 +170,15 @@ function onAvatarError(a) {
 }
 
 // ---------------- 挑选弹窗 ----------------
+// 挑选弹层接入系统返回层：返回键先关弹层，不把底层演员列表/栏目切走
+useBackLayer(pickerOpen)
+
+/** 作品封面加载失败记录：失败退回番号占位，不显示裂图 */
+const brokenWorks = ref({})
+function onWorkError(m) {
+  const k = String(m?.number || m?.id || '')
+  brokenWorks.value = { ...brokenWorks.value, [k]: true }
+}
 
 async function openPicker() {
   pickerOpen.value = true
@@ -369,7 +380,7 @@ function openFilm(m) {
     <!-- ========== 作品史 ========== -->
     <template v-if="picked">
       <header class="av-head">
-        <button class="av-back" @click="backToList">
+        <button class="av-back" type="button" @click="backToList">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
             <path d="M15 5l-7 7 7 7" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
@@ -378,6 +389,7 @@ function openFilm(m) {
         <h2 class="av-title">{{ displayName(picked) }}</h2>
         <button
           class="av-fav"
+          type="button"
           :class="{ 'is-on': isFav(picked) }"
           :disabled="favBusy"
           :aria-pressed="isFav(picked)"
@@ -396,6 +408,8 @@ function openFilm(m) {
             :src="avatarSrc(picked)"
             :alt="picked.name"
             referrerpolicy="no-referrer"
+            fetchpriority="high"
+            decoding="async"
             @error="onAvatarError(picked)"
           />
           <span v-else class="pf-ph">{{ displayName(picked).slice(0, 1) }}</span>
@@ -418,15 +432,15 @@ function openFilm(m) {
       </div>
       <div v-else-if="worksError" class="errbar">
         <span>{{ worksError }}</span>
-        <button class="btn btn-sm btn-ghost" @click="loadWorks(true)">重试</button>
+        <button class="btn btn-sm btn-ghost" type="button" @click="loadWorks(true)">重试</button>
       </div>
       <div v-else-if="!works.length" class="empty">
         <p class="empty-title">没有作品记录</p>
         <p class="empty-desc">javdb 上没有这位演员的作品，或站点暂时不可达。</p>
       </div>
-      <div v-else class="works">
+      <div v-else class="works archive-grid">
         <button
-          v-for="m in works"
+          v-for="(m, i) in works"
           :key="m.number || m.id"
           class="work"
           type="button"
@@ -434,11 +448,14 @@ function openFilm(m) {
         >
           <span class="wk-cover">
             <img
-              v-if="m.cover || m.cover_url"
-              :src="mediaUrl(m.cover || m.cover_url)"
+              v-if="(m.cover || m.cover_url) && !brokenWorks[m.number || m.id]"
+              :src="imgUrl(m.cover || m.cover_url)"
               :alt="m.number"
-              loading="lazy"
+              :loading="i < 6 ? 'eager' : 'lazy'"
+              :fetchpriority="i === 0 ? 'high' : null"
+              decoding="async"
               referrerpolicy="no-referrer"
+              @error="onWorkError(m)"
             />
             <span v-else class="wk-ph">{{ (m.number || '?').slice(0, 3) }}</span>
 
@@ -455,7 +472,7 @@ function openFilm(m) {
             </button>
             </div>
 
-      <button v-if="worksHasMore" class="btn btn-ghost av-more" :disabled="worksLoading" @click="loadMore">
+      <button v-if="worksHasMore" class="btn btn-ghost av-more" type="button" :disabled="worksLoading" @click="loadMore">
         <span v-if="worksLoading" class="spinner spinner-sm" />
         {{ worksLoading ? '加载中…' : `加载更多（已显示 ${works.length}）` }}
       </button>
@@ -469,7 +486,7 @@ function openFilm(m) {
 
       <div v-else-if="loadError" class="errbar">
         <span>{{ loadError }}</span>
-        <button class="btn btn-sm btn-ghost" @click="loadFavs">重试</button>
+        <button class="btn btn-sm btn-ghost" type="button" @click="loadFavs">重试</button>
       </div>
 
       <div v-else-if="!favs.length" class="empty">
@@ -477,11 +494,11 @@ function openFilm(m) {
         <p class="empty-desc">
           收藏后可以在演员榜里挑人，也能从影片详情的演员头像直接收藏。
         </p>
-        <button class="btn btn-primary" @click="openPicker">从演员榜挑选</button>
+        <button class="btn btn-primary" type="button" @click="openPicker">从演员榜挑选</button>
       </div>
 
       <template v-else>
-        <div class="av-toolbar">
+        <div class="av-toolbar sticky-bar">
           <label class="av-search">
             <span class="sr-only">搜索演员</span>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -491,7 +508,7 @@ function openFilm(m) {
             <input v-model="keyword" type="search" class="input" placeholder="搜索演员" enterkeyhint="search" />
           </label>
           <span class="av-count">{{ favs.length }} 位</span>
-          <button class="btn btn-sm btn-ghost" @click="openPicker">添加演员</button>
+          <button class="btn btn-sm btn-ghost" type="button" @click="openPicker">添加演员</button>
         </div>
 
         <div v-if="!filtered.length" class="empty">
@@ -507,6 +524,7 @@ function openFilm(m) {
                   :src="avatarSrc(a)"
                   :alt="a.name"
                   loading="lazy"
+                  decoding="async"
                   referrerpolicy="no-referrer"
                   @error="onAvatarError(a)"
                 />
@@ -529,97 +547,95 @@ function openFilm(m) {
       </template>
     </template>
 
-    <!-- ========== 挑选弹窗 ========== -->
-    <Teleport to="body">
-      <div v-if="pickerOpen" class="pk-mask" @click.self="pickerOpen = false">
-        <div class="pk" role="dialog" aria-modal="true" aria-label="从演员榜挑选">
-          <header class="pk-head">
-            <h3 class="pk-title">从演员榜挑选</h3>
-            <button class="pk-close" @click="pickerOpen = false">关闭</button>
-          </header>
-
-          <div class="pk-kinds" role="tablist" aria-label="演员分类">
-            <button
-              v-for="k in pickerKinds"
-              :key="k.k"
-              class="pk-kind"
-              :class="{ on: pickerKind === k.k }"
-              role="tab"
-              :aria-selected="pickerKind === k.k"
-              :disabled="pickerLoading"
-              @click="switchKind(k.k)"
-            >{{ k.label }}</button>
-          </div>
-
-          <div class="pk-search">
-            <label class="sr-only" for="pk-q">搜索演员名</label>
-            <input
-              id="pk-q"
-              v-model="pickerQuery"
-              class="input"
-              type="search"
-              placeholder="搜索演员名（日文 / 中文）"
-              autocomplete="off"
-              enterkeyhint="search"
-            />
-          </div>
-
-          <div class="pk-body scroll-y">
-            <div v-if="pickerLoading" class="loading-row">
-              <span class="spinner"></span><span>正在抓取演员榜…</span>
-            </div>
-            <template v-else-if="!pickerShown.length">
-              <p v-if="pickerAlreadyOwned.length" class="pk-note">
-                「{{ pickerQuery }}」已收藏：{{ pickerAlreadyOwned.join('、') }}
-              </p>
-              <p v-else-if="pickerQuery" class="pk-note">没有匹配「{{ pickerQuery }}」的演员</p>
-              <p v-else class="pk-note">演员榜里的人都已收藏。</p>
-            </template>
-            <ul v-else class="pk-grid">
-              <li v-for="a in pickerShown" :key="a.name" class="pk-card">
-                <span class="av-face">
-                  <img
-                    v-if="avatarSrc(a)"
-                    :src="avatarSrc(a)"
-                    :alt="a.name"
-                    loading="lazy"
-                    referrerpolicy="no-referrer"
-                    @error="onAvatarError(a)"
-                  />
-                  <span v-else class="av-face-ph">{{ displayName(a).slice(0, 1) }}</span>
-                </span>
-                <span class="av-name">{{ displayName(a) }}</span>
-                <button
-                  class="pk-add"
-                  :class="{ on: pickerAdded.has(a.name) }"
-                  :disabled="pickerAdded.has(a.name)"
-                  :aria-label="pickerAdded.has(a.name) ? `已收藏 ${displayName(a)}` : `收藏 ${displayName(a)}`"
-                  @click="addFav(a)"
-                >
-                  {{ pickerAdded.has(a.name) ? '✓' : '+' }}
-                </button>
-              </li>
-            </ul>
-          </div>
-
-          <footer class="pk-foot">
-            <button
-              class="pk-page"
-              :disabled="pickerLoading || pickerPage <= 1"
-              aria-label="上一页"
-              @click="gotoPage(pickerPage - 1)"
-            >上一页</button>
-            <span class="pk-page-info">第 {{ pickerPage }} 页<template v-if="pickerTotalPages > pickerPage"> / 共 {{ pickerTotalPages }} 页</template></span>
-            <button
-              class="pk-page"
-              :disabled="pickerLoading || !pickerHasMore"
-              aria-label="下一页"
-              @click="gotoPage(pickerPage + 1)"
-            >下一页</button>
-          </footer>
+    <!-- ========== 挑选弹层（统一 Sheet：返回层 / ESC / 焦点圈定 / 离场动画） ========== -->
+    <Sheet v-model="pickerOpen" title="从演员榜挑选">
+      <div class="pk">
+        <div class="pk-kinds" role="tablist" aria-label="演员分类">
+          <button
+            v-for="k in pickerKinds"
+            :key="k.k"
+            class="pk-kind"
+            type="button"
+            :class="{ on: pickerKind === k.k }"
+            role="tab"
+            :aria-selected="pickerKind === k.k"
+            :disabled="pickerLoading"
+            @click="switchKind(k.k)"
+          >{{ k.label }}</button>
         </div>
+
+        <div class="pk-search">
+          <label class="sr-only" for="pk-q">搜索演员名</label>
+          <input
+            id="pk-q"
+            v-model="pickerQuery"
+            class="input"
+            type="search"
+            placeholder="搜索演员名（日文 / 中文）"
+            autocomplete="off"
+            enterkeyhint="search"
+          />
+        </div>
+
+        <div class="pk-body">
+          <div v-if="pickerLoading" class="loading-row">
+            <span class="spinner"></span><span>正在抓取演员榜…</span>
+          </div>
+          <template v-else-if="!pickerShown.length">
+            <p v-if="pickerAlreadyOwned.length" class="pk-note">
+              「{{ pickerQuery }}」已收藏：{{ pickerAlreadyOwned.join('、') }}
+            </p>
+            <p v-else-if="pickerQuery" class="pk-note">没有匹配「{{ pickerQuery }}」的演员</p>
+            <p v-else class="pk-note">演员榜里的人都已收藏。</p>
+          </template>
+          <ul v-else class="pk-grid">
+            <li v-for="a in pickerShown" :key="a.name" class="pk-card">
+              <span class="av-face">
+                <img
+                  v-if="avatarSrc(a)"
+                  :src="avatarSrc(a)"
+                  :alt="a.name"
+                  loading="lazy"
+                  decoding="async"
+                  referrerpolicy="no-referrer"
+                  @error="onAvatarError(a)"
+                />
+                <span v-else class="av-face-ph">{{ displayName(a).slice(0, 1) }}</span>
+              </span>
+              <span class="av-name">{{ displayName(a) }}</span>
+              <button
+                class="pk-add"
+                type="button"
+                :class="{ on: pickerAdded.has(a.name) }"
+                :disabled="pickerAdded.has(a.name)"
+                :aria-label="pickerAdded.has(a.name) ? `已收藏 ${displayName(a)}` : `收藏 ${displayName(a)}`"
+                @click="addFav(a)"
+              >
+                {{ pickerAdded.has(a.name) ? '✓' : '+' }}
+              </button>
+            </li>
+          </ul>
+        </div>
+
+        <footer class="pk-foot">
+          <button
+            class="pk-page"
+            type="button"
+            :disabled="pickerLoading || pickerPage <= 1"
+            aria-label="上一页"
+            @click="gotoPage(pickerPage - 1)"
+          >上一页</button>
+          <span class="pk-page-info">第 {{ pickerPage }} 页<template v-if="pickerTotalPages > pickerPage"> / 共 {{ pickerTotalPages }} 页</template></span>
+          <button
+            class="pk-page"
+            type="button"
+            :disabled="pickerLoading || !pickerHasMore"
+            aria-label="下一页"
+            @click="gotoPage(pickerPage + 1)"
+          >下一页</button>
+        </footer>
       </div>
-    </Teleport>
+    </Sheet>
   </div>
 </template>
 
@@ -759,20 +775,13 @@ function openFilm(m) {
 }
 
 /* ---------- 收藏列表 ---------- */
-/* 吸顶工具栏：搜索框居中占满，右侧计数 + 添加按钮 */
+/* 吸顶工具栏：位置/安全区/通栏留白/玻璃底由全局 .sticky-bar 提供，这里只管内部排版 */
 .av-toolbar {
-  position: sticky;
-  top: 0;
-  z-index: var(--z-sticky);
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 -16px 12px;
-  padding: 8px 16px;
-  background: var(--glass-1);
-  backdrop-filter: saturate(140%) blur(16px);
-  -webkit-backdrop-filter: saturate(140%) blur(16px);
-  border-bottom: 1px solid var(--bd);
+  margin-block: 0 12px;
+  padding-block: 8px;
 }
 .av-search {
   flex: 1;
@@ -902,11 +911,9 @@ function openFilm(m) {
   border-color: rgba(206, 95, 102, 0.5);
 }
 
-/* ---------- 作品网格 ---------- */
+/* ---------- 作品网格（列数/间距统一用全局 .archive-grid） ---------- */
 .works {
-  display: grid;
-  gap: 14px 10px; /* 与广场海报网格同款（行 14 / 列 10） */
-  grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+  /* 列数断点见 app.css .archive-grid */
 }
 .work {
   display: flex;
@@ -954,7 +961,7 @@ function openFilm(m) {
   top: 5px;
   left: 5px;
   padding: 1px 5px;
-  font-size: 10px;
+  font-size: var(--fs-caption2);
   font-weight: 600;
   border-radius: var(--r-s);
   background: var(--verd);
@@ -986,7 +993,7 @@ function openFilm(m) {
 }
 .wk-date {
   font-family: var(--font-code);
-  font-size: 10px;
+  font-size: var(--fs-caption2);
   color: rgba(255, 255, 255, 0.75);
   font-variant-numeric: tabular-nums;
 }
@@ -1010,55 +1017,13 @@ function openFilm(m) {
   min-width: 160px;
 }
 
-/* ---------- 挑选弹窗 ---------- */
-.pk-mask {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-popup);
-  background: rgba(6, 8, 10, 0.66);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-}
+/* ---------- 挑选弹层内容（外框/遮罩/动能由 Sheet 统一提供） ---------- */
 .pk {
-  width: 100%;
-  max-width: 900px;
-  max-height: 88dvh;
-  display: flex;
-  flex-direction: column;
-  background: var(--bg-1);
-  border: 1px solid var(--bd-2);
-  border-radius: var(--r-l);
-  overflow: hidden;
-  box-shadow: var(--sh-3);
-}
-.pk-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 13px 16px;
-  border-bottom: 1px solid var(--bd);
-  flex: none;
-}
-.pk-title {
-  font-size: var(--fs-headline);
-  font-weight: 600;
-}
-.pk-close {
-  min-height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--bd-2);
-  border-radius: var(--r-s);
-  font-size: var(--fs-footnote);
-  color: var(--tx-2);
+  padding-bottom: 4px;
 }
 .pk-kinds {
   display: flex;
   gap: 8px; /* 触控目标间距 ≥8px */
-  padding: 0 16px;
-  flex: none;
 }
 .pk-kind {
   flex: 1;
@@ -1089,14 +1054,10 @@ function openFilm(m) {
   }
 }
 .pk-search {
-  padding: 12px 16px;
-  flex: none;
+  padding: 12px 0;
 }
 .pk-body {
-  flex: 1;
-  min-height: 0;
-  padding: 0 16px 16px;
-  overflow-y: auto;
+  padding: 0 0 12px;
 }
 .pk-note {
   padding: 20px 0;
@@ -1121,20 +1082,22 @@ function openFilm(m) {
   gap: 5px;
   min-width: 0;
 }
-/* 加号按钮尺寸恒定，内容只放图标 —— 状态靠颜色区分，宽度永不随状态变化 */
+/* 加号按钮尺寸恒定，内容只放图标 —— 状态靠颜色区分，宽度永不随状态变化；
+   默认是普通动作（中性描边），已收藏的选中态才用金色强调 */
 .pk-add {
   margin-top: 1px;
-  width: 26px;
-  height: 26px;
-  min-width: 26px;
-  min-height: 26px;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
   padding: 0;
   border-radius: 50%;
-  border: 1px solid rgba(227, 179, 65, 0.6);
+  border: 1px solid var(--bd-2);
   background: transparent;
-  color: var(--verd);
-  font-size: 14px;
+  color: var(--tx-1);
+  font-size: var(--fs-subhead);
   line-height: 1;
+  cursor: pointer;
 }
 .pk-add.on {
   background: var(--verd);
@@ -1142,14 +1105,21 @@ function openFilm(m) {
   color: var(--ink);
   cursor: default;
 }
+@media (pointer: coarse) {
+  .pk-add {
+    width: var(--touch-min);
+    height: var(--touch-min);
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+  }
+}
 .pk-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 16px;
+  padding: 10px 0 0;
   border-top: 1px solid var(--bd);
-  flex: none;
 }
 .pk-page {
   min-height: 32px;
@@ -1169,30 +1139,17 @@ function openFilm(m) {
 
 /* ---------- 响应式 ---------- */
 @media (min-width: 768px) {
-  .actors-view {
-    padding: 12px 16px 32px; /* 与全站统一（勿清零左右） */
-  }
   .av-grid {
     grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
   }
-  .works {
-    gap: 22px 14px; /* 桌面档与广场同款 */
-    grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
-  }
-  .pk {
-    max-height: 90dvh;
-  }
   .pk-grid {
-    grid-template-columns: repeat(8, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
   }
 }
 
 @media (max-width: 420px) {
   .av-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .works {
-    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
   }
 }
 

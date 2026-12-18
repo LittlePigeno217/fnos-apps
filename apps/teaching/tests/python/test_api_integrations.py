@@ -252,61 +252,36 @@ class ApiIntegrationTests(TempDirMixin):
         self.assertEqual(resp.status_code, 502)
         self.assertEqual(resp.json()["error"]["code"], "downloader_tasks_failed")
 
-    # ── /api/scrape/run ──────────────────────────────────────────────────
+    # ── /api/scrape/run（compat 新路由，转发 scrape_monitor.scan_once） ──
 
-    def test_scrape_run_archive_success(self):
-        resp = self.client.post(
-            f"{PREFIX}/api/scrape/run",
-            headers=AUTH,
-            json={"code": "SSIS-001", "sourcePath": "/media/ssis-001.mp4"},
-        )
+    def test_scrape_run_forwards_force_to_scan_once(self):
+        from backend import runtime
+        with mock.patch.object(
+            runtime.scrape_monitor, "scan_once",
+            return_value={"processed": 2, "failed": 0, "partial": 0},
+        ) as scan:
+            resp = self.client.post(
+                f"{PREFIX}/api/scrape/run", headers=AUTH, json={"force": True}
+            )
         self.assertEqual(resp.status_code, 200)
-        data = resp.json()["data"]
-        self.assertEqual(data["code"], "SSIS-001")
-        self.assertEqual(data["metadata"]["title"], "SSIS-001 测试标题")
-        self.assertTrue(data["archived"]["ok"])
-        self.assertEqual(self.archive_calls, [{"code": "SSIS-001", "source_path": "/media/ssis-001.mp4", "mode": "hardlink"}])
+        self.assertTrue(resp.json().get("ok", resp.json().get("success")))
+        scan.assert_called_once_with(force=True)
+        self.assertIn("2", resp.json().get("message", ""))
 
-    def test_scrape_run_without_source_path_only_metadata(self):
-        resp = self.client.post(f"{PREFIX}/api/scrape/run", headers=AUTH, json={"code": "SSIS-001"})
+    def test_scrape_run_skipped_and_error(self):
+        from backend import runtime
+        with mock.patch.object(
+            runtime.scrape_monitor, "scan_once",
+            return_value={"skipped": True, "reason": "刮削未启用"},
+        ):
+            resp = self.client.post(f"{PREFIX}/api/scrape/run", headers=AUTH, json={})
         self.assertEqual(resp.status_code, 200)
-        data = resp.json()["data"]
-        self.assertEqual(data["code"], "SSIS-001")
-        self.assertIsNone(data["archived"])
-        self.assertEqual(self.archive_calls, [])
-
-    def test_scrape_run_recognizes_code_from_title(self):
-        with mock.patch.object(scraper, "recognize_code", return_value="ABC-123"):
-            resp = self.client.post(f"{PREFIX}/api/scrape/run", headers=AUTH, json={"title": "ABC-123 标题"})
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json()["data"]["code"], "ABC-123")
-
-    def test_scrape_run_unrecognizable_code_400(self):
-        resp = self.client.post(f"{PREFIX}/api/scrape/run", headers=AUTH, json={"title": "IMG_1234.mp4"})
-        self.assertEqual(resp.status_code, 400)
-        self.assertEqual(resp.json()["error"]["code"], "bad_request")
-
-    def test_scrape_run_fetch_failure_is_200_with_error(self):
-        resp = self.client.post(
-            f"{PREFIX}/api/scrape/run",
-            headers=AUTH,
-            json={"code": "FAIL-404", "sourcePath": "/media/x.mp4"},
-        )
-        self.assertEqual(resp.status_code, 200)
-        body = resp.json()
-        self.assertTrue(body["ok"])
-        self.assertEqual(body["data"]["code"], "FAIL-404")
-        self.assertIn("HTTP 404", body["data"]["metadata"]["error"])
-        self.assertIsNone(body["data"]["archived"])
-        self.assertEqual(self.archive_calls, [])
-
-    def test_scrape_run_passes_loaded_config_to_multi_source(self):
-        resp = self.client.post(f"{PREFIX}/api/scrape/run", headers=AUTH, json={"code": "SSIS-001"})
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(len(self.fetch_calls), 1)
-        cfg = self.fetch_calls[0]["config"]
-        self.assertIn("scrape", cfg)
-        self.assertIn("sources", cfg["scrape"])
+        self.assertIn("未启用", resp.json().get("message", ""))
+        with mock.patch.object(
+            runtime.scrape_monitor, "scan_once", return_value={"error": "boom"}
+        ):
+            resp = self.client.post(f"{PREFIX}/api/scrape/run", headers=AUTH, json={})
+        self.assertFalse(resp.json().get("ok", resp.json().get("success")))
 
     def test_config_proxy_flag_roundtrip(self):
         resp = self.client.put(

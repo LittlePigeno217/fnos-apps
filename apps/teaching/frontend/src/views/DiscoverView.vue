@@ -4,9 +4,9 @@
  *
  * 数据：/api/discover（javdb 官网 /tags?c10=1，每页约 40 部，支持 page 翻页）。
  * 旧版是榜单（/api/rankings，源站固定 60 部无翻页），按用户选择改为可分页的分类列表。
- * 布局：海报网格；手机 2 列 / 平板 3 列 / 桌面 4–6 列
+ * 布局：海报网格；列数统一走全局 .archive-grid（手机 2–3 列 / 平板 3–4 列 / 桌面 4–5 列封顶）
  */
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
 import { api } from '../api'
 import { pushBackLayer, popBackLayer } from '../composables/mobileBack'
 import { tagIntent } from '../composables/tagIntent'
@@ -33,6 +33,10 @@ let lastScrollTs = 0
 
 /** 题材标签（来源 /tags）：从分类栏移出，经「按题材」入口进入标签云浏览 */
 const tags = ref([])
+const tagsLoading = ref(false)
+const tagsError = ref('')
+const tagsLoaded = ref(false)
+let tagsSeq = 0
 /** 标签云是否打开：true 时内容区显示全量标签，替代分类列表 */
 const tagBrowserOpen = ref(false)
 /** 当前标签浏览态：非空时页面显示该标签的影片网格，优先于标签云 */
@@ -43,14 +47,32 @@ const tagError = ref('')
 const tagResults = ref([])
 const tagHasMore = ref(true)
 
-async function loadTags() {
+async function loadTags(force = false) {
+  if (tagsLoading.value) return
+  if (tagsLoaded.value && !force) return
+  const token = ++tagsSeq
+  tagsLoading.value = true
+  tagsError.value = ''
   try {
     const d = await api.tags()
-    tags.value = d.tags || []
-  } catch {
+    if (token !== tagsSeq) return
+    tags.value = Array.isArray(d?.tags) ? d.tags : []
+    tagsLoaded.value = true
+  } catch (e) {
+    if (token !== tagsSeq) return
     tags.value = []
+    tagsLoaded.value = false
+    tagsError.value = e?.message || '读取失败'
+  } finally {
+    if (token === tagsSeq) tagsLoading.value = false
   }
 }
+
+const tagCloudNote = computed(() => {
+  if (tagsLoading.value) return '正在读取标签…'
+  if (tagsError.value) return '标签读取失败'
+  return `按题材浏览，共 ${tags.value.length} 个标签`
+})
 
 /** 按题材按钮：展开标签云 / 收起只关云（不清已选题材的结果） */
 function toggleTagBrowser() {
@@ -66,6 +88,8 @@ function toggleTagBrowser() {
   tagError.value = ''
   tagLoading.value = false
   tagBrowserOpen.value = true
+  // 上次读取失败（或还没读过）时，打开标签云顺手重试
+  if (!tagsLoaded.value && !tagsLoading.value) void loadTags()
 }
 
 /** 关闭标签云：回列表 */
@@ -168,13 +192,40 @@ function onMainScroll() {
   }
 }
 
-onMounted(() => {
-  scrollEl = document.querySelector('.app-main')
-  scrollEl?.addEventListener('scroll', onMainScroll, { passive: true })
-  loadTags()
-})
-onUnmounted(() => {
+/**
+ * 滚动监听只在视图激活时挂到 .app-main 上：
+ * KeepAlive 下切走栏目不会 unmount，若在 onMounted 绑定，
+ * 隐藏的发现页会在别的页面滚到底时偷偷自动翻页。
+ */
+let scrollBound = false
+function bindScroll() {
+  if (!scrollEl) scrollEl = document.querySelector('.app-main')
+  if (!scrollEl || scrollBound) return
+  scrollBound = true
+  lastScrollTop = scrollEl.scrollTop
+  lastScrollTs = 0
+  scrollEl.addEventListener('scroll', onMainScroll, { passive: true })
+}
+function unbindScroll() {
+  if (!scrollBound) return
+  scrollBound = false
   scrollEl?.removeEventListener('scroll', onMainScroll)
+}
+
+onMounted(() => {
+  void loadTags()
+  ensure()
+})
+onActivated(() => {
+  bindScroll()
+  // App 在 nextTick 里恢复栏目的滚动位置，再同步一次基准避免误判方向
+  nextTick(() => {
+    if (scrollEl) lastScrollTop = scrollEl.scrollTop
+  })
+})
+onDeactivated(unbindScroll)
+onUnmounted(() => {
+  unbindScroll()
   scrollEl = null
 })
 
@@ -494,13 +545,14 @@ onMounted(() => ensure())
 <template>
   <div class="view">
     <!-- 筛选：第一行「浏览」（最新/日榜/周榜/月榜）、第二行「类型」；下滑悬浮吸顶收成一行 -->
-    <div class="filters" :class="{ stuck: filtersStuck }">
+    <div class="filters" :class="{ stuck: filtersStuck, 'sticky-bar': filtersStuck }">
       <div class="filters-inner">
         <div class="filters-row period-row" role="group" aria-label="浏览方式">
           <span class="dim-tag">浏览</span>
           <button
             v-for="p in PERIODS"
             :key="p.k"
+            type="button"
             class="chip"
             :class="{ active: period === p.k }"
             :aria-pressed="period === p.k"
@@ -515,6 +567,7 @@ onMounted(() => ensure())
           <button
             v-for="k in KINDS"
             :key="k.k"
+            type="button"
             class="chip"
             :class="{ active: kind === k.k }"
             :aria-pressed="kind === k.k"
@@ -528,7 +581,15 @@ onMounted(() => ensure())
         class="tag-entry"
         :class="{ active: tagBrowserOpen }"
         type="button"
-        :title="tagBrowserOpen ? '收起题材，回列表' : '按题材浏览（' + tags.length + ' 个标签）'"
+        :title="
+          tagBrowserOpen
+            ? '收起题材，回列表'
+            : tagsError
+              ? '标签读取失败，点击重试'
+              : tagsLoading
+                ? '正在读取标签…'
+                : '按题材浏览（' + tags.length + ' 个标签）'
+        "
         :aria-expanded="tagBrowserOpen"
         @click="toggleTagBrowser"
       >
@@ -541,6 +602,7 @@ onMounted(() => ensure())
       <button
         class="reload"
         :class="{ spinning: reloading }"
+        type="button"
         :disabled="reloading || loading"
         :aria-label="reloading ? '正在重新抓取' : '重新抓取列表'"
         @click="reload"
@@ -555,10 +617,10 @@ onMounted(() => ensure())
     <!-- 标签浏览态（已选中某个题材）：返回按钮 + 影片网格 -->
     <template v-if="activeTag">
       <div class="tag-head">
-        <button class="btn btn-sm btn-ghost" @click="backToRank">← 返回</button>
+        <button class="btn btn-sm btn-ghost" type="button" @click="backToRank">← 返回</button>
         <p class="view-note">{{ activeTagName }}，共 {{ tagResults.length }} 部</p>
       </div>
-      <div v-if="tagLoading" class="grid" aria-busy="true" aria-label="正在加载标签影片">
+      <div v-if="tagLoading" class="grid archive-grid" aria-busy="true" aria-label="正在加载标签影片">
         <div v-for="i in 8" :key="i" class="skel-card">
           <div class="skeleton skel-cover"></div>
           <div class="skeleton skel-line"></div>
@@ -567,25 +629,27 @@ onMounted(() => ensure())
       </div>
       <div v-else-if="tagError" class="errbar">
         <span>{{ tagError }}</span>
-        <button class="btn btn-sm btn-ghost" @click="doTagSearch(activeTag)">重试</button>
+        <button class="btn btn-sm btn-ghost" type="button" @click="doTagSearch(activeTag)">重试</button>
       </div>
       <div v-else-if="!tagResults.length" class="empty">
         <p class="empty-title">「{{ activeTagName }}」下暂无影片</p>
         <p class="empty-desc">换个题材标签看看，或返回列表。</p>
       </div>
-      <div v-else class="grid">
+      <div v-else class="grid archive-grid">
         <PosterCard
-          v-for="m in tagResults"
+          v-for="(m, i) in tagResults"
           :key="m.id || m.number"
           :movie="m"
           show-download
+          :eager="i < 6"
+          :priority="i === 0"
           :dl-state="stateOf(m)"
           @tap="emit('open', m)"
           @download="onDownload"
         />
       </div>
       <div v-if="!tagLoading && tagResults.length" class="tag-more">
-        <button v-if="tagHasMore" class="btn btn-ghost" :disabled="tagLoading" @click="moreTag">
+        <button v-if="tagHasMore" class="btn btn-ghost" type="button" :disabled="tagLoading" @click="moreTag">
           {{ tagLoading ? '加载中…' : '加载更多' }}
         </button>
         <span v-else class="foot-end">已到底部</span>
@@ -595,18 +659,27 @@ onMounted(() => ensure())
     <!-- 标签云（按题材入口，未选中题材）：返回列表 + 全量标签 -->
     <template v-else-if="tagBrowserOpen">
       <div class="tag-head">
-        <button class="btn btn-sm btn-ghost" @click="closeTagBrowser">← 返回列表</button>
-        <p class="view-note">按题材浏览，共 {{ tags.length }} 个标签</p>
+        <button class="btn btn-sm btn-ghost" type="button" @click="closeTagBrowser">← 返回列表</button>
+        <p class="view-note">{{ tagCloudNote }}</p>
       </div>
-      <div v-if="!tags.length" class="loading-row">
+      <div v-if="tagsLoading" class="loading-row" aria-live="polite">
         <span class="spinner"></span>
         <span>读取标签…</span>
+      </div>
+      <div v-else-if="tagsError" class="errbar">
+        <span>标签读取失败：{{ tagsError }}</span>
+        <button class="btn btn-sm btn-ghost" type="button" @click="loadTags(true)">重试</button>
+      </div>
+      <div v-else-if="!tags.length" class="empty">
+        <p class="empty-title">暂无题材标签</p>
+        <p class="empty-desc">标签列表为空，可以稍后重试。</p>
       </div>
       <div v-else class="tag-cloud">
         <button
           v-for="t in tags"
           :key="t.id"
           class="chip tag-cloud-chip"
+          type="button"
           @click="doTagSearch(t.id)"
         >
           {{ t.name }}
@@ -617,7 +690,7 @@ onMounted(() => ensure())
     <!-- 分类列表现态 -->
     <template v-else>
       <!-- 加载骨架 -->
-      <div v-if="loading" class="grid" aria-busy="true" aria-label="正在加载列表">
+      <div v-if="loading" class="grid archive-grid" aria-busy="true" aria-label="正在加载列表">
         <div v-for="i in 8" :key="i" class="skel-card">
           <div class="skeleton skel-cover"></div>
           <div class="skeleton skel-line"></div>
@@ -627,7 +700,7 @@ onMounted(() => ensure())
 
       <div v-else-if="error" class="errbar">
         <span>{{ error }}</span>
-        <button class="btn btn-sm btn-ghost" @click="retry">重试</button>
+        <button class="btn btn-sm btn-ghost" type="button" @click="retry">重试</button>
       </div>
 
       <div v-else-if="!movies.length" class="empty">
@@ -635,12 +708,14 @@ onMounted(() => ensure())
         <p class="empty-desc">换个分类看看；也可以点右上角重新抓取一次。</p>
       </div>
 
-      <div v-else class="grid">
+      <div v-else class="grid archive-grid">
         <PosterCard
-          v-for="m in movies"
+          v-for="(m, i) in movies"
           :key="m.id || m.number"
           :movie="m"
           show-download
+          :eager="i < 6"
+          :priority="i === 0"
           :dl-state="stateOf(m)"
           @tap="emit('open', m)"
           @download="onDownload"
@@ -649,7 +724,7 @@ onMounted(() => ensure())
 
       <!-- 加载更多（源站下一页） -->
       <div v-if="!loading && !error && movies.length" class="tag-more">
-        <button v-if="hasMore" class="btn btn-ghost" :disabled="loadingMore" @click="loadMore">
+        <button v-if="hasMore" class="btn btn-ghost" type="button" :disabled="loadingMore" @click="loadMore">
           {{ loadingMore ? '加载中…' : '加载更多' }}
         </button>
         <span v-else class="foot-end">已到底部</span>
@@ -674,23 +749,18 @@ onMounted(() => ensure())
 /* ---------- 筛选：类型行；下滑悬浮吸顶 ---------- */
 .filters {
   position: sticky;
-  top: 0;
+  top: var(--safe-t);
   z-index: var(--z-sticky);
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  margin: 0 0 12px;
-  padding: 4px 0;
+  margin-block: 0 12px;
+  padding-block: 4px;
   transition: padding var(--t-fast) var(--ease);
 }
-/* 悬浮态：玻璃底 + 发丝线 */
+/* 吸顶态：玻璃底 + 通栏留白由全局 .sticky-bar 提供（安全区 / --view-pad 统一） */
 .filters.stuck {
-  margin-inline: -16px;
-  padding: 8px 16px;
-  background: var(--glass-1);
-  backdrop-filter: saturate(140%) blur(16px);
-  -webkit-backdrop-filter: saturate(140%) blur(16px);
-  border-bottom: 1px solid var(--bd);
+  padding-block: 8px;
 }
 @media (prefers-reduced-motion: reduce) {
   .filters { transition: none; }
@@ -749,7 +819,7 @@ onMounted(() => ensure())
     max-width: none;
   }
   .filters.stuck .tag-entry,
-  .filters.stuck .refresh {
+  .filters.stuck .reload {
     flex: none;
     align-self: center;
   }
@@ -769,13 +839,6 @@ onMounted(() => ensure())
   font-size: var(--fs-caption1);
   color: var(--tx-4);
   font-weight: 600;
-}
-.filters-sep {
-  flex: none;
-  width: 1px;
-  height: 14px;
-  background: var(--bd-2);
-  margin: 0 2px;
 }
 /* 「按题材」入口按钮：金边胶囊，与刷新并排 */
 .tag-entry {
@@ -888,23 +951,7 @@ onMounted(() => ensure())
   font-size: var(--fs-subhead);
 }
 
-/* ---------- 网格：与广场同款（auto-fill 自适应列宽 + 统一间距） ---------- */
-.grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
-  gap: 14px 10px;
-}
-@media (min-width: 768px) {
-  .grid {
-    grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
-    gap: 22px 14px;
-  }
-}
-@media (max-width: 360px) {
-  .grid {
-    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
-  }
-}
+/* 网格列数/间距统一用全局 .archive-grid（P2-2），这里不再重复断点 */
 
 /* ---------- 骨架 ---------- */
 .skel-card {
