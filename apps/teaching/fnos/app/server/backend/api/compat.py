@@ -27,6 +27,7 @@ from urllib.parse import quote
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, Depends, Header, Query, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from ..auth import require_auth
@@ -2675,12 +2676,23 @@ async def api_rule() -> Dict[str, Any]:
 
 
 @router.post("/rule")
-async def api_rule_save(body: Dict[str, Any]) -> Dict[str, Any]:
-    """保存规则（增量合并）。"""
+async def api_rule_save(body: Dict[str, Any]) -> Any:
+    """保存规则（增量合并）。规则非法时 400 + errors[]，整次不落库。"""
+    from ..core.rule_defaults import RuleValidationError
     from ..runtime import db
 
     patch = body.get("rule") if isinstance(body.get("rule"), dict) else body
-    rule = db.patch_rule(patch)
+    if not isinstance(patch, dict):
+        patch = {}
+    try:
+        rule = db.patch_rule(patch)
+    except RuleValidationError as exc:
+        errors = exc.errors or [{"message": str(exc)}]
+        message = "规则有误：" + "；".join(e.get("message", "规则错误") for e in errors[:3])
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "data": None, "message": message, "errors": errors},
+        )
     return ok(rule)
 
 

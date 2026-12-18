@@ -268,6 +268,23 @@ def score_torrent(
     return score, reasons
 
 
+def sort_key(item: Dict[str, Any], rule: Optional[Dict[str, Any]] = None) -> tuple:
+    """统一排序键：优先级档位 → 分数 → 做种数 → PT/BT 偏好。
+
+    优先级档位由 rule_engine 写入 priority_rank；旧路径没有该字段时视为 0，
+    因此旧排序行为不变。
+    """
+    r = {**DEFAULT_RULE, **(rule or {})}
+    prefer_pt = bool(r.get("preferPtOverBt", True))
+    is_bt = bool(item.get("is_bt")) or str(item.get("source") or "").strip().lower() == "bt"
+    return (
+        int(item.get("priority_rank") or 0),
+        -int(item.get("score") or 0),
+        -int(item.get("seeders") or 0),
+        1 if (prefer_pt and is_bt) else 0,
+    )
+
+
 def rank_torrents(
     rows: List[Dict[str, Any]],
     parsed_map: Dict[str, Dict[str, Any]],
@@ -329,7 +346,7 @@ def rank_torrents(
         item = {**row, "score": score, "reasons": reasons, "parsed": parsed}
         out.append(item)
 
-    out.sort(key=lambda x: (-x["score"], -int(x.get("seeders") or 0)))
+    out.sort(key=lambda x: sort_key(x, r))
     return out
 
 

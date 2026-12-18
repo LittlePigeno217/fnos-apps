@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from ..clients import sites as site_client
 from ..core import recognize, scoring
+from ..core import rule_defaults, rule_engine
 
 logger = logging.getLogger(__name__)
 
@@ -196,16 +197,61 @@ class SearchService:
         rows = scoring.dedupe_rows(rows)
         dedup_removed = before - len(rows)
 
-        # 6) 评分排序
-        # 逐行解析评分，parsed_map 只用单行自身的 parsed —— 不同站点的
+        # 6) 规则 → 打分 → 排序
+        # schema=2 用有序优先级规则；老配置 normalize_rule 现场派生等价规则。
+        # 逐行解析 scored，parsed_map 只用单行自身的 parsed —— 不同站点的
         # torrent_id 可能撞键（比如都从 1 开始编号），共用一张 parsed_map
         # 会让后一站点的解析结果覆盖前一个站点的。
+        normalized = rule_defaults.normalize_rule(rule)
+        engine = rule_engine.RuleEngine(normalized["priority"]["rules"])
+        # schema=2 时过滤/字幕硬约束由规则表达，打分不再重复扣 mustCnsub 的 300 分
+        score_rule = dict(normalized)
+        if normalized.get("rule_schema") == 2:
+            score_rule["onlyFree"] = False
+            score_rule["mustCnsub"] = False
+        min_seeders = int(normalized.get("minSeeders") or 0)
+
         ranked: List[Dict[str, Any]] = []
+        # 订阅规则只作用于 PT 站；BT 源不参与规则筛选，排在 PT 候选之后
+        all_rules = normalized["priority"]["rules"]
         for r in rows:
             tid = str(r.get("torrent_id") or "")
             parsed = recognize.enrich_from_site_row(r)
-            ranked.extend(scoring.rank_torrents([r], {tid: parsed}, rule))
-        ranked.sort(key=lambda x: (-x.get("score", 0), -int(x.get("seeders") or 0)))
+            seeders = int(r.get("seeders") or 0)
+
+            if rule_engine.is_bt_row(r):
+                score, reasons = scoring.score_torrent(r, parsed, score_rule)
+                ranked.append({
+                    **r,
+                    "parsed": parsed,
+                    "priority_rank": len(all_rules),
+                    "priority_rule": "BT 源（不参与订阅规则）",
+                    "score": score,
+                    "reasons": ["BT 源不参与订阅规则"] + reasons,
+                })
+                continue
+
+            # 硬阈值：做种数（免费种豁免，沿用现语义）
+            if not scoring.is_free(r) and seeders < min_seeders:
+                continue
+
+            # 优先级规则：首条命中定档；全不命中过滤
+            hit = engine.first_match(engine.attributes(r, parsed))
+            if hit is None:
+                continue
+            rank, rule_text = hit
+
+            score, reasons = scoring.score_torrent(r, parsed, score_rule)
+            reasons = [f"命中规则：{rule_text}"] + reasons
+            ranked.append({
+                **r,
+                "parsed": parsed,
+                "priority_rank": rank,
+                "priority_rule": rule_text,
+                "score": score,
+                "reasons": reasons,
+            })
+        ranked.sort(key=lambda x: scoring.sort_key(x, normalized))
 
         return {
             "ok": True,

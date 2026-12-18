@@ -504,7 +504,7 @@ class SettingsSheetTouchTests(unittest.TestCase):
         src = (base / "views/SettingsView.vue").read_text(encoding="utf-8")
         self.assertNotIn("group-sub", src)
         self.assertNotIn("row-desc", src)
-        self.assertIn("至少 ${r.minSeeders ?? 0} 个种", src)
+        self.assertIn("${ruleName} · ${ruleLines.length} 条", src)
         self.assertIn("自动补封面和 NFO", src)
         self.assertIn("JavDB 登录与刮削状态", src)
         self.assertNotIn("    download: [", src)
@@ -556,19 +556,25 @@ class SettingsSheetTouchTests(unittest.TestCase):
             merged.index("<!-- BT 兜底 -->"),
         )
 
-    def test_subscription_free_rule(self):
-        """订阅规则：名称改订阅规则，并新增「只要免费种子」。"""
+    def test_subscription_priority_rules(self):
+        """订阅规则：有序优先级规则组取代旧的免费/中字假开关。"""
         base = Path(__file__).resolve().parents[2]
         defaults = (base / "fnos/app/server/backend/core/rule_defaults.py").read_text(encoding="utf-8")
         self.assertIn('"onlyFree": False', defaults)
         self.assertIn('"onlyFree",', defaults)
+        self.assertIn('"rule_schema": 2', defaults)
+        self.assertIn('"priority": {"rules": list(RULE_PRESETS["free"])}', defaults)
         scoring = (base / "fnos/app/server/backend/core/scoring.py").read_text(encoding="utf-8")
         self.assertIn('if r.get("onlyFree") and not row_is_free:', scoring)
         sched = (base / "fnos/app/server/backend/services/sub_scheduler.py").read_text(encoding="utf-8")
         self.assertIn('self._searcher.search(kw, rule=rule)', sched)
         ui = (base / "frontend/src/settings/RulePanel.vue").read_text(encoding="utf-8")
-        self.assertIn("只要免费种子", ui)
-        self.assertIn("v-model=\"form.onlyFree\"", ui)
+        self.assertIn("挑片优先级", ui)
+        self.assertIn("ruleCards", ui)
+        self.assertIn("token-chip", ui)
+        self.assertIn("卡片式点选", ui)
+        self.assertNotIn("只要免费种子", ui)
+        self.assertNotIn("v-model=\"form.onlyFree\"", ui)
         sheet = (base / "frontend/src/settings/SettingsSheet.vue").read_text(encoding="utf-8")
         self.assertIn("title: '订阅规则'", sheet)
 
@@ -576,10 +582,11 @@ class SettingsSheetTouchTests(unittest.TestCase):
         """订阅规则文案与横排行按功能重写。"""
         base = Path(__file__).resolve().parents[2] / "frontend/src/settings"
         rule = (base / "RulePanel.vue").read_text(encoding="utf-8")
-        for text in ("只要中文字幕", "原生无码优先", "AI 破解优先", "最少做种数", "找到候选后", "每天最多下载"):
+        for text in ("挑片优先级", "点条件依次切换要、不要、取消", "规则只用于 PT 站种子", "找到候选后", "每天最多下载"):
             self.assertIn(text, rule)
-        self.assertIn("grid-template-columns: minmax(88px, 1fr) auto", rule)
-        self.assertIn(".stepper button { min-height: var(--touch-min)", rule)
+        self.assertIn("setting-card", rule)
+        self.assertIn(".token-chip {", rule)
+        self.assertIn(".token-chip, .choice-chip, .switch-card { transition: background", rule)
         meta = (base / "meta.js").read_text(encoding="utf-8")
         self.assertIn("label: '等我确认'", meta)
         self.assertIn("label: '直接下载'", meta)
@@ -1149,6 +1156,26 @@ class ReleaseNotesUiTests(unittest.TestCase):
     def test_applied_notes_api_exists(self):
         self.assertIn("updateAppliedNotes", self.api)
         self.assertIn("/update/applied-notes", self.api)
+
+
+class PriorityRuleUiTests(unittest.TestCase):
+    def setUp(self):
+        base = Path(__file__).resolve().parents[2] / "frontend/src/settings"
+        self.meta = (base / "meta.js").read_text(encoding="utf-8")
+        self.panel = (base / "RulePanel.vue").read_text(encoding="utf-8")
+
+    def test_presets_and_tokens(self):
+        for token in ("FREE", "CNSUB", "UNCENSORED", "AI", "PT", "1080P", "4K", "SEED", "ANY"):
+            self.assertIn(f"'{token}'", self.meta)
+        for label in ("免费优先", "1080p 优先", "无码 / AI 优先"):
+            self.assertIn(label, self.meta)
+        self.assertIn("FREE & 1080P", self.meta)
+
+    def test_no_global_regex_or_share_ui(self):
+        for bad in ("filter.patterns", "分享规则", "导入规则", "v-html"):
+            self.assertNotIn(bad, self.panel)
+        self.assertIn("ruleCards", self.panel)
+        self.assertIn("ruleErrors", self.panel)
 
 
 if __name__ == "__main__":

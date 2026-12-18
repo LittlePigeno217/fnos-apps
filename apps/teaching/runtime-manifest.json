@@ -1,7 +1,7 @@
 {
-  "version": "1.2.1",
-  "commit": "07d58cb",
-  "generated_at": "2026-12-18T09:26:06Z",
+  "version": "1.2.2",
+  "commit": "a6b8d7e",
+  "generated_at": "2026-12-18T11:33:40Z",
   "files": {
     "server/config_store.py": {
       "sha256": "b31d1f0c87ecc62d3314add412ed998bcbae9dbc8f96f4bc7e601fb0624027b9",
@@ -32,7 +32,7 @@
       "size": 24901
     },
     "server/version.py": {
-      "sha256": "a35df5cba818208a39b4586602a592d0bb87e166b6844c7f93ba066945b40658",
+      "sha256": "8e564491c71e38f2bdf86e5c67e303babf0eaf01ce0def4bcd2f80c443065a8a",
       "size": 231
     },
     "server/backend/__init__.py": {
@@ -64,8 +64,8 @@
       "size": 0
     },
     "server/backend/api/compat.py": {
-      "sha256": "ca18739717f593efd3cdd84a70a29a9c8094e9d824ef8cdf1adc3662d001ed5f",
-      "size": 132946
+      "sha256": "ce57ff54a981dad5ffb04e7e6f0487b8bf03b7cec08c5cc91802d65f7acbc24e",
+      "size": 133511
     },
     "server/backend/clients/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -112,12 +112,16 @@
       "size": 11551
     },
     "server/backend/core/rule_defaults.py": {
-      "sha256": "b6ede803fee68fa4ba438d4559354b7c6c4771a359f1a8532a8108b954c4d291",
-      "size": 5054
+      "sha256": "f4fbf9745af7e98197bef7f130ec689c4c29afcf839b8b0f32c33aecfba4d713",
+      "size": 7661
+    },
+    "server/backend/core/rule_engine.py": {
+      "sha256": "39f3e9ec0817fc9517e65e0b7f48d2f1bebed8a5e7a28b024d322ac8e47d316d",
+      "size": 6938
     },
     "server/backend/core/scoring.py": {
-      "sha256": "75dfacd39318224281c919ce849af6d933f77705ea138a2521b494f6ba973723",
-      "size": 12414
+      "sha256": "93c7660bc5b61e6e6ed14fb66c3e7f72626365eca952c03c2f17e8aea2c2e8c9",
+      "size": 13070
     },
     "server/backend/core/secretbox.py": {
       "sha256": "d7ae59a7becb4d865e078b4b998a584d9d35af5f6e3d59e7cefa876930506b4f",
@@ -128,8 +132,8 @@
       "size": 0
     },
     "server/backend/db/conn.py": {
-      "sha256": "396de27a0034efee35bea18bd62322ff3fd79f8bdc358d42748516d57738cc1c",
-      "size": 44553
+      "sha256": "3589a3362e3d50d8d587c1f3c3c7f09641ca9c9f1afefb57fcd5fdc9cc80ecf1",
+      "size": 45769
     },
     "server/backend/scrapers/__init__.py": {
       "sha256": "bab4d81aca69e33616cd2eceb6bd1bd278904b908a053107bcbfe1857f5dbb19",
@@ -240,29 +244,57 @@
       "size": 22810
     },
     "server/backend/services/search.py": {
-      "sha256": "831f017b758612829bcf9ab2329ab3f2f0f3cdaf512a02c148f9854f5e8ddafb",
-      "size": 12259
+      "sha256": "2dc407a79f84a4aa96e60bd17bfa0e09d7be4c0190b9109c308e6e42453bc00d",
+      "size": 14272
     },
     "server/backend/services/siteconfig.py": {
       "sha256": "ad91bb93f826b3a1e4f75c2e6d8fe1d7bd5b05da2d893d2332f30c698300e7c1",
       "size": 6386
     },
     "server/backend/services/sub_scheduler.py": {
-      "sha256": "60d4589d805d17e3a9ccb386927f8522bff296c4ec779dd957d90038de3fce46",
-      "size": 18104
+      "sha256": "8113f68d700761d5dc159b706cf3f25fd269afaf8bab589dcff8ee228bcda706",
+      "size": 18247
     },
     "server/backend/services/title_translate.py": {
       "sha256": "8335d7d3e95b548c73cedb05c8f284fe3ce1da6ab3efff7ac916f4315dce85c2",
       "size": 10610
     },
     "www/index.html": {
-      "sha256": "523f586e1abbfe6b60bd40cb8ad0445a358f3673f4c05bf1527499d3002c4ed2",
-      "size": 552625
+      "sha256": "44a1eacf21c7b8a89221464a7901995017d647e300ca5a0385d791ca53f3775c",
+      "size": 562108
     }
   },
   "notes_schema": 1,
   "notes_url": "https://github.com/LittlePigeno217/fnos-apps/blob/main/apps/teaching/release-notes.json",
   "notes": [
+    {
+      "version": "1.2.2",
+      "date": "2026-12-18",
+      "title": "订阅能按优先级挑片",
+      "summary": "订阅规则新增挑片优先级：免费、中字、无码、AI 破解、PT/BT、清晰度可以自己排顺序，同档内仍按原有打分选。",
+      "items": [
+        {
+          "kind": "new",
+          "text": "订阅规则页新增三套预设：免费优先、1080p 优先、无码/AI 优先；挑片优先级改成卡片点选，不用记规则语法。"
+        },
+        {
+          "kind": "improve",
+          "text": "优先级卡片可上下移动、点选要求或排除；设置项也都改成一张张卡片，点一下就能改。"
+        },
+        {
+          "kind": "improve",
+          "text": "订阅规则只作用于 PT 站：做种多的种子优先，BT 源不参与规则筛选，排在 PT 结果之后。"
+        },
+        {
+          "kind": "fix",
+          "text": "旧配置里的 BT 条件自动忽略，不会让已有订阅失效。"
+        },
+        {
+          "kind": "fix",
+          "text": "旧配置会自动换算成等价的新规则；规则写错会直接提示，不会保存。"
+        }
+      ]
+    },
     {
       "version": "1.2.1",
       "date": "2026-12-18",

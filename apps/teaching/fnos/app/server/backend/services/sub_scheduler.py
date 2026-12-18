@@ -414,6 +414,8 @@ class SubScheduler:
                         or parsed.get("is_uncensored")
                     ),
                     "is_free": bool(r.get("is_free") or r.get("free")),
+                    "priority_rank": int(r.get("priority_rank") or 0),
+                    "priority_rule": str(r.get("priority_rule") or ""),
                     "cover": str(cov),
                 }
             )

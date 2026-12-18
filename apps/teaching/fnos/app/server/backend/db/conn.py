@@ -698,10 +698,35 @@ class Database:
         return normalize_rule(self.kv_get("rule", {}))
 
     def patch_rule(self, patch: Dict[str, Any]) -> Dict[str, Any]:
-        """增量合并规则（写入后立即归一，防脏数据落库）。"""
-        cur = self.get_rule()
-        cur.update(patch or {})
+        """增量合并规则（写入后立即归一，防脏数据落库）。
+
+        schema=2 的 priority 子树整块替换（数组不做深合并，否则删不掉规则）；
+        priority 非法时 normalize_rule 抛 RuleValidationError，整次不写库。
+        """
+        raw = self.kv_get("rule", {})
+        cur = normalize_rule(raw)
+        patch = dict(patch or {})
+
+        # 只有请求带 priority 才升级为 v2，老客户端只发扁平字段时保持 legacy
+        if "priority" in patch:
+            cur["rule_schema"] = 2
+            cur["priority"] = patch["priority"]
+            patch.pop("rule_schema", None)
+        elif isinstance(raw, dict) and raw.get("rule_schema") == 2:
+            # 已是 v2：仅更新下载/打分字段，忽略会破坏新语义的旧过滤键
+            cur["rule_schema"] = 2
+            for legacy_key in ("mustCnsub", "onlyFree"):
+                patch.pop(legacy_key, None)
+
+        cur.update(patch)
         out = normalize_rule(cur)
+
+        # 回写兼容镜像，供旧版本回滚读取（不影响 v2 求值）
+        if out.get("rule_schema") == 2:
+            rules = out.get("priority", {}).get("rules", [])
+            out["onlyFree"] = bool(rules) and all("FREE" in r and "!FREE" not in r for r in rules)
+            out["mustCnsub"] = bool(rules) and all("CNSUB" in r and "!CNSUB" not in r for r in rules)
+
         self.kv_set("rule", out)
         return out
 

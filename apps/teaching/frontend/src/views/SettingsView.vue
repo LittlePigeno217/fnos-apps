@@ -7,6 +7,7 @@
 import { ref, computed, watch, onMounted, nextTick, onBeforeUnmount } from 'vue'
 import { api } from '../api'
 import { store } from '../store'
+import { RULE_PRESETS } from '../settings/meta'
 
 export function usePanelSummary() {
   /** proxy/translate/scrape 配置不在 bootstrap 里，单独拉一次供摘要与状态灯判定（失败按未配置处理） */
@@ -31,12 +32,15 @@ export function usePanelSummary() {
     const protos = [...new Set(btList.map((s) => s.protocol).filter(Boolean))]
     const protoLabel = protos.length === 1 ? protos[0] : ''
 
+    const ruleLines = Array.isArray(r?.priority?.rules) ? r.priority.rules : []
+    const rulePreset = RULE_PRESETS.find(
+      (p) => p.rules.length === ruleLines.length && p.rules.every((x, i) => x === ruleLines[i]),
+    )
+    const ruleName = rulePreset ? rulePreset.label : ruleLines.length ? '自定义规则' : '默认规则'
+
     return {
       rule: [
-        r.res === 'only4k' ? '仅 4K' : r.res ? `${r.res} 优先` : '分辨率未设',
-        `至少 ${r.minSeeders ?? 0} 个种`,
-        r.mustCnsub ? '只要中字' : '',
-        r.onlyFree ? '仅免费' : '',
+        `${ruleName} · ${ruleLines.length} 条`,
       ]
         .filter(Boolean)
         .join(' · '),
