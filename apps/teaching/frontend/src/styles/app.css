@@ -150,8 +150,12 @@
 
   /* ---------- 动效 ---------- */
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);   /* 入场：快起缓收 */
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);       /* 退场：缓起快收 */
   --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
+  --t-micro: 0.16s;
   --t-fast: 0.2s;
+  --t-view: 0.24s;
   --t-mid: 0.32s;
 }
 
@@ -506,7 +510,8 @@ img {
   font-weight: 500;
   line-height: 1;
   position: relative;
-  transition: color var(--t-fast);
+  transition: color var(--t-fast) var(--ease),
+    background-color var(--t-fast) var(--ease);
 }
 .tab-item:active {
   color: var(--tx-2);
@@ -529,7 +534,7 @@ img {
 }
 @media (prefers-reduced-motion: no-preference) {
   .tab-item.active::after {
-    animation: tab-mark 0.24s var(--ease) both;
+    animation: tab-mark 0.24s var(--ease-out) both;
   }
 }
 @keyframes tab-mark {
@@ -690,7 +695,8 @@ img {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  transition: transform var(--t-fast) var(--ease), background var(--t-fast), opacity var(--t-fast);
+  transition: transform var(--t-fast) var(--ease), background var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
   white-space: nowrap;
   border: 1px solid transparent;
 }
@@ -738,7 +744,7 @@ img {
   position: relative;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background var(--t-fast);
+  transition: background var(--t-fast) var(--ease);
 }
 .sw::after {
   content: "";
@@ -825,7 +831,9 @@ img {
   color: var(--tx-1);
   font-size: var(--fs-subhead);
   outline: none;
-  transition: border-color var(--t-fast), background var(--t-fast);
+  transition: border-color var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease),
+    box-shadow var(--t-fast) var(--ease);
   width: 100%;
 }
 .input::placeholder {
@@ -851,8 +859,8 @@ img {
   align-items: center;
   gap: 5px;
   white-space: nowrap;
-  transition: color var(--t-fast), border-color var(--t-fast),
-    background var(--t-fast);
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
 .chip:active {
   color: var(--tx-2);
@@ -922,7 +930,7 @@ img {
   padding: 64px 28px;
   text-align: center;
   /* 状态切换（加载→空态→错误）柔和进场，避免硬闪 */
-  animation: state-in var(--t-fast) var(--ease) both;
+  animation: state-in var(--t-fast) var(--ease-out) both;
 }
 @keyframes state-in {
   from { opacity: 0; transform: translateY(7px); }
@@ -969,7 +977,7 @@ img {
   padding: 48px 24px;
   color: var(--tx-3);
   font-size: var(--fs-footnote);
-  animation: state-in var(--t-fast) var(--ease) both;
+  animation: state-in var(--t-fast) var(--ease-out) both;
 }
 
 /* ---------- 骨架 ---------- */
@@ -993,7 +1001,7 @@ img {
   display: flex;
   align-items: center;
   gap: 10px;
-  animation: state-in var(--t-fast) var(--ease) both;
+  animation: state-in var(--t-fast) var(--ease-out) both;
   margin: 12px 16px;
   padding: 11px 13px;
   border-radius: var(--r-m);
@@ -1059,11 +1067,11 @@ img {
   font-size: var(--fs-footnote);
   font-weight: 500;
   color: var(--tx-1);
-  animation: toast-in var(--t-mid) var(--ease) both;
+  animation: toast-in var(--t-view) var(--ease-out) both;
   text-align: center;
 }
 .toast.is-leaving {
-  animation: toast-out 0.28s var(--ease) both;
+  animation: toast-out 0.2s var(--ease-in) both;
   pointer-events: none;
 }
 .toast.ok,
@@ -1110,56 +1118,56 @@ img {
      也吃同一条动画，节奏一致。 */
   .app-main.is-swapping > .view,
   .app-main.is-swapping > :not(.sr-only) {
-    animation: view-in var(--t-fast) var(--ease) both;
+    animation: view-in 0.18s var(--ease-out) both;
   }
 
   /* 弹层遮罩：淡入；抽屉离场时同步淡出 */
   .sheet-mask {
-    animation: lb-fade var(--t-mid) var(--ease) both;
+    animation: lb-fade 0.22s var(--ease) both;
   }
   .sheet-mask.is-leaving {
-    animation: lb-fade-out var(--t-mid) var(--ease) both;
+    animation: lb-fade-out 0.26s var(--ease) both;
   }
 
   /* 底部抽屉：从下滑入；.is-leaving 时原路滑出 */
   .sheet {
-    animation: sheet-up var(--t-mid) var(--ease-ios) both;
+    animation: sheet-up 0.3s var(--ease-ios) both;
   }
   .sheet.is-leaving {
-    animation: sheet-down var(--t-mid) var(--ease-ios) both;
+    animation: sheet-down 0.26s var(--ease-ios) both;
   }
   .sheet.is-full {
-    animation: lb-pop var(--t-mid) var(--ease-ios) both;
+    animation: lb-pop 0.28s var(--ease-ios) both;
   }
   .sheet.is-full.is-leaving {
-    animation: lb-pop-out var(--t-mid) var(--ease-ios) both;
+    animation: lb-pop-out 0.24s var(--ease-in) both;
   }
 
   /* 设置全屏页：卡片轻微上浮；关闭原路退回
      （打开动画由 .sheet-full:not(.settings-sheet-leave) 承担，
       不再保留从未挂载的 .settings-sheet-enter 选择器） */
   .sheet-full:not(.settings-sheet-leave) .sheet-card {
-    animation: settings-card-in var(--t-mid) var(--ease-ios) both;
+    animation: settings-card-in 0.28s var(--ease-ios) both;
   }
   .settings-sheet-leave {
-    animation: settings-fade-out var(--t-mid) var(--ease) both;
+    animation: settings-fade-out 0.24s var(--ease) both;
   }
   .settings-sheet-leave .sheet-card {
-    animation: settings-card-out var(--t-mid) var(--ease-ios) both;
+    animation: settings-card-out 0.24s var(--ease-in) both;
   }
 
   /* 灯箱：淡入 + 图片轻微放大；关闭淡出缩小 */
   .lb {
-    animation: lb-fade var(--t-mid) var(--ease) both;
+    animation: lb-fade 0.24s var(--ease) both;
   }
   .lb .lb-stage {
-    animation: lb-stage-in var(--t-mid) var(--ease-ios) both;
+    animation: lb-stage-in 0.26s var(--ease-ios) both;
   }
   .lb.is-leaving {
-    animation: lb-fade-out var(--t-mid) var(--ease) both;
+    animation: lb-fade-out 0.2s var(--ease-in) both;
   }
   .lb.is-leaving .lb-stage {
-    animation: lb-stage-out var(--t-mid) var(--ease-ios) both;
+    animation: lb-stage-out 0.22s var(--ease-in) both;
   }
 }
 
@@ -1258,6 +1266,8 @@ img {
   position: fixed;
   inset: 0;
   background: var(--scrim);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
   z-index: var(--z-popup);
 }
 
@@ -1395,7 +1405,7 @@ img {
     max-height: 86dvh;
     border: 1px solid var(--bd-2);
     border-radius: var(--r-xl);
-    animation: modal-in var(--t-mid) var(--ease);
+    animation: modal-in 0.26s var(--ease-out);
   }
   .sheet-handle {
     display: none;

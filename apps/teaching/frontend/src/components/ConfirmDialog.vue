@@ -381,6 +381,7 @@ onUnmounted(() => {
   color: var(--tx-2);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  transition: background var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
 }
 .cd-btn:disabled {
   opacity: 0.5;
@@ -434,17 +435,17 @@ onUnmounted(() => {
 /* 过渡：进出场都走 CSS keyframes，离场 DOM 由 setTimeout 兜底摘掉 */
 @media (prefers-reduced-motion: no-preference) {
   .cd-mask {
-    animation: cd-mask-in 0.18s ease both;
+    animation: cd-mask-in 0.16s var(--ease) both;
   }
   .cd-mask.is-leaving {
-    animation: cd-mask-out 0.2s ease both;
+    animation: cd-mask-out 0.18s var(--ease-in) both;
     pointer-events: none;
   }
   .cd-box {
-    animation: cd-pop 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+    animation: cd-pop 0.22s var(--ease-ios) both;
   }
   .cd-mask.is-leaving .cd-box {
-    animation: cd-pop-out 0.2s ease both;
+    animation: cd-pop-out 0.18s var(--ease-in) both;
   }
 }
 @keyframes cd-mask-in {
@@ -457,21 +458,21 @@ onUnmounted(() => {
 }
 @keyframes cd-pop {
   from {
-    transform: scale(0.88);
+    transform: translateY(4px) scale(0.9);
     opacity: 0;
   }
   to {
-    transform: scale(1);
+    transform: translateY(0) scale(1);
     opacity: 1;
   }
 }
 @keyframes cd-pop-out {
   from {
-    transform: scale(1);
+    transform: translateY(0) scale(1);
     opacity: 1;
   }
   to {
-    transform: scale(0.92);
+    transform: translateY(3px) scale(0.94);
     opacity: 0;
   }
 }

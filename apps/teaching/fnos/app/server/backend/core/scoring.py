@@ -45,6 +45,7 @@ DEFAULT_RULE = {
     "minIntervalMin": 240,
     "savePath": "/媒体库/小电影/",
     "category": "小电影",
+    "downloadTags": "",
     "downloader": "",
 }
 

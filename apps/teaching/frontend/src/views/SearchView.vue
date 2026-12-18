@@ -474,6 +474,7 @@ watch(results, (r) => {
   min-height: 32px;
   border-radius: var(--r-s);
   color: var(--tx-4);
+  transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
 .search-clear svg {
   width: 14px;
@@ -499,6 +500,7 @@ watch(results, (r) => {
   gap: 7px;
   padding: 2px 0 0;
   margin: 0;
+  animation: results-in var(--t-fast) var(--ease-out) both;
 }
 .hot-title {
   font-size: var(--fs-caption1);
@@ -610,7 +612,7 @@ watch(results, (r) => {
 /* ---------- 网格：列数/间距统一用全局 .archive-grid（P2-2）；这里只保留整批进场 ---------- */
 .grid {
   /* 整批淡入，不逐卡 stagger：搜索结果是一次动作的结果 */
-  animation: results-in 0.26s var(--ease) both;
+  animation: results-in var(--t-view) var(--ease-out) both;
 }
 @keyframes results-in {
   from { opacity: 0; transform: translateY(6px); }
@@ -625,7 +627,7 @@ watch(results, (r) => {
   list-style: none;
   padding: 0;
   margin: 0;
-  animation: results-in 0.26s var(--ease) both;
+  animation: results-in var(--t-view) var(--ease-out) both;
 }
 .pt-item {
   display: flex;

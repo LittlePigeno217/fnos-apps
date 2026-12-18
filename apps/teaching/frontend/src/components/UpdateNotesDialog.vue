@@ -443,13 +443,23 @@ onUnmounted(() => {
               <span class="un-chev" aria-hidden="true">{{ expanded[r.version] ? '▾' : '▸' }}</span>
             </button>
 
-            <div v-if="expanded[r.version]" :id="'un-body-' + r.version" class="un-ver-body">
-              <p v-if="r.summary" class="un-summary">{{ r.summary }}</p>
-              <div v-for="g in r.groups" :key="g.kind" class="un-group">
-                <span class="un-kind" :class="'k-' + g.kind">{{ g.label }}</span>
-                <p class="un-item" :title="groupLine(g)">{{ groupLine(g) }}</p>
+            <div
+              :id="'un-body-' + r.version"
+              class="un-ver-body"
+              :class="{ 'is-collapsed': !expanded[r.version] }"
+              :aria-hidden="!expanded[r.version] || undefined"
+              :inert="!expanded[r.version] || undefined"
+            >
+              <div class="un-ver-inner">
+                <div class="un-ver-pad">
+                  <p v-if="r.summary" class="un-summary">{{ r.summary }}</p>
+                  <div v-for="g in r.groups" :key="g.kind" class="un-group">
+                    <span class="un-kind" :class="'k-' + g.kind">{{ g.label }}</span>
+                    <p class="un-item" :title="groupLine(g)">{{ groupLine(g) }}</p>
+                  </div>
+                  <p v-if="!r.groups.length && !r.summary" class="un-empty-row">本版本暂无详细说明。</p>
+                </div>
               </div>
-              <p v-if="!r.groups.length && !r.summary" class="un-empty-row">本版本暂无详细说明。</p>
             </div>
           </section>
         </div>
@@ -527,6 +537,7 @@ onUnmounted(() => {
   font-size: var(--fs-subhead);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  transition: opacity var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
 
 /* 内容区最大约 60vh、内部滚动；按钮固定在底部 */
@@ -560,6 +571,8 @@ onUnmounted(() => {
   font-size: var(--fs-caption1);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
 }
 .un-missing {
   margin: 0 0 8px;
@@ -593,6 +606,7 @@ onUnmounted(() => {
   text-align: left;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  transition: background var(--t-fast) var(--ease);
 }
 .un-ver-num {
   font-family: var(--font-code);
@@ -628,6 +642,19 @@ onUnmounted(() => {
 }
 
 .un-ver-body {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.un-ver-body.is-collapsed {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.un-ver-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+.un-ver-pad {
   padding: 0 2px 12px;
 }
 .un-summary {
@@ -725,9 +752,16 @@ onUnmounted(() => {
   font-weight: 650;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
 .un-btn:active {
   opacity: 0.85;
+  transform: scale(0.985);
+}
+.un-close:active,
+.un-tool-btn:active,
+.un-ver-head:active {
+  background: var(--bg-3);
 }
 .un-btn:focus-visible,
 .un-close:focus-visible,
@@ -758,22 +792,48 @@ onUnmounted(() => {
 /* 动效：CSS keyframes，离场节点由 setTimeout 摘除 */
 @media (prefers-reduced-motion: no-preference) {
   .un-mask {
-    animation: un-mask-in 0.2s ease both;
+    animation: un-mask-in 0.18s var(--ease) both;
   }
   .un-panel {
-    animation: un-pop-in 0.24s var(--ease-ios, ease) both;
+    animation: un-pop-in 0.24s var(--ease-out) both;
   }
   .un-mask.is-leaving {
-    animation: un-mask-out 0.2s ease both;
+    animation: un-mask-out 0.2s var(--ease) both;
   }
   .un-mask.is-leaving .un-panel {
-    animation: un-pop-out 0.22s ease both;
+    animation: un-pop-out 0.2s var(--ease-in) both;
+  }
+  .un-ver-body {
+    transition: grid-template-rows 0.24s var(--ease-out),
+      opacity var(--t-fast) var(--ease);
+  }
+  .un-mask,
+  .un-mask.is-leaving,
+  .un-panel,
+  .un-mask.is-leaving .un-panel {
+    will-change: opacity;
+  }
+}
+/* 手机端是底部抽屉：面板改为从下升起，节奏与 Sheet 对齐 */
+@media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
+  .un-panel {
+    animation-name: un-sheet-in;
+    animation-duration: 0.24s;
+    animation-timing-function: var(--ease-ios);
+  }
+  .un-mask.is-leaving .un-panel {
+    animation-name: un-sheet-out;
+    animation-duration: 0.2s;
+    animation-timing-function: var(--ease-ios);
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .un-mask,
   .un-panel {
     animation: none !important;
+    transition: none !important;
+  }
+  .un-ver-body {
     transition: none !important;
   }
 }
@@ -793,5 +853,13 @@ onUnmounted(() => {
 @keyframes un-pop-out {
   from { opacity: 1; transform: translateY(0) scale(1); }
   to { opacity: 0; transform: translateY(8px) scale(0.98); }
+}
+@keyframes un-sheet-in {
+  from { opacity: 0; transform: translateY(100%); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes un-sheet-out {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(100%); }
 }
 </style>

@@ -346,6 +346,7 @@ async function test(src) {
   color: var(--tx-1);
   font-size: var(--fs-callout);
   border: 1px solid transparent;
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
 .input:focus { border-color: var(--ac); outline: none; }
 
@@ -362,11 +363,18 @@ async function test(src) {
   color: var(--tx-2);
   font-size: var(--fs-caption1);
   font-weight: 500;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+    transform var(--t-fast) var(--ease);
 }
 .seg-btn.on {
   background: var(--ac-dim);
   color: var(--ac);
   font-weight: 600;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .seg-btn:active {
+    transform: scale(0.96);
+  }
 }
 
 .src-foot {

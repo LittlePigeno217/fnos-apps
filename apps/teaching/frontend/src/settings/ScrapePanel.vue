@@ -899,6 +899,7 @@ function shortPath(p) {
   color: var(--tx-1);
   font-size: var(--fs-body);
   box-sizing: border-box;
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
 .inp:focus {
   outline: none;
@@ -1082,11 +1083,18 @@ function shortPath(p) {
   background: var(--bg-1);
   color: var(--tx-2);
   font-size: var(--fs-footnote);
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
 .seg-btn.is-on {
   border-color: var(--ac);
   color: var(--ac);
   background: var(--bg-3);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .seg-btn:active {
+    transform: scale(0.97);
+  }
 }
 
 .test-row {

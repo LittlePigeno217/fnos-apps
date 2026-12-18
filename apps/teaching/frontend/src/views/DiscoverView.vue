@@ -636,7 +636,7 @@ onMounted(() => ensure())
         <p class="empty-title">「{{ activeTagName }}」下暂无影片</p>
         <p class="empty-desc">换个题材标签看看，或返回列表。</p>
       </div>
-      <div v-else class="grid archive-grid">
+      <div v-else :key="'tag-' + activeTag" class="grid archive-grid">
         <PosterCard
           v-for="(m, i) in tagResults"
           :key="m.id || m.number"
@@ -675,7 +675,7 @@ onMounted(() => ensure())
         <p class="empty-title">暂无题材标签</p>
         <p class="empty-desc">标签列表为空，可以稍后重试。</p>
       </div>
-      <div v-else class="tag-cloud">
+      <div v-else class="tag-cloud" :key="'cloud-' + tags.length">
         <button
           v-for="t in tags"
           :key="t.id"
@@ -709,7 +709,7 @@ onMounted(() => ensure())
         <p class="empty-desc">换个分类看看；也可以点右上角重新抓取一次。</p>
       </div>
 
-      <div v-else class="grid archive-grid">
+      <div v-else :key="period + ':' + kind" class="grid archive-grid">
         <PosterCard
           v-for="(m, i) in movies"
           :key="m.id || m.number"
@@ -757,11 +757,21 @@ onMounted(() => ensure())
   gap: 8px;
   margin-block: 0 12px;
   padding-block: 4px;
-  transition: padding var(--t-fast) var(--ease);
+  border-bottom: 1px solid transparent;
+  transition: padding 0.22s var(--ease-out),
+    background-color 0.24s var(--ease-out),
+    border-bottom-color 0.24s var(--ease-out);
 }
-/* 吸顶态：玻璃底 + 通栏留白由全局 .sticky-bar 提供（安全区 / --view-pad 统一） */
+/* 吸顶态：玻璃底 + 通栏留白由全局 .sticky-bar 提供（安全区 / --view-pad 统一）。
+   .sticky-bar 的底色/描边在这里关掉，由 .filters 自己按状态过渡，避免吸顶瞬间硬切。 */
+.filters.sticky-bar {
+  background: transparent;
+  border-bottom-color: transparent;
+}
 .filters.stuck {
   padding-block: 8px;
+  background-color: var(--glass-1);
+  border-bottom-color: var(--bd);
 }
 @media (prefers-reduced-motion: reduce) {
   .filters { transition: none; }
@@ -775,6 +785,7 @@ onMounted(() => ensure())
   gap: 8px;
   overflow: hidden;
   padding-left: 13px; /* 与各页卡片内文字左边界对齐（统一内容起点） */
+  transition: opacity var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out);
 }
 .filters-row {
   display: flex;
@@ -824,6 +835,16 @@ onMounted(() => ensure())
     flex: none;
     align-self: center;
   }
+}
+/* 吸顶瞬间从两行切到单行时给内容一个轻微收拢，减少布局跳变感 */
+@media (max-width: 899px) and (prefers-reduced-motion: no-preference) {
+  .filters.stuck .filters-inner {
+    animation: filters-settle 0.24s var(--ease-out) both;
+  }
+}
+@keyframes filters-settle {
+  from { opacity: 0.78; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 .filters-row > * {
   scroll-snap-align: start;
@@ -885,6 +906,8 @@ onMounted(() => ensure())
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
 .reload svg {
   width: 15px;
@@ -946,6 +969,29 @@ onMounted(() => ensure())
   flex-wrap: wrap;
   gap: 8px;
   padding: 4px 0 16px;
+}
+/* 列表/标签云整批进场：切分类、切题材时柔和接上，不逐卡乱动 */
+@media (prefers-reduced-motion: no-preference) {
+  .grid {
+    animation: discover-in var(--t-view) var(--ease-out) both;
+  }
+  .tag-cloud {
+    animation: discover-in var(--t-fast) var(--ease-out) both;
+  }
+  .tag-head {
+    animation: discover-fade var(--t-fast) var(--ease-out) both;
+  }
+  .reload:active {
+    transform: scale(0.94);
+  }
+}
+@keyframes discover-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes discover-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 .tag-cloud-chip {
   padding: 7px 14px;

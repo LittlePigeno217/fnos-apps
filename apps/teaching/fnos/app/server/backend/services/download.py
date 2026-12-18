@@ -20,6 +20,23 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _qb_tags(raw: Any) -> str:
+    """把下载配置里的标签文本规整成 qB 的 tags 参数（逗号分隔、去重保序）。
+
+    支持中英文逗号/分号分隔；qB 的 torrents/add 只收一个逗号分隔字符串。
+    """
+    if isinstance(raw, (list, tuple, set)):
+        parts = [str(x) for x in raw]
+    else:
+        parts = re.split(r"[,，;；]+", str(raw or ""))
+    out: List[str] = []
+    for part in parts:
+        t = part.strip()
+        if t and t not in out:
+            out.append(t)
+    return ",".join(out)
+
+
 def _infohash_from_bytes(torrent_bytes: bytes) -> str:
     """P2-9：从 .torrent 内容算 infohash（bencode 的 info 段 SHA1）。
 
@@ -194,6 +211,7 @@ class DownloadService:
         rule = self._rule()
         save_path = save_path or rule.get("savePath") or ""
         category = category or rule.get("category") or ""
+        tags = _qb_tags(rule.get("downloadTags") or "")
 
         # 0) 外部 BT 源：直推磁力/直链
         raw_site = str(site_id or "").strip()
@@ -204,6 +222,7 @@ class DownloadService:
                 title=title,
                 save_path=save_path,
                 category=category,
+                tags=tags,
                 paused=paused,
             )
 
@@ -278,6 +297,7 @@ class DownloadService:
             save_path=save_path,
             category=category,
             paused=paused,
+            tags=tags,
         )
         if not ok:
             logger.warning(f"推送 qB 失败 {title[:40]}: {err}")
@@ -358,6 +378,7 @@ class DownloadService:
             "name": title,
             "save_path": save_path,
             "category": category,
+            "tags": tags,
             "paused": paused,
         }
 
@@ -369,6 +390,7 @@ class DownloadService:
         title: str = "",
         save_path: str = "",
         category: str = "",
+        tags: str = "",
         paused: bool = False,
     ) -> Dict[str, Any]:
         """
@@ -404,6 +426,7 @@ class DownloadService:
             save_path=save_path,
             category=category,
             paused=paused,
+            tags=tags,
         )
         if not ok:
             logger.warning(f"外部源推送 qB 失败 {source_id}/{title[:40]}: {err}")
@@ -421,6 +444,7 @@ class DownloadService:
             "name": title,
             "save_path": save_path,
             "category": category,
+            "tags": tags,
             "source": f"bt:{source_id}",
         }
 

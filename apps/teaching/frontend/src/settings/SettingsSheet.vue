@@ -346,6 +346,7 @@ onBeforeUnmount(() => {
   font-size: var(--fs-body);
   background: transparent;
   -webkit-tap-highlight-color: transparent;
+  transition: opacity var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
 .nav-left:active {
   opacity: 0.5;
@@ -385,6 +386,7 @@ onBeforeUnmount(() => {
   background: transparent;
   text-align: right;
   -webkit-tap-highlight-color: transparent;
+  transition: opacity var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
 .nav-right:active {
   opacity: 0.5;
@@ -403,10 +405,10 @@ onBeforeUnmount(() => {
 /* 二级导航：进入/返回按方向轻微横滑淡入，回答用户的「进」与「退」 */
 @media (prefers-reduced-motion: no-preference) {
   .nav-body.nav-forward > * {
-    animation: settings-nav-forward 0.22s var(--ease) both;
+    animation: settings-nav-forward 0.22s var(--ease-out) both;
   }
   .nav-body.nav-back > * {
-    animation: settings-nav-back 0.22s var(--ease) both;
+    animation: settings-nav-back 0.22s var(--ease-out) both;
   }
 }
 @keyframes settings-nav-forward {

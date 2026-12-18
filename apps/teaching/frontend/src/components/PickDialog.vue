@@ -293,12 +293,12 @@ function submit(t) {
         </button>
       </div>
 
-      <div v-if="!rows.length" class="pk-empty">
+      <div v-if="!rows.length" :key="'pk-empty-' + filter" class="pk-empty">
         <div class="pk-empty-title">{{ emptyTitle }}</div>
         <div class="pk-empty-desc">{{ emptyDesc }}</div>
       </div>
 
-      <div v-else class="pk-list">
+      <div v-else :key="'pk-list-' + filter" class="pk-list">
         <div
           v-for="t in rows"
           :key="keyOf(t)"
@@ -739,7 +739,9 @@ function submit(t) {
   .pk-row,
   .pk-btn,
   .pk-tab {
-    transition: transform var(--t-fast) var(--ease);
+    transition: transform var(--t-fast) var(--ease), background var(--t-fast) var(--ease),
+      border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+      opacity var(--t-fast) var(--ease);
   }
   .pk-row:active {
     transform: scale(0.995);
@@ -750,6 +752,14 @@ function submit(t) {
   .pk-tab:active {
     transform: scale(0.96);
   }
+  .pk-list,
+  .pk-empty {
+    animation: pk-in var(--t-fast) var(--ease-out) both;
+  }
+}
+@keyframes pk-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 @media (prefers-reduced-motion: reduce) {

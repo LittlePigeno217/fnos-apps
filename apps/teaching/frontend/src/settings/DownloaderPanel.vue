@@ -538,6 +538,7 @@ async function test(d) {
   color: var(--tx-1);
   font-size: var(--fs-body);
   box-sizing: border-box;
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
 .input:focus {
   outline: none;

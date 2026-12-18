@@ -473,7 +473,7 @@ onMounted(load)
 
 @media (prefers-reduced-motion: no-preference) {
   .bar-fill {
-    transition: width 0.3s ease;
+    transition: width var(--t-mid) var(--ease-out);
   }
 }
 
@@ -589,6 +589,7 @@ onMounted(load)
   color: var(--tx-1);
   font-size: var(--fs-body);
   font-variant-numeric: tabular-nums;
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
 
 .input:focus {

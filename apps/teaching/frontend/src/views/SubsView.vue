@@ -401,7 +401,7 @@ onActivated(() => {
       </button>
     </div>
 
-    <ul v-else class="pt-grid archive-grid">
+    <ul v-else :key="activeTab + '|' + (wallSource || '')" class="pt-grid archive-grid">
       <li v-for="(c, i) in displayCards" :key="c.number" class="pt-card poster-card has-acts" :class="{ 'is-empty': c.empty }">
         <button
           class="pt-hit"
@@ -550,6 +550,7 @@ onActivated(() => {
   background: transparent;
   color: var(--tx-2);
   cursor: pointer;
+  transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
 .head-icon.on { color: var(--ac); }
 .head-icon::after {
@@ -627,6 +628,21 @@ onActivated(() => {
 
 .subs .empty {
   padding: 48px 16px;
+}
+
+/* 卡片墙整批进场：切状态页签/来源筛选时柔和接上 */
+@media (prefers-reduced-motion: no-preference) {
+  .pt-grid {
+    animation: subs-grid-in var(--t-view) var(--ease-out) both;
+  }
+  .checking-bar,
+  .wall-source {
+    animation: subs-grid-in var(--t-fast) var(--ease-out) both;
+  }
+}
+@keyframes subs-grid-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 /* 卡片外观/封面由 poster.css 的 poster-card + .poster-card .pt-cover 提供 */

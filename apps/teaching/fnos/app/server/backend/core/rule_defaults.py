@@ -68,6 +68,8 @@ DEFAULT_RULE: Dict[str, Any] = {
     "savePath": "",
     # 下载分类；留空 = 不设置分类
     "category": "小电影",
+    # 下载标签（写入 qBittorrent 的 tags）；多个用逗号分隔，留空 = 不设标签
+    "downloadTags": "",
     # 下载器；留空 = 用默认下载器
     "downloader": "",
     # 缓存上限（GB）。图片与元数据缓存总量超过就按最旧淘汰。
@@ -153,6 +155,9 @@ def normalize_rule(raw: Any) -> Dict[str, Any]:
         elif k == "cache_root":
             # 路径允许为空（恢复默认），但不允许把空白当有效路径。
             out[k] = str(v or "").strip()
+
+        elif k == "downloadTags":
+            out[k] = str(v if v is not None else default).strip()
 
         else:
             out[k] = v if v is not None else default

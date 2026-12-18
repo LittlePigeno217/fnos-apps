@@ -120,6 +120,13 @@ function listOf(key) {
             <span class="row-label">下载器分类</span>
             <input v-model="form.category" class="input" placeholder="留空就不设分类" />
           </div>
+          <div class="row row-col">
+            <span class="row-label">
+              下载标签
+              <span class="row-hint">会写成 qBittorrent 的标签；多个用逗号分隔，留空就不加</span>
+            </span>
+            <input v-model="form.downloadTags" class="input" placeholder="例如：教材管理,已下载（留空则不设）" />
+          </div>
         </div>
       </div>
 
@@ -322,6 +329,8 @@ function listOf(key) {
   font-size: var(--fs-footnote);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
 .chip.active {
   background: var(--ac-dim);
@@ -345,12 +354,20 @@ function listOf(key) {
   font-size: var(--fs-footnote);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
 .seg-btn.on {
   background: var(--ac-dim);
   border-color: transparent;
   color: var(--ac-2);
   font-weight: 600;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chip:active,
+  .seg-btn:active {
+    transform: scale(0.96);
+  }
 }
 
 .input {
@@ -363,6 +380,7 @@ function listOf(key) {
   color: var(--tx-1);
   font-size: var(--fs-body);
   box-sizing: border-box;
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
 .input:focus {
   outline: none;

@@ -508,6 +508,8 @@ onUnmounted(() => { pollAlive = false })
   font-weight: 600;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
 }
 .upd-btn:disabled {
   opacity: 0.45;
@@ -587,6 +589,10 @@ onUnmounted(() => { pollAlive = false })
   font-size: var(--fs-footnote);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  transition: color var(--t-fast) var(--ease);
+}
+.upd-link:active {
+  opacity: 0.7;
 }
 
 /* 确认更新弹层里的说明摘要（纯文本插值，超长滚动） */

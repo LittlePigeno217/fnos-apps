@@ -402,6 +402,9 @@ async function logout() {
 .status-mark.is-off {
   background: var(--tx-4);
 }
+.status-mark {
+  transition: background var(--t-fast) var(--ease);
+}
 .status-name {
   font-size: var(--fs-subhead); /* 与 .row-label 主标签同阶（14px） */
   font-weight: 600;
@@ -465,6 +468,7 @@ async function logout() {
   text-align: left;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  transition: background var(--t-fast) var(--ease);
 }
 .row:last-child {
   border-bottom: none;
@@ -483,6 +487,7 @@ async function logout() {
   width: 7px;
   height: 7px;
   border-radius: 50%;
+  transition: background var(--t-fast) var(--ease);
 }
 .tone-ok {
   background: var(--ok); /* 已配置且可用 = 绿 */
@@ -537,6 +542,7 @@ async function logout() {
   border-bottom: 1px solid var(--bd);
   text-align: left;
   background: transparent;
+  transition: background var(--t-fast) var(--ease);
 }
 .menu-item:last-child {
   border-bottom: none;

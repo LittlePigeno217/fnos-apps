@@ -157,6 +157,9 @@ function cacheKey() {
   ].join('|')
 }
 
+/** 筛选组合变化时换 key，让整批入场过渡重新触发（翻页追加不动 key） */
+const viewKey = computed(() => cacheKey())
+
 const KINDS = [
   { k: 'all', label: '全部' },
   { k: 'censored', label: '有码' },
@@ -849,7 +852,7 @@ function clearFilters() {
     </div>
 
     <!-- 海报网格：PT 信息叠加在海报图片上 -->
-    <ul v-else class="pt-grid archive-grid">
+    <ul v-else :key="viewKey" class="pt-grid archive-grid">
       <li v-for="(g, i) in filteredItems" :key="g.number" class="pt-card poster-card has-dl">
         <div class="pt-cover poster-cover">
           <img
@@ -971,11 +974,21 @@ function clearFilters() {
   gap: 8px;
   margin-block: 0 12px;
   padding-block: 4px;
-  transition: padding var(--t-fast) var(--ease);
+  border-bottom: 1px solid transparent;
+  transition: padding 0.22s var(--ease-out),
+    background-color 0.24s var(--ease-out),
+    border-bottom-color 0.24s var(--ease-out);
 }
-/* 吸顶态：玻璃底 + 通栏留白由全局 .sticky-bar 提供（安全区 / --view-pad 统一） */
+/* 吸顶态：玻璃底 + 通栏留白由全局 .sticky-bar 提供（安全区 / --view-pad 统一）。
+   .sticky-bar 的底色/描边在这里关掉，由 .filters 自己按状态过渡，避免吸顶瞬间硬切。 */
+.filters.sticky-bar {
+  background: transparent;
+  border-bottom-color: transparent;
+}
 .filters.stuck {
   padding-block: 8px;
+  background-color: var(--glass-1);
+  border-bottom-color: var(--bd);
 }
 @media (prefers-reduced-motion: reduce) {
   .filters { transition: none; }
@@ -989,6 +1002,7 @@ function clearFilters() {
   gap: 8px;
   overflow: hidden;
   padding-left: 13px; /* 与各页卡片内文字左边界对齐（统一内容起点） */
+  transition: opacity var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out);
 }
 /* 组间分隔竖线：宽屏两组并列时显示；窄屏换行布局不显示 */
 .filters-break {
@@ -1027,6 +1041,16 @@ function clearFilters() {
     flex: none;
     align-self: center;
   }
+}
+/* 吸顶瞬间从两行切到单行时给内容一个轻微收拢，减少布局跳变感 */
+@media (max-width: 899px) and (prefers-reduced-motion: no-preference) {
+  .filters.stuck .filters-inner {
+    animation: filters-settle 0.24s var(--ease-out) both;
+  }
+}
+@keyframes filters-settle {
+  from { opacity: 0.78; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 .filters-row {
   display: flex;
@@ -1105,6 +1129,21 @@ function clearFilters() {
   gap: 8px;
   padding: 4px 0 16px;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .tag-cloud {
+    animation: pt-fade-in var(--t-fast) var(--ease-out) both;
+  }
+  .tag-head {
+    animation: pt-fade-in var(--t-fast) var(--ease-out) both;
+  }
+  .reload:active {
+    transform: scale(0.94);
+  }
+}
+@keyframes pt-fade-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
 .tag-cloud-chip {
   padding: 7px 14px;
   font-size: var(--fs-subhead);
@@ -1123,6 +1162,8 @@ function clearFilters() {
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
 .reload svg {
   width: 15px;
@@ -1173,12 +1214,12 @@ function clearFilters() {
 /* 列数/间距统一用全局 .archive-grid（P2-2），这里只保留整批入场动画 */
 .pt-grid {
   /* 一次编排好的入场：整批淡入，不逐卡动 */
-  animation: grid-in 0.38s var(--ease);
+  animation: grid-in var(--t-view) var(--ease-out) both;
 }
 @keyframes grid-in {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
@@ -1310,10 +1351,16 @@ function clearFilters() {
 /* 列数断点统一走全局 .archive-grid（P2-2） */
 
 @media (pointer: coarse) {
+  /* 与发现页一致：题材/刷新在触屏同为 44px 高，刷新为 44×44，像素级对齐 */
+  .tag-entry,
   .reload {
-    min-width: var(--touch-min);
+    height: var(--touch-min);
     min-height: var(--touch-min);
     box-sizing: border-box;
+  }
+  .reload {
+    width: var(--touch-min);
+    min-width: var(--touch-min);
   }
   /* 触屏：视觉保持小图标，命中区由 poster.css 的 .poster-dl::after 扩展 */
   .pt-cover-hit {

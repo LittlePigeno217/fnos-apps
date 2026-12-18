@@ -349,7 +349,7 @@ function showSpeed(it) {
       <p class="empty-desc">在搜索、广场、发现或详情页点「下载」，任务就会出现在这里。</p>
     </div>
 
-    <ul v-else class="dl-grid archive-grid">
+    <ul v-else :key="tab" class="dl-grid archive-grid">
       <li v-for="(it, i) in filtered" :key="it.key || it.hash" class="dl-card poster-card">
         <div class="card-poster poster-cover">
           <img
@@ -563,6 +563,18 @@ function showSpeed(it) {
   padding: 0;
   margin: 0;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .dl-grid {
+    animation: dl-grid-in var(--t-view) var(--ease-out) both;
+  }
+  .deleted-bar {
+    animation: dl-grid-in var(--t-fast) var(--ease-out) both;
+  }
+}
+@keyframes dl-grid-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
 
 /* 卡片/封面标准外观由 poster.css 的 poster-card / poster-cover 提供 */
 
@@ -607,7 +619,7 @@ function showSpeed(it) {
   height: 100%;
   background: rgba(124, 191, 142, 0.38);
   border-radius: 0;
-  transition: width 0.4s var(--ease);
+  transition: width var(--t-mid) var(--ease-out);
 }
 .prog-fill::after {
   content: '';
@@ -759,6 +771,11 @@ function showSpeed(it) {
   color: rgba(255, 255, 255, 0.75);
   pointer-events: auto;
   cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease);
+}
+.act:active:not(:disabled) {
+  background: rgba(0, 0, 0, 0.42);
 }
 .act:hover {
   color: #fff;

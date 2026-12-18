@@ -803,6 +803,19 @@ async function subscribeWork(m) {
 .actors-view {
   padding: 12px 16px 32px;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .av-head,
+  .profile,
+  .works,
+  .av-grid,
+  .pk-grid {
+    animation: av-in var(--t-fast) var(--ease-out) both;
+  }
+}
+@keyframes av-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
 
 .sr-only {
   position: absolute;
@@ -834,6 +847,7 @@ async function subscribeWork(m) {
   color: var(--tx-2);
   font-size: var(--fs-footnote);
   flex: none;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .av-back svg {
   width: 16px;
@@ -857,6 +871,8 @@ async function subscribeWork(m) {
   color: var(--tx-2);
   font-size: var(--fs-footnote);
   font-weight: 600;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
 }
 .av-fav.is-on {
   border-color: rgba(227, 179, 65, 0.5);
@@ -1133,7 +1149,13 @@ async function subscribeWork(m) {
   font-weight: 500;
   color: var(--tx-3);
   background: transparent;
-  transition: color var(--t-fast), border-color var(--t-fast), background var(--t-fast);
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pk-kind:active:not(:disabled) {
+    transform: scale(0.96);
+  }
 }
 .pk-kind.on {
   background: var(--ac-dim);
@@ -1196,6 +1218,8 @@ async function subscribeWork(m) {
   font-size: var(--fs-subhead);
   line-height: 1;
   cursor: pointer;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
 }
 .pk-add.on {
   background: var(--verd);
@@ -1226,6 +1250,8 @@ async function subscribeWork(m) {
   border-radius: var(--r-s);
   font-size: var(--fs-footnote);
   color: var(--tx-2);
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    opacity var(--t-fast) var(--ease);
 }
 .pk-page:disabled {
   opacity: 0.4;

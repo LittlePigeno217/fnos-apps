@@ -630,7 +630,7 @@ async function toggleActive(s) {
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   touch-action: pan-y;
-  transition: background 0.12s ease;
+  transition: background var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
 }
 .site-row:last-child {
   border-bottom: none;
@@ -835,6 +835,7 @@ async function toggleActive(s) {
   color: var(--tx-1);
   font-size: var(--fs-body);
   box-sizing: border-box;
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
 .input:focus {
   outline: none;

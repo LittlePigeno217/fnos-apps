@@ -196,6 +196,7 @@ const banText = computed(() => {
   text-align: left;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  transition: background var(--t-fast) var(--ease);
 }
 .row:active {
   background: var(--bg-3);

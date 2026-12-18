@@ -330,14 +330,14 @@ onUnmounted(() => {
    离场原路滑出。只在允许动效时启用。 */
 @media (prefers-reduced-motion: no-preference) {
   .sheet-panel {
-    animation: sheet-slide-up var(--t-mid) var(--ease-ios);
-    transition: transform var(--t-fast) var(--ease);
+    animation: sheet-slide-up 0.3s var(--ease-ios);
+    transition: transform var(--t-fast) var(--ease-ios);
   }
   .sheet-panel.is-dragging {
     transition: none;
   }
   .sheet.is-leaving .sheet-panel {
-    animation: sheet-slide-down var(--t-mid) var(--ease-ios) both;
+    animation: sheet-slide-down 0.26s var(--ease-ios) both;
     transition: none;
   }
 }
@@ -388,17 +388,17 @@ onUnmounted(() => {
 
 @media (prefers-reduced-motion: no-preference) and (min-width: 768px) {
   .sheet-panel {
-    animation: sheet-modal-in var(--t-mid) var(--ease);
+    animation: sheet-modal-in 0.26s var(--ease-out);
     transition: none;
   }
   .sheet.is-leaving .sheet-panel {
-    animation: sheet-modal-out var(--t-mid) var(--ease) both;
+    animation: sheet-modal-out 0.22s var(--ease-in) both;
   }
   .sheet.is-full .sheet-panel {
-    animation: sheet-pop-in var(--t-mid) var(--ease-ios);
+    animation: sheet-pop-in 0.28s var(--ease-ios);
   }
   .sheet.is-full.is-leaving .sheet-panel {
-    animation: sheet-pop-out var(--t-mid) var(--ease-ios) both;
+    animation: sheet-pop-out 0.24s var(--ease-in) both;
   }
 }
 
@@ -411,19 +411,19 @@ onUnmounted(() => {
   to { transform: translateY(100%); }
 }
 @keyframes sheet-modal-in {
-  from { opacity: 0; transform: scale(0.97); }
-  to { opacity: 1; transform: scale(1); }
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 @keyframes sheet-modal-out {
-  from { opacity: 1; transform: scale(1); }
-  to { opacity: 0; transform: scale(0.97); }
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(6px) scale(0.98); }
 }
 @keyframes sheet-pop-in {
-  from { opacity: 0; transform: scale(0.985); }
-  to { opacity: 1; transform: scale(1); }
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 @keyframes sheet-pop-out {
-  from { opacity: 1; transform: scale(1); }
-  to { opacity: 0; transform: scale(0.985); }
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(8px) scale(0.985); }
 }
 </style>

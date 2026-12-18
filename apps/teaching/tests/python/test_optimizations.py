@@ -768,8 +768,11 @@ class MobileBackNavigationTests(unittest.TestCase):
         cls.mod = (root / "composables/mobileBack.js").read_text(encoding="utf-8")
 
     def test_history_has_valid_baseline(self):
-        self.assertIn("history.replaceState(null, '', '#downloads')", self.app)
+        self.assertIn("history.replaceState(null, '', '#settings')", self.app)
         self.assertIn("handleBackNavigation(tabBack)", self.app)
+        # 栏目切换只更新当前 hash，不往返回栈压条目，否则返回键要逐栏退完才能关页
+        self.assertIn("history.replaceState(null, '', '#' + k)", self.app)
+        self.assertNotIn("history.pushState(null, '', '#' + k)", self.app)
 
     def test_back_layer_module_closes_top_before_tab(self):
         self.assertIn("export function pushBackLayer", self.mod)

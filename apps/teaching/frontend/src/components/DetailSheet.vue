@@ -926,8 +926,8 @@ function actorAvatar(a) {
             referrerpolicy="no-referrer"
             decoding="async"
           />
-          <span v-if="!longExpanded" class="d-longfade"></span>
-          <span v-if="!longExpanded" class="d-longhint">点击展开完整剧情图</span>
+          <span class="d-longfade" aria-hidden="true"></span>
+          <span class="d-longhint" :aria-hidden="longExpanded ? 'true' : null">点击展开完整剧情图</span>
         </div>
       </section>
 
@@ -1117,6 +1117,21 @@ function actorAvatar(a) {
   flex-direction: column;
   gap: 20px;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .d-wrap {
+    animation: d-enter var(--t-fast) var(--ease-out) both;
+  }
+}
+@keyframes d-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
 
 /*
  * Hero 区：封面放大铺满做背景（模糊+暗化渐变），前景左海报右信息。
@@ -1169,6 +1184,7 @@ function actorAvatar(a) {
   background: var(--bg-2);
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.45);
   cursor: zoom-in;
+  transition: transform var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .d-cover:disabled {
   cursor: default;
@@ -1273,6 +1289,13 @@ function actorAvatar(a) {
   .d-tag-link:active {
     transform: scale(0.95);
   }
+  .d-cover:active:not(:disabled),
+  .d-preview:active {
+    transform: scale(0.985);
+  }
+  .d-preview {
+    transition: transform var(--t-fast) var(--ease);
+  }
 }
 
 /* ---------- 演员芯片 ---------- */
@@ -1297,6 +1320,7 @@ function actorAvatar(a) {
   color: var(--tx-1);
   cursor: pointer;
   max-width: 100%;
+  transition: background var(--t-fast) var(--ease);
 }
 .d-actor:active {
   background: var(--bg-3);
@@ -1390,6 +1414,7 @@ function actorAvatar(a) {
   border-radius: var(--r-s);
   background: var(--bg-2);
   border: 1px solid var(--bd);
+  transition: transform var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .d-preview img {
   position: absolute;
@@ -1463,6 +1488,8 @@ function actorAvatar(a) {
   height: 90px;
   pointer-events: none;
   background: linear-gradient(to bottom, transparent, var(--bg-1) 88%);
+  opacity: 1;
+  transition: opacity var(--t-fast) var(--ease);
 }
 .d-longhint {
   position: absolute;
@@ -1473,6 +1500,12 @@ function actorAvatar(a) {
   font-size: var(--fs-caption1);
   color: var(--tx-3);
   pointer-events: none;
+  opacity: 1;
+  transition: opacity var(--t-fast) var(--ease);
+}
+.d-longwrap:not(.is-collapsed) .d-longfade,
+.d-longwrap:not(.is-collapsed) .d-longhint {
+  opacity: 0;
 }
 .d-longerr {
   display: flex;

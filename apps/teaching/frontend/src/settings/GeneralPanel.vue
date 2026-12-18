@@ -498,6 +498,7 @@ async function cleanCache() {
   font-size: var(--fs-body);
   -webkit-appearance: none;
   appearance: none;
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
 .inp:focus {
   border-color: var(--verd);

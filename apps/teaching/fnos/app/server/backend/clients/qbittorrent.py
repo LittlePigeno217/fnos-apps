@@ -426,6 +426,7 @@ class QBClient:
         save_path: str = "",
         category: str = "",
         paused: bool = False,
+        tags: str = "",
     ) -> Tuple[bool, str]:
         """用 URL 添加种子（qB 自己下载）。"""
         fields: Dict[str, Any] = {"urls": url}
@@ -433,6 +434,8 @@ class QBClient:
             fields["savepath"] = save_path
         if category:
             fields["category"] = category
+        if tags:
+            fields["tags"] = tags
         if paused:
             fields["paused"] = "true"
 

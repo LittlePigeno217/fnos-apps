@@ -49,6 +49,11 @@ const { summary, tone } = usePanelSummary()
 .group-page {
   padding: 4px 0 20px;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .group-page {
+    animation: state-in var(--t-fast) var(--ease-out) both;
+  }
+}
 
 .card {
   background: var(--bg-2);
@@ -69,6 +74,7 @@ const { summary, tone } = usePanelSummary()
   text-align: left;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  transition: background var(--t-fast) var(--ease);
 }
 .row:last-child {
   border-bottom: none;

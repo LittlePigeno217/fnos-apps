@@ -9,6 +9,19 @@
   background: var(--bg-2);
   overflow: hidden;
   box-shadow: var(--sh-1);
+  transition: border-color var(--t-fast) var(--ease),
+    box-shadow var(--t-fast) var(--ease),
+    transform var(--t-fast) var(--ease);
+}
+@media (hover: hover) and (pointer: fine) {
+  .poster-card:hover {
+    border-color: var(--bd-2);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .poster-card:active {
+    transform: scale(0.985);
+  }
 }
 .poster-cover {
   position: relative;
@@ -178,7 +191,9 @@
   font: inherit;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
-  transition: opacity var(--t-fast), border-color var(--t-fast), color var(--t-fast), background var(--t-fast);
+  transition: opacity var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease), background var(--t-fast) var(--ease),
+    transform var(--t-fast) var(--ease);
 }
 .poster-dl {
   position: absolute;
@@ -233,6 +248,12 @@
   .poster-dl:focus-visible,
   .poster-act:focus-visible { opacity: 1; }
   .poster-dl:disabled { opacity: 0.4; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .poster-dl:active:not(:disabled),
+  .poster-act:active {
+    transform: scale(0.92);
+  }
 }
 
 /* 触屏：视觉尺寸不变，用 ::after 撑到最小可点尺寸 */

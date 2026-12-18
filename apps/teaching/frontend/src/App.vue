@@ -28,7 +28,7 @@ import ConfirmHost from './components/ConfirmHost.vue'
 import TabIcon from './components/TabIcon.vue'
 import UpdateNotesDialog from './components/UpdateNotesDialog.vue'
 
-const tab = ref('downloads')
+const tab = ref('settings')
 /** 从详情点演员后，待演员页消费的名字（ActorsView 的 focus prop） */
 const focusActor = ref('')
 /**
@@ -91,9 +91,9 @@ watch(detailOpen, (open) => {
  * 系统返回到无 hash 的历史项时，回默认栏目而不是停在原地。
  */
 function tabBack() {
-  const k = tabFromHash() || 'downloads'
+  const k = tabFromHash() || 'settings'
   if (!location.hash || location.hash === '#/') {
-    history.replaceState(null, '', '#downloads')
+    history.replaceState(null, '', '#settings')
   }
   if (k !== tab.value) switchTab(k)
 }
@@ -213,7 +213,8 @@ function openDetail(movie) {
  */
 const mainEl = ref(null)
 
-/** 深链：用 hash（网关 /app/teaching/ 前缀下不能改 path），支持直接访问/刷新/前进后退 */
+/** 深链：用 hash（网关 /app/teaching/ 前缀下不能改 path），支持直接访问/刷新；
+ *  栏目切换只 replaceState 当前记录（不往返回栈压条目），否则飞牛/系统返回要逐栏退完才能关页。 */
 function tabFromHash() {
   const k = location.hash.replace(/^#\/?/, '').split('?')[0]
   return TABS.some((t) => t.k === k) ? k : ''
@@ -222,16 +223,29 @@ function switchTab(k) {
   if (tab.value === k) return
   saveSectionScroll(tab.value, mainEl.value)
   tab.value = k
-  if (location.hash !== '#' + k) history.pushState(null, '', '#' + k)
+  if (location.hash !== '#' + k) history.replaceState(null, '', '#' + k)
   nextTick(() => {
     restoreSectionScroll(k, mainEl.value)
   })
-  // 栏目切换的短暂过渡：用定时器摘掉类，不依赖 rAF
-  viewSwapping.value = true
-  clearTimeout(swapTimer)
-  swapTimer = setTimeout(() => { viewSwapping.value = false }, 200)
+  // 栏目切换的短暂过渡：用定时器摘掉类，不依赖 rAF。
+  // 先摘类再下一拍挂上，快速连点多个 Tab 也能重新触发入场动画。
+  const seq = ++swapSeq
+  if (swapTimer) {
+    clearTimeout(swapTimer)
+    swapTimer = null
+  }
+  viewSwapping.value = false
+  nextTick(() => {
+    if (seq !== swapSeq) return
+    viewSwapping.value = true
+    swapTimer = setTimeout(() => {
+      viewSwapping.value = false
+      swapTimer = null
+    }, 200)
+  })
 }
 let swapTimer = null
+let swapSeq = 0
 function onPopState() {
   // 有弹层时先逐层退弹层；没有弹层才按 hash 切栏目
   handleBackNavigation(tabBack)
@@ -349,10 +363,10 @@ watch(
 )
 
 onMounted(async () => {
-  // 深链：初始 tab 取 hash（无 hash 保持默认 downloads），并监听前进后退
+  // 深链：初始 tab 取 hash（无 hash 保持默认 settings），并监听前进后退
   const initial = tabFromHash()
   // 没有 hash 时补一条基准记录，第一次按系统返回才有地方可退
-  if (!initial) history.replaceState(null, '', '#downloads')
+  if (!initial) history.replaceState(null, '', '#settings')
   if (initial) tab.value = initial
   window.addEventListener('popstate', onPopState)
   if (store.authed) {
@@ -371,7 +385,15 @@ onMounted(async () => {
   }
 })
 
-onUnmounted(() => window.removeEventListener('popstate', onPopState))
+onUnmounted(() => {
+  window.removeEventListener('popstate', onPopState)
+  swapSeq++
+  if (swapTimer) {
+    clearTimeout(swapTimer)
+    swapTimer = null
+  }
+  viewSwapping.value = false
+})
 </script>
 
 <template>
@@ -593,6 +615,7 @@ onUnmounted(() => window.removeEventListener('popstate', onPopState))
   color: var(--tx-2);
   font-size: var(--fs-caption1);
   line-height: 1.5;
+  animation: state-in var(--t-fast) var(--ease-out) both;
 }
 
 .login-btn {

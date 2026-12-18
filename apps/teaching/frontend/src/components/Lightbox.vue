@@ -477,6 +477,7 @@ onBeforeUnmount(() => {
       >
         <img
           v-if="current && !failed"
+          :key="idx"
           :src="currentSrc"
           class="lb-img"
           :alt="`第 ${idx + 1} 张 / 共 ${total} 张`"
@@ -551,6 +552,15 @@ onBeforeUnmount(() => {
   user-select: none;
   -webkit-user-drag: none;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .lb-img {
+    animation: lb-img-in 0.18s var(--ease-out) both;
+  }
+}
+@keyframes lb-img-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 
 .lb-fail {
   color: rgba(255, 255, 255, 0.72);
@@ -586,6 +596,15 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lb-nav:active {
+    transform: translateY(-50%) scale(0.94);
+  }
+  .lb-close:active {
+    transform: scale(0.94);
+  }
 }
 .lb-nav:active {
   background: rgba(255, 255, 255, 0.28);
@@ -612,6 +631,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
 .lb-close:focus-visible,
 .lb-nav:focus-visible {

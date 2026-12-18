@@ -1,7 +1,7 @@
 {
-  "version": "1.2.5",
-  "commit": "8765afe",
-  "generated_at": "2026-12-18T17:55:58Z",
+  "version": "1.2.6",
+  "commit": "9cc25a0",
+  "generated_at": "2026-12-18T21:14:54Z",
   "files": {
     "server/config_store.py": {
       "sha256": "b31d1f0c87ecc62d3314add412ed998bcbae9dbc8f96f4bc7e601fb0624027b9",
@@ -32,7 +32,7 @@
       "size": 24901
     },
     "server/version.py": {
-      "sha256": "36908b1d930f175a299050baac0939541e6f08b808d95f0d170e3e9ee8dff460",
+      "sha256": "04bb1b8d6f4e3ee342ff63cc97b9bfc00606132b3f2e9e87887ca0d5ac670303",
       "size": 231
     },
     "server/backend/__init__.py": {
@@ -84,8 +84,8 @@
       "size": 46308
     },
     "server/backend/clients/qbittorrent.py": {
-      "sha256": "2b63ece2a7fd942ade84ff509a4f9ccf16a3c077fb2348ecd7dfb7e6c030d6e0",
-      "size": 22399
+      "sha256": "478491929c6ab99a5be8ee6b1986aabe2b21015f3d0c74da3b9cd091d992f055",
+      "size": 22474
     },
     "server/backend/clients/site_rules.py": {
       "sha256": "98c18ec6e78e2fbc1b1dfed2bd00cc93805d4c1367b1f5452693f74ce1b471e4",
@@ -112,16 +112,16 @@
       "size": 11551
     },
     "server/backend/core/rule_defaults.py": {
-      "sha256": "f4fbf9745af7e98197bef7f130ec689c4c29afcf839b8b0f32c33aecfba4d713",
-      "size": 7661
+      "sha256": "3f91db56707980eafbb8bfbedfebaa76aa0974e68cc36521e3ac8aafd65420b4",
+      "size": 7886
     },
     "server/backend/core/rule_engine.py": {
       "sha256": "39f3e9ec0817fc9517e65e0b7f48d2f1bebed8a5e7a28b024d322ac8e47d316d",
       "size": 6938
     },
     "server/backend/core/scoring.py": {
-      "sha256": "93c7660bc5b61e6e6ed14fb66c3e7f72626365eca952c03c2f17e8aea2c2e8c9",
-      "size": 13070
+      "sha256": "0e81734e96f183942f30481cfafd79761d112b8b7f97ecd20483e77322c43ab4",
+      "size": 13094
     },
     "server/backend/core/secretbox.py": {
       "sha256": "d7ae59a7becb4d865e078b4b998a584d9d35af5f6e3d59e7cefa876930506b4f",
@@ -208,8 +208,8 @@
       "size": 22612
     },
     "server/backend/services/download.py": {
-      "sha256": "39f629249e8b64d9c19b7f9129a385148455bc415fa82e693a5de4fe92029575",
-      "size": 44588
+      "sha256": "6a4683a8ed4290bd14cdd10fb5171e5765d9016db882e7aacc5949e3d0b8cb3d",
+      "size": 45341
     },
     "server/backend/services/downloader_sync.py": {
       "sha256": "9944c3a3f4f10c0bbd944b8870cd36152f75f0158f3ab05b4fd4c84ad6048bd4",
@@ -260,13 +260,41 @@
       "size": 10610
     },
     "www/index.html": {
-      "sha256": "83d49c0ae574326589d002590475522cd5e757a458dc16ba43750516bda53e04",
-      "size": 587205
+      "sha256": "6e4e089e641b00d179c454d1a6c8c07c7777217ba5eefe54b51cf6888c6e1740",
+      "size": 600668
     }
   },
   "notes_schema": 1,
   "notes_url": "https://github.com/LittlePigeno217/fnos-apps/blob/main/apps/teaching/release-notes.json",
   "notes": [
+    {
+      "version": "1.2.6",
+      "date": "2026-12-19",
+      "title": "动效与设置体验优化",
+      "summary": "动效、返回和设置体验更顺了。",
+      "items": [
+        {
+          "kind": "new",
+          "text": "下载配置可以设置下载标签。"
+        },
+        {
+          "kind": "improve",
+          "text": "页面切换和弹层过渡更顺滑。"
+        },
+        {
+          "kind": "improve",
+          "text": "打开应用会默认进入设置页。"
+        },
+        {
+          "kind": "fix",
+          "text": "手机按一次返回就能关闭页面。"
+        },
+        {
+          "kind": "fix",
+          "text": "广场题材与刷新按钮大小对齐。"
+        }
+      ]
+    },
     {
       "version": "1.2.5",
       "date": "2026-12-19",

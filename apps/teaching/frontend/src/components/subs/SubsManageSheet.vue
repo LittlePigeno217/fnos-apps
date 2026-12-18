@@ -668,6 +668,29 @@ async function batchDelete() {
   flex-direction: column;
   gap: 12px;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .mng-view {
+    animation: mng-list-in var(--t-fast) var(--ease-out) both;
+  }
+  .mng-view.mng-detail {
+    animation-name: mng-detail-in;
+  }
+  .mng-batch-bar {
+    animation: mng-batch-in var(--t-fast) var(--ease-out) both;
+  }
+}
+@keyframes mng-list-in {
+  from { opacity: 0; transform: translateX(-10px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes mng-detail-in {
+  from { opacity: 0; transform: translateX(10px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes mng-batch-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
 
 .mng-head-btn {
   position: relative;
@@ -685,6 +708,7 @@ async function batchDelete() {
   justify-content: center;
   white-space: nowrap;
   cursor: pointer;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .mng-head-btn::after {
   content: "";
@@ -804,6 +828,7 @@ async function batchDelete() {
   gap: 10px;
   padding: 10px 12px;
   flex-wrap: wrap;
+  transition: background var(--t-fast) var(--ease);
 }
 .mng-row + .mng-row {
   border-top: 1px solid var(--bd);
@@ -868,6 +893,7 @@ async function batchDelete() {
   font-weight: 700;
   color: var(--ink);
   line-height: 1;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .mng-row.selected .mng-check {
   background: var(--verd);
