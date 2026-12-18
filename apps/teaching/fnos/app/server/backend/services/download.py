@@ -71,6 +71,9 @@ class DownloadService:
         self.db = db
         #: sync_states 进程内互斥：HTTP /downloads 与刮削监控可能同时触发同步
         self._sync_lock = threading.Lock()
+        #: 最近一轮 sync_states 从 qB torrents/info 拿到的实时速度（字节/秒）：
+        #: key -> (下载速度, 上传速度)。不落库，qB 不可达时保持上一轮快照不动。
+        self._speed_cache: Dict[str, Tuple[float, float]] = {}
 
     # ------------------------------------------------------------------
 
@@ -769,6 +772,11 @@ class DownloadService:
         with self._sync_lock:
             return self._sync_states_locked()
 
+    def speeds(self) -> Dict[str, Tuple[float, float]]:
+        """实时上下行速度快照（字节/秒）：key -> (dl_speed, up_speed)。"""
+        with self._sync_lock:
+            return dict(self._speed_cache)
+
     def _sync_states_locked(self) -> Dict[str, int]:
         """
         从 qB 同步下载状态到台账。
@@ -809,6 +817,8 @@ class DownloadService:
         updated = 0
         deleted = 0
         counts: Dict[str, int] = {}
+        # 本轮刷新速度缓存：只保留本轮在 qB 匹配到的活跃行，旧条目不再延续
+        new_speeds: Dict[str, Tuple[float, float]] = {}
         # 本轮新完成的番号（old_state != completed → new_state == completed，
         # 且必须是本轮 qB 中明确在种、progress=1 的转换）。
         newly_completed: List[str] = []
@@ -859,6 +869,7 @@ class DownloadService:
                 if t is None:
                     counts[old_state] = counts.get(old_state, 0) + 1
                     continue
+                new_speeds[row["key"]] = _torrent_speeds(t)
 
                 progress = float(t.get("progress") or 0)
                 qb_state = str(t.get("state") or "")
@@ -925,6 +936,7 @@ class DownloadService:
                 # 不触发自动退订，避免误退订。
                 continue
 
+            new_speeds[row["key"]] = _torrent_speeds(t)
             miss = 0
             progress = float(t.get("progress") or 0)
             qb_state = str(t.get("state") or "")
@@ -978,34 +990,15 @@ class DownloadService:
                                 newly_completed.append(num)
 
         # ---------------------------------------------------------------
-        # 下完自动退订（2026-12-15 用户要求）
+        # 下载完成后保留订阅（2026-12-19 用户改）
         # ---------------------------------------------------------------
-        # 「订阅的影片，如果已下载完就移除订阅」。
-        #
-        # 2026-12-16 修 bug：原来每轮都把台账里**所有** completed 番号拿去
-        # 调 del_sub_by_number，结果是：
-        #   · 早已退订过的番号每轮都重扫一遍；
-        #   · 用户手动重新加回某已完成番号的订阅，下一轮又被立刻删掉。
-        # 现在只处理**本轮由非 completed 变为 completed** 的番号，且必须
-        # 是本轮 qB 明确在种且 progress=1 的转换。
-        #
-        # ⚠️ 用 del_sub_by_number 而不是直接 DELETE keyword=?：
-        #    订阅关键词是手输的（大小写/空格/短横线各异），台账番号
-        #    可能带 -UC/-C 后缀，字符串比对十有八九对不上。
+        # 以前完成即自动退订并把记录删掉，结果订阅页的「已订阅」
+        # 分组永远看不到这部片。现在订阅记录留着，GET /api/subs 用
+        # pt_square._mark_downloaded 按下载台账打 downloaded/dl_state，
+        # 前端据此把完成的作品归到「已订阅」。
         unsubscribed: List[str] = []
-        try:
-            removed_all: List[str] = []
-            for num in dict.fromkeys(newly_completed):
-                removed_all.extend(self.db.del_sub_by_number(num))
-            if removed_all:
-                unsubscribed = removed_all
-                logger.info(
-                    "[订阅] 已下载完成，自动退订 %d 个：%s",
-                    len(removed_all),
-                    "、".join(removed_all),
-                )
-        except Exception:
-            logger.debug("自动退订失败", exc_info=True)
+
+        self._speed_cache = new_speeds
 
         return {
             "updated": updated,
@@ -1014,6 +1007,32 @@ class DownloadService:
             "counts": counts,
             "unsubscribed": unsubscribed,
         }
+
+
+def _speed_num(v: Any) -> float:
+    """速度字段归一：缺失/非数字/负数一律当 0（字节/秒）。"""
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return 0.0
+    if n != n or n < 0:  # NaN
+        return 0.0
+    return n
+
+
+def _torrent_speeds(t: Dict[str, Any]) -> Tuple[float, float]:
+    """从 qB torrents/info 条目取 (下载速度, 上传速度)，兼容备用字段名。"""
+    dl = t.get("dl_speed")
+    if dl is None:
+        dl = t.get("dlspeed")
+    if dl is None:
+        dl = t.get("download_speed")
+    up = t.get("up_speed")
+    if up is None:
+        up = t.get("upspeed")
+    if up is None:
+        up = t.get("upload_speed")
+    return _speed_num(dl), _speed_num(up)
 
 
 def torch_key(title: str) -> str:

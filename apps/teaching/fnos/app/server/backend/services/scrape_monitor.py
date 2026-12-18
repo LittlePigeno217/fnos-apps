@@ -159,6 +159,35 @@ class ScrapeMonitor:
     # ---------------------------------------------------------------- 定位文件
 
     @staticmethod
+    def _host_path(raw: str) -> Optional[Path]:
+        """把下载器容器里的路径换算成宿主机路径（找不到就原样返回）。
+
+        qB 容器把媒体库挂成 /media，应用侧看到的是 /vol1/1000/媒体库。
+        刮削器拿 qB 的 content_path 直接 exists() 会一律失败（no_file），
+        所以按归档目录反推出媒体库根，再替换常见容器前缀。
+        """
+        if not raw:
+            return None
+        p = Path(raw)
+        if p.exists():
+            return p
+        try:
+            archive = str(scrape.get_conf().get("archive_dir") or "")
+        except Exception:                                    # noqa: BLE001
+            archive = ""
+        if archive:
+            root = Path(archive)
+            for _ in range(2):                               # 成人库 / link - other / 媒体库
+                root = root.parent
+            s = str(p)
+            for prefix in ("/media/", "/媒体库/", "/downloads/"):
+                if s.startswith(prefix):
+                    cand = root / s[len(prefix):]
+                    if cand.exists():
+                        return cand
+        return p
+
+    @staticmethod
     def _video_files(content_path: str, save_path: str = "",
                      tname: str = "", code: str = "") -> List[Path]:
         """
@@ -173,7 +202,7 @@ class ScrapeMonitor:
 
         :param code: 台账里的番号（最可靠，优先用）
         """
-        p = Path(content_path) if content_path else None
+        p = ScrapeMonitor._host_path(content_path) if content_path else None
 
         # 1) content_path 有效就直接用
         if p and p.exists():
@@ -203,7 +232,7 @@ class ScrapeMonitor:
             if c and c not in probes:
                 probes.append(c)
 
-        root = Path(save_path) if save_path else (p.parent if p else None)
+        root = ScrapeMonitor._host_path(save_path) if save_path else (p.parent if p else None)
         if not root or not root.is_dir():
             return []
 

@@ -287,6 +287,29 @@ function fmtSize(b) {
   if (gb >= 1) return gb.toFixed(2) + ' GB'
   return (b / 1024 ** 2).toFixed(0) + ' MB'
 }
+
+/** 实时速度（字节/秒 → 可读文本）。空值/非数字/≤0 当 0。 */
+function fmtSpeed(v) {
+  const n = Number(v)
+  if (!isFinite(n) || n <= 0) return '0 B/s'
+  if (n < 1024) return Math.round(n) + ' B/s'
+  const kb = n / 1024
+  if (kb < 1024) return kb.toFixed(1) + ' KB/s'
+  return (kb / 1024).toFixed(1) + ' MB/s'
+}
+
+/** 同一行里用的紧凑速度：3.4M/s、0B/s，完整可读版本仍走 fmtSpeed */
+function fmtSpeedShort(v) {
+  return fmtSpeed(v)
+    .replace(' KB/s', 'K/s')
+    .replace(' MB/s', 'M/s')
+    .replace(' B/s', 'B/s')
+}
+
+/** 只有活跃状态才展示实时速度，终态不显示 */
+function showSpeed(it) {
+  return ACTIVE_STATES.includes(normalizeState(it))
+}
 </script>
 
 <template>
@@ -350,84 +373,95 @@ function fmtSize(b) {
 
           <!-- 底部信息浮层：与广场海报同款（渐变底 + 白字），信息全叠在海报上 -->
           <div class="poster-overlay">
-            <div v-if="showProgress(it)" class="card-prog">
-              <div class="prog-track">
-                <div
-                  class="prog-fill"
-                  :class="{ 'is-paused': normalizeState(it) === 'paused' }"
-                  :style="{ width: pct(it) + '%' }"
-                ></div>
-              </div>
-              <span class="prog-text">{{ pct(it) }}%</span>
-            </div>
-
             <p class="poster-num">{{ it.number || '—' }}</p>
             <p class="poster-title clamp-2">{{ it.title }}</p>
 
             <div class="poster-foot">
               <span class="poster-spec card-meta">
                 <span class="mono">{{ fmtSize(it.size) }}</span>
+                <span
+                  v-if="showSpeed(it)"
+                  class="card-speed"
+                  :title="`下载 ${fmtSpeed(it.dl_speed)}，上传 ${fmtSpeed(it.up_speed)}`"
+                  :aria-label="`下载速度 ${fmtSpeed(it.dl_speed)}，上传速度 ${fmtSpeed(it.up_speed)}`"
+                >
+                  <span class="sp-dl" :title="`下载速度 ${fmtSpeed(it.dl_speed)}`">↓ {{ fmtSpeedShort(it.dl_speed) }}</span>
+                  <span class="sp-up" :title="`上传速度 ${fmtSpeed(it.up_speed)}`">↑ {{ fmtSpeedShort(it.up_speed) }}</span>
+                </span>
                 <span v-if="it.downloader" class="card-src">{{ it.downloader }}</span>
+                <span v-if="showProgress(it)" class="prog-text">{{ pct(it) }}%</span>
               </span>
 
-              <span class="card-acts">
-                <button
-                  v-if="canPause(it)"
-                  class="act"
-                  type="button"
-                  :disabled="busy === it.key"
-                  aria-label="暂停"
-                  title="暂停"
-                  @click="doPause(it)"
-                >
-                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                    <rect x="7" y="5" width="3.5" height="14" rx="1" />
-                    <rect x="13.5" y="5" width="3.5" height="14" rx="1" />
-                  </svg>
-                </button>
-                <button
-                  v-if="canResume(it)"
-                  class="act is-primary"
-                  type="button"
-                  :disabled="busy === it.key"
-                  aria-label="开始下载"
-                  title="开始"
-                  @click="doResume(it)"
-                >
-                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                    <path d="M8 5.5l10 6.5-10 6.5z" />
-                  </svg>
-                </button>
-                <button
-                  v-if="canRemove(it)"
-                  class="act is-danger"
-                  type="button"
-                  :disabled="busy === it.key"
-                  aria-label="删除任务"
-                  title="删除"
-                  @click="askRemove(it)"
-                >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
-                    <path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" stroke-linecap="round" stroke-linejoin="round" />
-                  </svg>
-                </button>
-                <button
-                  v-if="normalizeState(it) === 'deleted'"
-                  class="act is-danger"
-                  type="button"
-                  :disabled="busy === it.key"
-                  aria-label="清除这条记录"
-                  title="清除记录"
-                  @click="askPurge(it)"
-                >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
-                    <path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" stroke-linecap="round" stroke-linejoin="round" />
-                  </svg>
-                </button>
+              <!-- 进度条横贯整行，文字浮在它上面 -->
+              <span v-if="showProgress(it) || showSpeed(it)" class="card-prog">
+                <span class="prog-track">
+                  <span
+                    class="prog-fill"
+                    :class="{ 'is-paused': normalizeState(it) === 'paused' }"
+                    :style="{ width: pct(it) + '%' }"
+                  ></span>
+                </span>
               </span>
+
             </div>
           </div>
         </div>
+
+        <span class="card-acts">
+          <button
+            v-if="canPause(it)"
+            class="act"
+            type="button"
+            :disabled="busy === it.key"
+            aria-label="暂停"
+            title="暂停"
+            @click="doPause(it)"
+          >
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <rect x="7" y="5" width="3.5" height="14" rx="1" />
+              <rect x="13.5" y="5" width="3.5" height="14" rx="1" />
+            </svg>
+          </button>
+          <button
+            v-if="canResume(it)"
+            class="act is-primary"
+            type="button"
+            :disabled="busy === it.key"
+            aria-label="开始下载"
+            title="开始"
+            @click="doResume(it)"
+          >
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M8 5.5l10 6.5-10 6.5z" />
+            </svg>
+          </button>
+          <button
+            v-if="canRemove(it)"
+            class="act is-danger"
+            type="button"
+            :disabled="busy === it.key"
+            aria-label="删除任务"
+            title="删除"
+            @click="askRemove(it)"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+              <path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <button
+            v-if="normalizeState(it) === 'deleted'"
+            class="act is-danger"
+            type="button"
+            :disabled="busy === it.key"
+            aria-label="清除这条记录"
+            title="清除记录"
+            @click="askPurge(it)"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+              <path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+        </span>
       </li>
     </ul>
 
@@ -550,47 +584,81 @@ function fmtSize(b) {
 .st-idle { color: rgba(255, 255, 255, 0.82); }
 
 /* 底部浮层标准外观走 .poster-overlay，这里只保留进度条与操作区排版 */
+/* 进度条作为整行背景：未完成部分深色半透明，已完成部分绿色半透明 */
 .card-prog {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 3px;
+  position: absolute;
+  inset: 0;
+  display: block;
+  border-radius: var(--r-s);
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.42);
+  pointer-events: none;
 }
 .prog-track {
-  flex: 1;
-  height: 3px;
-  background: rgba(255, 255, 255, 0.24);
-  border-radius: 2px;
-  overflow: hidden;
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  border-radius: inherit;
 }
 .prog-fill {
+  display: block;
+  position: relative;
   height: 100%;
-  background: var(--verd);
-  border-radius: 2px;
+  background: rgba(124, 191, 142, 0.38);
+  border-radius: 0;
   transition: width 0.4s var(--ease);
 }
-.prog-fill.is-paused {
+.prog-fill::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 2px;
   background: rgba(255, 255, 255, 0.5);
+}
+.prog-fill.is-paused {
+  background: repeating-linear-gradient(
+    45deg,
+    rgba(255, 255, 255, 0.22) 0 4px,
+    rgba(255, 255, 255, 0.08) 4px 8px
+  );
+}
+.prog-fill.is-paused::after {
+  display: none;
 }
 .prog-text {
   flex: 0 0 auto;
+  margin-left: auto;
   font-family: var(--font-code);
   font-size: var(--fs-caption2);
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
 }
 
 /* 浮层末行：规格 + 操作键（几何走标准 .poster-foot） */
 .poster-foot {
+  position: relative;
   margin-top: 3px;
 }
+/* 有进度时不需要额外留白：进度条本身就是整行背景 */
+.poster-foot:has(.card-prog) {
+  padding-bottom: 0;
+}
 .card-meta {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
+  flex: 1 1 auto;
   gap: 4px;
   min-width: 0;
 }
 .card-src {
+  flex: none;
   padding: 0 4px;
   border-radius: var(--r-s);
   background: rgba(255, 255, 255, 0.16);
@@ -601,6 +669,79 @@ function fmtSize(b) {
   align-items: center;
   gap: 4px;
   flex: none;
+  /* 操作键浮在卡片上，不占底部「大小 + 进度 + 网速」那行的宽度 */
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  z-index: 5;
+}
+/* 触屏操作键常显，挪到右上，避免挤掉底部信息 */
+@media (pointer: coarse) {
+  .card-acts {
+    top: 6px;
+    bottom: auto;
+  }
+}
+
+/* 实时网速：与进度条同一行，空间不够时只截速度文字，不换行挤走进度 */
+.card-speed {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 4px;
+  font-family: var(--font-code);
+  font-size: var(--fs-caption2);
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.86);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.sp-dl {
+  color: var(--ok);
+}
+.sp-up {
+  color: #f0b072;
+}
+/* 手机卡片窄，一行里只留下载速度；上传数值仍在提示里 */
+@media (max-width: 480px) {
+  .sp-up {
+    display: none;
+  }
+}
+
+/* 精确指针：操作键默认隐藏，鼠标进卡片或键盘聚焦时才浮现可点；触屏始终显示 */
+@media (hover: hover) and (pointer: fine) {
+  .card-acts {
+    opacity: 0;
+    /* 隐藏时不占排版宽度，把空间全留给「大小 + 进度 + 网速」那一行 */
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+  }
+  .card-acts .act {
+    pointer-events: none;
+  }
+  .dl-card:hover .card-acts,
+  .dl-card:focus-within .card-acts {
+    opacity: 1;
+  }
+  /* 浮现时给操作键让位，避免盖住速度文字 */
+  .dl-card:hover .card-meta,
+  .dl-card:focus-within .card-meta {
+    padding-right: 32px;
+  }
+  .dl-card:hover .card-acts .act,
+  .dl-card:focus-within .card-acts .act {
+    pointer-events: auto;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .card-acts {
+    transition: opacity var(--t-fast);
+  }
 }
 
 /* 操作键：海报浮层上的小玻璃键（同广场 .pt-dl-btn） */

@@ -2108,6 +2108,21 @@ async def api_downloads(limit: int = 100, fresh: int = 0) -> Dict[str, Any]:
     except Exception as e:                                  # noqa: BLE001
         logger.debug(f"下载列表补封面失败（忽略）：{e}")
 
+    # 实时上下行速度（字节/秒）：复用本轮 sync_states 已拉到的 qB 列表，
+    # 不额外请求 qB；只给活跃状态附加，终态不展示。失败静默不影响台账。
+    try:
+        speeds = downloader.speeds() or {}
+        for it in items:
+            if str(it.get("state") or "") not in (
+                "downloading", "paused", "queued", "pushing"
+            ):
+                continue
+            dl, up = speeds.get(it.get("key"), (0.0, 0.0))
+            it["dl_speed"] = float(dl or 0)
+            it["up_speed"] = float(up or 0)
+    except Exception as e:                                  # noqa: BLE001
+        logger.debug(f"下载列表附加速度失败（忽略）：{e}")
+
     return ok({"downloads": items, "items": items})
 
 

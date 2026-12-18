@@ -1,7 +1,7 @@
 {
-  "version": "1.2.4",
-  "commit": "10e3f20",
-  "generated_at": "2026-12-18T15:51:40Z",
+  "version": "1.2.5",
+  "commit": "410d920",
+  "generated_at": "2026-12-18T17:21:36Z",
   "files": {
     "server/config_store.py": {
       "sha256": "b31d1f0c87ecc62d3314add412ed998bcbae9dbc8f96f4bc7e601fb0624027b9",
@@ -32,7 +32,7 @@
       "size": 24901
     },
     "server/version.py": {
-      "sha256": "f615da5b8ddf1be0d861bd9febb66caef6e6e40ea04bafeff5a2ddf5288a8569",
+      "sha256": "36908b1d930f175a299050baac0939541e6f08b808d95f0d170e3e9ee8dff460",
       "size": 231
     },
     "server/backend/__init__.py": {
@@ -64,8 +64,8 @@
       "size": 0
     },
     "server/backend/api/compat.py": {
-      "sha256": "4c7d5e9bbce8c2f68149a1a0dfdbba2361f7c8d61c225388f357f3986ff92e46",
-      "size": 140114
+      "sha256": "80bb9d5f552a259895a593ad6e5ea71c12459dccf0320538dd25b4ed13e57ca0",
+      "size": 140840
     },
     "server/backend/clients/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -208,8 +208,8 @@
       "size": 22612
     },
     "server/backend/services/download.py": {
-      "sha256": "7b72c2509a424aed7a90d4e99ea20f4580c97e5537215aadd24cd399124d3898",
-      "size": 44053
+      "sha256": "39f629249e8b64d9c19b7f9129a385148455bc415fa82e693a5de4fe92029575",
+      "size": 44588
     },
     "server/backend/services/downloader_sync.py": {
       "sha256": "9944c3a3f4f10c0bbd944b8870cd36152f75f0158f3ab05b4fd4c84ad6048bd4",
@@ -240,8 +240,8 @@
       "size": 52624
     },
     "server/backend/services/scrape_monitor.py": {
-      "sha256": "cf27e41784db4bea60bc3863a9c26f0071b67e95bd8bb007f1d7e4254fde48f2",
-      "size": 22810
+      "sha256": "7ac598682a3e3c3df2fdd907d4c7d1de0c5479c8ffccad52eac45a467d1f305f",
+      "size": 24049
     },
     "server/backend/services/search.py": {
       "sha256": "2dc407a79f84a4aa96e60bd17bfa0e09d7be4c0190b9109c308e6e42453bc00d",
@@ -260,13 +260,37 @@
       "size": 10610
     },
     "www/index.html": {
-      "sha256": "0226656d33c6a88653a583f63eabab983302e8a468cbfaeecb4e8832231b1232",
-      "size": 584654
+      "sha256": "300d52db716e211e79e9101748b9eff8d5157c2ad17e6807ca0d36331bfe8617",
+      "size": 587131
     }
   },
   "notes_schema": 1,
   "notes_url": "https://github.com/LittlePigeno217/fnos-apps/blob/main/apps/teaching/release-notes.json",
   "notes": [
+    {
+      "version": "1.2.5",
+      "date": "2026-12-19",
+      "title": "下载进度和归档更清楚了",
+      "summary": "下载卡片能实时看到网速，进度条铺满整行；暂停和删除按钮悬停才出现；下载完成后会留在订阅里并自动补齐资料。",
+      "items": [
+        {
+          "kind": "improve",
+          "text": "下载时能实时看到上传和下载速度；进度条铺在信息行底部，百分比放在最右边，手机上也看得清。"
+        },
+        {
+          "kind": "improve",
+          "text": "暂停和删除按钮改成鼠标移到海报上才出现，触屏照常显示，不会挡住信息。"
+        },
+        {
+          "kind": "fix",
+          "text": "下载完成后会自动找到文件、补齐资料并生成归档；以前下载器里的路径和应用对不上会漏掉。"
+        },
+        {
+          "kind": "fix",
+          "text": "订阅的影片下载完成后会留在「已订阅」里，不再自动消失。"
+        }
+      ]
+    },
     {
       "version": "1.2.4",
       "date": "2026-12-18",
