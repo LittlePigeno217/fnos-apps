@@ -16,6 +16,7 @@
  */
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { api, mediaUrl } from '../api'
+import { pushBackLayer, popBackLayer } from '../composables/mobileBack'
 import { toast } from '../store'
 
 // ---------------- 收藏列表 ----------------
@@ -296,6 +297,21 @@ function backToList() {
   works.value = []
   worksPage.value = 1
 }
+
+/** 演员作品页的下钻层：系统返回先回演员列表，再退栏目 */
+let actorLayerId = null
+function actorBack() {
+  actorLayerId = null
+  backToList()
+}
+watch(picked, (a) => {
+  if (a && !actorLayerId) actorLayerId = pushBackLayer(actorBack)
+  else if (!a && actorLayerId) {
+    const id = actorLayerId
+    actorLayerId = null
+    popBackLayer(id)
+  }
+})
 
 async function loadWorks(reset = false) {
   if (!picked.value) return

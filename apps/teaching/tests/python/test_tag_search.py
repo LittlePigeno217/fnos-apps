@@ -124,3 +124,57 @@ class ClientWrapperTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DetailTagsTests(unittest.TestCase):
+    """详情页题材标签：从「類別」行取名字 + 官网 id，跳过功能/年份标签。"""
+
+    def test_detail_tags_keep_id_and_skip_duplicates(self):
+        class Node:
+            def __init__(self, text="", href="", children=None):
+                self._text = text
+                self.href = href
+                self.children = children or []
+
+            def get_text(self, sep=" ", strip=True):
+                return self._text
+
+            def get(self, key, default=""):
+                return self.href if key == "href" else default
+
+            def select(self, sel):
+                return self.children
+
+            def select_one(self, sel):
+                return None
+
+        class Row(Node):
+            def __init__(self, label, links):
+                super().__init__(children=links)
+                self.label = label
+
+            def select_one(self, sel):
+                return Node(self.label) if "strong" in sel else None
+
+        rows = [
+            Row("类别：", [
+                Node("美少女", "/tags?c1=107"),
+                Node("美少女", "/tags?c1=107"),
+                Node("女教師", "/tags?c2=158"),
+            ]),
+            Row("日期：", [Node("2026-12-15", "/tags?c11=2026")]),
+        ]
+        soup = Node(children=rows)
+        tags = javdb_web._detail_tags(soup)
+        self.assertEqual(tags, [
+            {"id": "c1:107", "name": "美少女"},
+            {"id": "c2:158", "name": "女教師"},
+        ])
+
+    def test_normalizer_passes_tags_through(self):
+        client = javdb.JavDBClient.__new__(javdb.JavDBClient)
+        out = client._normalize_web_detail({
+            "number": "ABC-123",
+            "tags": [{"id": "c2:158", "name": "女教師"}],
+        })
+        self.assertEqual(out["tags"], [{"id": "c2:158", "name": "女教師"}])

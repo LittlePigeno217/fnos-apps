@@ -11,8 +11,9 @@
  *   · 换筛选先看内存缓存，命中秒切
  *   · 补封面走串行队列，补到一张更新一张，不重建列表
  */
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { api, mediaUrl } from '../api'
+import { pushBackLayer, popBackLayer } from '../composables/mobileBack'
 import { toast } from '../store'
 import TorrentDetail from '../components/TorrentDetail.vue'
 import PickDialog from '../components/PickDialog.vue'
@@ -518,6 +519,28 @@ function clearTagFilter() {
   tagFilter.value = ''
   resetListForFilterChange()
 }
+
+/** 题材筛选的下钻层：系统返回先退筛选/题材云，再退栏目 */
+let filterLayerId = null
+function filterBack() {
+  filterLayerId = null
+  if (tagFilter.value) clearTagFilter()
+  else if (tagBrowserOpen.value) tagBrowserOpen.value = false
+  nextTick(() => {
+    if ((tagFilter.value || tagBrowserOpen.value) && !filterLayerId) {
+      filterLayerId = pushBackLayer(filterBack)
+    }
+  })
+}
+watch([tagBrowserOpen, tagFilter], () => {
+  const drilling = tagBrowserOpen.value || !!tagFilter.value
+  if (drilling && !filterLayerId) filterLayerId = pushBackLayer(filterBack)
+  else if (!drilling && filterLayerId) {
+    const id = filterLayerId
+    filterLayerId = null
+    popBackLayer(id)
+  }
+})
 
 /** 当前筛选是否开了任意一个 */
 const anyFilter = computed(
@@ -1052,12 +1075,12 @@ function clearFilters() {
   padding: 0;
   margin: 0;
   /* 一次编排好的入场：整批淡入，不逐卡动 */
-  animation: grid-in 0.32s var(--ease);
+  animation: grid-in 0.38s var(--ease);
 }
 @keyframes grid-in {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(10px);
   }
   to {
     opacity: 1;

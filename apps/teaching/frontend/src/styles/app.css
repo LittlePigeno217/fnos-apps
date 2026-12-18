@@ -129,8 +129,8 @@
   /* ---------- 动效 ---------- */
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
   --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
-  --t-fast: 0.16s;
-  --t-mid: 0.26s;
+  --t-fast: 0.2s;
+  --t-mid: 0.32s;
 }
 
 /* ============================================================================
@@ -826,6 +826,12 @@ img {
   gap: 10px;
   padding: 64px 28px;
   text-align: center;
+  /* 状态切换（加载→空态→错误）柔和进场，避免硬闪 */
+  animation: state-in var(--t-fast) var(--ease) both;
+}
+@keyframes state-in {
+  from { opacity: 0; transform: translateY(7px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 .empty-title {
   font-size: var(--fs-headline);
@@ -868,6 +874,7 @@ img {
   padding: 48px 24px;
   color: var(--tx-3);
   font-size: var(--fs-footnote);
+  animation: state-in var(--t-fast) var(--ease) both;
 }
 
 /* ---------- 骨架 ---------- */
@@ -891,6 +898,7 @@ img {
   display: flex;
   align-items: center;
   gap: 10px;
+  animation: state-in var(--t-fast) var(--ease) both;
   margin: 12px 16px;
   padding: 11px 13px;
   border-radius: var(--r-m);
@@ -956,8 +964,12 @@ img {
   font-size: var(--fs-footnote);
   font-weight: 500;
   color: var(--tx-1);
-  animation: toast-in var(--t-mid) var(--ease);
+  animation: toast-in var(--t-mid) var(--ease) both;
   text-align: center;
+}
+.toast.is-leaving {
+  animation: toast-out 0.28s var(--ease) both;
+  pointer-events: none;
 }
 .toast.ok,
 .toast.success {
@@ -976,12 +988,167 @@ img {
 @keyframes toast-in {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(14px);
   }
   to {
     opacity: 1;
     transform: translateY(0);
   }
+}
+@keyframes toast-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+}
+
+/* ============================================================================
+   移动端过渡：只动 transform / opacity，尊重「减少动态效果」
+   ============================================================================ */
+@media (prefers-reduced-motion: no-preference) {
+  /* 栏目切换：整块视图淡入上浮（进场一次性动画，不依赖 rAF） */
+  .app-main.is-swapping > .view {
+    animation: view-in var(--t-fast) var(--ease) both;
+  }
+
+  /* 弹层遮罩：淡入；抽屉离场时同步淡出 */
+  .sheet-mask {
+    animation: lb-fade var(--t-mid) var(--ease) both;
+  }
+  .sheet-mask.is-leaving {
+    animation: lb-fade-out var(--t-mid) var(--ease) both;
+  }
+
+  /* 底部抽屉：从下滑入；.is-leaving 时原路滑出 */
+  .sheet {
+    animation: sheet-up var(--t-mid) var(--ease-ios) both;
+  }
+  .sheet.is-leaving {
+    animation: sheet-down var(--t-mid) var(--ease-ios) both;
+  }
+  .sheet.is-full {
+    animation: lb-pop var(--t-mid) var(--ease-ios) both;
+  }
+  .sheet.is-full.is-leaving {
+    animation: lb-pop-out var(--t-mid) var(--ease-ios) both;
+  }
+
+  /* 设置全屏页：淡入 + 卡片轻微上浮；关闭原路退回 */
+  .settings-sheet-enter .sheet-card,
+  .sheet-full:not(.settings-sheet-leave) .sheet-card {
+    animation: settings-card-in var(--t-mid) var(--ease-ios) both;
+  }
+  .settings-sheet-leave {
+    animation: settings-fade-out var(--t-mid) var(--ease) both;
+  }
+  .settings-sheet-leave .sheet-card {
+    animation: settings-card-out var(--t-mid) var(--ease-ios) both;
+  }
+
+  /* 灯箱：淡入 + 图片轻微放大；关闭淡出缩小 */
+  .lb {
+    animation: lb-fade var(--t-mid) var(--ease) both;
+  }
+  .lb .lb-stage {
+    animation: lb-stage-in var(--t-mid) var(--ease-ios) both;
+  }
+  .lb.is-leaving {
+    animation: lb-fade-out var(--t-mid) var(--ease) both;
+  }
+  .lb.is-leaving .lb-stage {
+    animation: lb-stage-out var(--t-mid) var(--ease-ios) both;
+  }
+}
+
+@keyframes view-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes lb-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes lb-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+@keyframes sheet-down {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(100%);
+  }
+}
+@keyframes lb-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes lb-pop-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+@keyframes settings-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes settings-card-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+  }
+}
+@keyframes settings-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes lb-stage-in {
+  from { transform: scale(0.93); }
+  to { transform: scale(1); }
+}
+@keyframes lb-stage-out {
+  from { transform: scale(1); }
+  to { transform: scale(0.93); }
 }
 
 /* ============================================================================
@@ -993,16 +1160,6 @@ img {
   inset: 0;
   background: var(--scrim);
   z-index: var(--z-popup);
-  animation: fade-in var(--t-mid) var(--ease);
-}
-
-@keyframes fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
 }
 
 .sheet {
@@ -1018,18 +1175,8 @@ img {
   box-shadow: var(--sh-3);
   display: flex;
   flex-direction: column;
-  animation: sheet-up var(--t-mid) var(--ease-ios);
   padding-bottom: var(--safe-b);
   outline: none; /* tabindex=-1 编程聚焦用的容器，不显示焦点环 */
-}
-
-@keyframes sheet-up {
-  from {
-    transform: translateY(100%);
-  }
-  to {
-    transform: translateY(0);
-  }
 }
 
 .sheet-handle {
@@ -1228,12 +1375,7 @@ img {
     border: 1px solid var(--bd-2);
     border-radius: var(--r-xl);
     box-shadow: var(--sh-3);
-    animation: sheet-full-in var(--t-mid) var(--ease);
   }
-}
-@keyframes sheet-full-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
 }
 
 /* ============================================================================
@@ -1244,7 +1386,7 @@ img {
   .card:active,
   .row:active,
   .group-card:active {
-    transform: scale(0.995);
+    transform: scale(0.99);
   }
   .card, .row, .group-card {
     transition: transform var(--t-fast) var(--ease);
@@ -1253,7 +1395,7 @@ img {
   .chip:active,
   .seg-btn:active,
   .seg-opt:active {
-    transform: scale(0.95);
+    transform: scale(0.94);
   }
 }
 

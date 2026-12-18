@@ -753,5 +753,193 @@ class CacheExplanationTests(unittest.TestCase):
         self.assertIn("缓存自动搬过去", self.cache)
 
 
+class MobileBackNavigationTests(unittest.TestCase):
+    """手机系统返回：先逐层退浮层，再退栏目；不再越级跳走或丢未保存改动。"""
+
+    @classmethod
+    def setUpClass(cls):
+        root = Path(__file__).resolve().parents[2] / "frontend/src"
+        cls.app = (root / "App.vue").read_text(encoding="utf-8")
+        cls.detail = (root / "components/DetailSheet.vue").read_text(encoding="utf-8")
+        cls.settings_view = (root / "views/SettingsView.vue").read_text(encoding="utf-8")
+        cls.settings_sheet = (root / "settings/SettingsSheet.vue").read_text(encoding="utf-8")
+        cls.mod = (root / "composables/mobileBack.js").read_text(encoding="utf-8")
+
+    def test_history_has_valid_baseline(self):
+        self.assertIn("history.replaceState(null, '', '#downloads')", self.app)
+        self.assertIn("handleBackNavigation(tabBack)", self.app)
+
+    def test_back_layer_module_closes_top_before_tab(self):
+        self.assertIn("export function pushBackLayer", self.mod)
+        self.assertIn("export function popBackLayer", self.mod)
+        self.assertIn("export function handleBackNavigation", self.mod)
+        self.assertIn("top.close()", self.mod)
+        self.assertIn("layers.pop()", self.mod)
+
+    def test_detail_and_lightbox_push_back_layers(self):
+        self.assertIn("pushBackLayer(() => detailRef.value?.handleBack?.())", self.app)
+        self.assertIn('ref="detailRef"', self.app)
+        self.assertIn("pushBackLayer(() => { lbOpen.value = false })", self.detail)
+        self.assertIn("defineExpose({ handleBack })", self.detail)
+
+    def test_settings_back_uses_dirty_guard(self):
+        self.assertIn("pushBackLayer(onSettingsBack)", self.settings_view)
+        self.assertIn("settingsRef.value?.handleBack?.()", self.settings_view)
+        self.assertIn("defineExpose({ handleBack })", self.settings_sheet)
+        self.assertIn("if (confirmClose.value)", self.settings_sheet)
+        self.assertIn("requestClose()", self.settings_sheet)
+
+    def test_in_page_drilldowns_push_back_layers(self):
+        views = Path(__file__).resolve().parents[2] / "frontend/src/views"
+        discover = (views / "DiscoverView.vue").read_text(encoding="utf-8")
+        square = (views / "PtSquareView.vue").read_text(encoding="utf-8")
+        actors = (views / "ActorsView.vue").read_text(encoding="utf-8")
+        for src in (discover, square, actors):
+            self.assertIn("pushBackLayer", src)
+            self.assertIn("popBackLayer", src)
+            self.assertIn("watch(", src)
+        self.assertIn("tagBack", discover)
+        self.assertIn("filterBack", square)
+        self.assertIn("actorBack", actors)
+
+    def test_lightbox_image_tap_closes_but_double_click_zooms(self):
+        lightbox = (Path(__file__).resolve().parents[2] / "frontend/src/components/Lightbox.vue").read_text(encoding="utf-8")
+        self.assertIn('@click="onImageClick"', lightbox)
+        self.assertIn("SINGLE_TAP_DELAY", lightbox)
+        self.assertIn("cancelTap()", lightbox)
+        self.assertIn("onDoubleClick()", lightbox)
+        # 行为改了，提示文案同步跟上
+        self.assertIn("点图片关闭", lightbox)
+
+    def test_lightbox_mobile_swipe_switches_images(self):
+        lightbox = (Path(__file__).resolve().parents[2] / "frontend/src/components/Lightbox.vue").read_text(encoding="utf-8")
+        self.assertIn("SWIPE_MIN", lightbox)
+        self.assertIn("swipeStartX", lightbox)
+        self.assertIn("step(dx < 0 ? 1 : -1)", lightbox)
+        self.assertIn("左右滑切换", lightbox)
+
+    def test_detail_shows_media_tags(self):
+        detail = (Path(__file__).resolve().parents[2] / "frontend/src/components/DetailSheet.vue").read_text(encoding="utf-8")
+        self.assertIn("const detailTags = computed", detail)
+        self.assertIn('class="d-tags"', detail)
+        self.assertIn("v-for=\"(t, i) in detailTags\"", detail)
+        self.assertIn(".d-tag {", detail)
+
+    def test_detail_tag_quick_search(self):
+        root = Path(__file__).resolve().parents[2] / "frontend/src"
+        detail = (root / "components/DetailSheet.vue").read_text(encoding="utf-8")
+        app = (root / "App.vue").read_text(encoding="utf-8")
+        discover = (root / "views/DiscoverView.vue").read_text(encoding="utf-8")
+        intent = (root / "composables/tagIntent.js").read_text(encoding="utf-8")
+        self.assertIn('@click="emit(\'openTag\', t)"', detail)
+        self.assertIn("'openTag'", detail)
+        self.assertIn('@open-tag="onOpenTag"', app)
+        self.assertIn("openTagSearch(tag)", app)
+        self.assertIn("export function openTagSearch", intent)
+        self.assertIn("watch(tagIntent", discover)
+        self.assertIn("doTagSearch(v.id)", discover)
+
+    def test_mobile_transitions_are_restrained(self):
+        """过渡只用 CSS keyframes + setTimeout 兜底，不依赖 rAF（嵌入式窗口可能不产帧）。"""
+        root = Path(__file__).resolve().parents[2] / "frontend/src"
+        app_css = (root / "styles/app.css").read_text(encoding="utf-8")
+        app = (root / "App.vue").read_text(encoding="utf-8")
+        sheet = (root / "components/Sheet.vue").read_text(encoding="utf-8")
+        settings = (root / "views/SettingsView.vue").read_text(encoding="utf-8")
+        lightbox = (root / "components/Lightbox.vue").read_text(encoding="utf-8")
+        # 栏目切换：视图进场动画，JS 只负责短暂切换类
+        self.assertIn("animation: view-in", app_css)
+        self.assertIn("is-swapping", app_css)
+        self.assertIn("viewSwapping", app)
+        self.assertIn("setTimeout", app)
+        # 抽屉 / 设置 / 灯箱：进出场动画 + 离场 DOM 由 setTimeout 摘掉
+        self.assertIn("animation: sheet-up", app_css)
+        self.assertIn("animation: sheet-down", app_css)
+        self.assertIn("leaving", sheet)
+        self.assertIn("settings-sheet-leave", settings)
+        self.assertIn("settingsLeaving", settings)
+        self.assertIn("animation: lb-fade-out", app_css)
+        self.assertIn("leaving", lightbox)
+        self.assertIn("prefers-reduced-motion: no-preference", app_css)
+
+    def test_interaction_feedback_transitions(self):
+        """确认框 / 提示条 / 设置二级页都有回应动作的过渡，且不依赖 rAF。"""
+        root = Path(__file__).resolve().parents[2] / "frontend/src"
+        confirm = (root / "components/ConfirmDialog.vue").read_text(encoding="utf-8")
+        settings_sheet = (root / "settings/SettingsSheet.vue").read_text(encoding="utf-8")
+        store = (root / "store.js").read_text(encoding="utf-8")
+        app = (root / "App.vue").read_text(encoding="utf-8")
+        app_css = (root / "styles/app.css").read_text(encoding="utf-8")
+        # 确认框：不再用 Vue Transition，进出场 keyframes + 定时器摘 DOM
+        self.assertNotIn("<Transition name=\"cd\">", confirm)
+        self.assertIn("cd-mask-in", confirm)
+        self.assertIn("cd-pop-out", confirm)
+        self.assertIn("leaving", confirm)
+        self.assertIn("setTimeout", confirm)
+        # 提示条：消失前切离场态播淡出
+        self.assertIn("leaving", store)
+        self.assertIn("is-leaving", app)
+        self.assertIn("toast-out", app_css)
+        # 设置二级页：按前进/返回方向轻微横滑
+        self.assertIn("navDir", settings_sheet)
+        self.assertIn("settings-nav-forward", settings_sheet)
+        self.assertIn("settings-nav-back", settings_sheet)
+        self.assertIn("'nav-' + navDir", settings_sheet)
+
+    def test_result_and_state_transitions(self):
+        """搜索结果与加载/空态/错误条有整批柔和进场，不逐卡乱动。"""
+        root = Path(__file__).resolve().parents[2] / "frontend/src"
+        search = (root / "views/SearchView.vue").read_text(encoding="utf-8")
+        app_css = (root / "styles/app.css").read_text(encoding="utf-8")
+        self.assertIn("animation: results-in", search)
+        self.assertIn("@keyframes results-in", search)
+        self.assertIn(".result-tab:active", search)
+        self.assertIn("animation: state-in", app_css)
+        self.assertIn("@keyframes state-in", app_css)
+        # 三种状态容器都吃同一条动画：加载、空态、错误
+        for cls in (".loading-row", ".empty {", ".errbar"):
+            self.assertIn(cls, app_css)
+
+    def test_transition_amplitudes_are_not_too_subtle(self):
+        """动效幅度要看得见，但仍只动 transform/opacity，定时器与新时长对齐。"""
+        root = Path(__file__).resolve().parents[2] / "frontend/src"
+        css = (root / "styles/app.css").read_text(encoding="utf-8")
+        sheet = (root / "components/Sheet.vue").read_text(encoding="utf-8")
+        lightbox = (root / "components/Lightbox.vue").read_text(encoding="utf-8")
+        confirm = (root / "components/ConfirmDialog.vue").read_text(encoding="utf-8")
+        app = (root / "App.vue").read_text(encoding="utf-8")
+        store = (root / "store.js").read_text(encoding="utf-8")
+        settings = (root / "settings/SettingsSheet.vue").read_text(encoding="utf-8")
+        self.assertIn("--t-fast: 0.2s", css)
+        self.assertIn("--t-mid: 0.32s", css)
+        self.assertIn("translateY(12px)", css)  # 栏目切换
+        self.assertIn("translateY(7px)", css)   # 状态条
+        self.assertIn("translateY(-10px)", css)  # toast 离场
+        self.assertIn("translateX(20px)", settings)
+        self.assertIn("}, 320)", sheet)
+        self.assertIn("}, 320)", lightbox)
+        self.assertIn("}, 260)", confirm)
+        self.assertIn("}, 200)", app)
+        self.assertIn("Math.min(280", store)
+
+
+    def test_all_poster_img_sources_are_proxied(self):
+        """所有海报/头像的 <img src> 都经本地代理，才能吃到 /api/img 缓存。"""
+        root = Path(__file__).resolve().parents[2] / "frontend/src"
+        checks = {
+            "components/PosterCard.vue": ["mediaUrl(props.movie.cover"],
+            "components/DetailSheet.vue": ["mediaUrl(detail.value?.cover", "if (u) list.push(mediaUrl(u))"],
+            "views/PtSquareView.vue": ["mediaUrl(coverOf(g))"],
+            "views/SubsView.vue": ["mediaUrl(coverOf(c))"],
+            "views/DownloadsView.vue": ["mediaUrl(it.thumb)"],
+            "views/ActorsView.vue": ["mediaUrl(a?.avatar", "mediaUrl(m.cover"],
+            "components/TorrentDetail.vue": ["mediaUrl(t.cover_hint)"],
+        }
+        for name, needles in checks.items():
+            src = (root / name).read_text(encoding="utf-8")
+            for needle in needles:
+                self.assertIn(needle, src, f"{name} 缺少 {needle}")
+
+
 if __name__ == "__main__":
     unittest.main()

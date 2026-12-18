@@ -53,6 +53,19 @@ const SCALE_MAX = 8
 const DOUBLE_CLICK_SCALE = 2.5
 const DRAG_CLICK_TOLERANCE = 4
 
+/** 关闭动画期间保留 DOM（用 setTimeout，不依赖 rAF） */
+const leaving = ref(false)
+let leaveTimer = null
+function clearLeave() {
+  if (leaveTimer) {
+    clearTimeout(leaveTimer)
+    leaveTimer = null
+  }
+}
+/** 双指捏合：记录起始距离/锚点，move 时按比例缩放 */
+const pointers = new Map()
+let pinch = null
+
 const list = computed(() => (Array.isArray(props.images) ? props.images.filter(Boolean) : []))
 const total = computed(() => list.value.length)
 const current = computed(() => list.value[idx.value] || '')
@@ -88,6 +101,7 @@ function resetZoom() {
 }
 
 function close() {
+  cancelTap()
   emit('update:modelValue', false)
 }
 
@@ -98,12 +112,51 @@ function step(d) {
 }
 
 /** 双击：放大到 2.5x，已放大则复位 */
-function onDoubleClick() {
+let lastDoubleAt = 0
+function applyDoubleZoom() {
+  // 手机上部分内核不派发 dblclick，两次 click 自己处理；桌面 dblclick 随后到，别重复切换
+  const now = Date.now()
+  if (now - lastDoubleAt < 400) return
+  lastDoubleAt = now
   if (zoomed.value) {
     resetZoom()
   } else {
     scale.value = DOUBLE_CLICK_SCALE
   }
+}
+function onDoubleClick() {
+  applyDoubleZoom()
+}
+
+/**
+ * 点图片关闭灯箱。
+ * 双击要留给缩放，所以单击先延后一小会儿；第二下点到时取消关闭。
+ * 拖动松手（moved）也不算点击，避免放大后平移误关。
+ */
+const SINGLE_TAP_DELAY = 280
+let tapTimer = null
+function cancelTap() {
+  if (tapTimer) {
+    clearTimeout(tapTimer)
+    tapTimer = null
+  }
+}
+function onImageClick() {
+  if (leaving.value) return
+  if (moved) {
+    moved = false
+    return
+  }
+  if (tapTimer) {
+    // 第二次点击 = 双击缩放，不关灯箱
+    cancelTap()
+    applyDoubleZoom()
+    return
+  }
+  tapTimer = setTimeout(() => {
+    tapTimer = null
+    close()
+  }, SINGLE_TAP_DELAY)
 }
 
 /** 滚轮缩放：以光标位置为锚点 */
@@ -127,10 +180,35 @@ function onWheel(e) {
 }
 
 /** 拖动平移（只在放大后生效） */
+let swipeStartX = 0
+let swipeStartY = 0
+let swipeActive = false
+const SWIPE_MIN = 50
 function onPointerDown(e) {
+  if (leaving.value) return
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+  moved = false
+  if (pointers.size >= 2) {
+    // 进入捏合：滑动手势和拖动手势都让位，松手不当成点击
+    const [a, b] = [...pointers.values()]
+    pinch = {
+      dist: Math.hypot(a.x - b.x, a.y - b.y) || 1,
+      scale: scale.value,
+      cx: (a.x + b.x) / 2,
+      cy: (a.y + b.y) / 2,
+      panX: panX.value,
+      panY: panY.value,
+    }
+    dragging = false
+    swipeActive = false
+    moved = true
+    return
+  }
+  swipeStartX = e.clientX
+  swipeStartY = e.clientY
+  swipeActive = true
   if (!zoomed.value) return
   dragging = true
-  moved = false
   dragStartX = e.clientX
   dragStartY = e.clientY
   dragBaseX = panX.value
@@ -138,7 +216,36 @@ function onPointerDown(e) {
   e.currentTarget.setPointerCapture?.(e.pointerId)
 }
 
+function applyPinch(e) {
+  const [a, b] = [...pointers.values()]
+  const d = Math.hypot(a.x - b.x, a.y - b.y)
+  const next = Math.min(SCALE_MAX, Math.max(SCALE_MIN, pinch.scale * (d / pinch.dist)))
+  // 双指中点为锚点：缩放前后中点对应的图上位置不动
+  const rect = e.currentTarget.getBoundingClientRect()
+  const cx = pinch.cx - rect.left - rect.width / 2
+  const cy = pinch.cy - rect.top - rect.height / 2
+  if (next <= 1.03) {
+    resetZoom()
+    return
+  }
+  const ratio = next / pinch.scale
+  panX.value = cx - (cx - pinch.panX) * ratio
+  panY.value = cy - (cy - pinch.panY) * ratio
+  scale.value = next
+}
+
 function onPointerMove(e) {
+  if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+  if (pinch && pointers.size >= 2) {
+    applyPinch(e)
+    return
+  }
+  // 横向滑过阈值就先标记为滑动，松手后不当成单击关闭
+  if (swipeActive && !zoomed.value) {
+    const dx = e.clientX - swipeStartX
+    const dy = e.clientY - swipeStartY
+    if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) moved = true
+  }
   if (!dragging) return
   const dx = e.clientX - dragStartX
   const dy = e.clientY - dragStartY
@@ -150,13 +257,37 @@ function onPointerMove(e) {
 }
 
 function onPointerUp(e) {
+  const had = pointers.delete(e.pointerId)
+  if (pinch) {
+    // 捏合松手：清状态，不再走滑动/拖动收尾
+    if (pointers.size < 2) pinch = null
+    moved = true
+    return
+  }
+  if (had && swipeActive) {
+    const dx = e.clientX - swipeStartX
+    const dy = e.clientY - swipeStartY
+    // 未放大时左右滑切换图片；放大后同一手势留给平移
+    if (!zoomed.value && Math.abs(dx) >= SWIPE_MIN && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      step(dx < 0 ? 1 : -1)
+    }
+    swipeActive = false
+  }
   if (!dragging) return
   dragging = false
   e.currentTarget.releasePointerCapture?.(e.pointerId)
 }
 
+function onPointerCancel(e) {
+  pointers.delete(e.pointerId)
+  if (pointers.size < 2) pinch = null
+  swipeActive = false
+  dragging = false
+}
+
 /** 点背景关闭；拖动松手不算点击 */
 function onBackdropClick() {
+  if (leaving.value) return
   if (moved) {
     moved = false
     return
@@ -175,7 +306,7 @@ function onBackdropClick() {
  *   按一次 ESC 只关最上层，不会连抽屉一起关掉。
  */
 function onKey(e) {
-  if (!props.modelValue) return
+  if (!props.modelValue || leaving.value) return
   // 已有更高层弹层处理过这次按键：不再重复处理
   if (e.defaultPrevented) return
   if (e.key === 'Escape') {
@@ -198,29 +329,45 @@ function unbindKey() {
 }
 
 // 只在打开时挂监听，关闭即摘掉，避免常驻全局
+let lbWasOpen = false
 watch(
   () => props.modelValue,
   (v) => {
-    if (v) bindKey()
-    else unbindKey()
+    clearLeave()
+    if (v) {
+      lbWasOpen = true
+      leaving.value = false
+      bindKey()
+    } else if (lbWasOpen) {
+      lbWasOpen = false
+      unbindKey()
+      // 关闭动画只走 320ms；不靠 rAF，用定时器兜底摘掉 DOM
+      leaving.value = true
+      leaveTimer = setTimeout(() => { leaving.value = false }, 320)
+    }
   },
   { immediate: true },
 )
-onBeforeUnmount(() => unbindKey())
+onBeforeUnmount(() => {
+  unbindKey()
+  cancelTap()
+  clearLeave()
+})
 </script>
 
 <template>
   <Teleport to="body">
-    <div v-if="modelValue && total" class="lb" @click.self="onBackdropClick">
+    <div v-if="(modelValue || leaving) && total" class="lb" :class="{ 'is-leaving': leaving }" @click.self="onBackdropClick">
       <!-- 图片区 -->
       <div
         class="lb-stage"
+        @click="onImageClick"
         @wheel="onWheel"
         @dblclick="onDoubleClick"
         @pointerdown="onPointerDown"
         @pointermove="onPointerMove"
         @pointerup="onPointerUp"
-        @pointercancel="onPointerUp"
+        @pointercancel="onPointerCancel"
       >
         <img
           v-if="current && !failed"
@@ -252,7 +399,7 @@ onBeforeUnmount(() => unbindKey())
       <button class="lb-close" aria-label="关闭" @click.stop="close">✕</button>
 
       <!-- 操作提示 -->
-      <div class="lb-hint">双击放大 · 滚轮缩放 · 拖动平移</div>
+      <div class="lb-hint">点图片关闭 · 左右滑切换 · 双击/捏合缩放 · 滚轮缩放 · 拖动平移</div>
     </div>
   </Teleport>
 </template>

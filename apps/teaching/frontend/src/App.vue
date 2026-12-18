@@ -10,8 +10,10 @@
  * ⚠️ 导航必须是 .app-body 的唯一兄弟节点，且排在它前面 ——
  *    桌面 row 布局下，三个平级节点会被当成三列，内容区被挤没。
  */
-import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { store, bootstrap, toasts, toast, isErrorToast } from './store'
+import { handleBackNavigation, pushBackLayer, popBackLayer } from './composables/mobileBack'
+import { openTagSearch } from './composables/tagIntent'
 import { saveSectionScroll, restoreSectionScroll } from './sectionScroll'
 import { api, setToken, apiUrl, UI_HEADER } from './api'
 import DiscoverView from './views/DiscoverView.vue'
@@ -68,6 +70,33 @@ const currentView = computed(() => {
 })
 const detailOpen = ref(false)
 const detailMovie = ref({})
+const detailRef = ref(null)
+/** 详情抽屉压的系统返回层 id；由 watch 统一压栈/出栈 */
+let detailLayerId = null
+
+/**
+ * 详情打开时压一层返回：系统返回先关抽屉，不会把底层栏目跳走。
+ * 抽屉内部还有灯箱，handleBack() 会先关灯箱。
+ */
+watch(detailOpen, (open) => {
+  if (open) {
+    detailLayerId = pushBackLayer(() => detailRef.value?.handleBack?.())
+  } else if (detailLayerId) {
+    popBackLayer(detailLayerId)
+    detailLayerId = null
+  }
+})
+
+/**
+ * 系统返回到无 hash 的历史项时，回默认栏目而不是停在原地。
+ */
+function tabBack() {
+  const k = tabFromHash() || 'downloads'
+  if (!location.hash || location.hash === '#/') {
+    history.replaceState(null, '', '#downloads')
+  }
+  if (k !== tab.value) switchTab(k)
+}
 
 const TABS = [
   { k: 'discover', label: '发现' },
@@ -78,6 +107,9 @@ const TABS = [
   { k: 'downloads', label: '下载' },
   { k: 'settings', label: '设置' },
 ]
+
+/** 栏目切换动画：短暂把视图类挂上，等定时器复位即淡入 */
+const viewSwapping = ref(false)
 
 const currentViewLabel = computed(
   () => TABS.find((t) => t.k === tab.value)?.label || '教材管理',
@@ -119,6 +151,13 @@ async function doLogin() {
   } finally {
     loginBusy.value = false
   }
+}
+
+/* 详情页点题材标签：关掉详情，去发现页按这个题材搜 */
+function onOpenTag(tag) {
+  detailOpen.value = false
+  openTagSearch(tag)
+  switchTab('discover')
 }
 
 /* 详情 */
@@ -170,15 +209,22 @@ function switchTab(k) {
   nextTick(() => {
     restoreSectionScroll(k, mainEl.value)
   })
+  // 栏目切换的短暂过渡：用定时器摘掉类，不依赖 rAF
+  viewSwapping.value = true
+  clearTimeout(swapTimer)
+  swapTimer = setTimeout(() => { viewSwapping.value = false }, 200)
 }
+let swapTimer = null
 function onPopState() {
-  const k = tabFromHash()
-  if (k && k !== tab.value) switchTab(k)
+  // 有弹层时先逐层退弹层；没有弹层才按 hash 切栏目
+  handleBackNavigation(tabBack)
 }
 
 onMounted(async () => {
   // 深链：初始 tab 取 hash（无 hash 保持默认 downloads），并监听前进后退
   const initial = tabFromHash()
+  // 没有 hash 时补一条基准记录，第一次按系统返回才有地方可退
+  if (!initial) history.replaceState(null, '', '#downloads')
   if (initial) tab.value = initial
   window.addEventListener('popstate', onPopState)
   if (store.authed) {
@@ -258,7 +304,7 @@ onUnmounted(() => window.removeEventListener('popstate', onPopState))
 
     <!-- 内容区：顶栏已去掉（页名由导航高亮指示，数字在页面内容里），安全区移到 .app-main -->
     <div class="app-body">
-      <main id="main-content" class="app-main" ref="mainEl">
+      <main id="main-content" class="app-main" :class="{ 'is-swapping': viewSwapping }" ref="mainEl">
         <!-- sr-only 页标题：删顶栏后全站没有 h1，读屏需要结构锚点（视觉零变化） -->
         <h1 class="sr-only">{{ currentViewLabel }}</h1>
         <!--
@@ -266,24 +312,27 @@ onUnmounted(() => window.removeEventListener('popstate', onPopState))
           已加载的列表和滚动位置全部丢失。
         -->
         <KeepAlive>
-          <component
-            :is="currentView"
-            :focus="focusActor"
-            :focus-avatar="lastActor?.name === focusActor ? lastActor?.avatar || '' : ''"
-            @open="openDetail"
-            @open-actor="onOpenActor"
-          />
-        </KeepAlive>
+            <component
+              :is="currentView"
+              :focus="focusActor"
+              :focus-avatar="lastActor?.name === focusActor ? lastActor?.avatar || '' : ''"
+              @open="openDetail"
+              @open-actor="onOpenActor"
+              @open-tag="onOpenTag"
+            />
+          </KeepAlive>
       </main>
     </div>
 
     <!-- 详情抽屉 -->
     <DetailSheet
+      ref="detailRef"
       v-model="detailOpen"
       :number="detailMovie.number || ''"
       :mid="detailMovie.id || ''"
       :seed="detailMovie.seed || null"
       @open-actor="onOpenActor"
+      @open-tag="onOpenTag"
     />
 
     <!-- 命令式确认弹窗宿主（confirmDialog() 用） -->
@@ -302,7 +351,7 @@ onUnmounted(() => window.removeEventListener('popstate', onPopState))
         v-for="t in toasts"
         :key="t.id"
         class="toast"
-        :class="t.kind"
+        :class="[t.kind, { 'is-leaving': t.leaving }]"
         :role="isErrorToast(t.kind) ? 'alert' : undefined"
       >
         {{ t.text }}

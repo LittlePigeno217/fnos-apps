@@ -754,6 +754,11 @@ class JavDBClient:
             "maker_name": w.get("maker_name") or "",
             "score": w.get("score") or "",
             "preview_images": w.get("preview_images") or [],
+            "tags": [
+                {"id": str(t.get("id") or ""), "name": str(t.get("name") or "")}
+                for t in (w.get("tags") or [])
+                if isinstance(t, dict) and t.get("name")
+            ] or [str(t).strip() for t in (w.get("tags") or []) if str(t).strip()],
         }
         if with_magnets:
             ms = w.get("magnets") or []

@@ -749,6 +749,33 @@ def _norm(s: str) -> str:
     return re.sub(r"[^A-Z0-9]", "", str(s or "").upper())
 
 
+#: 详情页题材行的字段名（简繁都接住）
+_DETAIL_TAG_KEYS = {"類別", "类别", "標籤", "标签", "题材", "題材"}
+
+
+def _detail_tags(soup: Any) -> List[Dict[str, str]]:
+    """从详情页「類別」行提取题材标签，保留官网标签 id。"""
+    out: List[Dict[str, str]] = []
+    seen = set()
+    for row in soup.select("nav.movie-panel-info div.panel-block"):
+        k = _text(row.select_one("strong")).rstrip("：:").strip()
+        if k not in _DETAIL_TAG_KEYS:
+            continue
+        for a in row.select('a[href*="/tags"]'):
+            name = _text(a).strip()
+            if not name:
+                continue
+            href = a.get("href") or ""
+            m = re.search(r"/tags\?([a-z]\d{1,2})=(\d{1,8})", href)
+            tid = f"{m.group(1)}:{m.group(2)}" if m else ""
+            key = tid or name
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append({"id": tid, "name": name})
+    return out
+
+
 def detail_by_id(mid: str, with_magnets: bool = True) -> Optional[Dict[str, Any]]:
     """影片 ID → 详情。"""
     if not re.fullmatch(r"[A-Za-z0-9]+", str(mid or "")):
@@ -809,6 +836,7 @@ def detail_by_id(mid: str, with_magnets: bool = True) -> Optional[Dict[str, Any]
         "score": score_m.group(1) if score_m else "",
         "actors": actors,
         "preview_images": previews,
+        "tags": _detail_tags(soup),
         "source": "web",
     }
     if with_magnets:

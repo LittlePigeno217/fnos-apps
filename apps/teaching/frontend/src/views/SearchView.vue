@@ -532,6 +532,12 @@ watch(results, (r) => {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
   gap: 14px 10px;
+  /* 整批淡入，不逐卡 stagger：搜索结果是一次动作的结果 */
+  animation: results-in 0.26s var(--ease) both;
+}
+@keyframes results-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 @media (min-width: 768px) {
   .grid {
@@ -553,6 +559,7 @@ watch(results, (r) => {
   list-style: none;
   padding: 0;
   margin: 0;
+  animation: results-in 0.26s var(--ease) both;
 }
 .pt-item {
   display: flex;
@@ -613,5 +620,8 @@ watch(results, (r) => {
   padding: 3px 0 3px 12px;
   color: var(--tx-4);
   border-left: 1px solid var(--bd);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .result-tab:active { transform: scale(0.94); }
 }
 </style>

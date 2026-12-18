@@ -23,6 +23,32 @@ function close() {
   emit('update:modelValue', false)
 }
 
+/** 关闭动画期间保留 DOM；用 setTimeout 兜底，不依赖 rAF */
+const leaving = ref(false)
+let leaveTimer = null
+let wasOpen = false
+watch(
+  () => props.modelValue,
+  (v) => {
+    if (leaveTimer) {
+      clearTimeout(leaveTimer)
+      leaveTimer = null
+    }
+    if (v) {
+      wasOpen = true
+      leaving.value = false
+    } else if (wasOpen) {
+      wasOpen = false
+      leaving.value = true
+      leaveTimer = setTimeout(() => { leaving.value = false }, 320)
+    }
+  },
+  { immediate: true },
+)
+onUnmounted(() => {
+  if (leaveTimer) clearTimeout(leaveTimer)
+})
+
 /** 焦点管理：打开时记住触发元素并把焦点移入弹层，关闭时归还 */
 const sheetEl = ref(null)
 let restoreEl = null
@@ -118,18 +144,18 @@ onUnmounted(() => {
 
 <template>
   <Teleport to="body">
-    <div v-if="modelValue" class="sheet-mask" @click="close"></div>
+    <div v-if="modelValue || leaving" class="sheet-mask" :class="{ 'is-leaving': leaving }" @click="close"></div>
     <div
-      v-if="modelValue"
+      v-if="modelValue || leaving"
       ref="sheetEl"
       class="sheet"
-      :class="{ 'is-full': full }"
+      :class="{ 'is-full': full, 'is-leaving': leaving }"
       role="dialog"
-      aria-modal="true"
-      tabindex="-1"
-      :aria-label="title || '详情'"
-      :style="{ transform: offset ? `translateY(${offset}px)` : '' }"
-    >
+        aria-modal="true"
+        tabindex="-1"
+        :aria-label="title || '详情'"
+        :style="{ transform: offset ? `translateY(${offset}px)` : '' }"
+      >
       <div
         class="sheet-drag-area"
         @touchstart="onTouchStart"

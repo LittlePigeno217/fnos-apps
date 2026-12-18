@@ -335,7 +335,12 @@ async def api_rankings(
     if data is None:
         return fail(f"榜单抓取失败：{jc.last_error or '站点超时或代理不可达'}", {"movies": []})
 
-    movies = [_proxy_images(m) for m in (data.get("movies") or []) if isinstance(m, dict)]
+    # 一次读入 num2thumb，整页海报地址都先走本地缓存
+    thumbs = pt_square._thumbs_load()
+    avatar_writes = {}
+    movies = [_proxy_images(m, thumbs, avatar_writes) for m in (data.get("movies") or []) if isinstance(m, dict)]
+    if avatar_writes:
+        pt_square._thumbs_save(thumbs)
 
     # ⚠️ 2026-12-13 用户要求：发现页卡片也加「无码」标识（和广场页的中字标一样）。
     #
@@ -382,7 +387,12 @@ async def api_discover(kind: str = "censored", page: int = 1) -> Dict[str, Any]:
             f"分类列表抓取失败：{jc.last_error or '站点超时或未登录 javdb 网页'}",
             {"movies": [], "page": page, "has_more": False},
         )
-    movies = [_proxy_images(m) for m in (data.get("movies") or []) if isinstance(m, dict)]
+    # 一次读入 num2thumb，整页海报地址都先走本地缓存
+    thumbs = pt_square._thumbs_load()
+    avatar_writes = {}
+    movies = [_proxy_images(m, thumbs, avatar_writes) for m in (data.get("movies") or []) if isinstance(m, dict)]
+    if avatar_writes:
+        pt_square._thumbs_save(thumbs)
     if str(kind or "").strip().lower() == "uncensored":
         for m in movies:
             m["is_uncensored"] = True
@@ -442,9 +452,39 @@ def _proxy_url(url: str, number: str = "", slot: str = "") -> str:
     return out
 
 
-def _proxy_images(m: Dict[str, Any]) -> Dict[str, Any]:
+def _poster_url(number: str, upstream: str, thumb_cache: Optional[Dict[str, str]] = None) -> str:
+    """海报地址：先查本地 num2thumb 缓存，没命中再用源站地址包代理。"""
+    if number and thumb_cache:
+        hit = thumb_cache.get(pt_square._norm_for_thumb(number))
+        if isinstance(hit, str) and hit.strip():
+            return hit.strip()
+    return _proxy_url(upstream, number=number, slot="poster")
+
+
+def _avatar_url(name: str, upstream: str, thumb_cache: Optional[Dict[str, str]] = None,
+                writes: Optional[Dict[str, str]] = None) -> str:
+    """演员头像地址：先查同一份 num2thumb 缓存，键用 actor:<名字>。"""
+    key = ("actor:" + str(name).strip()) if str(name or "").strip() else ""
+    norm = pt_square._norm_for_thumb(key) if key else ""
+    if norm and thumb_cache:
+        hit = thumb_cache.get(norm)
+        if isinstance(hit, str) and hit.strip():
+            return hit.strip()
+    url = _proxy_url(upstream, number=key, slot="avatar")
+    if url and norm and thumb_cache is not None:
+        thumb_cache[norm] = url
+        if writes is not None:
+            writes[norm] = url
+    return url
+
+
+def _proxy_images(m: Dict[str, Any], thumb_cache: Optional[Dict[str, str]] = None,
+                  avatar_writes: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     """
     把 javdb 原始对象转成原插件前端的契约字段。
+
+    `thumb_cache` 是调用方一次读好的 num2thumb 字典：同一页 40 部只查一次 kv。
+    命中缓存时直接复用已代理的封面地址，避免页面刷新后仍拿源站地址重新回源。
 
     字段映射（前端 NumCard/DetailDrawer 读的是这些名字）：
         cover_url   → cover     封面（大图，封套展开）
@@ -466,8 +506,8 @@ def _proxy_images(m: Dict[str, Any]) -> Dict[str, Any]:
     _num = str(m.get("number") or m.get("code") or "").strip()
     cover = m.get("cover_url") or ""
     thumb = m.get("thumb_url") or ""
-    out["cover"] = _proxy_url(cover, number=_num, slot="poster") if cover else ""
-    out["thumb"] = _proxy_url(thumb, number=_num, slot="poster") if thumb else ""
+    out["cover"] = _poster_url(_num, cover, thumb_cache)
+    out["thumb"] = _poster_url(_num, thumb, thumb_cache)
 
     # 标题
     out["title_ja"] = m.get("origin_title") or m.get("title") or ""
@@ -493,11 +533,11 @@ def _proxy_images(m: Dict[str, Any]) -> Dict[str, Any]:
     out["actors"] = [
         {
             **a,
-            "avatar_url": _proxy_url(
+            "avatar_url": _avatar_url(
+                a.get("name"),
                 a.get("avatar_url") or a.get("avatar") or "",
-                number=("actor:" + str(a.get("name") or "").strip())
-                if a.get("name") else "",
-                slot="avatar",
+                thumb_cache,
+                avatar_writes,
             ),
         }
         if isinstance(a, dict)
@@ -586,23 +626,23 @@ async def api_actors(
     if data is None:
         return fail(f"演员榜抓取失败：{jc.last_error or '未知错误'}", {"actors": []})
 
+    thumbs = pt_square._thumbs_load()
+    avatar_writes = {}
     actors = [
         {
             "name": a.get("name") or "",
             "zh": a.get("name_zht") or a.get("name") or "",
-            # 头像按演员名归目录缓存（actors/<名字>/avatar.jpg），
-            # 和详情页演员 chips 同一套缓存，同一演员多部片只下载一份。
-            "avatar": _proxy_url(
-                a.get("avatar_url") or "",
-                number=("actor:" + str(a.get("name") or "").strip())
-                if a.get("name") else "",
-                slot="avatar",
+            # 头像按演员名归目录缓存（actor:<名字>），先读同一份 num2thumb
+            "avatar": _avatar_url(
+                a.get("name") or "", a.get("avatar_url") or "", thumbs, avatar_writes
             ),
             "id": str(a.get("id") or ""),
         }
         for a in (data.get("actors") or [])
         if isinstance(a, dict)
     ]
+    if avatar_writes:
+        pt_square._thumbs_save(thumbs)
     return ok({
         "actors": actors,
         "page": int(data.get("page") or page),
@@ -768,11 +808,14 @@ async def api_actor(name: str = "", page: int = 1, limit: int = 30) -> Dict[str,
     #    和演员头像那次是同一类问题：漏了 _proxy_url。
     out = dict(data)
 
+    thumbs = pt_square._thumbs_load()
+    avatar_writes = {}
+
     ent = out.get("entity")
     if isinstance(ent, dict):
         out["entity"] = {
             **ent,
-            "avatar_url": _proxy_url(ent.get("avatar_url") or ""),
+            "avatar_url": _avatar_url(name, ent.get("avatar_url") or "", thumbs, avatar_writes),
         }
 
     movies = out.get("movies")
@@ -807,8 +850,8 @@ async def api_actor(name: str = "", page: int = 1, limit: int = 30) -> Dict[str,
 
             # 番号用于图片缓存分目录（<cache>/images/SSIS-001/...）
             _num = str(m.get("number") or item.get("number") or "").strip()
-            item["cover_url"] = _proxy_url(m.get("cover_url") or "", number=_num, slot="poster")
-            item["thumb_url"] = _proxy_url(m.get("thumb_url") or "", number=_num, slot="poster")
+            item["cover_url"] = _poster_url(_num, m.get("cover_url") or "", thumbs)
+            item["thumb_url"] = _poster_url(_num, m.get("thumb_url") or "", thumbs)
             # 作品卡片也可能带预览图，一并代理（详情页复用同一份数据时不再重复转）
             pi = m.get("preview_images")
             if isinstance(pi, list):
@@ -829,6 +872,8 @@ async def api_actor(name: str = "", page: int = 1, limit: int = 30) -> Dict[str,
                 ]
             fixed.append(item)
         out["movies"] = fixed
+    if avatar_writes:
+        pt_square._thumbs_save(thumbs)
 
     # ---------------------------------------------------------------
     # 分页信息 —— javdb-cli 不返回 total / hasMore，只能按「满页」推断
@@ -1026,14 +1071,22 @@ async def api_detail(
         )
 
     # 影片本体走字段映射；actor_movies 只转图片
-    out = _proxy_images(data)
+    thumbs = pt_square._thumbs_load()
+    avatar_writes = {}
+    out = _proxy_images(data, thumbs, avatar_writes)
+    if avatar_writes:
+        pt_square._thumbs_save(thumbs)
     am = out.get("actor_movies")
     if isinstance(am, list):
         out["actor_movies"] = [
             {
                 **x,
-                "cover": _proxy_url(x.get("cover_url") or x.get("thumb_url") or ""),
-                "thumb": _proxy_url(x.get("thumb_url") or ""),
+                "cover": _poster_url(
+                    str(x.get("number") or x.get("code") or ""),
+                    x.get("cover_url") or x.get("thumb_url") or "", thumbs),
+                "thumb": _poster_url(
+                    str(x.get("number") or x.get("code") or ""),
+                    x.get("thumb_url") or "", thumbs),
             }
             if isinstance(x, dict)
             else x
@@ -1044,8 +1097,6 @@ async def api_detail(
     # 用户点开详情 = 这张封面已经被 javdb 查过了，记下来，
     # 下次广场直接命中，不用再花限流额度。
     try:
-        from ..services import pt_square
-
         pt_square._thumbs_put(number, out.get("cover") or "")
     except Exception:
         logger.debug("详情封面写缓存失败", exc_info=True)
@@ -1148,8 +1199,6 @@ async def api_detail(
     #   现在实时搜索挪到独立的 /api/detail/pt，由前端二次请求补齐。
     #   缓存命中的种子仍然在这里返回，详情页首屏就能显示。
     try:
-        from ..services import pt_square
-
         # find_by_number 走缓存查询（可能读盘），丢线程池
         out["pt_torrents"] = await asyncio.to_thread(
             pt_square.find_by_number, number, allow_search=False
@@ -1335,7 +1384,12 @@ async def api_search(keyword: str = "") -> Dict[str, Any]:
     if data is None:
         return fail(f"搜索失败：{jc.last_error or '未知错误'}", {"movies": []})
 
-    movies = [_proxy_images(m) for m in (data.get("movies") or []) if isinstance(m, dict)]
+    # 一次读入 num2thumb，整页海报地址都先走本地缓存
+    thumbs = pt_square._thumbs_load()
+    avatar_writes = {}
+    movies = [_proxy_images(m, thumbs, avatar_writes) for m in (data.get("movies") or []) if isinstance(m, dict)]
+    if avatar_writes:
+        pt_square._thumbs_save(thumbs)
     return ok({"movies": movies, "keyword": keyword})
 
 
@@ -1361,7 +1415,12 @@ async def api_tag_search(tag: str = "", page: int = 1) -> Dict[str, Any]:
     data = await asyncio.to_thread(jc.tag_search, tag_id, page)
     if data is None:
         return fail(f"标签搜索失败：{jc.last_error or '站点超时或标签无效'}", {"movies": []})
-    movies = [_proxy_images(m) for m in (data.get("movies") or []) if isinstance(m, dict)]
+    # 一次读入 num2thumb，整页海报地址都先走本地缓存
+    thumbs = pt_square._thumbs_load()
+    avatar_writes = {}
+    movies = [_proxy_images(m, thumbs, avatar_writes) for m in (data.get("movies") or []) if isinstance(m, dict)]
+    if avatar_writes:
+        pt_square._thumbs_save(thumbs)
     try:
         from ..services.pt_square import _mark_downloaded
 

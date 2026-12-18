@@ -28,7 +28,7 @@ let dialogSeq = 0
  *     @confirm="doDelete"
  *   />
  */
-import { watch, onUnmounted } from 'vue'
+import { ref, watch, onUnmounted } from 'vue'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -90,27 +90,44 @@ function onConfirm() {
   emit('confirm')
 }
 
+// 关闭动画期间保留 DOM；用定时器摘掉，不依赖 rAF（嵌入式窗口可能不产帧）
+const leaving = ref(false)
+let leaveTimer = null
+let wasOpen = false
+
 // 打开时锁 body 滚动 + 监听 ESC
 watch(
   () => props.modelValue,
   (v) => {
+    if (leaveTimer) {
+      clearTimeout(leaveTimer)
+      leaveTimer = null
+    }
     document.body.style.overflow = v ? 'hidden' : ''
-    if (v) bindKey()
-    else unbindKey()
+    if (v) {
+      wasOpen = true
+      leaving.value = false
+      bindKey()
+    } else if (wasOpen) {
+      wasOpen = false
+      unbindKey()
+      leaving.value = true
+      leaveTimer = setTimeout(() => { leaving.value = false }, 260)
+    }
   },
   { immediate: true },
 )
 
 onUnmounted(() => {
   unbindKey()
+  if (leaveTimer) clearTimeout(leaveTimer)
   document.body.style.overflow = ''
 })
 </script>
 
 <template>
   <Teleport to="body">
-    <Transition name="cd">
-      <div v-if="modelValue" class="cd-mask" @click.self="close">
+    <div v-if="modelValue || leaving" class="cd-mask" :class="{ 'is-leaving': leaving }" @click.self="close">
         <div class="cd-box" role="alertdialog" aria-modal="true">
           <div class="cd-head">
             <div class="cd-title">{{ title }}</div>
@@ -141,8 +158,7 @@ onUnmounted(() => {
             </button>
           </div>
         </div>
-      </div>
-    </Transition>
+    </div>
   </Teleport>
 </template>
 
@@ -254,17 +270,29 @@ onUnmounted(() => {
   }
 }
 
-/* 过渡 */
-.cd-enter-active,
-.cd-leave-active {
-  transition: opacity 0.18s ease;
+/* 过渡：进出场都走 CSS keyframes，离场 DOM 由 setTimeout 兜底摘掉 */
+@media (prefers-reduced-motion: no-preference) {
+  .cd-mask {
+    animation: cd-mask-in 0.18s ease both;
+  }
+  .cd-mask.is-leaving {
+    animation: cd-mask-out 0.2s ease both;
+    pointer-events: none;
+  }
+  .cd-box {
+    animation: cd-pop 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+  }
+  .cd-mask.is-leaving .cd-box {
+    animation: cd-pop-out 0.2s ease both;
+  }
 }
-.cd-enter-from,
-.cd-leave-to {
-  opacity: 0;
+@keyframes cd-mask-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
-.cd-enter-active .cd-box {
-  animation: cd-pop 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+@keyframes cd-mask-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
 }
 @keyframes cd-pop {
   from {
@@ -274,6 +302,16 @@ onUnmounted(() => {
   to {
     transform: scale(1);
     opacity: 1;
+  }
+}
+@keyframes cd-pop-out {
+  from {
+    transform: scale(1);
+    opacity: 1;
+  }
+  to {
+    transform: scale(0.92);
+    opacity: 0;
   }
 }
 </style>

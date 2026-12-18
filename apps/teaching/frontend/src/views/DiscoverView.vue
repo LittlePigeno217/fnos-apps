@@ -6,8 +6,10 @@
  * 旧版是榜单（/api/rankings，源站固定 60 部无翻页），按用户选择改为可分页的分类列表。
  * 布局：海报网格；手机 2 列 / 平板 3 列 / 桌面 4–6 列
  */
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { api } from '../api'
+import { pushBackLayer, popBackLayer } from '../composables/mobileBack'
+import { tagIntent } from '../composables/tagIntent'
 import { toast } from '../store'
 import PosterCard from '../components/PosterCard.vue'
 import PickDialog from '../components/PickDialog.vue'
@@ -106,6 +108,36 @@ function backToRank() {
   tagError.value = ''
   tagLoading.value = false
 }
+
+/** 题材浏览的下钻层：系统返回先退到标签云/列表，再退栏目 */
+let tagLayerId = null
+function tagBack() {
+  tagLayerId = null
+  if (activeTag.value) backToRank()
+  else if (tagBrowserOpen.value) closeTagBrowser()
+  nextTick(() => {
+    if ((activeTag.value || tagBrowserOpen.value) && !tagLayerId) {
+      tagLayerId = pushBackLayer(tagBack)
+    }
+  })
+}
+// 详情页点标签进来：直接进该题材的影片浏览态
+watch(tagIntent, (v) => {
+  if (!v?.id) return
+  tagBrowserOpen.value = false
+  doTagSearch(v.id)
+  tagIntent.value = null
+}, { immediate: true })
+
+watch([tagBrowserOpen, activeTag], () => {
+  const drilling = tagBrowserOpen.value || !!activeTag.value
+  if (drilling && !tagLayerId) tagLayerId = pushBackLayer(tagBack)
+  else if (!drilling && tagLayerId) {
+    const id = tagLayerId
+    tagLayerId = null
+    popBackLayer(id)
+  }
+})
 
 const activeTagName = computed(
   () => tags.value.find((t) => t.id === activeTag.value)?.name || activeTag.value,

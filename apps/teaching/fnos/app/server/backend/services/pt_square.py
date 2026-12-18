@@ -194,6 +194,10 @@ def _pick_cover(raw: Dict[str, Any]) -> str:
 # 键：num2thumb（dict: 规范化番号 → 图片 URL）
 
 THUMB_KEY = "num2thumb"
+#: 补不到的番号单独记失败（24h 内不再重打站点）。不污染「成功封面」缓存，
+#: 广场/详情读 num2thumb 时遇到空值自然跳过，不会显示假封面。
+THUMB_FAIL_KEY = "num2thumb_fail"
+THUMB_FAIL_TTL = 24 * 60 * 60
 
 
 def _norm_for_thumb(s: str) -> str:
@@ -232,6 +236,37 @@ def _thumbs_put(number: str, url: str) -> None:
         return
     m[num] = text
     _thumbs_save(m)
+
+
+def _thumb_fails_load() -> Dict[str, float]:
+    """读失败标记；过期的自动丢掉，允许隔天再试。"""
+    try:
+        from ..runtime import db
+        raw = db.kv_get(THUMB_FAIL_KEY, {})
+    except Exception:
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    now = time.time()
+    valid: Dict[str, float] = {}
+    for k, v in raw.items():
+        try:
+            if now - float(v) < THUMB_FAIL_TTL:
+                valid[str(k)] = float(v)
+        except (TypeError, ValueError):
+            continue
+    return valid
+
+
+def _thumb_fail_put(norm: str) -> None:
+    """记住这个番号补不到，避免每次进订阅页都重新打站点。"""
+    try:
+        from ..runtime import db
+        m = _thumb_fails_load()
+        m[str(norm)] = time.time()
+        db.kv_set(THUMB_FAIL_KEY, m)
+    except Exception:
+        logger.debug("封面失败标记写入失败", exc_info=True)
 
 
 def _apply_thumb_cache(groups: List[Dict[str, Any]]) -> int:
@@ -1249,36 +1284,49 @@ def fill_cover_for(number: str) -> str:
     给单个番号补封面，供前端按需调用（原插件 queueThumb 的服务端对应物）。
 
     顺序（照原插件的补图链路）：
-      0. 本地缓存 num2thumb（kv 表）—— 零请求
-      1. DMM 直连 —— 不耗 javdb 额度，有内存缓存
+      0. 本地缓存 num2thumb（广场/详情/补图共用的 dict）—— 零请求
+      0b. 失败标记 num2thumb_fail（24h）—— 补不到也别每次刷新重打站点
+      1. DMM 直连 —— 不耗 javdb 额度，命中同样落缓存
       2. javdb 实时查 —— 只在前面都没有时，且受全局限流约束
+
+    ⚠️ 历史坑：这里曾读 `num2thumb:<norm>` 单键，而广场/详情写的是
+       `num2thumb` 字典 —— 两边对不上，订阅页每次都重新取图。读回
+       返回给浏览器的地址必须是 `/api/img` 代理地址，不能是 javdb 原图，
+       否则浏览器直连图床 403 裂图。
 
     :return: 封面 URL（相对本服务的 /api/img 代理地址），补不到返回 ""
     """
-    num = str(number or "").strip()
+    from urllib.parse import quote
+    from ..core import recognize
+
+    # 整句标题 / 关键词不是番号：recognize 提不出就别拿去猜图床
+    num = recognize.extract_number(str(number or "")) or str(number or "").strip()
     if not num:
         return ""
     norm = _norm_for_thumb(num)
-    if not norm:
+    # 正常番号归一化后 6~12 位；过长的必是标题/关键词，别浪费请求
+    if not norm or len(norm) > 20:
         return ""
 
-    from urllib.parse import quote
+    # 0. 成功缓存（与广场/详情同一个 num2thumb 字典）
+    cache = _thumbs_load()
+    if norm in cache:
+        return str(cache.get(norm) or "").strip()
 
-    # 0. 本地缓存
-    try:
-        from ..runtime import db
+    # 0b. 24h 内补失败过：直接放弃，下次刷新不再打站点
+    if norm in _thumb_fails_load():
+        return ""
 
-        cached = db.kv_get(f"num2thumb:{norm}")
-        if isinstance(cached, str) and cached.strip():
-            return cached.strip()
-    except Exception:
-        pass
+    def _wrap(url: str) -> str:
+        return (f"/api/img?url={quote(url, safe='')}"
+                f"&number={quote(num, safe='')}&slot=poster")
 
-    # 1. DMM（自带内存缓存，不耗 javdb 额度）
+    # 1. DMM（自带内存缓存，不耗 javdb 额度）；命中也要落盘
     dmm = _dmm_cover_probe(num)
     if dmm:
-        return (f"/api/img?url={quote(dmm, safe='')}"
-                f"&number={quote(num, safe='')}&slot=poster")
+        wrapped = _wrap(str(dmm).strip())
+        _thumbs_put(num, wrapped)
+        return wrapped
 
     # 2. javdb 实时（封禁期直接跳过，避免延长封禁）
     from ..clients import javdb as _javdb
@@ -1291,16 +1339,14 @@ def fill_cover_for(number: str) -> str:
             if isinstance(d, dict):
                 cover = str(d.get("cover") or d.get("thumb") or "").strip()
             if cover:
-                try:
-                    from ..runtime import db
-
-                    db.kv_set(f"num2thumb:{norm}", cover)
-                except Exception:
-                    pass
-                return cover
+                wrapped = _wrap(cover)
+                _thumbs_put(num, wrapped)
+                return wrapped
         except Exception as e:
             logger.debug(f"fill_cover_for({num}) javdb 失败：{e}")
 
+    # 3. 补不到也记住，避免每次进订阅页都重试同一个番号
+    _thumb_fail_put(norm)
     return ""
 
 def find_by_number(number: str, allow_search: bool = True) -> List[Dict[str, Any]]:

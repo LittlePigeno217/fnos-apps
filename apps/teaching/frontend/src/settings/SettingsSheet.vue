@@ -106,6 +106,8 @@ function buildInitialStack(init) {
 }
 
 const stack = ref(buildInitialStack(props.initial || ''))
+/** 导航方向：进入面板从右进来，返回从左进来 */
+const navDir = ref('forward')
 
 const top = computed(() => stack.value[stack.value.length - 1])
 
@@ -133,6 +135,7 @@ const groupKey = computed(() => {
 })
 
 function pushPanel(k) {
+  navDir.value = 'forward'
   stack.value = [...stack.value, { kind: 'panel', key: k }]
 }
 
@@ -142,6 +145,7 @@ function back() {
     requestClose()
     return
   }
+  navDir.value = 'back'
   stack.value = stack.value.slice(0, -1)
 }
 
@@ -173,6 +177,27 @@ function onConfirmClose() {
 function onCancelClose() {
   confirmClose.value = false
 }
+
+/**
+ * 系统返回：先收掉确认框；有未保存改动时仍走统一关闭确认，不静默丢弃。
+ * 面板内部自己的确认框打开时，返回交给它处理，不连带关设置页。
+ */
+function handleBack() {
+  if (confirmClose.value) {
+    onCancelClose()
+    return
+  }
+  // 子面板自带的确认框正在显示时，返回交给它处理，不连带关设置页。
+  // 注意排除 Transition 退场残留（opacity 0 / cd-leave-*），否则会误判为还在显示。
+  const mask = document.querySelector('.cd-mask')
+  if (
+    mask &&
+    !mask.classList.contains('cd-leave-active') &&
+    getComputedStyle(mask).opacity !== '0'
+  ) return
+  requestClose()
+}
+defineExpose({ handleBack })
 
 /**
  * Esc 关闭：只响应真正按在本容器上的 Esc，不拦截子面板可能打开的输入/确认框。
@@ -265,9 +290,14 @@ onBeforeUnmount(() => {
       </header>
 
       <!-- 内容 -->
-      <div class="nav-body">
-        <component :is="panelComp" v-if="top.kind === 'panel'" @back="back" />
-        <GroupPage v-else :group-key="groupKey" @open="pushPanel" />
+      <div class="nav-body" :class="'nav-' + navDir">
+        <component
+          :is="panelComp"
+          v-if="top.kind === 'panel'"
+          :key="'panel-' + top.key"
+          @back="back"
+        />
+        <GroupPage v-else :key="'group-' + groupKey" :group-key="groupKey" @open="pushPanel" />
       </div>
     </div>
 
@@ -405,5 +435,23 @@ onBeforeUnmount(() => {
   overscroll-behavior: contain;
   padding: 12px;
   padding-bottom: calc(20px + env(safe-area-inset-bottom));
+}
+
+/* 二级导航：进入/返回按方向轻微横滑淡入，回答用户的「进」与「退」 */
+@media (prefers-reduced-motion: no-preference) {
+  .nav-body.nav-forward > * {
+    animation: settings-nav-forward 0.22s var(--ease) both;
+  }
+  .nav-body.nav-back > * {
+    animation: settings-nav-back 0.22s var(--ease) both;
+  }
+}
+@keyframes settings-nav-forward {
+  from { opacity: 0; transform: translateX(20px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes settings-nav-back {
+  from { opacity: 0; transform: translateX(-20px); }
+  to { opacity: 1; transform: translateX(0); }
 }
 </style>

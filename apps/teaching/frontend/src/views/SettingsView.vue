@@ -7,8 +7,9 @@
  * 现在压成「设置 → 面板」两级，少点两次、返回不用逐层退。
  * 视觉语言（分组标题 / 卡片 / 状态灯 / 摘要 / 箭头）沿用原设计，未重塑。
  */
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, nextTick, onBeforeUnmount } from 'vue'
 import SettingsSheet from '../settings/SettingsSheet.vue'
+import { pushBackLayer, popBackLayer } from '../composables/mobileBack'
 import UpdateSection from '../settings/UpdateSection.vue'
 import { api } from '../api'
 import { store, toast, logout as storeLogout } from '../store'
@@ -18,6 +19,40 @@ import { confirmDialog } from '../components/confirm'
 const showSettings = ref(false)
 /** 直接打开的面板 key（rule / download / sites / ...） */
 const settingsInitial = ref('')
+const settingsRef = ref(null)
+onBeforeUnmount(() => {
+  if (settingsLeaveTimer) clearTimeout(settingsLeaveTimer)
+})
+/** 设置浮层的系统返回层 id */
+let settingsLayerId = null
+/** 关闭动画期间保留浮层 DOM（320ms），用 setTimeout 兜底 */
+const settingsLeaving = ref(false)
+let settingsLeaveTimer = null
+watch(showSettings, (v) => {
+  if (settingsLeaveTimer) {
+    clearTimeout(settingsLeaveTimer)
+    settingsLeaveTimer = null
+  }
+  if (v) {
+    settingsLeaving.value = false
+  } else {
+    settingsLeaving.value = true
+    settingsLeaveTimer = setTimeout(() => { settingsLeaving.value = false }, 320)
+  }
+})
+
+/**
+ * 系统返回到设置浮层：交给浮层自己处理（未保存时先弹确认）。
+ * 若浮层还在（取消确认 / 子弹窗拦截），补一层返回，保证下次返回仍是关它。
+ */
+function onSettingsBack() {
+  // 系统返回已经把这一层历史退掉了，先清掉旧 id，确认还在时再补一层
+  settingsLayerId = null
+  settingsRef.value?.handleBack?.()
+  nextTick(() => {
+    if (showSettings.value && !settingsLayerId) settingsLayerId = pushBackLayer(onSettingsBack)
+  })
+}
 
 /** proxy/translate 配置不在 bootstrap 里，单独拉一次供状态灯判色（失败按未配置处理） */
 const proxyCfg = ref({ url: '' })
@@ -159,11 +194,16 @@ const panelTone = computed(() => {
 function openPanel(k) {
   settingsInitial.value = k
   showSettings.value = true
+  settingsLayerId = pushBackLayer(onSettingsBack)
 }
 
 function closeSettings() {
   showSettings.value = false
   settingsInitial.value = ''
+  if (settingsLayerId) {
+    popBackLayer(settingsLayerId)
+    settingsLayerId = null
+  }
 }
 
 async function logout() {
@@ -249,7 +289,9 @@ async function logout() {
     <p class="foot">教材管理{{ store.version ? ' v' + store.version : '' }}</p>
 
     <SettingsSheet
-      v-if="showSettings"
+      v-if="showSettings || settingsLeaving"
+      :class="{ 'settings-sheet-leave': settingsLeaving }"
+      ref="settingsRef"
       :initial="settingsInitial"
       @close="closeSettings"
     />

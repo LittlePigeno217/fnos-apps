@@ -11,6 +11,7 @@
  */
 import { ref, computed, watch } from 'vue'
 import { api, mediaUrl, imgProxyUrl } from '../api'
+import { pushBackLayer, popBackLayer } from '../composables/mobileBack'
 import { toast } from '../store'
 import { getDetail, putDetail } from '../composables/detailCache'
 import { DL_STATES as DL_META } from '../dlState'
@@ -27,7 +28,7 @@ const props = defineProps({
    */
   seed: { type: Object, default: null },
 })
-const emit = defineEmits(['update:modelValue', 'download', 'openActor'])
+const emit = defineEmits(['update:modelValue', 'download', 'openActor', 'openTag'])
 
 const loading = ref(false)
 const error = ref('')
@@ -82,6 +83,17 @@ const longFailedUrl = ref('')
 const longExpanded = ref(false)
 /** 换片令牌：旧图 onerror 可能在途，令牌不匹配就丢弃 */
 let longLoadId = 0
+
+/** 详情页题材标签：网页通道给 [{id,name}]，PT 兜底可能只给字符串，两种都接住 */
+const detailTags = computed(() => {
+  const out = []
+  for (const t of detail.value?.tags || []) {
+    const name = (typeof t === 'string' ? t : t?.name || '').trim()
+    if (!name || out.some((x) => x.name === name)) continue
+    out.push({ id: typeof t === 'string' ? '' : String(t?.id || ''), name })
+  }
+  return out
+})
 
 const title = computed(
   () =>
@@ -244,6 +256,27 @@ const shownPreviews = computed(() =>
  */
 const lbOpen = ref(false)
 const lbStart = ref(0)
+
+/** 灯箱自己压一层返回：先关灯箱，再关详情抽屉 */
+let lbLayerId = null
+watch(lbOpen, (open) => {
+  if (open) {
+    lbLayerId = pushBackLayer(() => { lbOpen.value = false })
+  } else if (lbLayerId) {
+    popBackLayer(lbLayerId)
+    lbLayerId = null
+  }
+})
+
+/** 系统返回：由最上层调用，灯箱开着就先关灯箱 */
+function handleBack() {
+  if (lbOpen.value) {
+    lbOpen.value = false
+    return
+  }
+  emit('update:modelValue', false)
+}
+defineExpose({ handleBack })
 
 const lbImages = computed(() => {
   const list = []
@@ -724,6 +757,21 @@ function actorAvatar(a) {
             <li v-if="detail.duration" class="badge badge-site">{{ detail.duration }} 分钟</li>
           </ul>
 
+          <!-- 题材标签：JavDB 详情页「類別」，没有就整行不显示 -->
+          <ul v-if="detailTags.length" class="d-tags" aria-label="影片题材">
+            <li v-for="(t, i) in detailTags" :key="t.id || t.name || i">
+              <button
+                v-if="t.id"
+                type="button"
+                class="d-tag d-tag-link"
+                :title="'按「' + t.name + '」搜索'"
+                :aria-label="'按题材搜索：' + t.name"
+                @click="emit('openTag', t)"
+              >{{ t.name }}</button>
+              <span v-else class="d-tag">{{ t.name }}</span>
+            </li>
+          </ul>
+
           <!--
             演员芯片：头像 + 中文名。头像加载失败（演员本身没有头像）时
             退回纯名字，不显示裂图。
@@ -1184,6 +1232,22 @@ function actorAvatar(a) {
   list-style: none;
   padding: 0;
   margin: 0;
+}
+
+/* 题材标签可点：沿用标签外观，仅补按钮基线与按下反馈 */
+.d-tag-link {
+  font: inherit;
+  cursor: pointer;
+  transition: border-color var(--t-fast), color var(--t-fast), background var(--t-fast);
+}
+.d-tag-link:hover {
+  border-color: var(--verd);
+  color: var(--verd);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .d-tag-link:active {
+    transform: scale(0.95);
+  }
 }
 
 /* ---------- 演员芯片 ---------- */

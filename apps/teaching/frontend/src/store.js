@@ -22,8 +22,14 @@ export function isErrorToast(kind) {
 export function toast(text, kind = 'info', ms = 2400) {
   if (!text) return
   const id = ++toastSeq
-  toasts.value.push({ id, text: String(text), kind })
+  toasts.value.push({ id, text: String(text), kind, leaving: false })
+  // 必须取响应式代理（直接改 push 进去的原始对象不会触发 Vue 更新）
+  const item = toasts.value[toasts.value.length - 1]
+  // 消失前先切离场态播淡出动画，再摘掉 DOM（不靠 rAF）
+  const fadeMs = Math.min(280, Math.max(0, ms - 200))
+  const fadeTimer = setTimeout(() => { item.leaving = true }, ms - fadeMs)
   setTimeout(() => {
+    clearTimeout(fadeTimer)
     toasts.value = toasts.value.filter((t) => t.id !== id)
   }, ms)
 }
