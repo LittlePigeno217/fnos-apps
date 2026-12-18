@@ -31,7 +31,6 @@ import UpdateNotesDialog from './components/UpdateNotesDialog.vue'
 const tab = ref('downloads')
 /** 从详情点演员后，待演员页消费的名字（ActorsView 的 focus prop） */
 const focusActor = ref('')
-
 /**
  * 详情里点演员：先关掉详情抽屉，再切到「演员」栏并定位到那个人。
  * 照原插件 closeAll() + openActor(name) 的行为。

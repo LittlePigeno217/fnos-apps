@@ -495,7 +495,8 @@ async function onDownload(movie) {
       })),
     }
 
-    if (group.torrents.length >= 2) {
+    // 有资源就弹选择框让用户挑；只有确实没有磁力时才走直接下单
+    if (group.torrents.length >= 1) {
       pickGroup.value = group
       pickOpen.value = true
       setState(num, '')

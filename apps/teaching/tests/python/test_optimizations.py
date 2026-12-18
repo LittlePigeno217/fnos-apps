@@ -248,9 +248,10 @@ class AboutPanelHotfixUiTests(unittest.TestCase):
         self.assertIn("const updMsg = ref('')", text)
 
     def test_hotfix_removed_from_about(self):
-        about = (Path(__file__).resolve().parents[2] / "frontend/src/settings/AboutPanel.vue").read_text(encoding="utf-8")
-        self.assertNotIn("checkUpdate", about)
-        self.assertNotIn("功能热更", about)
+        """「关于应用」入口已按用户要求撤掉（面板与文件一并删除）。"""
+        self.assertFalse(
+            (Path(__file__).resolve().parents[2] / "frontend/src/settings/AboutPanel.vue").exists()
+        )
 
     def test_mounts_on_settings_view(self):
         settings = (Path(__file__).resolve().parents[2] / "frontend/src/views/SettingsView.vue").read_text(encoding="utf-8")
@@ -286,8 +287,6 @@ class AppDisplayNameTests(unittest.TestCase):
     def test_frontend_titles(self):
         index = (self.root / "frontend/index.html").read_text(encoding="utf-8")
         self.assertIn(f"<title>{self.name}</title>", index)
-        about = (self.root / "frontend/src/settings/AboutPanel.vue").read_text(encoding="utf-8")
-        self.assertIn(f'<div class="brand-name">{self.name}</div>', about)
         settings = (self.root / "frontend/src/views/SettingsView.vue").read_text(encoding="utf-8")
         # 页脚品牌名必须在；标签可能是 div 或语义化 p，不过拟合具体元素
         self.assertIn(f'class="foot">{self.name}', settings)
@@ -375,7 +374,7 @@ class SettingsViewPolishTests(unittest.TestCase):
         src = (Path(__file__).resolve().parents[2] / "frontend/src/views/SettingsView.vue").read_text(encoding="utf-8")
         self.assertIn("proxyCfg", src)  # proxy 配置为判色单独拉取
         self.assertIn("translateCfg", src)
-        for key in ("rule", "download", "downloader", "scrape", "sites", "bt", "proxy", "general", "translate", "cache", "about"):
+        for key in ("rule", "download", "downloader", "scrape", "sites", "bt", "proxy", "general", "translate", "cache"):
             self.assertIn(f"{key}: ", src)
         self.assertIn("tone-err", src)  # 红色档存在
         self.assertNotIn("const stateless = new Set(", src)  # 旧的"一律中性"逻辑已移除
@@ -481,22 +480,13 @@ class SettingsSheetTouchTests(unittest.TestCase):
             self.assertIn("align-self: center", block[:900])
 
     def test_logs_page_with_export(self):
-        """运行日志页：只读日志接口 + 前端筛选导出 .log。"""
+        """设置页「运行日志」入口已按用户要求删除（面板文件一并移除）。"""
         base = Path(__file__).resolve().parents[2]
-        api_src = (base / "fnos/app/server/backend/api/compat.py").read_text(encoding="utf-8")
-        self.assertIn('@router.get("/logs")', api_src)
-        self.assertIn('log_file = config.DATA_DIR / "app.log"', api_src)
-        self.assertIn('secret_re.sub', api_src)
-        js = (base / "frontend/src/api.js").read_text(encoding="utf-8")
-        self.assertIn("logs: (limit = 2000)", js)
-        panel = (base / "frontend/src/settings/LogsPanel.vue").read_text(encoding="utf-8")
-        self.assertIn("导出日志", panel)
-        self.assertIn("teaching-logs-", panel)
-        self.assertIn("new Blob([text + '\\n']", panel)
         meta = (base / "frontend/src/settings/meta.js").read_text(encoding="utf-8")
-        self.assertIn("label: '运行日志'", meta)
+        self.assertNotIn("label: '运行日志'", meta)
         sheet = (base / "frontend/src/settings/SettingsSheet.vue").read_text(encoding="utf-8")
-        self.assertIn("import LogsPanel from './LogsPanel.vue'", sheet)
+        self.assertNotIn("LogsPanel", sheet)
+        self.assertFalse((base / "frontend/src/settings/LogsPanel.vue").exists())
 
     def test_settings_view_copy_without_descriptions(self):
         """设置主页：说明全部去掉，名称统一，摘要按真实状态。"""
@@ -514,8 +504,11 @@ class SettingsSheetTouchTests(unittest.TestCase):
         base = Path(__file__).resolve().parents[2] / "frontend/src/settings"
         meta = (base / "meta.js").read_text(encoding="utf-8")
         for name in ("订阅规则", "下载配置", "刮削设置", "PT 站点", "BT 资源",
-                     "代理设置", "运行状态", "标题翻译", "缓存管理", "关于应用"):
+                     "代理设置", "运行状态", "标题翻译", "缓存管理"):
             self.assertIn(f"label: '{name}'", meta)
+        # 「运行日志」与「关于应用」入口已按用户要求删除
+        self.assertNotIn("label: '运行日志'", meta)
+        self.assertNotIn("label: '关于应用'", meta)
         self.assertNotIn("subtitle:", meta)
         self.assertNotIn("desc:", meta)
         group = (base / "GroupPage.vue").read_text(encoding="utf-8")

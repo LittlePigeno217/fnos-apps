@@ -24,6 +24,7 @@ from .sites import (
     ADAPTER_ROUSI,
     UA,
     _request,
+    _request_retry,
     host_of,
     mteam_api_host,
     mteam_rows,
@@ -217,7 +218,7 @@ def browse_mteam(
         page=page,
     )
 
-    data, err = _request(
+    data, err = _request_retry(
         "POST",
         f"https://{host}/api/torrent/search",
         headers,
@@ -233,6 +234,8 @@ def browse_mteam(
             hint = "（403 被拒，检查 API 域名是否 api.m-team.cc、Key 是否失效）"
         elif "302" in low or "redirect" in low:
             hint = "（302 被跳转，通常是用了网页域名而非 api 域名）"
+        elif any(x in low for x in ("http 500", "http 502", "http 503", "http 504")):
+            hint = "（站点暂时波动，已自动重试仍失败，稍后再试）"
         return {
             "rows": [],
             "note": f"{name} 浏览失败：{err or '无响应'}{hint}",

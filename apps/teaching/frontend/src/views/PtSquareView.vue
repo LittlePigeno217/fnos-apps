@@ -248,7 +248,9 @@ async function fetchPage(targetPage, fresh, append) {
     hasMore.value = !!d.has_more
     total.value = d.total || items.value.length
 
-    isStale.value = !fresh && !!d.stale
+    // 后端在「刷新失败但还有旧数据」时也会返回 stale=true（即使这次是 fresh 请求），
+    // 所以不能再用 !fresh 限制，否则用户点刷新后会以为看到的是最新数据。
+    isStale.value = !!d.stale
     staleAge.value = d.age || 0
 
     // 缓存完整状态：只存数组会让「是否有下一页 / 过期提示 / 总数」在秒切后串台
@@ -469,10 +471,10 @@ function dlDisabled(torrent, group) {
   return dlOff(group?.dl_state || '')
 }
 
-/** 下载入口：>= 2 条种子弹选种框，只有 1 条直接下单 */
+/** 下载入口：总是弹选种框让用户挑资源；只有确实没有种子时才回退直接下单 */
 function download(torrent, group) {
   const n = Array.isArray(group?.torrents) ? group.torrents.length : 0
-  if (n >= 2) {
+  if (n >= 1) {
     pickGroup.value = group
     pickOpen.value = true
     return
@@ -825,11 +827,6 @@ function clearFilters() {
       <p class="view-note">题材：{{ tagFilterName }}</p>
     </div>
 
-    <!-- 结果计数 -->
-    <div class="result-count">
-      <span v-if="siteFilter !== 'all'">{{ siteFilter }} · </span>{{ filteredTotal }} 部
-    </div>
-
     <!-- 加载 -->
     <div v-if="loading && !items.length" class="loading-row">
       <span class="spinner"></span>
@@ -853,8 +850,8 @@ function clearFilters() {
 
     <!-- 海报网格：PT 信息叠加在海报图片上 -->
     <ul v-else class="pt-grid archive-grid">
-      <li v-for="(g, i) in filteredItems" :key="g.number" class="pt-card">
-        <div class="pt-cover">
+      <li v-for="(g, i) in filteredItems" :key="g.number" class="pt-card poster-card has-dl">
+        <div class="pt-cover poster-cover">
           <img
             v-if="coverOf(g) && !brokenCovers[g.number]"
             :src="imgUrl(coverOf(g))"
@@ -865,60 +862,62 @@ function clearFilters() {
             decoding="async"
             @error="onCoverError(g.number)"
           />
-          <div v-else class="pt-cover-ph">
+          <div v-else class="pt-cover-ph poster-ph">
             <span class="pt-ph-num">{{ g.number }}</span>
             <span class="pt-ph-sub">{{ subOf(g) }}</span>
           </div>
 
           <!-- 顶部角标 -->
-          <div class="pt-top-badges">
-            <span v-if="g.best?.has_sub" class="pt-badge pt-badge--cn">中字</span>
-            <span v-if="g.best?.is_ai" class="pt-badge pt-badge--ai">AI</span>
-            <span v-if="g.best?.is_uncensored" class="pt-badge pt-badge--unc">无码</span>
-            <span v-if="(g.best?.resolution || '').toLowerCase() === '4k'" class="pt-badge pt-badge--4k">4K</span>
-            <span v-if="g.torrent_count > 1" class="pt-badge pt-badge--count">{{ g.torrent_count }} 版</span>
+          <div class="poster-badges">
+            <span v-if="g.best?.has_sub" class="badge badge-cnsub">中字</span>
+            <span v-if="g.best?.is_ai" class="badge badge-crack">AI</span>
+            <span v-if="g.best?.is_uncensored" class="badge badge-uncensored">无码</span>
+            <span v-if="(g.best?.resolution || '').toLowerCase() === '4k'" class="badge badge-site">4K</span>
+            <span v-if="g.torrent_count > 1" class="badge badge-site">{{ g.torrent_count }} 版</span>
           </div>
 
           <!-- 底部信息浮层：番号 / 折扣 / 大小·做种 / 下载 -->
-          <div class="pt-overlay">
+          <div class="poster-overlay">
             <button
               class="pt-cover-hit"
               type="button"
               :aria-label="'查看 ' + g.number + ' 详情'"
               @click="openTorrent(g.best || (g.torrents || [])[0], g)"
             >
-              <span class="pt-num-row">
-                <span class="pt-num">{{ g.number }}</span>
+              <span class="poster-num-row">
+                <span class="poster-num">{{ g.number }}</span>
                 <span
                   v-if="g.discount_label"
                   class="pt-discount"
                   :class="g.discount_label === 'FREE' ? 'is-free' : 'is-cut'"
                 >{{ g.discount_label }}</span>
               </span>
-              <span class="pt-sub" :title="g.title">{{ subOf(g) }}</span>
+              <span class="poster-sub" :title="g.title">{{ subOf(g) }}</span>
             </button>
-            <div class="pt-foot-row">
-              <span class="pt-spec">{{ fmtSize(g.best?.size) }} · ↑{{ fmtSeeds(g.best?.seeders) }}</span>
-              <button
-                class="pt-dl-btn pt-dl-icon"
-                type="button"
-                :class="[
-                  'tone-' + (dlTone(g) || 'idle'),
-                  { 'is-busy': submitting[dlKey(g.best)], 'is-done': submitted.has(dlKey(g.best)) },
-                ]"
-                :disabled="dlDisabled(g.best, g)"
-                :title="dlLabel(g.best, g)"
-                :aria-label="dlLabel(g.best, g)"
-                @click.stop="download(g.best, g)"
-              >
-                <span v-if="submitting[dlKey(g.best)]" class="dl-spin" />
-                <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                  <path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke-linecap="round" stroke-linejoin="round" />
-                  <path d="M4 17v3h16v-3" stroke-linecap="round" stroke-linejoin="round" />
-                </svg>
-              </button>
+            <div class="poster-foot">
+              <span class="poster-spec">{{ fmtSize(g.best?.size) }} · ↑{{ fmtSeeds(g.best?.seeders) }}</span>
             </div>
           </div>
+
+          <!-- 下载键：统一放卡片右下角，悬停浮现 -->
+          <button
+            class="poster-dl"
+            type="button"
+            :class="[
+              'tone-' + (dlTone(g) || 'idle'),
+              { 'is-busy': submitting[dlKey(g.best)], 'is-done': submitted.has(dlKey(g.best)) },
+            ]"
+            :disabled="dlDisabled(g.best, g)"
+            :title="dlLabel(g.best, g)"
+            :aria-label="dlLabel(g.best, g)"
+            @click.stop="download(g.best, g)"
+          >
+            <span v-if="submitting[dlKey(g.best)]" class="dl-spin" />
+            <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M4 17v3h16v-3" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
         </div>
       </li>
     </ul>
@@ -1151,21 +1150,6 @@ function clearFilters() {
   }
 }
 
-/* 结果计数 */
-.result-count {
-  display: flex;
-  align-items: center;
-  margin-bottom: 10px;
-  padding-left: 13px; /* 与筛选行内容左边界对齐 */
-  font-size: var(--fs-caption1);
-  color: var(--tx-4);
-  font-variant-numeric: tabular-nums;
-}
-.result-count span {
-  color: var(--ac);
-  font-weight: 600;
-}
-
 /* 缓存提示：琥珀底小块，跟随筛选栏吸顶 */
 .stale-bar {
   display: flex;
@@ -1202,48 +1186,12 @@ function clearFilters() {
   }
 }
 
-/* 海报卡片：封面铺满，PT 信息浮在图片上 */
-.pt-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  border: 1px solid var(--bd);
-  border-radius: var(--r-m);
-  background: var(--bg-2);
-  overflow: hidden;
-  box-shadow: var(--sh-1);
-}
-
-/* 封面：377/538 竖版 + 贴右裁切 */
-.pt-cover {
-  position: relative;
-  display: block;
-  aspect-ratio: 377 / 538;
-  overflow: hidden;
-  background: var(--bg-3);
-}
+/* 海报卡片标准外观由 poster.css 的 poster-card/poster-cover 提供 */
 .pt-cover img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: 100% 50%;
-  display: block;
   transition: opacity var(--t-fast);
 }
 .pt-cover:active img { opacity: 0.86; }
-.pt-cover-ph {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 30px 10px 60px; /* 上下留白：避开顶部角标和底部信息浮层 */
-  text-align: center;
-  word-break: break-all;
-}
+/* 占位内部子结构（容器样式由 poster-ph 提供） */
 .pt-ph-num {
   font-family: var(--font-code);
   font-size: var(--fs-caption1);
@@ -1260,56 +1208,6 @@ function clearFilters() {
   overflow: hidden;
 }
 
-/* 顶部角标 */
-.pt-top-badges {
-  position: absolute;
-  top: 6px;
-  left: 6px;
-  right: 6px;
-  display: flex;
-  align-items: flex-start;
-  gap: 3px;
-  flex-wrap: wrap;
-  pointer-events: none;
-  z-index: 2;
-}
-.pt-badge {
-  padding: 1px 4px;
-  font-size: var(--fs-caption2);
-  font-weight: 600;
-  line-height: 1.5;
-  border-radius: var(--r-s);
-  background: rgba(6, 8, 10, 0.72);
-  color: #fff;
-}
-.pt-badge--cn { background: var(--verd); color: var(--ink); }
-.pt-badge--ai { background: var(--purple); color: #fff; }
-.pt-badge--4k { background: var(--lamp); color: var(--ink); }
-.pt-badge--unc { background: var(--signal); color: #fff; }
-.pt-badge--count { font-family: var(--font-code); }
-
-/* 底部信息浮层容器：现在铺满整张封面（背景由 ::before 只画底部渐变） */
-.pt-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  padding: 20px 6px 6px;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  pointer-events: none; /* 点击穿透：只有按钮和下载键接收 */
-}
-/* 底部文字可读性渐变：只在底部一段（等同原浮层高度） */
-.pt-overlay::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 96px;
-  background: linear-gradient(to top, rgba(4, 5, 7, 0.94) 0%, rgba(4, 5, 7, 0.78) 42%, transparent 100%);
-  pointer-events: none;
-}
 /* ⚠️ 2026-12-17：整张封面可点开详情（原来按钮只有底部 34px，
    点海报大图没反应——用户报「广场海报点击不会加载详情」）。 */
 .pt-cover-hit {
@@ -1328,59 +1226,21 @@ function clearFilters() {
   color: inherit;
   min-height: 0;
 }
-.pt-num-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-.pt-num {
-  font-family: var(--font-code);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--fs-caption1);
-  font-weight: 700;
-  color: #fff;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
-}
-.pt-sub {
-  display: block;
-  margin-top: 1px;
-  font-size: var(--fs-caption2);
-  line-height: 1.4;
-  color: rgba(255, 255, 255, 0.82);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pt-foot-row {
-  position: relative;
-  z-index: 1; /* 盖在整卡可点按钮之上 */
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-.pt-spec {
-  font-family: var(--font-code);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--fs-caption2);
-  color: rgba(255, 255, 255, 0.9);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* 规格行盖在整卡可点按钮之上 */
+.poster-foot {
+  z-index: 1;
 }
 
 /* 促销标 */
 .pt-discount {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
   padding: 0 5px;
   font-family: var(--font-code);
   font-size: var(--fs-caption2);
   font-weight: 700;
-  line-height: 14px;
   border-radius: var(--r-s);
   font-variant-numeric: tabular-nums;
 }
@@ -1391,81 +1251,6 @@ function clearFilters() {
 .pt-discount.is-cut {
   background: var(--lamp);
   color: var(--ink);
-}
-
-/* 海报浮层上的下载按钮：弱化的透明描边图标，不抢海报视觉 */
-.pt-dl-btn {
-  flex: none;
-  padding: 3px 11px;
-  pointer-events: auto; /* 父级 overlay 为 none（点击穿透给整卡按钮），下载键单独恢复 */
-  font-size: var(--fs-caption2);
-  font-weight: 700;
-  font-family: inherit;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: var(--r-s);
-  cursor: pointer;
-  background: rgba(0, 0, 0, 0.18);
-  color: rgba(255, 255, 255, 0.7);
-  white-space: nowrap;
-  min-height: 28px;
-  transition: opacity var(--t-fast), border-color var(--t-fast), color var(--t-fast), background var(--t-fast);
-}
-.pt-dl-btn:hover {
-  color: #fff;
-  border-color: rgba(255, 255, 255, 0.5);
-  background: rgba(0, 0, 0, 0.32);
-}
-/* tone 只给图标一点状态色，底保持透明 */
-.pt-overlay .pt-dl-btn.tone-ok,
-.pt-overlay .pt-dl-btn.tone-warn,
-.pt-overlay .pt-dl-btn.tone-muted,
-.pt-overlay .pt-dl-btn.tone-busy {
-  background: rgba(0, 0, 0, 0.18);
-}
-.pt-dl-icon {
-  min-width: 26px;
-  width: 26px;
-  min-height: 24px;
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.pt-dl-icon svg {
-  width: 14px;
-  height: 14px;
-  display: block;
-}
-.pt-overlay .pt-dl-btn.tone-ok { color: rgba(150, 220, 170, 0.9); }
-.pt-overlay .pt-dl-btn.tone-warn { color: rgba(240, 190, 110, 0.9); }
-.pt-overlay .pt-dl-btn.tone-busy { color: rgba(150, 210, 240, 0.9); }
-
-/*
- * tone 配色 —— 与发现页卡片按钮完全对应，两边共用 dlState.js 的 tone 语义：
- *   tone-idle 默认 / tone-ok 绿 / tone-warn 黄 / tone-muted 灰 / tone-busy 铜绿
- */
-.pt-dl-btn.tone-ok {
-  border-color: rgba(124, 191, 142, 0.5);
-  color: var(--ok);
-}
-.pt-dl-btn.tone-warn {
-  border-color: rgba(224, 164, 88, 0.5);
-  color: var(--warn);
-}
-.pt-dl-btn.tone-muted {
-  border-color: var(--bd);
-  color: var(--tx-4);
-}
-.pt-dl-btn.tone-busy {
-  border-color: rgba(227, 179, 65, 0.5);
-  color: var(--verd);
-}
-.pt-dl-btn:disabled {
-  cursor: default;
-  opacity: 0.55;
-}
-.pt-dl-btn.is-busy {
-  opacity: 0.7;
 }
 
 /* 转圈 */
@@ -1530,19 +1315,7 @@ function clearFilters() {
     min-height: var(--touch-min);
     box-sizing: border-box;
   }
-  /* 触屏：视觉保持小图标，用透明伪元素扩展命中区到 44px */
-  .pt-overlay .pt-dl-btn {
-    position: relative;
-  }
-  .pt-overlay .pt-dl-btn::after {
-    content: "";
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    width: var(--touch-min);
-    height: var(--touch-min);
-    transform: translate(-50%, -50%);
-  }
+  /* 触屏：视觉保持小图标，命中区由 poster.css 的 .poster-dl::after 扩展 */
   .pt-cover-hit {
     min-height: 44px;
   }

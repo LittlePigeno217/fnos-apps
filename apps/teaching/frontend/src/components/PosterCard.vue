@@ -54,7 +54,7 @@ const dlOff = computed(() => dlDisabled(props.dlState))
     整卡点击层与下载按钮是同级 <button>，不能嵌套（HTML 规范禁止按钮里再放按钮，
     读屏与键盘焦点会不可预测）。点击层铺满整卡（z-index:1），下载按钮绝对定位右下（z-index:3）。
   -->
-  <article class="pcard" :class="{ 'has-dl': showDownload }">
+  <article class="pcard poster-card" :class="{ 'has-dl': showDownload }">
     <button
       class="pcard-hit"
       type="button"
@@ -62,15 +62,15 @@ const dlOff = computed(() => dlDisabled(props.dlState))
       @click="emit('tap', movie)"
     >
       <!-- 底部信息浮层：标题 / 番号+时长 -->
-      <span class="pcard-foot">
-        <span v-if="title" class="pcard-foot-title clamp-2">{{ title }}</span>
-        <span class="pcard-foot-row">
-          <span class="pcard-num">{{ number }}<template v-if="duration"> · {{ duration }}分钟</template></span>
+      <span class="poster-overlay">
+        <span v-if="title" class="poster-title clamp-2">{{ title }}</span>
+        <span class="poster-num-row">
+          <span class="poster-num">{{ number }}<template v-if="duration"> · {{ duration }}分钟</template></span>
         </span>
       </span>
     </button>
 
-    <div class="pcard-cover">
+    <div class="pcard-cover poster-cover">
       <img
         v-if="hasImg"
         :src="cover"
@@ -83,23 +83,23 @@ const dlOff = computed(() => dlDisabled(props.dlState))
         @load="imgLoaded = true"
         @error="imgFailed = true"
       />
-      <span v-else class="pcard-noimg">{{ number || '无封面' }}</span>
+      <span v-else class="poster-ph">{{ number || '无封面' }}</span>
 
       <!-- 左上角标 -->
-      <span v-if="showBadges" class="pcard-badges">
+      <span v-if="showBadges" class="poster-badges">
         <span v-if="cnsub" class="badge badge-cnsub">中字</span>
         <span v-if="isUncensored" class="badge badge-uncensored">无码</span>
         <span v-if="crack" class="badge badge-crack">{{ crack }}</span>
       </span>
 
       <!-- 右上 NEW -->
-      <span v-if="isNew" class="pcard-new">NEW</span>
+      <span v-if="isNew" class="poster-new badge badge-new">NEW</span>
     </div>
 
     <!-- 下载按钮：同级按钮，不再需要 @click.stop -->
     <button
       v-if="showDownload"
-      class="pcard-dl pcard-dl-icon"
+      class="poster-dl"
       type="button"
       :class="'tone-' + (dl.tone || 'idle')"
       :disabled="dlOff"
@@ -117,19 +117,6 @@ const dlOff = computed(() => dlDisabled(props.dlState))
 </template>
 
 <style scoped>
-.pcard {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  /* 与广场 .pt-card 同款：卡片外层统一圆角/边框/底色/阴影 */
-  border: 1px solid var(--bd);
-  border-radius: var(--r-m);
-  background: var(--bg-2);
-  overflow: hidden;
-  box-shadow: var(--sh-1);
-}
-
 /* 整卡点击层：铺满卡片，作为独立按钮盖在封面上 */
 .pcard-hit {
   position: absolute;
@@ -156,24 +143,11 @@ const dlOff = computed(() => dlDisabled(props.dlState))
 }
 
 .pcard-cover {
-  position: relative;
   z-index: 1;
-  display: block;
-  /* 377/538 竖版：图源是 DVD 封套展开图，贴右裁切取右半边封面
-   * （居中会切在折痕上，看到「半张封底 + 半张封面」）
-   * 圆角/边框交给外层 .pcard 统一裁切，与广场一致 */
-  aspect-ratio: 377 / 538;
-  overflow: hidden;
-  background: var(--bg-3);
   transition: opacity var(--t-fast);
 }
 
 .pcard-cover img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: 100% 50%;
-  display: block;
   opacity: 0;
   transition: opacity 0.24s var(--ease);
 }
@@ -181,159 +155,6 @@ const dlOff = computed(() => dlDisabled(props.dlState))
   opacity: 1;
 }
 
-.pcard-noimg {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 8px;
-  text-align: center;
-  font-family: var(--font-code);
-  font-size: var(--fs-footnote);
-  color: var(--tx-4);
-  word-break: break-all;
-}
-
-.pcard-badges {
-  position: absolute;
-  top: 5px;
-  left: 5px;
-  display: flex;
-  gap: 3px;
-  flex-wrap: wrap;
-  max-width: calc(100% - 42px);
-}
-
-.pcard-new {
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  height: 17px;
-  padding: 0 5px;
-  border-radius: var(--r-s);
-  background: var(--lamp);
-  color: var(--ink);
-  font-size: var(--fs-caption2);
-  font-weight: 700;
-  display: flex;
-  align-items: center;
-}
-
-.pcard-foot {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  padding: 26px 8px 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  background: linear-gradient(to top, rgba(6, 8, 10, 0.94) 30%, transparent);
-}
-/* 有下载按钮时给右侧留出按钮位，避免番号被压住 */
-.pcard.has-dl .pcard-foot {
-  padding-right: 42px;
-}
-/* 融合式标题：白字压在海报渐变上（与广场 pt-num 同语言） */
-.pcard-foot-title {
-  font-size: var(--fs-footnote);
-  line-height: 1.35;
-  color: #fff;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
-}
-.pcard-foot-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-.pcard-num {
-  font-family: var(--font-code);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--fs-footnote);
-  font-weight: 600;
-  color: #fff;
-  letter-spacing: 0.02em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-
-
-
-/* 下载按钮：小胶囊，状态用色，动作不用色；绝对定位在卡片右下角 */
-.pcard-dl {
-  position: absolute;
-  right: 6px;
-  bottom: 6px;
-  z-index: 3;
-  padding: 3px 9px;
-  font-size: var(--fs-caption2);
-  font-weight: 600;
-  font-family: inherit;
-  border: 1px solid var(--bd-2);
-  border-radius: var(--r-s);
-  cursor: pointer;
-  background: transparent;
-  color: var(--tx-2);
-  white-space: nowrap;
-  min-height: 24px;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  transition: opacity var(--t-fast), border-color var(--t-fast);
-}
-
-.pcard-dl:active:not(:disabled) {
-  opacity: 0.7;
-}
-.pcard-dl:focus-visible {
-  outline: 2px solid var(--verd);
-  outline-offset: 2px;
-}
-
-.pcard-dl-icon {
-  min-width: 28px;
-  width: 28px;
-  padding: 0;
-  min-height: 26px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.pcard-dl-icon svg {
-  width: 14px;
-  height: 14px;
-  display: block;
-}
-@media (pointer: coarse) {
-  .pcard-dl-icon { min-width: var(--touch-min); min-height: var(--touch-min); width: var(--touch-min); }
-  .pcard.has-dl .pcard-foot { padding-right: calc(var(--touch-min) + 14px); }
-}
-.pcard-dl.tone-ok {
-  border-color: rgba(124, 191, 142, 0.5);
-  color: var(--ok);
-}
-.pcard-dl.tone-warn {
-  border-color: rgba(224, 164, 88, 0.5);
-  color: var(--warn);
-}
-.pcard-dl.tone-muted {
-  border-color: var(--bd);
-  color: var(--tx-4);
-}
-.pcard-dl.tone-busy {
-  border-color: rgba(227, 179, 65, 0.5);
-  color: var(--verd);
-}
-
-.pcard-dl:disabled {
-  cursor: default;
-  opacity: 0.5;
-}
 
 .pcard-dl-spin {
   width: 9px;

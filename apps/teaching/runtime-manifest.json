@@ -1,7 +1,7 @@
 {
-  "version": "1.2.2",
-  "commit": "a6b8d7e",
-  "generated_at": "2026-12-18T11:33:40Z",
+  "version": "1.2.4",
+  "commit": "10e3f20",
+  "generated_at": "2026-12-18T15:51:40Z",
   "files": {
     "server/config_store.py": {
       "sha256": "b31d1f0c87ecc62d3314add412ed998bcbae9dbc8f96f4bc7e601fb0624027b9",
@@ -32,7 +32,7 @@
       "size": 24901
     },
     "server/version.py": {
-      "sha256": "8e564491c71e38f2bdf86e5c67e303babf0eaf01ce0def4bcd2f80c443065a8a",
+      "sha256": "f615da5b8ddf1be0d861bd9febb66caef6e6e40ea04bafeff5a2ddf5288a8569",
       "size": 231
     },
     "server/backend/__init__.py": {
@@ -64,16 +64,16 @@
       "size": 0
     },
     "server/backend/api/compat.py": {
-      "sha256": "ce57ff54a981dad5ffb04e7e6f0487b8bf03b7cec08c5cc91802d65f7acbc24e",
-      "size": 133511
+      "sha256": "4c7d5e9bbce8c2f68149a1a0dfdbba2361f7c8d61c225388f357f3986ff92e46",
+      "size": 140114
     },
     "server/backend/clients/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "size": 0
     },
     "server/backend/clients/browse.py": {
-      "sha256": "a543253e80052be6e2805968e6f1957575a448ffd78b717e1a4b8f41d4aac693",
-      "size": 16000
+      "sha256": "8d4a34782265976f9d707a14dfa4dfe15ce9d33a09ae2d383a261340c5d65050",
+      "size": 16200
     },
     "server/backend/clients/javdb.py": {
       "sha256": "649610d19ce8b419a3b5452d0aa0e0af6ed9c8b33923ddf3f4b3bf47e2e8e6f8",
@@ -92,8 +92,8 @@
       "size": 30358
     },
     "server/backend/clients/sites.py": {
-      "sha256": "a985dbb6346ce78f595cda2ca3afa05b492a6998609b1f82a6bda090a4afec1c",
-      "size": 24599
+      "sha256": "774e2d0ec08b47d0486164207c1f2ff00d96cf7fd6675f7b28cc1f58b47696cd",
+      "size": 26698
     },
     "server/backend/core/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -132,8 +132,8 @@
       "size": 0
     },
     "server/backend/db/conn.py": {
-      "sha256": "3589a3362e3d50d8d587c1f3c3c7f09641ca9c9f1afefb57fcd5fdc9cc80ecf1",
-      "size": 45769
+      "sha256": "0a2b9c6ec2f088f15c30d01dd533d56390c74dd94f5ffe44094df5aef3f05624",
+      "size": 54860
     },
     "server/backend/scrapers/__init__.py": {
       "sha256": "bab4d81aca69e33616cd2eceb6bd1bd278904b908a053107bcbfe1857f5dbb19",
@@ -228,8 +228,8 @@
       "size": 9001
     },
     "server/backend/services/pt_square.py": {
-      "sha256": "496a536eb29c124bab42279999852e81a952e3b8245ac35447950ad01c7640d4",
-      "size": 65143
+      "sha256": "3901454fea5f4a26729af814e58820f90efdfa2c2d8734581a8e132cccaf25dd",
+      "size": 65915
     },
     "server/backend/services/push_queue.py": {
       "sha256": "f1c386f186e2ee0cc8e23ec519f25656527a33c9926fa480692dbbcb683f5877",
@@ -260,38 +260,62 @@
       "size": 10610
     },
     "www/index.html": {
-      "sha256": "44a1eacf21c7b8a89221464a7901995017d647e300ca5a0385d791ca53f3775c",
-      "size": 562108
+      "sha256": "0226656d33c6a88653a583f63eabab983302e8a468cbfaeecb4e8832231b1232",
+      "size": 584654
     }
   },
   "notes_schema": 1,
   "notes_url": "https://github.com/LittlePigeno217/fnos-apps/blob/main/apps/teaching/release-notes.json",
   "notes": [
     {
-      "version": "1.2.2",
+      "version": "1.2.4",
       "date": "2026-12-18",
-      "title": "订阅能按优先级挑片",
-      "summary": "订阅规则新增挑片优先级：免费、中字、无码、AI 破解、PT/BT、清晰度可以自己排顺序，同档内仍按原有打分选。",
+      "title": "订阅和下载更好用了",
+      "summary": "订阅分成两组更好管理，海报和下载按钮样式统一，选资源时能看清体积、做种和促销，站点偶尔打不开也会自动重试。",
       "items": [
         {
           "kind": "new",
-          "text": "订阅规则页新增三套预设：免费优先、1080p 优先、无码/AI 优先；挑片优先级改成卡片点选，不用记规则语法。"
+          "text": "订阅分成「订阅中」和「已订阅」两组，还没下载好的和已下载完成的分开看。"
+        },
+        {
+          "kind": "new",
+          "text": "订阅管理支持搜索、筛选、排序，还能批量开关定时和删除；设置页去掉了运行日志和关于应用。"
         },
         {
           "kind": "improve",
-          "text": "优先级卡片可上下移动、点选要求或排除；设置项也都改成一张张卡片，点一下就能改。"
+          "text": "订阅卡片悬停能搜这部片能下载的资源并挑一个下载，也能取消订阅；演员作品悬停可直接下载或订阅；手动下载后订阅状态会更新。"
         },
         {
           "kind": "improve",
-          "text": "订阅规则只作用于 PT 站：做种多的种子优先，BT 源不参与规则筛选，排在 PT 结果之后。"
+          "text": "海报和下载按钮样式统一了，下载按钮悬停才出现；点下载先弹资源让你挑，资源能按类型分开看，体积和做种数一眼能对比，有促销的会标出来。"
         },
         {
           "kind": "fix",
-          "text": "旧配置里的 BT 条件自动忽略，不会让已有订阅失效。"
+          "text": "站点偶尔打不开会自动重试并先显示上次结果；已有的订阅和备注都会保留。"
+        }
+      ]
+    },
+    {
+      "version": "1.2.2",
+      "date": "2026-12-18",
+      "title": "订阅挑片能排优先级了",
+      "summary": "订阅规则可以自己排挑片顺序，免费、中字、清晰度这些条件都能点选。",
+      "items": [
+        {
+          "kind": "new",
+          "text": "订阅规则新增三套预设：免费优先、1080p 优先、无码 / AI 优先，点一下就能用。"
+        },
+        {
+          "kind": "improve",
+          "text": "挑片优先级改成卡片点选，条件可以上下调整，不用记规则写法。"
+        },
+        {
+          "kind": "improve",
+          "text": "免费、中字、清晰度这些条件可以自己排先后。"
         },
         {
           "kind": "fix",
-          "text": "旧配置会自动换算成等价的新规则；规则写错会直接提示，不会保存。"
+          "text": "旧规则会自动换算成新格式，写错会直接提示、不会保存。"
         }
       ]
     },
@@ -299,31 +323,31 @@
       "version": "1.2.1",
       "date": "2026-12-18",
       "title": "更新前能看更新内容",
-      "summary": "更新前可以先看这次改了什么，更新后首次打开会展示一次更新内容；同时修复了图片缓存与安全方面的问题。",
+      "summary": "更新前可以先看这次改了什么，更新后首次打开会展示一次；同时修好了图片加载与安全方面的问题。",
       "items": [
         {
           "kind": "new",
-          "text": "设置页发现新版本时显示更新摘要，点更新前可先查看完整更新内容。"
+          "text": "发现新版本时可以先看这次更新了什么，再决定要不要更新。"
         },
         {
           "kind": "new",
-          "text": "更新并重启后首次打开会弹出本次更新内容，看完后不再重复打扰。"
+          "text": "更新后首次打开会弹出本次更新内容，看完后不再重复出现。"
         },
         {
           "kind": "new",
-          "text": "设置页随时可以再次查看当前版本和近期版本的更新内容，离线也能看。"
+          "text": "设置页随时可以回看当前版本和近期版本的更新内容，没网也能看。"
         },
         {
           "kind": "improve",
-          "text": "更新内容只按普通文字显示，不解析链接和网页代码，避免被恶意内容利用。"
+          "text": "更新内容只按普通文字显示，不加载链接和网页代码。"
         },
         {
           "kind": "fix",
-          "text": "订阅页个别海报一直显示裂图的问题已修复，封面统一走应用图片代理。"
+          "text": "订阅页个别海报一直显示裂图的问题已修复。"
         },
         {
           "kind": "fix",
-          "text": "剧照灯箱的小图与大图分开缓存，点开大图不再显示成缩略图；图片缓存命中时直接返回，加载更快也更省流量。"
+          "text": "点开大图时不再显示成缩略图，图片加载更快也更省流量。"
         }
       ]
     }

@@ -43,8 +43,6 @@ import BtPanel from './BtPanel.vue'
 import ProxyPanel from './ProxyPanel.vue'
 import GeneralPanel from './GeneralPanel.vue'
 import TranslatePanel from './TranslatePanel.vue'
-import AboutPanel from './AboutPanel.vue'
-import LogsPanel from './LogsPanel.vue'
 import { hasDirtyPanels } from './useDirty'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 
@@ -69,8 +67,6 @@ const PANELS = {
   general: { comp: GeneralPanel, title: '运行状态' },
   translate: { comp: TranslatePanel, title: '标题翻译' },
   cache: { comp: CachePanel, title: '缓存管理' },
-  log: { comp: LogsPanel, title: '运行日志' },
-  about: { comp: AboutPanel, title: '关于应用' },
 }
 
 /** 兜底面板：传空或未知 key 时打开它 */

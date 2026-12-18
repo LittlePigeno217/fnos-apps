@@ -2184,6 +2184,7 @@ async def api_subs() -> Dict[str, Any]:
     它兼容老的纯 ID 数组格式。
     """
     from ..runtime import db
+    from ..services.pt_square import _mark_downloaded
 
     subs = db.list_subs()
     # 老快照里可能存的是裸图床地址（浏览器直连 403），读出来时统一补代理
@@ -2198,22 +2199,41 @@ async def api_subs() -> Dict[str, Any]:
         for it in items:
             if isinstance(it, dict) and it.get("cover"):
                 it["cover"] = sub_mod.proxy_cover_url(it["cover"], it.get("number") or "")
+        # 命中快照按下载台账补 downloaded / dl_state，供前端按下载状态分组
+        _mark_downloaded(items)
+        # 订阅自身按 keyword 匹配下载台账，标记该订阅是否已下载完成
+        kw = str(row.get("keyword") or "").strip()
+        row["downloaded"] = False
+        if kw:
+            probe = [{"number": kw}]
+            _mark_downloaded(probe)
+            row["downloaded"] = bool(probe[0].get("downloaded"))
         row["items"] = items
         row["new_count"] = int(s.get("new_count") or 0)
         out.append(row)
 
-    return ok({"subs": out})
+    return ok({"subs": out, "categories": db.get_categories()})
+
+
+def _subs_bad_request(message: str, errors: List[Dict[str, str]]) -> JSONResponse:
+    """订阅分类相关参数错误：400 + errors[]。"""
+    return JSONResponse(
+        status_code=400,
+        content={"success": False, "data": None, "message": message, "errors": errors},
+    )
 
 
 @router.post("/subs/add")
-async def api_subs_add(body: Dict[str, Any]) -> Dict[str, Any]:
+async def api_subs_add(body: Dict[str, Any]) -> Any:
     """
     新增订阅。
 
     ⚠️ 只支持 http 路由能拿到 db 的写法：从 ..main 导入。
     关键词必填，重复添加返回已存在的那条（不报错，前端提示即可）。
+    category 可选：空串=未分类；重复添加不覆盖原备注/分类。
     """
     from ..runtime import db
+    from ..db.conn import clean_sub_category
 
     kw = str(body.get("keyword") or "").strip()
     if not kw:
@@ -2221,11 +2241,174 @@ async def api_subs_add(body: Dict[str, Any]) -> Dict[str, Any]:
     if len(kw) > 100:
         return fail("关键词过长（最多 100 字符）")
 
+    try:
+        category = clean_sub_category(body.get("category"))
+    except ValueError as exc:
+        return _subs_bad_request(
+            str(exc), [{"field": "category", "message": str(exc)}]
+        )
+
     note = str(body.get("note") or "").strip()
-    row = db.add_sub(kw, note=note)
+    row = db.add_sub(kw, note=note, category=category)
     if not row:
         return fail("添加失败")
-    return ok({"sub": row}, f"已订阅 {kw}")
+    sub = dict(row)
+    existed = bool(sub.pop("existed", False))
+    msg = f"{kw} 已订阅过" if existed else f"已订阅 {kw}"
+    return ok({"sub": sub, "existed": existed}, msg)
+
+
+@router.post("/subs/update")
+async def api_subs_update(body: Dict[str, Any]) -> Any:
+    """更新订阅备注/分类（至少一项）。"""
+    from ..runtime import db
+    from ..db.conn import clean_sub_category
+
+    sid = str(body.get("id") or "").strip()
+    if not sid:
+        return fail("缺少订阅 id")
+
+    note = body.get("note")
+    category = body.get("category")
+    if note is None and category is None:
+        return fail("至少提供备注或分类之一")
+
+    cat: Optional[str] = None
+    if category is not None:
+        try:
+            cat = clean_sub_category(category)
+        except ValueError as exc:
+            return _subs_bad_request(
+                str(exc), [{"field": "category", "message": str(exc)}]
+            )
+
+    note_val = str(note).strip() if note is not None else None
+    row = db.update_sub(sid, note=note_val, category=cat)
+    if not row:
+        return fail("订阅不存在")
+    return ok({"sub": row}, "订阅已更新")
+
+
+@router.post("/subs/batch")
+async def api_subs_batch(body: Dict[str, Any]) -> Any:
+    """批量处理订阅：action ∈ category / auto / delete；ids 上限 500。"""
+    from ..runtime import db
+    from ..db.conn import clean_sub_category
+
+    raw_ids = body.get("ids")
+    if not isinstance(raw_ids, list):
+        return fail("缺少订阅 id 列表")
+    ids = [str(x).strip() for x in raw_ids if str(x or "").strip()]
+    if len(ids) > 500:
+        return _subs_bad_request(
+            "一次最多处理 500 条订阅",
+            [{"field": "ids", "message": "一次最多处理 500 条订阅"}],
+        )
+    if not ids:
+        return fail("缺少订阅 id 列表")
+
+    action = str(body.get("action") or "").strip()
+    if action not in ("category", "auto", "delete"):
+        return _subs_bad_request(
+            "不支持的批量操作",
+            [{"field": "action", "message": "action 仅支持 category / auto / delete"}],
+        )
+
+    cat = ""
+    auto: Optional[bool] = None
+    if action == "category":
+        try:
+            cat = clean_sub_category(body.get("category"))
+        except ValueError as exc:
+            return _subs_bad_request(
+                str(exc), [{"field": "category", "message": str(exc)}]
+            )
+    elif action == "auto":
+        if body.get("auto") is None:
+            return _subs_bad_request(
+                "缺少 auto",
+                [{"field": "auto", "message": "auto 必填（true / false）"}],
+            )
+        auto = bool(body.get("auto"))
+
+    res = db.batch_sub(ids, action, category=cat, auto=auto)
+    return ok(res, f"已处理 {res.get('affected', 0)} 条，失败 {res.get('failed', 0)} 条")
+
+
+@router.post("/subs/category/add")
+async def api_subs_category_add(body: Dict[str, Any]) -> Any:
+    """新增订阅分类。"""
+    from ..runtime import db
+    from ..db.conn import clean_sub_category
+
+    try:
+        name = clean_sub_category(body.get("name"))
+    except ValueError as exc:
+        return _subs_bad_request(
+            str(exc), [{"field": "name", "message": str(exc)}]
+        )
+    if not name:
+        return _subs_bad_request(
+            "分类名不能为空", [{"field": "name", "message": "分类名不能为空"}]
+        )
+    names = db.add_category(name)
+    return ok({"categories": names}, f"已新增分类 {name}")
+
+
+@router.post("/subs/category/rename")
+async def api_subs_category_rename(body: Dict[str, Any]) -> Any:
+    """重命名订阅分类（分类下订阅同步改名）。"""
+    from ..runtime import db
+    from ..db.conn import clean_sub_category
+
+    try:
+        old = clean_sub_category(body.get("name"))
+    except ValueError as exc:
+        return _subs_bad_request(
+            str(exc), [{"field": "name", "message": str(exc)}]
+        )
+    try:
+        new = clean_sub_category(body.get("new_name"))
+    except ValueError as exc:
+        return _subs_bad_request(
+            str(exc), [{"field": "new_name", "message": str(exc)}]
+        )
+    if not old:
+        return _subs_bad_request(
+            "原分类名不能为空", [{"field": "name", "message": "原分类名不能为空"}]
+        )
+    if not new:
+        return _subs_bad_request(
+            "新分类名不能为空",
+            [{"field": "new_name", "message": "新分类名不能为空"}],
+        )
+    try:
+        names = db.rename_category(old, new)
+    except ValueError as exc:
+        return _subs_bad_request(
+            str(exc), [{"field": "name", "message": str(exc)}]
+        )
+    return ok({"categories": names}, f"分类已改名为 {new}")
+
+
+@router.post("/subs/category/del")
+async def api_subs_category_del(body: Dict[str, Any]) -> Any:
+    """删除订阅分类（该分类下订阅保留并回到未分类）。"""
+    from ..runtime import db
+    from ..db.conn import clean_sub_category
+
+    try:
+        name = clean_sub_category(body.get("name"))
+    except ValueError as exc:
+        return _subs_bad_request(
+            str(exc), [{"field": "name", "message": str(exc)}]
+        )
+    if not name:
+        return _subs_bad_request(
+            "分类名不能为空", [{"field": "name", "message": "分类名不能为空"}]
+        )
+    names = db.delete_category(name)
+    return ok({"categories": names}, f"已删除分类 {name}")
 
 
 @router.post("/subs/del")

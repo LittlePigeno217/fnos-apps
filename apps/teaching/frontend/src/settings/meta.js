@@ -80,16 +80,6 @@ export const GROUPS = [
         label: '缓存管理',
         icon: 'slider',
       },
-      {
-        k: 'log',
-        label: '运行日志',
-        icon: 'info',
-      },
-      {
-        k: 'about',
-        label: '关于应用',
-        icon: 'info',
-      },
     ],
   },
 ]

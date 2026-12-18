@@ -348,7 +348,13 @@ export const api = {
   // ⚠️ subs 是列表；下面这些是增删改查，别混用
   logs: (limit = 2000) => req('/logs', { params: { limit } }),
   listSubs: () => req('/subs'),
-  addSub: (keyword, note = '') => req('/subs/add', { method: 'POST', body: { keyword, note } }),
+  // category 为可选；后端按 keyword 去重，返回 data.existed 表示已订阅
+  addSub: (keyword, note = '', category = '') => req('/subs/add', { method: 'POST', body: { keyword, note, category } }),
+  updateSub: (id, patch) => req('/subs/update', { method: 'POST', body: { id, ...patch } }),
+  batchSubs: (ids, action, extra = {}) => req('/subs/batch', { method: 'POST', body: { ids, action, ...extra } }),
+  addSubCategory: (name) => req('/subs/category/add', { method: 'POST', body: { name } }),
+  renameSubCategory: (name, new_name) => req('/subs/category/rename', { method: 'POST', body: { name, new_name } }),
+  delSubCategory: (name) => req('/subs/category/del', { method: 'POST', body: { name } }),
   delSub: (id) => req('/subs/del', { method: 'POST', body: { id } }),
   setSubAuto: (id, auto) => req('/subs/auto', { method: 'POST', body: { id, auto } }),
   checkSub: (id) => req('/subs/check', { method: 'POST', body: { id } }),

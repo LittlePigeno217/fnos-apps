@@ -14,6 +14,14 @@ import { dlMeta, dlDisabled } from '../dlState'
 
 const emit = defineEmits(['open'])
 
+/**
+ * 从别处（订阅卡片「搜索资源」）带过来的番号：对象 + 时间戳。
+ * 拿到就回填输入框并立刻搜一次。
+ */
+const props = defineProps({
+  searchSeed: { type: Object, default: null },
+})
+
 const keyword = ref('')
 // 搜索不再区分模式：一次同时出「番号信息」+「PT 种子」两组结果
 const searchingPt = ref(false)
@@ -110,6 +118,18 @@ async function doSearch(kw) {
     if (token === searchToken) loading.value = false // 只跟番号搜索绑定，PT 慢不阻塞主结果
   }
 }
+
+/** 外部「搜索资源」带来的番号：回填输入框并立刻搜一次（等 doSearch 定义后再挂 watch）。 */
+watch(
+  () => props.searchSeed,
+  (seed) => {
+    const kw = String(seed?.kw || '').trim()
+    if (!kw) return
+    keyword.value = kw
+    nextTick(() => doSearch(kw))
+  },
+  { immediate: true },
+)
 
 /** PT 结果行的稳定 key：优先站点+种子 id，缺字段时退回数组索引以外的字段兜底 */
 function ptKey(item, i = 0) {

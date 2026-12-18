@@ -85,9 +85,12 @@ fnos-apps/
 
 ## 功能热更发布流程（必须执行）
 
+**平时修改不更新版本号**：开发/改动过程中保持 `VERSION` 和清单版本不变，不递增。
+**到用户要求提交/推送时**再自动按仓库版本机制提升（`bump_version` 规则：patch +1，1.2.3 → 1.2.4；patch 达 9 进位 minor，永不 `.10+`）：
+
 ```bash
-# 1. 完成代码改动后，递增功能版本并生成清单（自动同步源码版本字面量）
-python3 scripts/gen_runtime_manifest.py --app <app> --bump
+# 1. 提交推送时：先写好/合并 release-notes.json 该新版本的更新说明，再显式传新版本号生成清单（同步 VERSION 与 version.py）
+python3 scripts/gen_runtime_manifest.py --app <app> <新版本号>
 # 2. 构建（可选，纯热更可不做）
 ./scripts/update.sh <app>
 # 3. 校验清单与仓库一致
@@ -100,7 +103,7 @@ git push origin main
 # 6. NAS 热更：等 CDN 传播（1-3 分钟）→ POST /apply_hotfix → 自动重启（root + appcenter-cli）
 ```
 
-注意：发布前必须 `--check` 通过。
+注意：发布前必须 `--check` 通过；`--bump` 已停用，必须用位置参数显式写版本号。
 
 ## 构建 FPK
 

@@ -54,6 +54,29 @@ def canonical_ts(value: Any) -> str:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc).replace(microsecond=0).isoformat()
 
+
+# ---------------------------------------------------------------- 订阅分类
+
+SUB_CATEGORY_KEY = "sub_categories"
+SUB_CATEGORY_MAX_LEN = 20
+
+
+def clean_sub_category(name: Any) -> str:
+    """
+    统一分类名清洗：去首尾空白，长度 1–20，禁止换行/控制字符。
+
+    空串表示未分类（不登记进分类清单）。非法时抛 ValueError。
+    """
+    s = str(name or "").strip()
+    if not s:
+        return ""
+    if len(s) > SUB_CATEGORY_MAX_LEN:
+        raise ValueError(f"分类名过长（最多 {SUB_CATEGORY_MAX_LEN} 个字符）")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in s):
+        raise ValueError("分类名不能包含换行或控制字符")
+    return s
+
+
 SCHEMA_SQL = """
 -- ========== 核心业务表 ==========
 
@@ -195,7 +218,8 @@ CREATE TABLE IF NOT EXISTS sub (
     last_hit        INTEGER DEFAULT 0,          -- 上次检查命中数
     check_count     INTEGER DEFAULT 0,          -- 累计检查次数
     new_count       INTEGER DEFAULT 0,          -- 上次检查发现的新资源数（卡片角标用）
-    note            TEXT DEFAULT ''             -- 备注
+    note            TEXT DEFAULT '',            -- 备注
+    category        TEXT NOT NULL DEFAULT ''    -- 所属分类（空串=未分类）
 );
 
 CREATE TABLE IF NOT EXISTS task (
@@ -476,6 +500,8 @@ class Database:
                 # 2026-12-14 卡片化：新资源数独立成列，别再塞 note 字符串
                 "new_count": "INTEGER DEFAULT 0",
                 "note": "TEXT DEFAULT ''",
+                # 2026-12-18 分类管理：分类名单独存列，空串=未分类
+                "category": "TEXT NOT NULL DEFAULT ''",
             },
             "actor_fav": {
                 # 老库只有 name/created_at，补上中文名和头像
@@ -771,12 +797,14 @@ class Database:
     # 订阅增删改查（2026-12-14 新增：持久化到数据库）
     # ------------------------------------------------------------------
 
-    def add_sub(self, keyword: str, note: str = "") -> Dict[str, Any]:
+    def add_sub(self, keyword: str, note: str = "", category: str = "") -> Dict[str, Any]:
         """
         新增订阅。
 
         ⚠️ 同一个关键词只允许一条，重复添加返回已存在的那条。
         用 keyword 做去重依据（id 是 uuid，无法天然去重）。
+        category 为空串表示未分类；重复添加不覆盖原备注/分类。
+        返回值带 existed 标记是否为已存在记录。
         """
         import uuid
 
@@ -784,20 +812,240 @@ class Database:
         if not kw:
             return {}
 
+        cat = clean_sub_category(category)
+
         exist = self.query_one("SELECT * FROM sub WHERE keyword = ?", (kw,))
         if exist:
-            return dict(exist)
+            row = dict(exist)
+            row["existed"] = True
+            return row
 
         now = _now()
         sid = uuid.uuid4().hex[:16]
         self.execute(
             "INSERT INTO sub (id, type, keyword, hits, last_hit, check_count, "
-            "auto_check, note, payload_json, created_at, updated_at) "
-            "VALUES (?, 'keyword', ?, 0, 0, 0, 1, ?, '', ?, ?)",
-            (sid, kw, note or "", now, now),
+            "auto_check, note, category, payload_json, created_at, updated_at) "
+            "VALUES (?, 'keyword', ?, 0, 0, 0, 1, ?, ?, '', ?, ?)",
+            (sid, kw, note or "", cat, now, now),
+        )
+        if cat:
+            self.add_category(cat)
+        row = self.query_one("SELECT * FROM sub WHERE id = ?", (sid,))
+        out = dict(row) if row else {}
+        out["existed"] = False
+        return out
+
+    def update_sub(
+        self,
+        sub_id: str,
+        note: Optional[str] = None,
+        category: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """更新订阅的备注/分类（至少给一项）；返回更新后的行，找不到返回 None。"""
+        sid = str(sub_id or "").strip()
+        if not sid:
+            return None
+        if note is None and category is None:
+            raise ValueError("至少提供 note 或 category 之一")
+
+        exist = self.query_one("SELECT * FROM sub WHERE id = ?", (sid,))
+        if not exist:
+            return None
+
+        sets: List[str] = []
+        params: List[Any] = []
+        if note is not None:
+            sets.append("note = ?")
+            params.append(str(note or ""))
+        if category is not None:
+            cat = clean_sub_category(category)
+            sets.append("category = ?")
+            params.append(cat)
+            if cat:
+                self.add_category(cat)
+        sets.append("updated_at = ?")
+        params.append(_now())
+        params.append(sid)
+        self.execute(
+            f"UPDATE sub SET {', '.join(sets)} WHERE id = ?", tuple(params)
         )
         row = self.query_one("SELECT * FROM sub WHERE id = ?", (sid,))
-        return dict(row) if row else {}
+        return dict(row) if row else None
+
+    def batch_sub(
+        self,
+        ids: List[str],
+        action: str,
+        category: str = "",
+        auto: Optional[bool] = None,
+    ) -> Dict[str, int]:
+        """
+        批量改订阅：action ∈ category / auto / delete。
+
+        逐条处理，单条失败不整体回滚；返回 {"affected": n, "failed": m}。
+        """
+        act = str(action or "").strip()
+        if act not in ("category", "auto", "delete"):
+            raise ValueError("不支持的批量操作")
+        if act == "auto" and auto is None:
+            raise ValueError("缺少 auto")
+
+        id_list = [str(x).strip() for x in (ids or []) if str(x or "").strip()]
+        affected = 0
+        failed = 0
+
+        if act == "category":
+            cat = clean_sub_category(category)
+            if cat:
+                self.add_category(cat)
+            for sid in id_list:
+                try:
+                    with self.conn() as c:
+                        cur = c.execute(
+                            "UPDATE sub SET category = ?, updated_at = ? WHERE id = ?",
+                            (cat, _now(), sid),
+                        )
+                        n = cur.rowcount
+                    if n:
+                        affected += 1
+                    else:
+                        failed += 1
+                except Exception:
+                    failed += 1
+            return {"affected": affected, "failed": failed}
+
+        if act == "auto":
+            flag = 1 if auto else 0
+            for sid in id_list:
+                try:
+                    with self.conn() as c:
+                        cur = c.execute(
+                            "UPDATE sub SET auto_check = ?, updated_at = ? WHERE id = ?",
+                            (flag, _now(), sid),
+                        )
+                        n = cur.rowcount
+                    if n:
+                        affected += 1
+                    else:
+                        failed += 1
+                except Exception:
+                    failed += 1
+            return {"affected": affected, "failed": failed}
+
+        for sid in id_list:
+            try:
+                with self.conn() as c:
+                    cur = c.execute("DELETE FROM sub WHERE id = ?", (sid,))
+                    n = cur.rowcount
+                if n:
+                    affected += 1
+                else:
+                    failed += 1
+            except Exception:
+                failed += 1
+        return {"affected": affected, "failed": failed}
+
+    # ------------------------------------------------------------------
+    # 订阅分类清单（kv: sub_categories = 有序分类名 JSON 数组）
+    # ------------------------------------------------------------------
+
+    def _save_categories(self, names: List[str]) -> None:
+        """写回分类清单（kv）。"""
+        with self.conn() as c:
+            self._save_categories_conn(c, names)
+
+    def _save_categories_conn(self, c: sqlite3.Connection, names: List[str]) -> None:
+        import json
+
+        val = json.dumps(names, ensure_ascii=False)
+        c.execute(
+            "INSERT INTO kv(key, val, expires_at) VALUES(?,?,?) "
+            "ON CONFLICT(key) DO UPDATE SET val=excluded.val, expires_at=excluded.expires_at",
+            (SUB_CATEGORY_KEY, val, ""),
+        )
+
+    def get_categories(self) -> List[str]:
+        """分类清单（有序）。自愈：sub 表里出现但清单缺失的分类按序补回。"""
+        raw = self.kv_get(SUB_CATEGORY_KEY, [])
+        names: List[str] = []
+        if isinstance(raw, list):
+            for item in raw:
+                s = str(item or "").strip()
+                if s and s not in names:
+                    names.append(s)
+
+        # 自愈：把 sub 表里出现但清单里没有的分类补进去
+        try:
+            rows = self.query(
+                "SELECT DISTINCT category FROM sub "
+                "WHERE category IS NOT NULL AND category != '' ORDER BY category"
+            )
+        except Exception:
+            rows = []
+        changed = False
+        for r in rows:
+            cat = str(r.get("category") or "").strip()
+            if cat and cat not in names:
+                names.append(cat)
+                changed = True
+        if changed:
+            try:
+                self._save_categories(names)
+            except Exception:
+                pass
+        return names
+
+    def add_category(self, name: str) -> List[str]:
+        """新增分类（空名抛 ValueError，已存在不重复）。返回最新清单。"""
+        cat = clean_sub_category(name)
+        if not cat:
+            raise ValueError("分类名不能为空")
+        names = self.get_categories()
+        if cat not in names:
+            names.append(cat)
+            self._save_categories(names)
+        return names
+
+    def rename_category(self, old: str, new: str) -> List[str]:
+        """重命名分类：同事务更新清单与 sub.category；重名/空名抛 ValueError。"""
+        old_name = clean_sub_category(old)
+        new_name = clean_sub_category(new)
+        if not old_name:
+            raise ValueError("原分类名不能为空")
+        if not new_name:
+            raise ValueError("新分类名不能为空")
+        if old_name == new_name:
+            return self.get_categories()
+
+        names = self.get_categories()
+        if old_name not in names:
+            raise ValueError("分类不存在")
+        if new_name in names:
+            raise ValueError("分类已存在")
+
+        updated = [new_name if n == old_name else n for n in names]
+        with self.conn() as c:
+            self._save_categories_conn(c, updated)
+            c.execute(
+                "UPDATE sub SET category = ?, updated_at = ? WHERE category = ?",
+                (new_name, _now(), old_name),
+            )
+        return updated
+
+    def delete_category(self, name: str) -> List[str]:
+        """删除分类：同事务从清单移除，并把该分类订阅的 category 置空（订阅保留）。"""
+        cat = clean_sub_category(name)
+        if not cat:
+            raise ValueError("分类名不能为空")
+
+        names = [n for n in self.get_categories() if n != cat]
+        with self.conn() as c:
+            self._save_categories_conn(c, names)
+            c.execute(
+                "UPDATE sub SET category = '', updated_at = ? WHERE category = ?",
+                (_now(), cat),
+            )
+        return names
 
     def del_sub(self, sub_id: str) -> bool:
         """删除订阅。按 id 删，不按 keyword（避免误删同名）。"""

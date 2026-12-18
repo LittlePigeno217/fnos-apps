@@ -19,6 +19,7 @@ import { api, imgUrl } from '../api'
 import { pushBackLayer, popBackLayer, useBackLayer } from '../composables/mobileBack'
 import { toast } from '../store'
 import Sheet from '../components/Sheet.vue'
+import PickDialog from '../components/PickDialog.vue'
 
 // ---------------- 收藏列表 ----------------
 const favs = ref([])
@@ -373,6 +374,123 @@ function openFilm(m) {
   if (m.actor) seed.actor = m.actor
   emit('open', { number: m.number, id: m.id || '', seed })
 }
+
+/* ---------------- 作品卡片悬浮操作：下载 / 订阅 ---------------- */
+
+const pickOpen = ref(false)
+const pickGroup = ref(null)
+const pickRowState = ref({})
+const pickBusy = ref(false)
+const subBusy = ref(false)
+
+function torrentKey(t) {
+  if (t?.site_id || t?.torrent_id || t?.download_url) {
+    return `pt:${t.site_id || ''}:${t.torrent_id || t.download_url || ''}`
+  }
+  return `bt:${t?.hash || t?.magnet || t?.title || ''}`
+}
+
+/** 下载：和发现/广场页一样，按番号找 BT/PT 种子，弹层让用户挑一个再推送。 */
+async function downloadWork(m) {
+  const num = String(m?.number || '').trim()
+  if (!num || pickBusy.value) return
+  pickBusy.value = true
+  try {
+    const [pt, bt, magnet] = await Promise.allSettled([
+      api.detailPt(num),
+      api.detailBt(num),
+      api.detail(num, '', true),
+    ])
+    const found = new Map()
+    const add = (t) => {
+      const k = torrentKey(t || {})
+      if (k && !found.has(k)) found.set(k, t)
+    }
+    for (const t of (pt.value?.items || [])) add({ ...t, _kind: 'pt' })
+    for (const t of (bt.value?.items || [])) add({ ...t, _kind: 'bt' })
+    const magnets = magnet.value?.data?.magnets || magnet.value?.magnets || []
+    for (const x of magnets) {
+      add({
+        _kind: 'bt',
+        hash: x.hash || '',
+        magnet: x.magnet || x.link || '',
+        size: (Number(x.size_mb) || 0) * 1024 ** 2,
+        has_sub: !!x.cnsub,
+        hd: !!x.hd,
+        resolution: x.resolution || (x.hd ? 'hd' : ''),
+        site_name: x.source || '磁力',
+        seeders: x.seeders ?? 0,
+        title: x.name || num,
+      })
+    }
+    if (!found.size) {
+      toast(`${num} 暂时没找到可下载资源`, 'warn', 3200)
+      return
+    }
+    pickGroup.value = { number: num, title: m.title || num, torrents: [...found.values()] }
+    pickRowState.value = {}
+    pickOpen.value = true
+  } catch (e) {
+    toast(e.message || '查找资源失败', 'err', 4000)
+  } finally {
+    pickBusy.value = false
+  }
+}
+
+async function onPickDownload(t, group) {
+  const k = torrentKey(t)
+  if (!k || pickRowState.value[k]) return
+  pickRowState.value = { ...pickRowState.value, [k]: 'busy' }
+  const num = group?.number || ''
+  try {
+    let r
+    if (t?.magnet) {
+      r = await api.magnetDownload({
+        magnet: t.magnet,
+        hash: t.hash || '',
+        title: t.title || num,
+        number: num,
+        size_mb: Math.round((Number(t.size) || 0) / 1024 ** 2),
+      })
+    } else {
+      r = await api.ptSquareDownload({
+        site_id: t.site_id,
+        torrent_id: t.download_url || t.torrent_id,
+        title: t.title || '',
+        number: num,
+        size: t.size || 0,
+      })
+    }
+    pickRowState.value = { ...pickRowState.value, [k]: 'done' }
+    toast(r?.message || `已推送：${num}`, 'ok')
+  } catch (e) {
+    const next = { ...pickRowState.value }
+    delete next[k]
+    pickRowState.value = next
+    toast(e.message || '推送失败', 'err', 4000)
+  }
+}
+
+/** 订阅：把这个番号加入订阅，不自动下载。 */
+async function subscribeWork(m) {
+  const num = String(m?.number || '').trim()
+  if (!num || subBusy.value) return
+  subBusy.value = true
+  try {
+    const r = await api.addSub(num)
+    const sub = r?.sub || r || {}
+    toast(`已订阅 ${num}`, 'ok')
+    if (sub?.id) {
+      api.checkSub(sub.id)
+        .then(() => toast(`${num} 已加入订阅`, 'ok'))
+        .catch(() => {})
+    }
+  } catch (e) {
+    toast(e.message || '订阅失败', 'err', 4000)
+  } finally {
+    subBusy.value = false
+  }
+}
 </script>
 
 <template>
@@ -439,38 +557,80 @@ function openFilm(m) {
         <p class="empty-desc">javdb 上没有这位演员的作品，或站点暂时不可达。</p>
       </div>
       <div v-else class="works archive-grid">
-        <button
+        <div
           v-for="(m, i) in works"
           :key="m.number || m.id"
-          class="work"
-          type="button"
-          @click="openFilm(m)"
+          class="work poster-card has-acts"
         >
-          <span class="wk-cover">
-            <img
-              v-if="(m.cover || m.cover_url) && !brokenWorks[m.number || m.id]"
-              :src="imgUrl(m.cover || m.cover_url)"
-              :alt="m.number"
-              :loading="i < 6 ? 'eager' : 'lazy'"
-              :fetchpriority="i === 0 ? 'high' : null"
-              decoding="async"
-              referrerpolicy="no-referrer"
-              @error="onWorkError(m)"
-            />
-            <span v-else class="wk-ph">{{ (m.number || '?').slice(0, 3) }}</span>
+          <button
+            class="wk-hit"
+            type="button"
+            :aria-label="'查看 ' + m.number + ' 详情'"
+            @click="openFilm(m)"
+          >
+            <span class="wk-cover poster-cover">
+              <img
+                v-if="(m.cover || m.cover_url) && !brokenWorks[m.number || m.id]"
+                :src="imgUrl(m.cover || m.cover_url)"
+                :alt="m.number"
+                :loading="i < 6 ? 'eager' : 'lazy'"
+                :fetchpriority="i === 0 ? 'high' : null"
+                decoding="async"
+                referrerpolicy="no-referrer"
+                @error="onWorkError(m)"
+              />
+              <span v-else class="poster-ph">{{ (m.number || '?').slice(0, 3) }}</span>
 
-            <span v-if="m.cnsub" class="wk-badge">中字</span>
+              <span v-if="m.cnsub" class="poster-badges">
+                <span class="badge badge-cnsub">中字</span>
+              </span>
 
-            <span class="wk-foot">
-              <span class="wk-title clamp-2">{{ m.title || m.number }}</span>
-              <span class="wk-num-row">
-                <span class="wk-num">{{ m.number }}</span>
-                <span v-if="m.date" class="wk-date">{{ m.date }}</span>
+              <span class="poster-overlay">
+                <span class="poster-title clamp-2">{{ m.title || m.number }}</span>
+                <span class="poster-num-row">
+                  <span class="poster-num">{{ m.number }}</span>
+                  <span v-if="m.date" class="poster-sub wk-date">{{ m.date }}</span>
+                </span>
               </span>
             </span>
-            </span>
+          </button>
+
+          <!-- 悬浮操作：下载（弹资源选择） / 订阅 -->
+          <span class="poster-acts">
+            <button
+              class="poster-act"
+              type="button"
+              title="下载"
+              :aria-label="'下载 ' + m.number"
+              @click.stop="downloadWork(m)"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke-linecap="round" stroke-linejoin="round" />
+                <path d="M4 17v3h16v-3" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
             </button>
-            </div>
+            <button
+              class="poster-act"
+              type="button"
+              title="订阅"
+              :aria-label="'订阅 ' + m.number"
+              @click.stop="subscribeWork(m)"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M7 4h10v16l-5-3.2L7 20V4z" stroke-linejoin="round" />
+                <path d="M12 8v6m-3-3h6" stroke-linecap="round" />
+              </svg>
+            </button>
+          </span>
+        </div>
+      </div>
+
+      <PickDialog
+        v-model="pickOpen"
+        :group="pickGroup"
+        :row-state="pickRowState"
+        @download="onPickDownload"
+      />
 
       <button v-if="worksHasMore" class="btn btn-ghost av-more" type="button" :disabled="worksLoading" @click="loadMore">
         <span v-if="worksLoading" class="spinner spinner-sm" />
@@ -915,100 +1075,38 @@ function openFilm(m) {
 .works {
   /* 列数断点见 app.css .archive-grid */
 }
+/* 卡片/封面/占位/浮层外观由 poster.css 提供，这里只保留按钮与日期字体 */
 .work {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
   padding: 0;
   min-height: 0;
   text-align: left;
-  border: 1px solid var(--bd);
-  border-radius: var(--r-m);
-  background: var(--bg-2);
-  overflow: hidden;
 }
 .work:active {
   border-color: var(--verd);
 }
-.wk-cover {
-  position: relative;
-  display: block;
-  width: 100%;
-  aspect-ratio: 377 / 538;
-  overflow: hidden;
-  background: var(--bg-3);
-}
-.wk-cover img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  /* 贴右：取封套展开图的右半边（封面） */
-  object-position: 100% 50%;
-  display: block;
-}
-.wk-ph {
+/* 整卡点击层：卡片改成 div 后，点击层单独做按钮，下载/订阅键才能同级摆放 */
+.wk-hit {
   position: absolute;
   inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--font-code);
-  font-size: var(--fs-caption1);
-  color: var(--tx-4);
+  z-index: 2;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
-.wk-badge {
-  position: absolute;
-  top: 5px;
-  left: 5px;
-  padding: 1px 5px;
-  font-size: var(--fs-caption2);
-  font-weight: 600;
-  border-radius: var(--r-s);
-  background: var(--verd);
-  color: var(--ink);
-}
-.wk-foot {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  padding: 24px 7px 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  background: linear-gradient(to top, rgba(6, 8, 10, 0.94) 30%, transparent);
-}
-/* 融合式标题：白字压在海报渐变上（与广场/发现海报同语言） */
-.wk-foot .wk-title {
-  font-size: var(--fs-caption1);
-  line-height: 1.35;
-  color: #fff;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
-}
-.wk-num-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+/* 右下角悬浮键给番号/日期让位 */
+.work.has-acts .poster-overlay {
+  padding-right: 62px;
 }
 .wk-date {
   font-family: var(--font-code);
-  font-size: var(--fs-caption2);
-  color: rgba(255, 255, 255, 0.75);
   font-variant-numeric: tabular-nums;
-}
-.wk-num {
-  font-family: var(--font-code);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--fs-caption1);
-  font-weight: 600;
-  color: #fff;
-  letter-spacing: 0.02em;
-}
-.wk-title {
-  font-size: var(--fs-caption1);
-  line-height: 1.4;
-  color: var(--tx-2);
 }
 
 .av-more {

@@ -8,6 +8,7 @@ M-Team（馒头）与 Rousi（肉丝）站点客户端。
 
 import json
 import logging
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -238,9 +239,65 @@ def _request(
         # HTML 错误页去掉标签，只留有用信息
         if "<html" in detail.lower():
             detail = "HTML 错误页（非 JSON 响应）"
+        # 5xx 网关错误（Cloudflare 等）的响应体是一大段 JSON/HTML，对用户没意义，
+        # 只说清「站点暂时不可用」就好，状态码保留给排查
+        elif e.code >= 500:
+            detail = "站点暂时不可用"
         return None, f"HTTP {e.code} {detail}".strip()
     except Exception as e:
         return None, f"{type(e).__name__}: {e}"
+
+
+#: 可以自动重试的瞬时错误特征（5xx 网关错误 / 超时 / 连接被重置）
+_TRANSIENT_HINTS = (
+    "http 500", "http 502", "http 503", "http 504",
+    "timed out", "timeout", "connection reset", "connection aborted",
+    "remote end closed", "temporarily", "bad gateway",
+)
+
+
+def _is_transient(err: str) -> bool:
+    """判断这次失败是不是站点临时抖动（值得重试）。
+
+    403 / 302 这类是配置或用错域名，重试只会重复失败，直接不重试。
+    """
+    low = str(err or "").lower()
+    if "403" in low or "forbidden" in low or "重定向" in low or "redirect" in low:
+        return False
+    return any(h in low for h in _TRANSIENT_HINTS)
+
+
+def _request_retry(
+    method: str,
+    url: str,
+    headers: Dict[str, str],
+    payload: Optional[Dict[str, Any]] = None,
+    params: Optional[Dict[str, Any]] = None,
+    timeout: int = 40,
+    proxy: str = "",
+    attempts: int = 3,
+    backoff: float = 0.8,
+) -> Tuple[Optional[Dict[str, Any]], str]:
+    """带重试的 _request：馒头偶发 Cloudflare 502/503/504 时自动再试。
+
+    只对瞬时错误重试；403/302 这类配置错误直接返回，不浪费时间。
+    第 n 次失败后等 backoff * n 秒再试（0.8s、1.6s）。
+    """
+    data = None
+    err = ""
+    total = max(1, int(attempts or 1))
+    for i in range(total):
+        data, err = _request(
+            method, url, headers,
+            payload=payload, params=params, timeout=timeout, proxy=proxy,
+        )
+        if data is not None:
+            return data, ""
+        if i >= total - 1 or not _is_transient(err):
+            break
+        logger.info(f"请求失败（{err}），{backoff * (i + 1):.1f}s 后重试 {i + 2}/{total}")
+        time.sleep(max(0.0, float(backoff) * (i + 1)))
+    return None, err
 
 
 # ---------------------------------------------------------------------------
@@ -353,7 +410,7 @@ def search_mteam(
     }
 
     # 成人区
-    payload, err = _request(
+    payload, err = _request_retry(
         "POST", url, headers,
         payload=mteam_search_payload(keyword, "adult", page),
         proxy=proxy,
@@ -371,7 +428,7 @@ def search_mteam(
         return rows, f"{name} 成人区命中 {len(rows)} 条"
 
     # 常规区兜底
-    payload2, err2 = _request(
+    payload2, err2 = _request_retry(
         "POST", url, headers,
         payload=mteam_search_payload(keyword, None, page),
         proxy=proxy,
@@ -398,7 +455,7 @@ def mteam_dl_token(
     if not apikey:
         return "", "未配置 API Key"
     host = mteam_api_host(site)
-    data, err = _request(
+    data, err = _request_retry(
         "POST",
         f"https://{host}/api/torrent/genDlToken",
         {

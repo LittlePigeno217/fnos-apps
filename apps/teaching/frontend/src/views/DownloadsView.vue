@@ -327,8 +327,8 @@ function fmtSize(b) {
     </div>
 
     <ul v-else class="dl-grid archive-grid">
-      <li v-for="(it, i) in filtered" :key="it.key || it.hash" class="dl-card">
-        <div class="card-poster">
+      <li v-for="(it, i) in filtered" :key="it.key || it.hash" class="dl-card poster-card">
+        <div class="card-poster poster-cover">
           <img
             v-if="it.thumb && !imgFailed[it.key || it.hash]"
             :src="imgUrl(it.thumb)"
@@ -344,12 +344,12 @@ function fmtSize(b) {
           </div>
 
           <!-- 状态徽标：左上角，与广场角标同语言 -->
-          <span class="card-state" :class="stateClass(normalizeState(it))">
+          <span class="badge card-state" :class="stateClass(normalizeState(it))">
             {{ stateLabel(normalizeState(it)) }}
           </span>
 
           <!-- 底部信息浮层：与广场海报同款（渐变底 + 白字），信息全叠在海报上 -->
-          <div class="card-overlay">
+          <div class="poster-overlay">
             <div v-if="showProgress(it)" class="card-prog">
               <div class="prog-track">
                 <div
@@ -361,11 +361,11 @@ function fmtSize(b) {
               <span class="prog-text">{{ pct(it) }}%</span>
             </div>
 
-            <p class="card-num">{{ it.number || '—' }}</p>
-            <p class="card-title clamp-2">{{ it.title }}</p>
+            <p class="poster-num">{{ it.number || '—' }}</p>
+            <p class="poster-title clamp-2">{{ it.title }}</p>
 
-            <div class="card-foot">
-              <span class="card-meta">
+            <div class="poster-foot">
+              <span class="poster-spec card-meta">
                 <span class="mono">{{ fmtSize(it.size) }}</span>
                 <span v-if="it.downloader" class="card-src">{{ it.downloader }}</span>
               </span>
@@ -530,55 +530,14 @@ function fmtSize(b) {
   margin: 0;
 }
 
-.dl-card {
-  min-width: 0;
-  border-radius: var(--r-m);
-  overflow: hidden;
-  background: var(--bg-2);
-  border: 1px solid var(--bd);
-}
+/* 卡片/封面标准外观由 poster.css 的 poster-card / poster-cover 提供 */
 
-/* 封面：377/538 竖版 + 贴右裁切（同广场 .pt-cover） */
-.card-poster {
-  position: relative;
-  aspect-ratio: 377 / 538;
-  background: var(--bg-3);
-  overflow: hidden;
-  display: block;
-}
-
-.card-poster img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: 100% 50%;
-  display: block;
-}
-
-.poster-ph {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--font-code);
-  font-size: 24px;
-  font-weight: 700;
-  color: var(--tx-4);
-  letter-spacing: 1px;
-}
-
-/* 状态徽标：左上角，与广场角标同语言（玻璃深底 + 小字） */
+/* 状态徽标：几何与字号走全局 .badge，这里只保留定位与深色玻璃底 */
 .card-state {
   position: absolute;
   top: 5px;
   left: 5px;
   z-index: 2;
-  padding: 1px 4px;
-  font-size: var(--fs-caption2);
-  font-weight: 600;
-  line-height: 1.5;
-  border-radius: var(--r-s);
   background: rgba(6, 8, 10, 0.72);
   color: #fff;
 }
@@ -590,26 +549,7 @@ function fmtSize(b) {
 .st-gone,
 .st-idle { color: rgba(255, 255, 255, 0.82); }
 
-/* 底部信息浮层：与广场 .pt-overlay 同款渐变 + 白字 */
-.card-overlay {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 1;
-  padding: 20px 6px 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  background: linear-gradient(
-    to top,
-    rgba(4, 5, 7, 0.94) 0%,
-    rgba(4, 5, 7, 0.78) 42%,
-    transparent 100%
-  );
-}
-
-/* 进度条：浮层最上方 */
+/* 底部浮层标准外观走 .poster-overlay，这里只保留进度条与操作区排版 */
 .card-prog {
   display: flex;
   align-items: center;
@@ -640,31 +580,8 @@ function fmtSize(b) {
   color: #fff;
 }
 
-/* 番号：白字压在海报上（与广场 .pt-num 同语言） */
-.card-num {
-  font-family: var(--font-code);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--fs-caption1);
-  font-weight: 700;
-  color: #fff;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.card-title {
-  font-size: var(--fs-caption2);
-  line-height: 1.4;
-  color: rgba(255, 255, 255, 0.82);
-}
-
-/* 浮层末行：规格 + 操作键（与广场 .pt-foot-row 同型） */
-.card-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+/* 浮层末行：规格 + 操作键（几何走标准 .poster-foot） */
+.poster-foot {
   margin-top: 3px;
 }
 .card-meta {
@@ -672,11 +589,6 @@ function fmtSize(b) {
   align-items: center;
   gap: 4px;
   min-width: 0;
-  font-size: var(--fs-caption2);
-  color: rgba(255, 255, 255, 0.88);
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 .card-src {
   padding: 0 4px;
@@ -704,6 +616,7 @@ function fmtSize(b) {
   border-radius: var(--r-s);
   background: rgba(0, 0, 0, 0.18);
   color: rgba(255, 255, 255, 0.75);
+  pointer-events: auto;
   cursor: pointer;
 }
 .act:hover {

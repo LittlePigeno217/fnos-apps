@@ -1,0 +1,249 @@
+/* 统一海报卡标准样式（唯一来源） */
+.poster-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-m);
+  background: var(--bg-2);
+  overflow: hidden;
+  box-shadow: var(--sh-1);
+}
+.poster-cover {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 377 / 538;
+  overflow: hidden;
+  background: var(--bg-3);
+}
+.poster-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 100% 50%;
+  display: block;
+}
+.poster-ph {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 30px 10px 60px;
+  text-align: center;
+  font-family: var(--font-code);
+  font-size: var(--fs-caption1);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--tx-4);
+  word-break: break-all;
+}
+.poster-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 2px;
+  padding: 20px 6px 6px;
+  pointer-events: none;
+}
+.poster-overlay::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 96px;
+  background: linear-gradient(to top, rgba(4, 5, 7, 0.94) 0%, rgba(4, 5, 7, 0.78) 42%, transparent 100%);
+  pointer-events: none;
+}
+.poster-num-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.poster-num {
+  position: relative;
+  font-family: var(--font-code);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-caption1);
+  font-weight: 700;
+  line-height: 1.3;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.poster-title {
+  position: relative;
+  font-size: var(--fs-caption1);
+  line-height: 1.35;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+.poster-sub {
+  position: relative;
+  display: block;
+  font-size: var(--fs-caption2);
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.82);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.poster-foot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.poster-spec {
+  font-family: var(--font-code);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-caption2);
+  color: rgba(255, 255, 255, 0.9);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.poster-badges {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  right: 5px;
+  z-index: 3;
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 3px;
+  pointer-events: none;
+}
+.poster-new {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  z-index: 3;
+}
+/* 订阅页封面必须保留 <span class="pt-cover">（测试断言），用组合选择器套标准 */
+.poster-card .pt-cover {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 377 / 538;
+  overflow: hidden;
+  background: var(--bg-3);
+}
+.poster-card .pt-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 100% 50%;
+  display: block;
+}
+
+/* ---------- 标题固定占两行高度 ----------
+   同一行里有的标题 1 行、有的 2 行时，下方番号/规格行会错位；
+   给 clamp-2 标题预留两行高度，底部信息行就能横向对齐。 */
+.poster-title.clamp-2 {
+  min-height: calc(var(--fs-caption1) * 1.35 * 2);
+}
+
+/* ---------- 底部动作按钮：下载（全站统一） / 悬浮操作（订阅页） ----------
+   统一放在卡片右下角，与底部浮层同款深色玻璃键；
+   有鼠标的设备默认隐藏，鼠标悬停在该作品上（或键盘聚焦）才浮现；
+   触屏设备没有 hover，始终保持可见。 */
+.poster-dl,
+.poster-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  min-height: 0; /* 全局 button 会带 44px min-height，这里按视觉尺寸收紧 */
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: var(--r-s);
+  background: rgba(0, 0, 0, 0.18);
+  color: rgba(255, 255, 255, 0.7);
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: opacity var(--t-fast), border-color var(--t-fast), color var(--t-fast), background var(--t-fast);
+}
+.poster-dl {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  z-index: 4;
+}
+.poster-dl:hover,
+.poster-act:hover {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.5);
+  background: rgba(0, 0, 0, 0.32);
+}
+.poster-dl svg,
+.poster-act svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+.poster-dl:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+/* 下载状态色：只给图标一点状态色，底色保持深色玻璃 */
+.poster-dl.tone-ok { color: rgba(150, 220, 170, 0.9); }
+.poster-dl.tone-warn { color: rgba(240, 190, 110, 0.9); }
+.poster-dl.tone-busy { color: rgba(150, 210, 240, 0.9); }
+.poster-dl.tone-muted { color: rgba(255, 255, 255, 0.45); }
+
+/* 一组悬浮操作按钮（订阅页：搜索资源 / 取消订阅） */
+.poster-acts {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  z-index: 4;
+  display: flex;
+  gap: 4px;
+}
+
+/* 有下载按钮 / 操作按钮时，底部浮层右侧给按钮让位，避免压住番号或规格 */
+.poster-card.has-dl .poster-overlay { padding-right: 36px; }
+.poster-card.has-acts .poster-foot { padding-right: 62px; }
+
+/* 鼠标悬停才浮现（触屏设备无 hover，始终显示） */
+@media (hover: hover) and (pointer: fine) {
+  .poster-dl,
+  .poster-acts { opacity: 0; }
+  .poster-card:hover .poster-dl,
+  .poster-card:hover .poster-acts,
+  .poster-card:focus-within .poster-dl,
+  .poster-card:focus-within .poster-acts { opacity: 1; }
+  .poster-dl:focus-visible,
+  .poster-act:focus-visible { opacity: 1; }
+  .poster-dl:disabled { opacity: 0.4; }
+}
+
+/* 触屏：视觉尺寸不变，用 ::after 撑到最小可点尺寸 */
+@media (pointer: coarse) {
+  .poster-dl::after,
+  .poster-act::after {
+    content: "";
+    position: absolute;
+    inset: -10px;
+  }
+}
+.poster-act {
+  position: relative;
+}

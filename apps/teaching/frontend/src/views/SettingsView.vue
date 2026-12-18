@@ -75,10 +75,6 @@ export function usePanelSummary() {
           : '未配置',
 
       cache: '可用',
-
-      log: '最多 2000 条',
-
-      about: store.version ? `v${store.version}` : '',
     }
   })
 
@@ -123,7 +119,6 @@ export function usePanelSummary() {
       general: javdbBanned ? 'warn' : javdbOk ? 'ok' : 'idle',
       translate: translateOk ? 'ok' : translateOn ? 'warn' : 'idle',
       cache: 'ok',
-      about: store.version ? 'ok' : 'idle',
     }
   })
 

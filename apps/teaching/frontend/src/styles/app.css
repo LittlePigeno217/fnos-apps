@@ -453,6 +453,9 @@ img {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  /* 始终预留滚动条位置：有的页面长有滚动条、有的短没有，
+     不预留的话切 Tab 时整页内容会横向抖 15px，各页海报列就对不齐。 */
+  scrollbar-gutter: stable;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;
   /* 关闭 scroll anchoring：PtSquareView 自己接管插入时的位置补偿 */

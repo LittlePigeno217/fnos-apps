@@ -945,7 +945,8 @@ def _do_fetch(
             except Exception as e:
                 messages.append(f"{sname}: {type(e).__name__}: {str(e)[:60]}")
                 return
-            messages.append(f"{sname}: {r.get('note') or '—'}")
+            note = str(r.get("note") or "—")
+            messages.append(note if note.startswith(sname) else f"{sname}: {note}")
             nonlocal has_more_any
             if r.get("has_more"):
                 has_more_any = True
@@ -979,7 +980,17 @@ def _do_fetch(
             "has_more": False,
             "messages": messages or ["各站都没有返回数据"],
         }
-        _cache_set(ck, out, ttl=60)  # 空结果只缓存 1 分钟
+        # ⚠️ 站点暂时打不开（比如馒头偶发 Cloudflare 502）时，绝不能把上一轮
+        #    抓到的好数据顶掉：原来这里直接缓存一个 0 条的结果，用户就只能
+        #    看到「0 部 / 暂无最新发布」。现在宽限期内有旧数据就继续返回旧
+        #    数据（叠加这次的失败消息），等下次刷新成功再换成新的。
+        stale = _cache_get(ck, allow_stale=True)
+        if isinstance(stale, dict) and (stale.get("items") or []):
+            out = dict(stale)
+            out["stale"] = True
+            out["messages"] = list(messages) + list(stale.get("messages") or [])
+            return out
+        _cache_set(ck, out, ttl=60)  # 没有旧数据可退回时才缓存 1 分钟
         return out
 
     # 打分规则
