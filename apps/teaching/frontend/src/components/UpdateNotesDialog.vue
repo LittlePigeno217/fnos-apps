@@ -481,7 +481,7 @@ onUnmounted(() => {
 
 .un-panel {
   width: 100%;
-  max-width: 400px;
+  max-width: min(560px, calc(100vw - 48px));
   max-height: 86dvh;
   display: flex;
   flex-direction: column;
