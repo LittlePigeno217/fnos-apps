@@ -18,8 +18,14 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 # 数据库
 DB_PATH = str(DATA_DIR / "teaching.db")
 
-# 图片缓存
-IMAGE_DIR = DATA_DIR / "images"
+from .services.cache import image_root as _image_root
+
+# 图片缓存跟随应用内设置的缓存目录（runtime 启动时会再按规则刷新一次）。
+# 测试环境没设任何数据目录环境变量时，沿用 BASE_DIR/data 避免误写 /app/data。
+if os.environ.get("CACHE_ROOT") or os.environ.get("TEACHING_DATA_DIR") or os.environ.get("DATA_DIR"):
+    IMAGE_DIR = _image_root()
+else:
+    IMAGE_DIR = DATA_DIR / "images"
 IMAGE_DIR.mkdir(parents=True, exist_ok=True)
 
 # 认证 token（服务自己的登录）

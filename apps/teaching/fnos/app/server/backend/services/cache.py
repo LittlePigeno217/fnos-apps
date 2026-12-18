@@ -83,6 +83,8 @@ def default_root() -> Path:
 _LEGACY_ROOTS = (Path("/cache"), Path("/app/cache"))
 #: 旧布局里散在 DATA_DIR 的缓存分区（一次性迁移来源）
 _LEGACY_SUBDIRS = ("meta", "cache", "detailcache")
+#: 缓存根下的规范分区（换目录时整组一起搬）
+CACHE_SUBDIR_NAMES = ("images", "detailcache", "meta")
 
 #: 目录迁移状态（保存新目录时后台搬迁用）：{"running": bool, "from": str, "to": str, "moved": int, "error": str}
 _migrate_state: dict = {"running": False, "from": "", "to": "", "moved": 0, "error": ""}
@@ -129,24 +131,40 @@ def migrate_legacy_subdirs() -> int:
     return moved
 
 
-def migrate_images(src: Path, dst: Path) -> int:
-    """把 src/images 里的内容搬到 dst/images（同名文件保守跳过）。
+def migrate_subdirs(src: Path, dst: Path, names=CACHE_SUBDIR_NAMES) -> int:
+    """把 src 下的缓存分区整组搬到 dst（同名项保守跳过，不覆盖）。
 
-    返回搬迁项数；失败抛异常由调用方记录。
+    用于「换缓存目录」：images / detailcache / meta 一起走，不能只搬 images，
+    否则详情缓存还留在旧目录，新目录看起来是空的。源目录在目标目录内部时
+    整组跳过，避免把缓存根搬进自己的子目录。
     """
-    s = src / "images"
-    d = dst / "images"
-    if not s.is_dir() or not any(s.iterdir()):
+    s = src.resolve()
+    d = dst.resolve()
+    if s == d or d in s.parents:
         return 0
-    d.mkdir(parents=True, exist_ok=True)
     moved = 0
-    for child in list(s.iterdir()):
-        target = d / child.name
-        if target.exists():
-            continue  # 同名已存在：保守跳过，不覆盖
-        shutil.move(str(child), str(target))
-        moved += 1
+    for name in names:
+        sub = s / name
+        if not sub.is_dir() or not any(sub.iterdir()):
+            continue
+        target = d / name
+        target.mkdir(parents=True, exist_ok=True)
+        for child in list(sub.iterdir()):
+            dest = target / child.name
+            if dest.exists():
+                continue
+            shutil.move(str(child), str(dest))
+            moved += 1
+        try:
+            sub.rmdir()
+        except OSError:
+            pass
     return moved
+
+
+def migrate_images(src: Path, dst: Path) -> int:
+    """兼容旧调用：只搬 images 分区。"""
+    return migrate_subdirs(src, dst, ("images",))
 
 
 def _run_migrate_async(src: Path, dst: Path) -> None:
@@ -158,7 +176,7 @@ def _run_migrate_async(src: Path, dst: Path) -> None:
                 "from": str(src), "to": str(dst),
             })
         try:
-            n = migrate_images(src, dst)
+            n = migrate_subdirs(src, dst)
             _migrate_state.update(running=False, moved=n)
             # 迁移会显著改变占用：清体积缓存，让下一次 stats 重新扫描
             invalidate_size_cache()
@@ -172,36 +190,22 @@ def _run_migrate_async(src: Path, dst: Path) -> None:
 
 
 def migrate_legacy_cache() -> str:
-    """把旧部署默认位置（/cache/images）的缓存搬进新默认目录（一次性）。
+    """把旧部署默认位置（/cache 等）的缓存整组搬进新默认目录（一次性）。
 
-    触发条件（全部满足才搬）：
+    触发条件：
       · 用户没有配置过缓存目录（CACHE_ROOT 未设置）
-      · 旧目录存在且有内容
-      · 新目录尚无 images 子目录（说明没用过新位置，避免覆盖用户数据）
-    搬完旧目录保留为空壳（image_root 的 mkdir 会在新位置重建）。
-    返回给日志/前端的说明文字；不满足条件返回空串。
+      · 旧目录的缓存分区存在且有内容
+    同名项保守跳过，不覆盖用户数据；返回值给日志/前端说明。
     """
     if (os.getenv("CACHE_ROOT") or "").strip():
         return ""  # 用户配置了自己的目录，不动
     new_root = default_root()
-    new_images = new_root / "images"
-    if new_images.is_dir() and any(new_images.iterdir()):
-        return ""  # 新位置已有数据，绝不覆盖
     for legacy in _LEGACY_ROOTS:
-        old_images = legacy / "images"
         try:
-            if not old_images.is_dir() or not any(old_images.iterdir()):
-                continue
-            new_images.mkdir(parents=True, exist_ok=True)
-            moved = 0
-            for child in list(old_images.iterdir()):
-                dest = new_images / child.name
-                if dest.exists():
-                    continue  # 同名已存在：保守跳过，不覆盖
-                shutil.move(str(child), str(dest))
-                moved += 1
-            logger.info(f"缓存目录迁移：{old_images} → {new_images}（{moved} 项）")
-            return f"已把旧缓存从 {legacy} 迁到 {new_root}"
+            moved = migrate_subdirs(legacy, new_root)
+            if moved:
+                logger.info(f"缓存目录迁移：{legacy} → {new_root}（{moved} 项）")
+                return f"已把旧缓存从 {legacy} 迁到 {new_root}"
         except Exception:  # noqa: BLE001 - 迁移失败不阻断启动，旧数据仍在原地
             logger.warning(f"缓存目录迁移失败（{legacy}）：", exc_info=True)
             return ""
@@ -297,7 +301,7 @@ def image_root() -> Path:
 
 
 #: 缓存根下的规范分区名（清理白名单，全部相对 configured_root()）
-CACHE_SUBDIRS = ("images", "detailcache", "meta")
+CACHE_SUBDIRS = CACHE_SUBDIR_NAMES
 
 
 def cache_roots() -> List[Path]:

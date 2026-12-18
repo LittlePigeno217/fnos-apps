@@ -1,7 +1,7 @@
 {
   "version": "1.2.0",
-  "commit": "2bf81a6",
-  "generated_at": "2026-12-18T05:07:20Z",
+  "commit": "01c97d4",
+  "generated_at": "2026-12-18T05:26:57Z",
   "files": {
     "server/config_store.py": {
       "sha256": "b31d1f0c87ecc62d3314add412ed998bcbae9dbc8f96f4bc7e601fb0624027b9",
@@ -44,8 +44,8 @@
       "size": 3824
     },
     "server/backend/config.py": {
-      "sha256": "9e53856a99888cf6fda63b243fb2ca26602b4a2b397de8abc8478cc82f29877f",
-      "size": 3466
+      "sha256": "00cb9fc0f5cab90a01847c01086fc16146e4f36cf530684173d4aab785347f47",
+      "size": 3855
     },
     "server/backend/fnos_api.py": {
       "sha256": "0386f6456495bf42c91fde25d19275f237ae732c100c75359df2aafa8981b98d",
@@ -56,7 +56,7 @@
       "size": 1962
     },
     "server/backend/runtime.py": {
-      "sha256": "dc1241eba3823e06b2bededd14fbb964dc0b3ee11b70393a86f0ec98ad51ce3b",
+      "sha256": "d0236786d2458727f35a453ef8f5d9d90c9f6962df6289a4b82994c7ca1d94e8",
       "size": 6461
     },
     "server/backend/api/__init__.py": {
@@ -64,8 +64,8 @@
       "size": 0
     },
     "server/backend/api/compat.py": {
-      "sha256": "cc0b666f8d3bbe28089b08d2d87df8d2e4ba3b71832dd1e2697e6a8a048f5446",
-      "size": 129821
+      "sha256": "59cd79ded86b11954b422da3f5bca67f394d9d973cb7f5404366e189383f58ff",
+      "size": 130009
     },
     "server/backend/clients/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -200,8 +200,8 @@
       "size": 25940
     },
     "server/backend/services/cache.py": {
-      "sha256": "5e5bbc65adc48a646b20f0798909b5b1555bc84d6f5a8c603bb9692580b61fb0",
-      "size": 22384
+      "sha256": "fd2b18f605c4b53cfe206daa1916530310a27c46908a100019996cc2130f0217",
+      "size": 22323
     },
     "server/backend/services/download.py": {
       "sha256": "d21c2fe1d42685dbda39ddcb303d93a915f73119e4269a6796114a2112f5b050",

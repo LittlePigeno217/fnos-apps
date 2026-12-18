@@ -110,7 +110,7 @@ def rebind(data_dir: str) -> bool:
     config.DATA_DIR = __import__("pathlib").Path(target)
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     config.DB_PATH = str(config.DATA_DIR / "teaching.db")
-    config.IMAGE_DIR = config.DATA_DIR / "images"
+    config.IMAGE_DIR = cache_service.image_root()
     config.IMAGE_DIR.mkdir(parents=True, exist_ok=True)
     # token 可能已被上一个数据目录缓存（ensure_auth_token 会写模块级 AUTH_TOKEN），
     # 换目录后必须清空，否则 get_token 仍返回旧 token。

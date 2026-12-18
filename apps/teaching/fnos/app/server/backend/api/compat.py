@@ -2414,10 +2414,14 @@ async def api_cache_save(body: Dict[str, Any]) -> Dict[str, Any]:
         effective = cache_service.set_configured_root(root)
         messages.append(f"缓存目录已设为 {effective}")
         if dir_changed:
-            # 旧目录里还有图就后台搬迁（同层搬 images 内容，同名保守跳过）
+            # 旧目录里只要有任一缓存分区有内容，就后台整组搬过去
+            # （images / detailcache / meta 一起走，不只搬图片）
             try:
-                old_imgs = old_root / "images"
-                if old_imgs.is_dir() and any(old_imgs.iterdir()):
+                need_migrate = any(
+                    (old_root / name).is_dir() and any((old_root / name).iterdir())
+                    for name in cache_service.CACHE_SUBDIR_NAMES
+                )
+                if need_migrate:
                     cache_service._run_migrate_async(old_root, new_root)
                     messages.append("正在把原有缓存搬到新目录，完成后占用数字会自动更新")
                     # 迁移会改占用，把体积缓存清零让下次重算
