@@ -20,6 +20,7 @@ import { pushBackLayer, popBackLayer, useBackLayer } from '../composables/mobile
 import { toast } from '../store'
 import Sheet from '../components/Sheet.vue'
 import PickDialog from '../components/PickDialog.vue'
+import LibraryBadge from '../components/LibraryBadge.vue'
 
 // ---------------- 收藏列表 ----------------
 const favs = ref([])
@@ -81,6 +82,44 @@ const worksError = ref('')
 const worksPage = ref(1)
 const worksHasMore = ref(false)
 const worksTotal = ref(0)
+const activeTag = ref('')       // 源站题材筛选码
+const actorHotTags = ref([])    // 源站标签云：{name, count, code}
+
+/** 热门标签优先用源站标签云；没有时退回作品自带标签。 */
+const hotTags = computed(() => {
+  if (actorHotTags.value.length) return actorHotTags.value
+  const counts = new Map()
+  for (const m of works.value || []) {
+    for (const t of m.tags || []) {
+      const name = String(t || '').trim()
+      if (!name) continue
+      counts.set(name, (counts.get(name) || 0) + 1)
+    }
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 8)
+    .map(([name, count]) => ({ name, count, code: name }))
+})
+
+const activeTagName = computed(() => {
+  const code = activeTag.value
+  if (!code) return ''
+  return actorHotTags.value.find((t) => t.code === code)?.name || code
+})
+
+/** 带源站筛选码时结果已由接口过滤；没有筛选码才在前端按作品标签过滤。 */
+const shownWorks = computed(() => {
+  const code = activeTag.value
+  if (!code) return works.value
+  const fromSource = actorHotTags.value.some((t) => t.code === code)
+  if (fromSource) return works.value
+  return (works.value || []).filter((m) => (m.tags || []).includes(code))
+})
+
+function toggleTag(code) {
+  activeTag.value = activeTag.value === code ? '' : code
+}
 
 const emit = defineEmits(['open'])
 
@@ -301,6 +340,7 @@ async function openActor(a) {
   works.value = []
   worksHasMore.value = false
   worksError.value = ''
+  activeTag.value = ''
   await loadWorks(true)
 }
 
@@ -308,6 +348,7 @@ function backToList() {
   picked.value = null
   works.value = []
   worksPage.value = 1
+  activeTag.value = ''
 }
 
 /** 演员作品页的下钻层：系统返回先回演员列表，再退栏目 */
@@ -330,8 +371,11 @@ async function loadWorks(reset = false) {
   worksLoading.value = true
   worksError.value = ''
   try {
-    const d = await api.actor(picked.value.name, worksPage.value, 30)
+    const d = await api.actor(picked.value.name, worksPage.value, 30, activeTag.value)
     const list = d.movies || []
+    if (!activeTag.value && Array.isArray(d.hot_tags) && d.hot_tags.length) {
+      actorHotTags.value = d.hot_tags
+    }
     if (reset) {
       works.value = list
     } else {
@@ -339,8 +383,8 @@ async function loadWorks(reset = false) {
       works.value = works.value.concat(list.filter((m) => !seen.has(m.number)))
     }
     worksHasMore.value = !!d.hasMore
-    // javdb 不返回总数，total 恒为 null —— 退回「已加载条数」显示
-    worksTotal.value = d.total || works.value.length
+    // 源站总数优先；拿不到时才退回「已加载条数」，加载更多不会覆盖它。
+    worksTotal.value = Number(d.total || d.total_works || 0) || works.value.length
     if (d.entity) {
       // 档案信息回填。字段名必须归一：接口给 avatar_url，模板读 avatar。
       const ent = d.entity
@@ -363,6 +407,15 @@ async function loadMore() {
   worksPage.value += 1
   await loadWorks(false)
 }
+
+// 切换题材时直接从源站取该演员的筛选结果，不跳出演员页。
+watch(activeTag, () => {
+  if (!picked.value) return
+  worksPage.value = 1
+  works.value = []
+  worksHasMore.value = false
+  loadWorks(true)
+})
 
 function openFilm(m) {
   if (!m.number) return
@@ -542,9 +595,28 @@ async function subscribeWork(m) {
             <div v-if="picked.cup"><dt>罩杯</dt><dd>{{ picked.cup }}</dd></div>
           </dl>
         </div>
+        <div v-if="hotTags.length" class="pf-tags" aria-label="热门题材">
+          <button
+            v-for="t in hotTags"
+            :key="t.code"
+            class="pf-tag"
+            type="button"
+            :class="{ 'is-on': activeTag === t.code }"
+            :aria-pressed="activeTag === t.code"
+            @click="toggleTag(t.code)"
+          >
+            {{ t.name }}
+          </button>
+          <button v-if="activeTag" class="pf-tag-clear" type="button" @click="activeTag = ''">
+            清除筛选
+          </button>
+        </div>
       </div>
 
       <!-- 作品列表 -->
+      <div v-if="activeTag" class="filter-note">
+        正在筛选：{{ activeTagName }} · 已显示 {{ shownWorks.length }} 部
+      </div>
       <div v-if="worksLoading && !works.length" class="loading-row">
         <span class="spinner"></span><span>正在抓取作品史…</span>
       </div>
@@ -552,13 +624,15 @@ async function subscribeWork(m) {
         <span>{{ worksError }}</span>
         <button class="btn btn-sm btn-ghost" type="button" @click="loadWorks(true)">重试</button>
       </div>
-      <div v-else-if="!works.length" class="empty">
-        <p class="empty-title">没有作品记录</p>
-        <p class="empty-desc">javdb 上没有这位演员的作品，或站点暂时不可达。</p>
+      <div v-else-if="!shownWorks.length" class="empty">
+        <p class="empty-title">{{ activeTag ? '没有匹配的作品' : '没有作品记录' }}</p>
+        <p class="empty-desc">
+          {{ activeTag ? '换个标签，或点「清除筛选」看全部。' : 'javdb 上没有这位演员的作品，或站点暂时不可达。' }}
+        </p>
       </div>
       <div v-else class="works archive-grid">
         <div
-          v-for="(m, i) in works"
+          v-for="(m, i) in shownWorks"
           :key="m.number || m.id"
           class="work poster-card has-acts"
         >
@@ -592,8 +666,11 @@ async function subscribeWork(m) {
                   <span v-if="m.date" class="poster-sub wk-date">{{ m.date }}</span>
                 </span>
               </span>
+
             </span>
           </button>
+
+          <LibraryBadge :number="m.number || ''" />
 
           <!-- 悬浮操作：下载（弹资源选择） / 订阅 -->
           <span class="poster-acts">
@@ -634,7 +711,7 @@ async function subscribeWork(m) {
 
       <button v-if="worksHasMore" class="btn btn-ghost av-more" type="button" :disabled="worksLoading" @click="loadMore">
         <span v-if="worksLoading" class="spinner spinner-sm" />
-        {{ worksLoading ? '加载中…' : `加载更多（已显示 ${works.length}）` }}
+        {{ worksLoading ? '加载中…' : `加载更多（已显示 ${shownWorks.length}）` }}
       </button>
     </template>
 
@@ -948,6 +1025,74 @@ async function subscribeWork(m) {
   font-variant-numeric: tabular-nums;
   font-size: var(--fs-footnote);
   color: var(--tx-2);
+}
+.pf-tags {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-left: auto;
+  max-width: 52%;
+}
+.pf-tag,
+.pf-tag-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--bg-3);
+  color: var(--tx-2);
+  font-size: var(--fs-caption2);
+  line-height: 1;
+  white-space: nowrap;
+}
+.pf-tag::before {
+  content: '';
+  width: 4px;
+  height: 4px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--tx-4);
+}
+.pf-tag:hover,
+.pf-tag.is-on {
+  background: var(--ac-dim);
+  color: var(--verd);
+}
+.pf-tag.is-on::before,
+.pf-tag:hover::before {
+  background: var(--verd);
+}
+.pf-tag-clear {
+  color: var(--tx-3);
+  background: transparent;
+  border: 1px solid var(--bd);
+}
+.filter-note {
+  margin: 0 0 12px;
+  font-size: var(--fs-footnote);
+  color: var(--tx-3);
+}
+@media (max-width: 767px) {
+  .profile {
+    flex-wrap: wrap;
+  }
+  .pf-tags {
+    flex: 1 1 100%;
+    max-width: 100%;
+    margin-left: 0;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+  .pf-tag,
+  .pf-tag-clear {
+    flex: none;
+  }
 }
 
 /* ---------- 收藏列表 ---------- */

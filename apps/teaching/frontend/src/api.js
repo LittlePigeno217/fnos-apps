@@ -243,8 +243,8 @@ export const api = {
   favs: () => req('/favs'),
   favAdd: (body) => req('/favs', { method: 'POST', body }),
   favDel: (name) => req(`/favs?name=${encodeURIComponent(name)}`, { method: 'DELETE' }),
-  actor: (name, page = 1, limit = 30) =>
-    req('/actor', { params: { name, page, limit } }),
+  actor: (name, page = 1, limit = 30, tag = '') =>
+    req('/actor', { params: { name, page, limit, tag } }),
   search: (keyword) => req('/search', { params: { keyword } }),
   /** 类别标签清单（搜索页热门标签入口）。 */
   tags: () => req('/tags'),
@@ -252,6 +252,11 @@ export const api = {
   tagSearch: (tag, page = 1) => req('/tag-search', { params: { tag, page } }),
   detail: (number, mid = '', withMagnets = false) =>
     req('/detail', {
+      params: { number, mid, with_magnets: withMagnets ? 'true' : '' },
+    }),
+  /** 分段读取第一段：只读后端内存缓存，不触发 javdb 网络请求。 */
+  detailQuick: (number, mid = '', withMagnets = false) =>
+    req('/detail/quick', {
       params: { number, mid, with_magnets: withMagnets ? 'true' : '' },
     }),
 
@@ -339,6 +344,7 @@ export const api = {
   taskDownload: (payload) => req('/tasks/download', { method: 'POST', body: payload }),
   acquire: (keyword) => req('/tasks/acquire', { method: 'POST', body: { keyword } }),
   downloads: (limit = 100, fresh = 0) => req('/downloads', { params: { limit, fresh } }),
+  downloadResourceDir: (key) => req('/downloads/resource-dir', { params: { key } }),
 
   // 台账
   subs: () => req('/subs'),
@@ -374,6 +380,30 @@ export const api = {
   runScrape: (force = false) => req('/scrape/run', { method: 'POST', body: { force } }),
   testScrape: (number) => req('/scrape/test', { method: 'POST', body: { number } }),
   forgetScrape: (path) => req('/scrape/forget', { method: 'POST', body: { path } }),
+
+  // 媒体库关联（Emby / 飞牛影视 / 网盘媒体库）
+  libraryStatus: (numbers, refresh = false) =>
+    req('/library/status', {
+      params: {
+        numbers: Array.isArray(numbers) ? numbers.join(',') : String(numbers || ''),
+        ...(refresh ? { refresh: 1 } : {}),
+      },
+      timeout: 20000,
+    }),
+  libraryConfig: () => req('/library/config'),
+  saveLibraryConfig: (conf) => req('/library/config', { method: 'POST', body: { conf } }),
+  libraryTest: (provider = 'emby') =>
+    req('/library/test', { params: { provider }, timeout: 20000 }),
+  libraryLink: (body) => req('/library/link', { method: 'POST', body }),
+  libraryUnlink: (body) => req('/library/unlink', { method: 'POST', body }),
+  /** Emby 主图代理地址（匿名接口，浏览器 <img> 可直接加载） */
+  libraryImageUrl: (itemId, tag = '') => {
+    const p = new URLSearchParams()
+    if (itemId) p.set('item_id', String(itemId))
+    if (tag) p.set('tag', String(tag))
+    const qs = p.toString()
+    return apiUrl('/library/image') + (qs ? '?' + qs : '')
+  },
 
   // 配置
   sites: () => req('/sites'),

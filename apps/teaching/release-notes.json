@@ -2,6 +2,20 @@
   "schema": 1,
   "releases": [
     {
+      "version": "1.2.8",
+      "date": "2026-12-19",
+      "title": "媒体库关联与详情体验优化",
+      "summary": "海报能看出哪些片已入库，详情打开更快。",
+      "items": [
+        { "kind": "new", "text": "海报显示已入库标记。" },
+        { "kind": "new", "text": "可连接 Emby、飞牛影视和媒体目录。" },
+        { "kind": "improve", "text": "详情页支持关联或取消媒体库。" },
+        { "kind": "improve", "text": "点封面后详情打开更快。" },
+        { "kind": "improve", "text": "剧照下方不再重复显示标签。" },
+        { "kind": "fix", "text": "打开资源目录不再误判环境。" }
+      ]
+    },
+    {
       "version": "1.2.7",
       "date": "2026-12-19",
       "title": "标题翻译免费接口",

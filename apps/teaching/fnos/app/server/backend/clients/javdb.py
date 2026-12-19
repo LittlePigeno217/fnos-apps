@@ -141,9 +141,14 @@ class _Cache:
                 return None
             value, expire_at = item
             if time.time() > expire_at:
-                self._data.pop(key, None)
                 return None
             return value
+
+    def get_stale(self, key: str) -> Optional[Any]:
+        """即使过期也返回旧值，给分段读取的首屏用；不删除，后面的完整请求会刷新。"""
+        with self._lock:
+            item = self._data.get(key)
+            return item[0] if item else None
 
     def set(self, key: str, value: Any, ttl: int) -> None:
         with self._lock:
@@ -620,9 +625,10 @@ class JavDBClient:
 
     # ---------------------------------------------------------------- 演员 / 搜索 / 详情
 
-    def actor(self, name: str, page: int = 1, limit: int = 30) -> Optional[Dict]:
-        """演员档案 + 作品史。"""
-        key = f"actor:{name}:p{page}:l{limit}"
+    def actor(self, name: str, page: int = 1, limit: int = 30, tag: str = "") -> Optional[Dict]:
+        """演员档案 + 作品史。tag 为演员页题材筛选码。"""
+        tag = str(tag or "").strip()
+        key = f"actor:{name}:p{page}:l{limit}:t{tag}"
         hit = self.cache.get(key)
         if hit is not None:
             return hit
@@ -631,7 +637,7 @@ class JavDBClient:
             try:
                 from . import javdb_web
 
-                data = javdb_web.actor(name, page, limit)
+                data = javdb_web.actor(name, page, limit, tag)
                 if data and data.get("movies"):
                     self.cache.set(key, data, TTL_ACTOR)
                     return data

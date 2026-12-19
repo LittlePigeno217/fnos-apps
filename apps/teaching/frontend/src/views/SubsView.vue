@@ -12,6 +12,7 @@
 import { ref, computed, onMounted, onActivated, nextTick, watch } from 'vue'
 import { api, imgUrl } from '../api'
 import PickDialog from '../components/PickDialog.vue'
+import LibraryBadge from '../components/LibraryBadge.vue'
 import { covers as fillCovers } from '../composables/coverQueue'
 import { confirmDialog } from '../components/confirm'
 import { toast } from '../store'
@@ -441,6 +442,8 @@ onActivated(() => {
                 <span class="poster-spec">{{ specOf(c) }}</span>
               </span>
             </span>
+
+            <LibraryBadge :number="c.number || ''" />
           </span>
         </button>
 

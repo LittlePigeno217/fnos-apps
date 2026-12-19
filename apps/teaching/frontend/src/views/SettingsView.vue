@@ -14,10 +14,12 @@ export function usePanelSummary() {
   const proxyCfg = ref({ url: '' })
   const translateCfg = ref({ enabled: false, has_api_key: false })
   const scrapeCfg = ref({ enabled: false })
+  const libraryCfg = ref({ enabled: false, providers: [], emby_api_key_configured: false })
   onMounted(() => {
     api.proxy().then((d) => { proxyCfg.value = d || {} }).catch(() => {})
     api.translateCfg().then((d) => { translateCfg.value = d || {} }).catch(() => {})
     api.scrape().then((d) => { scrapeCfg.value = d?.conf || {} }).catch(() => {})
+    api.libraryConfig().then((d) => { libraryCfg.value = d?.conf || d || {} }).catch(() => {})
   })
 
   /** 每个设置项右侧的状态摘要（key 用面板 k），不点进去也能看出配没配好 */
@@ -48,6 +50,19 @@ export function usePanelSummary() {
       downloader: dls.length ? `${dls.length} 个` : '未配置',
 
       scrape: scrapeCfg.value.enabled ? '自动补封面和 NFO' : '已关闭',
+
+      library: libraryCfg.value.enabled
+        ? [
+            (libraryCfg.value.providers || []).length
+              ? `${libraryCfg.value.providers.length} 个来源`
+              : '未选来源',
+            libraryCfg.value.emby_api_key_configured ? 'Emby 已配置' : '',
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : libraryCfg.value.emby_api_key_configured
+          ? '已关闭'
+          : '未开启',
 
       sites: sites.length ? `${sites.length} 个 · ${usable} 可用` : '未配置',
 
@@ -113,6 +128,7 @@ export function usePanelSummary() {
       download: hasRule ? 'ok' : 'idle',
       downloader: dlOk ? 'ok' : 'warn',
       scrape: scrapeCfg.value.enabled ? 'ok' : 'idle',
+      library: libraryCfg.value.enabled ? 'ok' : 'idle',
       sites: siteOk ? 'ok' : 'warn',
       bt: btOk ? 'ok' : 'idle',
       proxy: proxyOk ? 'ok' : 'idle',

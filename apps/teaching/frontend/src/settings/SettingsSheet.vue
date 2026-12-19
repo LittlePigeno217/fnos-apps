@@ -38,6 +38,7 @@ import RulePanel from './RulePanel.vue'
 import SitesPanel from './SitesPanel.vue'
 import DownloaderPanel from './DownloaderPanel.vue'
 import ScrapePanel from './ScrapePanel.vue'
+import LibraryPanel from './LibraryPanel.vue'
 import CachePanel from './CachePanel.vue'
 import BtPanel from './BtPanel.vue'
 import ProxyPanel from './ProxyPanel.vue'
@@ -61,6 +62,7 @@ const PANELS = {
   rule: { comp: RulePanel, title: '订阅规则' },
   downloader: { comp: DownloaderPanel, title: '下载配置' },
   scrape: { comp: ScrapePanel, title: '刮削设置' },
+  library: { comp: LibraryPanel, title: '媒体库关联' },
   sites: { comp: SitesPanel, title: 'PT 站点' },
   bt: { comp: BtPanel, title: 'BT 资源' },
   proxy: { comp: ProxyPanel, title: '代理设置' },

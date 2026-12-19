@@ -689,6 +689,8 @@ def _movies(soup) -> List[Dict[str, Any]]:
             "score": (_RE_SCORE.search(_text(a.select_one("div.score"))) or [None, ""])[1]
             if a.select_one("div.score") else "",
             "has_cnsub": ("中字" in tags) or ("字幕" in tags),
+            # 列表卡上的题材标签（空格分隔的文本），供演员页统计热门标签
+            "tags": [t for t in re.split(r"\s+", tags or "") if t and "含磁" not in t],
             # 列表页只能判断「有没有」，给不出真实条数（详情页才有）。
             # 用 -1 表示「有磁力，条数未知」，0 表示官网没标含磁鏈。
             # 前端据此显示「有磁力」而不是假的「🧲 1」。
@@ -1169,7 +1171,57 @@ def actors_library(page: int = 1, kind: str = "censored") -> Optional[Dict[str, 
     }
 
 
-def actor(name: str, page: int = 1, limit: int = 30) -> Optional[Dict[str, Any]]:
+def _actor_total(doc) -> Optional[int]:
+    """从演员页提取源站作品总数，取不到返回 None。"""
+    text = doc.get_text(" ", strip=True)
+    # 简繁中文与英文页都兼容；数字可能有千位逗号。
+    m = re.search(
+        r"(?:出演过(?:的)?电影|出演過(?:的)?電影|Movies?|电影|電影)[^\d]{0,12}(\d[\d,]*)",
+        text,
+        re.I,
+    )
+    if not m:
+        return None
+    try:
+        n = int(m.group(1).replace(",", ""))
+    except ValueError:
+        return None
+    return n if n > 0 else None
+
+
+def _actor_hot_tags(doc) -> List[Dict[str, Any]]:
+    """从演员页标签云取热门题材：名称、数量、筛选码。"""
+    out: List[Dict[str, Any]] = []
+    blocks = doc.select("div.tags")
+    if not blocks:
+        return out
+    seen = set()
+    for a in blocks[0].select("a[href]"):
+        text = _text(a)
+        m = re.match(r"(.+?)\s*[\(（](\d+)[\)）]$", text)
+        if not m:
+            continue
+        name = m.group(1).strip()
+        count = int(m.group(2))
+        if not name or count <= 0 or name in seen:
+            continue
+        if any(x in name for x in ("含磁", "破解", "可播放", "字幕")):
+            continue
+        href = str(a.get("href") or "")
+        cm = re.search(r"[?&]t=([^&]+)", href)
+        if not cm:
+            continue
+        code = cm.group(1).strip()
+        if not code:
+            continue
+        seen.add(name)
+        out.append({"name": name, "count": count, "code": code})
+        if len(out) >= 8:
+            break
+    return out
+
+
+def actor(name: str, page: int = 1, limit: int = 30, tag: str = "") -> Optional[Dict[str, Any]]:
     """演员作品列表。只接受官网明确列出的同名演员，避免相似姓名误命中。"""
     nm = str(name or "").strip()
     if not nm:
@@ -1185,18 +1237,39 @@ def actor(name: str, page: int = 1, limit: int = 30) -> Optional[Dict[str, Any]]
     start = max((int(page) - 1) * int(limit), 0)
     first, skip = divmod(start, 40)
     movies: List[Dict[str, Any]] = []
+    total: Optional[int] = None
+    hot_tags: List[Dict[str, Any]] = []
+    last_doc = None
+    tag_code = str(tag or "").strip()
     for idx in range(first + 1, (start + int(limit) - 1) // 40 + 2):
+        params = {"page": idx}
+        if tag_code:
+            params["t"] = tag_code
+            params["sort_type"] = "0"
         try:
-            doc = _doc("/actors/" + ent["id"], page=idx)
+            doc = _doc("/actors/" + ent["id"], **params)
         except WebError:
             break
+        last_doc = doc
+        if total is None:
+            total = _actor_total(doc)
+            hot_tags = _actor_hot_tags(doc)
         got = _movies(doc)
         if not got:
             break
         movies.extend(got)
         if not doc.select('a[rel="next"]'):
             break
-    return {"movies": movies[skip:skip + int(limit)], "entity": ent, "source": "web"}
+    if total is None and last_doc is not None and not last_doc.select('a[rel="next"]'):
+        total = len(movies)
+    return {
+        "movies": movies[skip:skip + int(limit)],
+        "entity": ent,
+        "source": "web",
+        "total": total,
+        "total_works": total,
+        "hot_tags": hot_tags,
+    }
 
 
 # ---------------------------------------------------------------- 状态

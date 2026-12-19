@@ -5,10 +5,15 @@
  * 卡片 = 封面帧（377/538）+ 状态徽标 + 进度条 + 番号/标题 + 操作行。
  * 封面字段 it.thumb 经 imgUrl() 统一走本地 /api/img 代理。
  */
-import { ref, computed, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
 import { api, imgUrl } from '../api'
 import { toast } from '../store'
+import { openFolder } from '../settings/useDirPicker'
+import { getDetail, putDetail } from '../composables/detailCache'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
+import LibraryBadge from '../components/LibraryBadge.vue'
+
+const emit = defineEmits(['open'])
 
 const items = ref([])
 const loading = ref(false)
@@ -167,12 +172,60 @@ function onImgError(key) {
   imgFailed.value = { ...imgFailed.value, [key]: true }
 }
 
+const prefetched = new Set()
+const prefetching = new Set()
+const warmTimers = []
+let prefetchTimer = 0
+
+/** 真要开详情前先把详情塞进模块缓存；卡片悬停/进入视口就预热。 */
+function startPrefetch(it) {
+  const num = String(it?.number || it?.hash || '').trim().toUpperCase()
+  if (!num || prefetched.has(num) || prefetching.has(num) || getDetail(num, '')) return
+  prefetching.add(num)
+  api
+    .detail(num, '', true)
+    .then((d) => {
+      if (!d) return
+      putDetail(num, '', d)
+      prefetched.add(num)
+    })
+    .catch(() => {})
+    .finally(() => prefetching.delete(num))
+}
+
+/** 悬停 120ms 才预热，避免鼠标扫过一整墙卡片时把接口打爆。 */
+function prefetchDetail(it) {
+  clearTimeout(prefetchTimer)
+  if (!it?.number || getDetail(it.number, '')) return
+  prefetchTimer = window.setTimeout(() => startPrefetch(it), 120)
+}
+function cancelPrefetch() {
+  clearTimeout(prefetchTimer)
+}
+
+/** 手机没有悬停：列表加载后把首屏前几张卡片也预热，点开基本秒出。 */
+function warmVisibleCards() {
+  warmTimers.forEach(clearTimeout)
+  warmTimers.length = 0
+  const cards = [...document.querySelectorAll('.dl-card')]
+  let n = 0
+  for (const el of cards) {
+    const r = el.getBoundingClientRect()
+    if (r.bottom <= 0 || r.top >= window.innerHeight) continue
+    const num = String(el.dataset.num || '').trim().toUpperCase()
+    if (!num || prefetched.has(num) || prefetching.has(num) || getDetail(num, '')) continue
+    warmTimers.push(window.setTimeout(() => startPrefetch({ number: num }), 400 + n * 250))
+    if (++n >= 4) break
+  }
+}
+
 async function load(silent = false) {
   if (!silent) loading.value = true
   try {
     const d = await api.downloads(200)
     items.value = d.downloads || d.items || []
     error.value = ''
+    nextTick(warmVisibleCards)
   } catch (e) {
     // 自动轮询失败不覆盖已有列表，只有首次加载才显示错误
     if (!silent || !items.value.length) error.value = e.message
@@ -274,12 +327,50 @@ onActivated(() => {
 onDeactivated(() => {
   viewActive = false
   stopPolling()
+  clearTimeout(prefetchTimer)
+  warmTimers.forEach(clearTimeout)
+  warmTimers.length = 0
 })
 onUnmounted(() => {
   viewActive = false
   stopPolling()
+  clearTimeout(prefetchTimer)
+  warmTimers.forEach(clearTimeout)
+  warmTimers.length = 0
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })
+
+/** 点封面打开媒体详情；番号是详情接口的主键，标题/封面作首帧种子。 */
+function openDetail(it) {
+  emit('open', {
+    number: it.number || '',
+    id: it.hash || '',
+    title: it.title || '',
+    thumb: it.thumb || '',
+    date: it.completed_at || '',
+    actor: it.actor || '',
+  })
+}
+
+/** 打开这条下载任务对应的资源目录（历史记录 path 为空时由后端从归档目录解析）。 */
+async function doOpenFolder(it) {
+  let target = String(it.path || '').trim()
+  if (!target) {
+    try {
+      const d = await api.downloadResourceDir(it.key || it.hash || '')
+      target = String(d?.path || '').trim()
+    } catch (e) {
+      toast(e.message || '没找到这条任务的资源目录', 'err')
+      return
+    }
+  }
+  if (!target) {
+    toast('没找到这条任务的资源目录', 'err')
+    return
+  }
+  const r = await openFolder(target)
+  if (!r.ok && r.msg) toast(r.msg, 'err')
+}
 
 function fmtSize(b) {
   if (!b) return '—'
@@ -350,8 +441,25 @@ function showSpeed(it) {
     </div>
 
     <ul v-else :key="tab" class="dl-grid archive-grid">
-      <li v-for="(it, i) in filtered" :key="it.key || it.hash" class="dl-card poster-card">
-        <div class="card-poster poster-cover">
+      <li
+        v-for="(it, i) in filtered"
+        :key="it.key || it.hash"
+        class="dl-card poster-card"
+        :data-num="it.number || ''"
+      >
+        <div
+          class="card-poster poster-cover"
+          role="button"
+          tabindex="0"
+          :aria-label="`打开 ${it.number || '详情'} 的媒体详情`"
+          @click="openDetail(it)"
+          @mouseenter="prefetchDetail(it)"
+          @mouseleave="cancelPrefetch"
+          @focus="prefetchDetail(it)"
+          @blur="cancelPrefetch"
+          @keydown.enter.prevent="openDetail(it)"
+          @keydown.space.prevent="openDetail(it)"
+        >
           <img
             v-if="it.thumb && !imgFailed[it.key || it.hash]"
             :src="imgUrl(it.thumb)"
@@ -370,6 +478,9 @@ function showSpeed(it) {
           <span class="badge card-state" :class="stateClass(normalizeState(it))">
             {{ stateLabel(normalizeState(it)) }}
           </span>
+
+          <!-- 已入库徽标：左下角，仅有入库状态时出现 -->
+          <LibraryBadge :number="it.number || ''" />
 
           <!-- 底部信息浮层：与广场海报同款（渐变底 + 白字），信息全叠在海报上 -->
           <div class="poster-overlay">
@@ -409,12 +520,25 @@ function showSpeed(it) {
 
         <span class="card-acts">
           <button
+            class="act is-folder"
+            type="button"
+            aria-label="打开资源目录"
+            title="打开资源目录"
+            data-tip="打开资源目录"
+            @click="doOpenFolder(it)"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+              <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4.2l1.6 2h9.2A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <button
             v-if="canPause(it)"
             class="act"
             type="button"
             :disabled="busy === it.key"
             aria-label="暂停"
             title="暂停"
+            data-tip="暂停"
             @click="doPause(it)"
           >
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -429,6 +553,7 @@ function showSpeed(it) {
             :disabled="busy === it.key"
             aria-label="开始下载"
             title="开始"
+            data-tip="开始下载"
             @click="doResume(it)"
           >
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -442,6 +567,7 @@ function showSpeed(it) {
             :disabled="busy === it.key"
             aria-label="删除任务"
             title="删除"
+            data-tip="删除任务"
             @click="askRemove(it)"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
@@ -455,6 +581,7 @@ function showSpeed(it) {
             :disabled="busy === it.key"
             aria-label="清除这条记录"
             title="清除记录"
+            data-tip="清除记录"
             @click="askPurge(it)"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
@@ -577,6 +704,15 @@ function showSpeed(it) {
 }
 
 /* 卡片/封面标准外观由 poster.css 的 poster-card / poster-cover 提供 */
+
+/* 封面整块可点：打开媒体详情；保留键盘可达性 */
+.card-poster[role='button'] {
+  cursor: pointer;
+}
+.card-poster[role='button']:focus-visible {
+  outline: 2px solid var(--ac);
+  outline-offset: 2px;
+}
 
 /* 状态徽标：几何与字号走全局 .badge，这里只保留定位与深色玻璃底 */
 .card-state {
@@ -761,6 +897,7 @@ function showSpeed(it) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  position: relative;
   width: 26px;
   min-height: 24px;
   height: 24px;
@@ -787,6 +924,31 @@ function showSpeed(it) {
   height: 13px;
   display: block;
 }
+
+/* 鼠标悬停/键盘聚焦时显示按钮功能名，避免只靠图标猜 */
+.act::before {
+  content: attr(data-tip);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  z-index: 30;
+  padding: 4px 7px;
+  border-radius: var(--r-s);
+  background: rgba(6, 8, 10, 0.84);
+  color: #fff;
+  font-size: var(--fs-caption2);
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--ease);
+}
+.act:hover::before,
+.act:focus-visible::before {
+  opacity: 1;
+}
+
 .act:disabled {
   opacity: 0.4;
   cursor: default;
@@ -797,6 +959,9 @@ function showSpeed(it) {
 }
 .act.is-danger {
   color: #ff9298;
+}
+.act.is-folder {
+  color: var(--verd);
 }
 
 /* 触屏：伪元素把命中区扩到 44px（同广场下载键做法） */

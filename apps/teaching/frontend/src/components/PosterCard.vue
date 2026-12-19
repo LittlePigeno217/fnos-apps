@@ -94,6 +94,9 @@ const dlOff = computed(() => dlDisabled(props.dlState))
 
       <!-- 右上 NEW -->
       <span v-if="isNew" class="poster-new badge badge-new">NEW</span>
+
+      <!-- 已入库徽标（由列表页通过插槽挂入，点击打开 Emby / 本地目录） -->
+      <slot name="poster-badge" />
     </div>
 
     <!-- 下载按钮：同级按钮，不再需要 @click.stop -->
@@ -143,7 +146,7 @@ const dlOff = computed(() => dlDisabled(props.dlState))
 }
 
 .pcard-cover {
-  z-index: 1;
+  /* 不设 z-index：让封面内的 LibraryBadge（z-index 4）能盖过整卡点击层（z-index 2） */
   transition: opacity var(--t-fast);
 }
 

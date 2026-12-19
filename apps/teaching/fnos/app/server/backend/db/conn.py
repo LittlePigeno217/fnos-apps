@@ -248,7 +248,19 @@ CREATE TABLE IF NOT EXISTS media_item (
     library_state   TEXT,
     scrape_state    TEXT,
     emby_backup_json TEXT,
-    last_synced_at  TEXT
+    last_synced_at  TEXT,
+    -- 媒体库关联（library_link 服务写入；旧字段全部保留）
+    normalized_number TEXT DEFAULT '',
+    provider        TEXT DEFAULT '',
+    external_id     TEXT DEFAULT '',
+    poster_tag      TEXT DEFAULT '',
+    matched_by      TEXT DEFAULT '',
+    updated_at      TEXT DEFAULT '',
+    title           TEXT DEFAULT '',
+    path            TEXT DEFAULT '',
+    in_library      INTEGER DEFAULT 0,
+    -- 1 = 手动关联/取消关联的覆盖标记，自动刷新不得覆盖
+    manual          INTEGER DEFAULT 0
 );
 
 -- ========== 名称映射与翻译 ==========
@@ -508,6 +520,19 @@ class Database:
                 "zh": "TEXT",
                 "avatar": "TEXT",
             },
+            "media_item": {
+                # 2026-12-19 媒体库关联：补列，兼容旧库（只加列不删表）
+                "normalized_number": "TEXT DEFAULT ''",
+                "provider": "TEXT DEFAULT ''",
+                "external_id": "TEXT DEFAULT ''",
+                "poster_tag": "TEXT DEFAULT ''",
+                "matched_by": "TEXT DEFAULT ''",
+                "updated_at": "TEXT DEFAULT ''",
+                "title": "TEXT DEFAULT ''",
+                "path": "TEXT DEFAULT ''",
+                "in_library": "INTEGER DEFAULT 0",
+                "manual": "INTEGER DEFAULT 0",
+            },
         }
         for table, cols in additions.items():
             try:
@@ -525,6 +550,13 @@ class Database:
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
                 except sqlite3.Error:
                     pass
+        try:
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_media_item_number "
+                "ON media_item(normalized_number)"
+            )
+        except sqlite3.Error:
+            pass
         # 统一 downloads 历史时间戳为 UTC ISO（带 +00:00，秒级）。
         # 幂等：已是规范格式的行不会再写；空串保持空串（如未完成/未重试）。
         try:

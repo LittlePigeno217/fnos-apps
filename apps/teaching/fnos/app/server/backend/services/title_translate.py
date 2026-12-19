@@ -17,9 +17,9 @@ javdb 没有中文译名 —— 实测它的 `title` 和 `origin_title` 是同�
 
 调用时机
 --------
-用户点详情页标题旁的「译」按钮才翻，不自动翻。
-理由：详情页本身要秒开，翻译是一次额外网络调用（0.3-3 秒），
-不该在用户只是想看种子时也付这个代价。
+设置里开启标题翻译后，打开媒体详情页会自动翻原标题（按原文缓存，
+同一部片第二次打开不会再发请求）；不需要用户再点「译成中文」。
+关闭翻译时，详情页仍保留手动翻译入口。
 
 缓存表
 ------
@@ -229,6 +229,50 @@ def cache_put(source: str, translated: str, model: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# MyMemory 免费额度统计
+# ---------------------------------------------------------------------------
+# MyMemory 官方按「每天可用字符数」计免费额度（匿名 5000、带 de 邮箱 50000），
+# 不是按请求次数、也不是按分词。这里按实际提交给接口的原文字符数累加，
+# 每天自动清零，口径和站点一致。
+USAGE_SETTING = "translate_usage"
+
+
+def _usage_day() -> str:
+    return time.strftime("%Y-%m-%d")
+
+
+def _usage_limit(cfg: Optional[Dict[str, Any]] = None) -> int:
+    cfg = cfg or get_config()
+    return 50000 if str(cfg.get("mymemory_email") or "").strip() else 5000
+
+
+def usage_info(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """今日 MyMemory 用量（按原文字符数，与站点每日额度口径一致）。"""
+    day = _usage_day()
+    raw = _db().get_setting(USAGE_SETTING) or {}
+    if not isinstance(raw, dict) or raw.get("day") != day:
+        return {"day": day, "chars": 0, "limit": _usage_limit(cfg)}
+    try:
+        chars = max(0, int(raw.get("chars") or 0))
+    except (TypeError, ValueError):
+        chars = 0
+    return {"day": day, "chars": chars, "limit": _usage_limit(cfg)}
+
+
+def _record_usage(chars: int) -> None:
+    """记一次成功提交给 MyMemory 的字符数。失败不写库，不影响翻译主流程。"""
+    try:
+        n = max(0, int(chars or 0))
+        if not n:
+            return
+        info = usage_info()
+        raw = {"day": info["day"], "chars": info["chars"] + n}
+        _db().set_setting(USAGE_SETTING, raw)
+    except Exception:
+        logger.debug("记录 MyMemory 用量失败", exc_info=True)
+
+
+# ---------------------------------------------------------------------------
 # HTTP 小工具
 # ---------------------------------------------------------------------------
 
@@ -371,6 +415,8 @@ def _mymemory_chunk(cfg: Dict[str, Any], chunk: str) -> Tuple[str, str]:
         return "", "MyMemory 今日免费额度已用完，请明天再试或到设置页改用百度翻译"
     if not out:
         return "", "MyMemory 返回空译文"
+    # 站点按提交的原文字符数计每日额度；只在成功拿到译文时记账。
+    _record_usage(len(chunk))
     return out, ""
 
 

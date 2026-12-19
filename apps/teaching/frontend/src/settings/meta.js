@@ -38,6 +38,11 @@ export const GROUPS = [
         label: '刮削设置',
         icon: 'film',
       },
+      {
+        k: 'library',
+        label: '媒体库关联',
+        icon: 'film',
+      },
     ],
   },
   {

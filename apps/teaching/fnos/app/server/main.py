@@ -382,9 +382,10 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
         path = strip_app_prefix(request.url.path).rstrip("/") or "/"
         if path == "/api/health":
             return await call_next(request)
-        # ⚠️ 匿名图片端点豁免：/api/img、/api/actor-img 挂在 public_router（无鉴权），
-        # <img> 标签无法带 Authorization 头。安全性由 imgproxy 的 host 白名单 / 刮削目录白名单保证。
-        if path in ("/api/img", "/api/actor-img"):
+        # ⚠️ 匿名图片端点豁免：/api/img、/api/actor-img、/api/library/image 挂在 public_router（无鉴权），
+        # <img> 标签无法带 Authorization 头。安全性由 imgproxy 的 host 白名单 / 刮削目录白名单 /
+        # library_link 的后端 Emby 配置限制保证。
+        if path in ("/api/img", "/api/actor-img", "/api/library/image"):
             return await call_next(request)
         # 手动令牌校验独立端点：自己校验 Bearer，不允许被 UI 头/网关头绕过。
         if path == "/api/auth/verify":

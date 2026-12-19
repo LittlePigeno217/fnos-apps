@@ -10,6 +10,7 @@ import { ref, computed, nextTick, onMounted, watch } from 'vue'
 import { api } from '../api'
 import { toast } from '../store'
 import PosterCard from '../components/PosterCard.vue'
+import LibraryBadge from '../components/LibraryBadge.vue'
 import { dlMeta, dlDisabled } from '../dlState'
 
 const emit = defineEmits(['open'])
@@ -341,7 +342,11 @@ watch(results, (r) => {
             :eager="i < 6"
             :priority="i === 0"
             @tap="emit('open', m)"
-          />
+          >
+            <template #poster-badge>
+              <LibraryBadge :number="m.number || ''" />
+            </template>
+          </PosterCard>
         </div>
         <div v-else class="empty">
           <p class="empty-title">没搜到番号信息</p>

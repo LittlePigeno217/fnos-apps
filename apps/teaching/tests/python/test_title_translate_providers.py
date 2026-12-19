@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import tempfile
+import time
 import unittest
 import urllib.parse
 from unittest import mock
@@ -170,6 +171,28 @@ class TitleTranslateProviderTests(unittest.TestCase):
         self.assertEqual(err, "")
         self.assertGreaterEqual(len(calls), 3)
         self.assertEqual(zh, "段" * len(calls))
+
+    def test_mymemory_usage_counts_source_chars_per_site(self):
+        payload = {"responseStatus": 200, "responseData": {"translatedText": "测试"}}
+        self.m.save_config({"enabled": True, "provider": "mymemory"})
+        today = time.strftime("%Y-%m-%d")
+        self.db.settings["translate_usage"] = {"day": "2000-01-01", "chars": 999}
+        with self._patch_open(payload):
+            r = self.m.translate_title("テスト題名", use_cache=False)
+            r2 = self.m.translate_title("もう一本", use_cache=False)
+        self.assertTrue(r["ok"])
+        self.assertTrue(r2["ok"])
+        raw = self.db.settings["translate_usage"]
+        self.assertEqual(raw["day"], today)
+        self.assertEqual(raw["chars"], len("テスト題名") + len("もう一本"))
+        info = self.m.usage_info()
+        self.assertEqual(info["chars"], raw["chars"])
+        self.assertEqual(info["limit"], 5000)
+
+    def test_mymemory_usage_limit_raised_by_email(self):
+        self.m.save_config({"enabled": True, "provider": "mymemory", "mymemory_email": "u@example.com"})
+        info = self.m.usage_info()
+        self.assertEqual(info["limit"], 50000)
 
     # --- 百度 ---
     def test_baidu_sign_and_result(self):

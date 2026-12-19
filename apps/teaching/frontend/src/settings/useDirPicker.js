@@ -16,6 +16,54 @@ function getSdk() {
 }
 
 /**
+ * SDK 初始化完成后宿主通道可能还没发现完。
+ * 在飞牛客户端里如果首帧被判成独立网页，主动重连一次宿主再继续。
+ */
+async function ensureHost(sdk) {
+  if (!sdk) return
+  if (typeof sdk.ready === 'function') await sdk.ready()
+  if (sdk.isStandaloneWeb && typeof sdk.reconnectHost === 'function') {
+    try {
+      await sdk.reconnectHost()
+    } catch (e) {
+      console.warn('[dirPicker] 重连飞牛宿主失败：', e)
+    }
+  }
+}
+
+/**
+ * 打开系统文件管理器并跳到指定目录。
+ * 与 pickDirectory 同一套 SDK 初始化/环境判断；独立浏览器里给明确提示。
+ */
+export async function openFolder(path) {
+  const p = String(path || '').trim()
+  if (!p) return { ok: false, path: '', msg: '这条记录没有保存路径' }
+
+  let sdk
+  try {
+    sdk = getSdk()
+    await ensureHost(sdk)
+  } catch (e) {
+    console.warn('[dirPicker] 初始化飞牛 SDK 失败：', e)
+    return { ok: false, path: '', msg: '请在飞牛客户端内打开目录' }
+  }
+
+  try {
+    let res = await sdk.openFileManager(p)
+    // 返回 null 表示没连上宿主；重连一次再试，避免首帧误判成独立网页。
+    if (res === null && typeof sdk.reconnectHost === 'function') {
+      await sdk.reconnectHost()
+      res = await sdk.openFileManager(p)
+      if (res === null) throw new Error('没有连接到飞牛宿主')
+    }
+    return { ok: true, path: p, msg: '' }
+  } catch (e) {
+    console.warn('[dirPicker] 打开目录失败：', e)
+    return { ok: false, path: '', msg: '打开目录失败，请检查路径是否存在' }
+  }
+}
+
+/**
  * 弹一个飞牛原生目录选择器。
  * @param {string} title 标题
  * @param {string} current 当前已填路径（保留参数兼容，选中以原生选择器结果为准）
@@ -29,24 +77,27 @@ export async function pickDirectory(title = '选择目录', current = '') {
   try {
     // 构造可能抛（宿主环境缺 SDK 注入），纳入 try 走统一降级
     sdk = getSdk()
-    // 先等 SDK 就绪再读 isStandaloneWeb：首次点击时同步读可能还没初始化，会误判环境
-    if (typeof sdk?.ready === 'function') await sdk.ready()
+    await ensureHost(sdk)
   } catch (e) {
     console.warn('[dirPicker] 初始化飞牛 SDK 失败：', e)
     return { ok: false, path: '', msg: FALLBACK_MSG }
   }
 
-  // 独立浏览器（非飞牛客户端）没有原生选择器通道，降级提示手动填写。
-  if (sdk?.isStandaloneWeb) {
-    return { ok: false, path: '', msg: FALLBACK_MSG }
-  }
-
   try {
-    const res = await sdk.pickUserFile({
+    let res = await sdk.pickUserFile({
       directory: true,
       title,
       okText: '选择',
     })
+    // 返回 null 表示没连上宿主；重连一次再试。
+    if (res === null && typeof sdk.reconnectHost === 'function') {
+      await sdk.reconnectHost()
+      res = await sdk.pickUserFile({
+        directory: true,
+        title,
+        okText: '选择',
+      })
+    }
     const paths = res?.data || []
     const picked = paths.find((p) => typeof p === 'string' && p.trim())
     if (picked) return { ok: true, path: picked.trim(), msg: '' }

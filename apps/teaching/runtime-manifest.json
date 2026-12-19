@@ -1,7 +1,7 @@
 {
-  "version": "1.2.7",
-  "commit": "2170bb2",
-  "generated_at": "2026-12-19T06:43:08Z",
+  "version": "1.2.8",
+  "commit": "0bea8cb",
+  "generated_at": "2026-12-19T14:38:55Z",
   "files": {
     "server/config_store.py": {
       "sha256": "b31d1f0c87ecc62d3314add412ed998bcbae9dbc8f96f4bc7e601fb0624027b9",
@@ -16,8 +16,8 @@
       "size": 36759
     },
     "server/main.py": {
-      "sha256": "0d555defe90bbf2c3eab44308c54518c61417d8010d564cfb07741b611b6cf30",
-      "size": 28985
+      "sha256": "d9fa1076231367d8bce1e33ceb34e6a12c47f6e7fff8a9cdd2d3cd4875a95601",
+      "size": 29081
     },
     "server/ptsearch.py": {
       "sha256": "1b7f3df363e73ef82a4bc8d6d25171fd1e7f574cd4a5895f111fc809e509754f",
@@ -32,7 +32,7 @@
       "size": 24901
     },
     "server/version.py": {
-      "sha256": "e3fc5b04ffe578202ca58d139f02b6bbdbd1f95d6fd9cee343eb3fdf42289ca6",
+      "sha256": "ea34e3f6c9f4dc12a12138fc3df46cf5e6281fd3d0a08bb9eba0083ce6cf1988",
       "size": 231
     },
     "server/backend/__init__.py": {
@@ -64,8 +64,8 @@
       "size": 0
     },
     "server/backend/api/compat.py": {
-      "sha256": "5c0cfacbb953b396362730a7ab7a33928a2849283cd062b07a4e3d6002ae8e0b",
-      "size": 141056
+      "sha256": "fc80560770c0ca29a018c090a3d3b3fdf79d02b31a37992d0d57f6bc7d47e7d9",
+      "size": 150471
     },
     "server/backend/clients/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -76,12 +76,12 @@
       "size": 16200
     },
     "server/backend/clients/javdb.py": {
-      "sha256": "649610d19ce8b419a3b5452d0aa0e0af6ed9c8b33923ddf3f4b3bf47e2e8e6f8",
-      "size": 52548
+      "sha256": "193bb7739df25e8e4f3c4670d7bf679eedc28bae8625fab25f4047e27386f4fc",
+      "size": 52886
     },
     "server/backend/clients/javdb_web.py": {
-      "sha256": "525689d941d1aec981b9324fe306ba7a47af4eb5a9d2e11de497e63b94ebbe86",
-      "size": 46308
+      "sha256": "7aa114b57ef66b84ee5adeae5664819280090d89da9d11eca6d7061e8c0232d3",
+      "size": 48697
     },
     "server/backend/clients/qbittorrent.py": {
       "sha256": "478491929c6ab99a5be8ee6b1986aabe2b21015f3d0c74da3b9cd091d992f055",
@@ -132,8 +132,8 @@
       "size": 0
     },
     "server/backend/db/conn.py": {
-      "sha256": "0a2b9c6ec2f088f15c30d01dd533d56390c74dd94f5ffe44094df5aef3f05624",
-      "size": 54860
+      "sha256": "5db9d2ace5fb4d227d473095310894467d2407c86f4885ef86f5197f8c9e00ea",
+      "size": 56233
     },
     "server/backend/scrapers/__init__.py": {
       "sha256": "bab4d81aca69e33616cd2eceb6bd1bd278904b908a053107bcbfe1857f5dbb19",
@@ -219,6 +219,10 @@
       "sha256": "08af5553d185c540e2d6dad03af35800ea81a7620d227c7385e7ce4bfaf5e782",
       "size": 41453
     },
+    "server/backend/services/library_link.py": {
+      "sha256": "6a8aebaa67b2334f8a17c749073902b5134ae9fce7e53361ba1d47aea8d83b04",
+      "size": 52246
+    },
     "server/backend/services/longimage.py": {
       "sha256": "5e29319a865579eed848251228552c4728c209bfc85a143fa9ef81acf0150e71",
       "size": 4787
@@ -256,17 +260,49 @@
       "size": 18247
     },
     "server/backend/services/title_translate.py": {
-      "sha256": "900d8b052107750c685c4bbf4fc2a78ed73315abf9504dc34ce194ad3ce73a74",
-      "size": 19493
+      "sha256": "05dae5b8132fe6896fbe7bf8a0e5e14d4d70aaed7ac97d8638c017a4a35dff0a",
+      "size": 21370
     },
     "www/index.html": {
-      "sha256": "da43fe5362f42367501f1305d442c1a50cd699ae9595cdb75932515f8b754787",
-      "size": 607123
+      "sha256": "2f9471ea0e3573a258289aa17cb3351e21bf5f42e694dbea92157e80a32b2ebf",
+      "size": 642861
     }
   },
   "notes_schema": 1,
   "notes_url": "https://github.com/LittlePigeno217/fnos-apps/blob/main/apps/teaching/release-notes.json",
   "notes": [
+    {
+      "version": "1.2.8",
+      "date": "2026-12-19",
+      "title": "媒体库关联与详情体验优化",
+      "summary": "海报能看出哪些片已入库，详情打开更快。",
+      "items": [
+        {
+          "kind": "new",
+          "text": "海报显示已入库标记。"
+        },
+        {
+          "kind": "new",
+          "text": "可连接 Emby、飞牛影视和媒体目录。"
+        },
+        {
+          "kind": "improve",
+          "text": "详情页支持关联或取消媒体库。"
+        },
+        {
+          "kind": "improve",
+          "text": "点封面后详情打开更快。"
+        },
+        {
+          "kind": "improve",
+          "text": "剧照下方不再重复显示标签。"
+        },
+        {
+          "kind": "fix",
+          "text": "打开资源目录不再误判环境。"
+        }
+      ]
+    },
     {
       "version": "1.2.7",
       "date": "2026-12-19",

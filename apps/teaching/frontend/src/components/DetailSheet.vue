@@ -14,6 +14,7 @@ import { api, imgUrl } from '../api'
 import { pushBackLayer, popBackLayer } from '../composables/mobileBack'
 import { toast } from '../store'
 import { getDetail, putDetail } from '../composables/detailCache'
+import { useLibraryBadges, LIB_PROVIDER_LABELS } from '../composables/useLibraryBadges'
 import { DL_STATES as DL_META } from '../dlState'
 import Sheet from './Sheet.vue'
 import Lightbox from './Lightbox.vue'
@@ -117,15 +118,21 @@ const title = computed(
     '',
 )
 
-/** 待翻译的原文 —— 必须是日文原名，不能是 title。 */
-const sourceTitle = computed(
-  () =>
-    detail.value?.title_ja ||
-    detail.value?.origin_title ||
-    detail.value?.title ||
-    props.seed?.title ||
-    '',
-)
+/**
+ * 待翻译的原文 —— 必须是带日文原名、带番号的那一条。
+ * javdb 详情缓存里的 title_ja 有时其实是中文（如「晚點在學校…」），
+ * 直接拿它会把中文再翻一遍，还会丢掉番号和演员名。优先用列表卡片
+ * 带过来的原始标题，其次再在详情字段里挑真正含假名的那条。
+ */
+const sourceTitle = computed(() => {
+  const candidates = [
+    props.seed?.title || '',
+    detail.value?.title_ja || '',
+    detail.value?.origin_title || '',
+    detail.value?.title || '',
+  ]
+  return candidates.find((s) => /[぀-ヿ]/.test(s)) || candidates.find(Boolean) || ''
+})
 
 /** 纯英文/数字的标题翻成中文没有意义，干脆不显示按钮 */
 const canTranslate = computed(() => /[぀-ヿ一-鿿]/.test(sourceTitle.value))
@@ -133,27 +140,246 @@ const canTranslate = computed(() => /[぀-ヿ一-鿿]/.test(sourceTitle.value))
 const zhText = ref('')
 const zhBusy = ref(false)
 const zhErr = ref('')
+const translateCfg = ref(null)
 
-async function doTranslate() {
+/** 保留原标题的番号前缀、演员名和分隔格式，只把中间的日文描述换成中文。 */
+const formattedZh = computed(() => formatTranslatedTitle(sourceTitle.value, zhText.value))
+
+/** 标题行显示：有译文就替换原标题，不另起一行。 */
+const displayTitle = computed(() => formattedZh.value || title.value)
+
+/** 换片/重译时让在途请求作废，避免上一部的译文写进这一部。 */
+let translateSeq = 0
+let autoKey = ''
+let cfgPromise = null
+
+function ensureTranslateCfg() {
+  if (translateCfg.value) return Promise.resolve(translateCfg.value)
+  if (!cfgPromise) {
+    cfgPromise = api
+      .translateCfg()
+      .then((d) => {
+        translateCfg.value = d
+        return d
+      })
+      .catch(() => null)
+      .finally(() => {
+        cfgPromise = null
+      })
+  }
+  return cfgPromise
+}
+
+/**
+ * 开启标题翻译后，详情一打开就自动翻原标题。
+ * 后端按原文缓存，第二次打开几乎零延迟；失败只给轻提示，不挤占标题位置。
+ */
+async function maybeAutoTranslate() {
+  const src = sourceTitle.value
+  if (!src || !canTranslate.value || zhText.value || zhBusy.value) return
+  const sig = `${props.number || ''}|${props.mid || ''}|${src}`
+  if (autoKey === sig) return
+
+  const seq = translateSeq
+  const cfg = await ensureTranslateCfg()
+  if (seq !== translateSeq || !cfg || !cfg.enabled) return
+  if (zhText.value || zhBusy.value || sourceTitle.value !== src) return
+  autoKey = sig
+  await doTranslate(false)
+}
+
+async function doTranslate(noCache = false) {
   const src = sourceTitle.value
   if (!src || zhBusy.value) return
 
+  const seq = ++translateSeq
   zhBusy.value = true
   zhErr.value = ''
   try {
     // 已经有译文 = 用户想重译，绕过缓存重新生成
-    const d = await api.translateTitle(src, !!zhText.value)
+    const d = await api.translateTitle(src, noCache || !!zhText.value)
+    if (seq !== translateSeq) return
     zhText.value = d.zh || ''
-    if (!zhText.value) zhErr.value = '未取到译文，稍后可重试'
+    if (!zhText.value) {
+      zhErr.value = '未取到译文，稍后可重试'
+      toast(zhErr.value, 'err', 3000)
+    }
   } catch (e) {
+    if (seq !== translateSeq) return
     zhErr.value = e.message || '翻译失败'
+    toast(zhErr.value, 'err', 3000)
   } finally {
-    zhBusy.value = false
+    if (seq === translateSeq) zhBusy.value = false
   }
 }
 
+function escapeRegExp(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * 把译文套回原标题的格式：保留番号前缀和原文演员名，只换中间的描述。
+ * 例句：SNIS-778 ありなと… 橋本ありな → SNIS-778 晚点在学校… 橋本ありな
+ */
+function formatTranslatedTitle(src, zh) {
+  const original = String(src || '').trim()
+  let body = String(zh || '').trim()
+  if (!original || !body) return body
+
+  // 番号前缀（SNIS-778 / FC2-PPV-123 等）保持原文写法
+  const codeMatch = original.match(/^([A-Z0-9]+(?:[-_][A-Z0-9]+)+)\s*/i)
+  const code = codeMatch ? codeMatch[1] : ''
+  if (code) {
+    body = body.replace(new RegExp('^\\s*' + escapeRegExp(code) + '\\s*[-—:：·]?\\s*', 'i'), '')
+  }
+
+  // 演员名按原文保留，避免被翻译成别的写法
+  const names = []
+  const pushName = (n) => {
+    const v = String(n || '').trim()
+    if (v && !names.includes(v)) names.push(v)
+  }
+  for (const a of actors.value) pushName(typeof a === 'string' ? a : a?.name || '')
+  String(props.seed?.actor || '')
+    .split(/[、,，/]/)
+    .forEach(pushName)
+  const kept = names
+    .filter((n) => original.includes(n))
+    .sort((a, b) => original.indexOf(a) - original.indexOf(b))
+
+  // 详情里的演员列表和标题里的演员偶尔对不上（标题写「橋本ありな」，演员栏写「新ありな」）。
+  // 番号标题一般把演员放在最后一段，兜底保留这一段，避免译文把演员也翻掉。
+  if (!kept.length) {
+    const parts = original.replace(/^\s*[A-Z0-9]+(?:[-_][A-Z0-9]+)*\s*/i, '').split(/\s+/).filter(Boolean)
+    const tail = parts[parts.length - 1] || ''
+    if (parts.length >= 2 && /[぀-ヿ]/.test(tail) && tail.length <= 12) kept.push(tail)
+  }
+
+  if (kept.length && !kept.some((n) => body.includes(n))) {
+    const actor = kept.join(' ')
+    const punct = body.match(/^(.*[!！?？。．])\s*(\S+)$/)
+    if (punct) {
+      // 译文常把演员也翻出来（一般在最后一个中文标点后），换回原文写法
+      body = `${punct[1]} ${actor}`
+    } else {
+      const parts = body.split(/\s+/).filter(Boolean)
+      if (parts.length > 1) {
+        // 没有标点时也常把演员放最后一段；只要和原文演员有共同字就替换它，
+        // 否则直接补在后面，避免出现「有菜桥本 橋本ありな」这种重复。
+        const last = parts[parts.length - 1]
+        const shared = kept.some((n) => [...n].some((ch) => last.includes(ch)))
+        parts[parts.length - 1] = shared ? actor : `${last} ${actor}`
+        body = parts.join(' ')
+      } else {
+        body = `${body} ${actor}`
+      }
+    }
+  }
+
+  return `${code ? code + ' ' : ''}${body}`.trim()
+}
+
 const number = computed(() => detail.value?.number || props.number)
-const cover = computed(() => imgUrl(detail.value?.cover || props.seed?.cover || ''))
+const baseCover = computed(() => imgUrl(detail.value?.cover || props.seed?.cover || ''))
+
+/* ---------------------------------------------------------------
+ * 媒体库入库状态 + 手动关联 / 取消关联
+ * --------------------------------------------------------------- */
+const {
+  statusFor,
+  ensureNumbers,
+  setStatus,
+  loadConfig: loadLibraryConfig,
+  config: libraryCfg,
+} = useLibraryBadges()
+const libStatus = computed(() => statusFor(number.value))
+const libProviderLabel = computed(
+  () => LIB_PROVIDER_LABELS[libStatus.value?.provider] || libStatus.value?.provider || '媒体库',
+)
+const cover = computed(() => {
+  if (baseCover.value) return baseCover.value
+  const st = libStatus.value
+  const allowPoster = libraryCfg.value ? libraryCfg.value.use_emby_poster !== false : true
+  if (st?.in_library && allowPoster && st.poster_url) return imgUrl(st.poster_url)
+  return ''
+})
+
+const linkOpen = ref(false)
+const linkProvider = ref('emby')
+const linkItemId = ref('')
+const linkPath = ref('')
+const linkBusy = ref(false)
+
+watch(
+  () => [props.modelValue, number.value],
+  ([open, num]) => {
+    if (open && num) {
+      ensureNumbers([num])
+      loadLibraryConfig()
+    }
+  },
+  { immediate: true },
+)
+
+function openLinkForm() {
+  linkProvider.value = 'emby'
+  linkItemId.value = libStatus.value?.provider === 'emby' ? libStatus.value?.item_id || '' : ''
+  linkPath.value = libStatus.value?.path || ''
+  linkOpen.value = true
+}
+
+function closeLinkForm() {
+  linkOpen.value = false
+}
+
+async function saveLink() {
+  const num = number.value
+  if (!num || linkBusy.value) return
+  const provider = linkProvider.value
+  const itemId = linkItemId.value.trim()
+  const path = linkPath.value.trim()
+  if (provider === 'emby' && !itemId) {
+    toast('请填写 Emby 条目 ID', 'err')
+    return
+  }
+  if (provider !== 'emby' && !path) {
+    toast('请填写媒体路径', 'err')
+    return
+  }
+  linkBusy.value = true
+  try {
+    const d = await api.libraryLink({
+      number: num,
+      provider,
+      item_id: provider === 'emby' ? itemId : '',
+      path,
+      title: title.value || '',
+    })
+    if (d?.status) setStatus(num, d.status)
+    linkOpen.value = false
+    toast('已关联媒体库', 'ok')
+  } catch (e) {
+    toast(e.message || '关联失败', 'err')
+  } finally {
+    linkBusy.value = false
+  }
+}
+
+async function doUnlink() {
+  const num = number.value
+  if (!num || linkBusy.value) return
+  linkBusy.value = true
+  try {
+    const d = await api.libraryUnlink({ number: num })
+    if (d?.status) setStatus(num, d.status)
+    linkOpen.value = false
+    toast('已取消关联', 'ok')
+  } catch (e) {
+    toast(e.message || '取消关联失败', 'err')
+  } finally {
+    linkBusy.value = false
+  }
+}
 const previews = computed(() => detail.value?.preview_images || [])
 const actors = computed(() => detail.value?.actors || [])
 const magnets = computed(() => detail.value?.magnets || [])
@@ -249,11 +475,6 @@ function openPage(url) {
   window.open(url, '_blank', 'noopener')
 }
 
-/** 标签 —— 后端给 [{id, name}]，模板直接画会变成 [object Object] */
-const tags = computed(() => {
-  const raw = detail.value?.tags || []
-  return raw.map((t) => (typeof t === 'string' ? t : t?.name || '')).filter(Boolean)
-})
 const cnsub = computed(() => !!detail.value?.cnsub)
 
 const shownPreviews = computed(() =>
@@ -326,24 +547,40 @@ async function load() {
   const num = props.number || ''
   const mid = num ? '' : props.mid || ''
 
-  // 先读缓存，命中就立刻画（详情冷查询要 5~6 秒），后台静默刷新
+  // 先读本地缓存，命中就立刻画（详情冷查询要 5~6 秒），后台静默刷新
   const cached = getDetail(num, mid)
-  const hadCache = !!cached
+  let hadCache = !!cached
 
   if (hadCache) {
     detail.value = cached
     loading.value = false
     error.value = ''
+    maybeAutoTranslate()
   } else {
     loading.value = true
     error.value = ''
     detail.value = null
+    // 分段读取第一段：只读后端内存缓存（含过期旧值），不走 javdb 网络。
+    // 命中就先把首屏画出来，完整详情随后再补，冷启动也不会比原来更慢。
+    try {
+      const quick = await api.detailQuick(num, mid, true)
+      if (quick?.hit && quick?.data) {
+        detail.value = quick.data
+        loading.value = false
+        putDetail(num, mid, quick.data)
+        hadCache = true
+        maybeAutoTranslate()
+      }
+    } catch (e) {
+      // 第一段失败就继续等完整请求，不加任何用户可见错误
+    }
   }
 
   try {
     const fresh = await api.detail(num, mid, true)
     detail.value = fresh
     putDetail(num, mid, fresh)
+    maybeAutoTranslate()
   } catch (e) {
     // 有缓存时刷新失败不要弹错 —— 用户看到的是缓存内容
     if (!hadCache) error.value = e.message
@@ -521,6 +758,10 @@ watch(
   () => [props.modelValue, props.number, props.mid],
   ([v]) => {
     if (v) {
+      if (props.number) {
+        ensureNumbers([props.number])
+        loadLibraryConfig()
+      }
       showAllPreviews.value = false
       // 换片要清掉上一部的数据，否则会短暂显示上一部的内容。
       // 有缓存时 load() 会立刻填回来。
@@ -530,8 +771,11 @@ watch(
       btLoading.value = false
       ptSearched.value = []
       ptLoading.value = false
+      translateSeq++
+      autoKey = ''
       zhText.value = ''
       zhErr.value = ''
+      zhBusy.value = false
       resetLong()
       lbOverride.value = null
       load()
@@ -739,26 +983,41 @@ function actorAvatar(a) {
         </button>
 
         <div class="d-info">
-          <h2 class="d-title clamp-3">{{ title }}</h2>
-
-          <!-- 译文行：只有用户点了「译」才出现，不自动翻（详情页要秒开） -->
-          <div v-if="zhText || zhErr" class="d-zh">
-            <p v-if="zhText" class="d-zh-text">{{ zhText }}</p>
-            <p v-if="zhErr" class="d-zh-err">{{ zhErr }}</p>
-            <button v-if="zhText" class="d-zh-retry" :disabled="zhBusy" @click="doTranslate">
-              {{ zhBusy ? '重译中…' : '重译' }}
+          <!-- 译文直接替换原标题，保持同一行同一格式；悬停可看原文 -->
+          <h2
+            class="d-title clamp-3"
+            :title="zhText ? sourceTitle : ''"
+          >
+            {{ displayTitle }}
+            <span v-if="zhBusy" class="d-title-mark" aria-label="自动翻译中"></span>
+            <button
+              v-else-if="formattedZh"
+              class="d-title-retry"
+              type="button"
+              title="重新翻译标题"
+              aria-label="重新翻译标题"
+              :disabled="zhBusy"
+              @click.stop="doTranslate(true)"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M20 11a8 8 0 1 0-2.3 5.7" stroke-linecap="round" />
+                <path d="M20 5v6h-6" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
             </button>
-          </div>
+          </h2>
 
-          <!-- 译按钮：只在标题含日文/汉字时出现 -->
+          <!-- 翻译关闭时的手动入口 -->
           <button
-            v-else-if="canTranslate"
+            v-if="canTranslate && translateCfg?.enabled === false && !formattedZh"
             class="d-zh-btn"
             :disabled="zhBusy"
-            @click="doTranslate"
+            @click="doTranslate(false)"
           >
             {{ zhBusy ? '翻译中…' : '译成中文' }}
           </button>
+
+          <!-- 翻译失败只给轻提示，不占标题位置 -->
+          <p v-if="zhErr && !zhBusy" class="sr-only">{{ zhErr }}</p>
 
           <!-- 徽标：中字 / 破解 / 日期 / 时长 -->
           <ul v-if="cnsub || detail.crack || detail.date || detail.duration" class="d-badges">
@@ -767,6 +1026,67 @@ function actorAvatar(a) {
             <li v-if="detail.date" class="badge badge-site">{{ detail.date }}</li>
             <li v-if="detail.duration" class="badge badge-site">{{ detail.duration }} 分钟</li>
           </ul>
+
+          <!-- 媒体库入库状态 + 手动关联 / 取消关联 -->
+          <div class="d-lib">
+            <div class="d-lib-row">
+              <span class="d-lib-state" :class="{ 'is-in': libStatus?.in_library }">
+                {{ libStatus?.in_library ? `已在 ${libProviderLabel}` : '未入库' }}
+              </span>
+              <span
+                v-if="libStatus?.in_library && libStatus.path"
+                class="d-lib-path"
+                :title="libStatus.path"
+              >{{ libStatus.path }}</span>
+              <span class="d-lib-actions">
+                <button
+                  class="d-lib-btn"
+                  type="button"
+                  :disabled="linkBusy"
+                  @click="linkOpen ? closeLinkForm() : openLinkForm()"
+                >{{ linkOpen ? '收起' : '关联媒体库' }}</button>
+                <button
+                  v-if="libStatus?.in_library"
+                  class="d-lib-btn is-quiet"
+                  type="button"
+                  :disabled="linkBusy"
+                  @click="doUnlink"
+                >取消关联</button>
+              </span>
+            </div>
+
+            <form v-if="linkOpen" class="d-lib-form" @submit.prevent="saveLink">
+              <select v-model="linkProvider" class="d-lib-inp" aria-label="媒体库来源">
+                <option value="emby">Emby</option>
+                <option value="folder">网盘媒体库</option>
+                <option value="fnos">飞牛影视</option>
+              </select>
+              <input
+                v-if="linkProvider === 'emby'"
+                v-model="linkItemId"
+                class="d-lib-inp"
+                type="text"
+                placeholder="Emby 条目 ID"
+                autocapitalize="off"
+                spellcheck="false"
+              />
+              <input
+                v-else
+                v-model="linkPath"
+                class="d-lib-inp d-lib-inp-wide"
+                type="text"
+                placeholder="媒体目录路径，如 /媒体库/小电影归档/SSIS-334"
+                autocapitalize="off"
+                spellcheck="false"
+              />
+              <button class="d-lib-btn is-primary" type="submit" :disabled="linkBusy">
+                {{ linkBusy ? '保存中…' : '保存' }}
+              </button>
+              <button class="d-lib-btn is-quiet" type="button" :disabled="linkBusy" @click="closeLinkForm">
+                取消
+              </button>
+            </form>
+          </div>
 
           <!-- 题材标签：JavDB 详情页「類別」，没有就整行不显示 -->
           <ul v-if="detailTags.length" class="d-tags" aria-label="影片题材">
@@ -887,14 +1207,6 @@ function actorAvatar(a) {
             />
           </button>
         </div>
-      </section>
-
-      <!-- 标签 -->
-      <section v-if="tags.length" class="d-section">
-        <header class="d-sec-head"><h3 class="d-sec-title">标签</h3></header>
-        <ul class="d-tags">
-          <li v-for="t in tags" :key="t" class="d-tag">{{ t }}</li>
-        </ul>
       </section>
 
       <!-- 剧情长图：默认折叠，点击展开 -->
@@ -1221,35 +1533,55 @@ function actorAvatar(a) {
   text-shadow: 0 1px 8px rgba(0, 0, 0, 0.35);
 }
 
-/* ---------- 译文 ---------- */
-.d-zh {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 6px;
+/* ---------- 标题行内的译文标识：不另起一行 ---------- */
+.d-title-mark {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-left: 8px;
+  border: 2px solid var(--bd-2);
+  border-top-color: var(--ac);
+  border-radius: 50%;
+  vertical-align: middle;
+  animation: d-title-spin 0.8s linear infinite;
 }
-.d-zh-text {
-  flex: 1 1 100%;
-  font-size: var(--fs-footnote);
-  line-height: 1.6;
-  color: var(--tx-2);
+@keyframes d-title-spin {
+  to { transform: rotate(360deg); }
 }
-.d-zh-err {
-  flex: 1;
-  font-size: var(--fs-caption1);
-  line-height: 1.5;
-  color: var(--err);
-  word-break: break-word;
-}
-.d-zh-retry {
-  flex: none;
-  min-height: 26px;
-  padding: 0 10px;
-  border: 1px solid var(--bd-2);
-  border-radius: var(--r-s);
+.d-title-retry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  min-width: 0;
+  min-height: 0;
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
   background: transparent;
-  font-size: var(--fs-caption1);
-  color: var(--tx-3);
+  color: var(--tx-4);
+  vertical-align: middle;
+  cursor: pointer;
+  transition: background var(--t-fast), color var(--t-fast), transform var(--t-fast);
+}
+.d-title-retry svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+.d-title-retry:hover,
+.d-title-retry:focus-visible {
+  background: var(--bg-hover);
+  color: var(--ac);
+}
+.d-title-retry:active {
+  transform: rotate(60deg);
+}
+.d-title-retry:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .d-zh-btn {
@@ -1275,6 +1607,109 @@ function actorAvatar(a) {
   margin: 0;
 }
 
+/* ---------- 媒体库入库状态 ---------- */
+.d-lib {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.d-lib-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.d-lib-state {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--r-full);
+  background: var(--bg-3);
+  color: var(--tx-3);
+  font-size: var(--fs-caption2);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.d-lib-state.is-in {
+  background: var(--ok-dim);
+  color: var(--ok);
+}
+.d-lib-path {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-caption2);
+  color: var(--tx-4);
+}
+.d-lib-actions {
+  display: inline-flex;
+  gap: 6px;
+  margin-left: auto;
+}
+.d-lib-btn {
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--bd-2);
+  border-radius: var(--r-s);
+  background: transparent;
+  color: var(--tx-2);
+  font-size: var(--fs-caption2);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color var(--t-fast), color var(--t-fast), background var(--t-fast);
+}
+.d-lib-btn:hover:not(:disabled),
+.d-lib-btn:focus-visible {
+  border-color: var(--ac-line);
+  color: var(--verd);
+}
+.d-lib-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.d-lib-btn.is-quiet {
+  color: var(--tx-3);
+}
+.d-lib-btn.is-primary {
+  border-color: var(--ac-line);
+  color: var(--verd);
+  background: var(--ac-dim);
+}
+.d-lib-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-s);
+  background: var(--bg-2);
+}
+.d-lib-inp {
+  min-width: 0;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--bd-2);
+  border-radius: var(--r-s);
+  background: var(--bg-1);
+  color: var(--tx-1);
+  font-size: var(--fs-caption1);
+}
+.d-lib-inp-wide {
+  flex: 1 1 180px;
+}
+@media (pointer: coarse) {
+  .d-lib-btn {
+    min-height: var(--touch-min);
+  }
+  .d-lib-inp {
+    min-height: var(--touch-min);
+  }
+}
+
 /* 题材标签可点：沿用标签外观，仅补按钮基线与按下反馈 */
 .d-tag-link {
   font: inherit;
@@ -1282,8 +1717,11 @@ function actorAvatar(a) {
   transition: border-color var(--t-fast), color var(--t-fast), background var(--t-fast);
 }
 .d-tag-link:hover {
-  border-color: var(--verd);
+  background: var(--ac-dim);
   color: var(--verd);
+}
+.d-tag-link:hover::before {
+  background: var(--verd);
 }
 @media (prefers-reduced-motion: no-preference) {
   .d-tag-link:active {
@@ -1435,33 +1873,45 @@ function actorAvatar(a) {
   margin: 0;
 }
 .d-tag {
-  display: inline-block;
-  padding: 1px 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
   font-size: var(--fs-caption2);
-  line-height: 1.6;
-  border-radius: var(--r-s);
-  border: 1px solid var(--bd);
-  color: var(--tx-3);
-  background: transparent;
+  line-height: 1.5;
+  border: 0;
+  border-radius: 999px;
+  color: var(--tx-2);
+  background: var(--bg-3);
   white-space: nowrap;
 }
+.d-tag::before {
+  content: '';
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--tx-4);
+}
 .d-tag--on {
-  border-color: rgba(227, 179, 65, 0.45);
   color: var(--verd);
+  background: var(--ac-dim);
+}
+.d-tag--on::before {
+  background: var(--verd);
 }
 .d-tag--pt {
-  border-color: rgba(227, 179, 65, 0.5);
   color: var(--verd);
+  background: var(--ac-dim);
   font-weight: 600;
 }
 .d-tag--promo {
-  border-color: rgba(224, 164, 88, 0.5);
   color: var(--lamp);
+  background: var(--ac-dim);
   font-weight: 600;
 }
 .d-tag--bt {
-  border-color: rgba(156, 143, 214, 0.45);
   color: var(--purple);
+  background: var(--ac-dim);
 }
 
 /* ---------- 长图 ---------- */

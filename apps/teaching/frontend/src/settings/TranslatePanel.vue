@@ -40,6 +40,13 @@ const hasKey = ref(false)
 const keyMask = ref('')
 const hasBaiduSecret = ref(false)
 const baiduMask = ref('')
+const usage = ref(null)
+
+const usagePct = computed(() => {
+  const u = usage.value
+  if (!u || !u.limit) return 0
+  return Math.min(100, Math.round((Number(u.chars || 0) / Number(u.limit)) * 100))
+})
 
 onMounted(load)
 
@@ -74,6 +81,7 @@ async function load() {
     keyMask.value = d.api_key_mask || ''
     hasBaiduSecret.value = !!d.has_baidu_secret
     baiduMask.value = d.baidu_secret_mask || ''
+    usage.value = d.usage || usage.value
     markSaved()
   } catch (e) {
     toast(e.message, 'err')
@@ -101,6 +109,7 @@ async function save() {
     keyMask.value = d.api_key_mask || ''
     hasBaiduSecret.value = !!d.has_baidu_secret
     baiduMask.value = d.baidu_secret_mask || ''
+    usage.value = d.usage || usage.value
     form.value.api_key = ''
     form.value.baidu_secret = ''
     markSaved()
@@ -131,6 +140,7 @@ async function clearKey() {
     keyMask.value = d.api_key_mask || ''
     hasBaiduSecret.value = !!d.has_baidu_secret
     baiduMask.value = d.baidu_secret_mask || ''
+    usage.value = d.usage || usage.value
     toast('已清除 API Key', 'ok')
   } catch (e) {
     toast(e.message, 'err')
@@ -158,6 +168,7 @@ async function clearBaiduSecret() {
     keyMask.value = d.api_key_mask || ''
     hasBaiduSecret.value = !!d.has_baidu_secret
     baiduMask.value = d.baidu_secret_mask || ''
+    usage.value = d.usage || usage.value
     toast('已清除百度密钥', 'ok')
   } catch (e) {
     toast(e.message, 'err')
@@ -187,6 +198,8 @@ async function test() {
     testResult.value = { ok: false, text: e.message }
   } finally {
     testing.value = false
+    // 测试翻译会用掉站点额度，顺手刷新今日用量。
+    api.translateCfg().then((d) => { usage.value = d.usage || usage.value }).catch(() => {})
   }
 }
 </script>
@@ -211,7 +224,7 @@ async function test() {
 
         <div class="note">
           详情页标题是 javdb 的日文原名（javdb 没有中文译名）。
-          打开详情后点标题旁的「译成中文」，用下面的接口翻成中文，<br />
+          开启后打开详情会自动翻成中文，不需要手动点；<br />
           译文按原文缓存，同一部片再看不用重翻。
         </div>
       </section>
@@ -242,6 +255,15 @@ async function test() {
                 <span class="prov-hint">本机网关或其它大模型接口，按原有方式配置。</span>
               </span>
             </label>
+          </div>
+
+          <div v-if="form.provider === 'mymemory' && usage" class="usage-row">
+            <div class="usage-head">
+              <span>今日已翻译 {{ usage.chars }} 字</span>
+              <span>免费额度 {{ usage.limit }} 字</span>
+            </div>
+            <div class="usage-track"><span class="usage-fill" :style="{ width: usagePct + '%' }"></span></div>
+            <span class="usage-hint">按 MyMemory 的口径统计：提交给接口的原文字符数，每天自动清零。</span>
           </div>
         </div>
       </section>
@@ -483,6 +505,38 @@ async function test() {
   color: var(--ac);
 }
 .prov-hint {
+  font-size: var(--fs-caption2);
+  color: var(--tx-4);
+  line-height: 1.45;
+}
+
+.usage-row {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--bd);
+}
+.usage-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-caption2);
+  color: var(--tx-2);
+}
+.usage-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bd-soft, var(--bd));
+  overflow: hidden;
+}
+.usage-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--ac);
+}
+.usage-hint {
   font-size: var(--fs-caption2);
   color: var(--tx-4);
   line-height: 1.45;

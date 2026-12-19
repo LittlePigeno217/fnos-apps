@@ -12,6 +12,7 @@ import { pushBackLayer, popBackLayer } from '../composables/mobileBack'
 import { tagIntent } from '../composables/tagIntent'
 import { toast } from '../store'
 import PosterCard from '../components/PosterCard.vue'
+import LibraryBadge from '../components/LibraryBadge.vue'
 import PickDialog from '../components/PickDialog.vue'
 import { dlDisabled } from '../dlState'
 
@@ -647,7 +648,11 @@ onMounted(() => ensure())
           :dl-state="stateOf(m)"
           @tap="emit('open', m)"
           @download="onDownload"
-        />
+        >
+          <template #poster-badge>
+            <LibraryBadge :number="m.number || ''" />
+          </template>
+        </PosterCard>
       </div>
       <div v-if="!tagLoading && tagResults.length" class="tag-more">
         <button v-if="tagHasMore" class="btn btn-ghost" type="button" :disabled="tagLoading" @click="moreTag">
@@ -720,7 +725,11 @@ onMounted(() => ensure())
           :dl-state="stateOf(m)"
           @tap="emit('open', m)"
           @download="onDownload"
-        />
+        >
+          <template #poster-badge>
+            <LibraryBadge :number="m.number || ''" />
+          </template>
+        </PosterCard>
       </div>
 
       <!-- 加载更多（源站下一页） -->

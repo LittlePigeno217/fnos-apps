@@ -798,14 +798,16 @@ async def api_favs_del(name: str = "") -> Dict[str, Any]:
 
 
 @router.get("/actor")
-async def api_actor(name: str = "", page: int = 1, limit: int = 30) -> Dict[str, Any]:
-    """演员档案 + 作品史。"""
+async def api_actor(
+    name: str = "", page: int = 1, limit: int = 30, tag: str = ""
+) -> Dict[str, Any]:
+    """演员档案 + 作品史。tag 为演员页题材筛选码。"""
     if not name:
         return fail("缺少演员名", {"movies": []})
 
     jc = javdb.get_client()
     data = await asyncio.to_thread(
-        jc.actor, name, page=max(1, page), limit=min(max(1, limit), 60)
+        jc.actor, name, page=max(1, page), limit=min(max(1, limit), 60), tag=tag
     )
     if data is None:
         return fail(f"演员数据抓取失败：{jc.last_error or '未知错误'}", {"movies": []})
@@ -906,7 +908,18 @@ async def api_actor(name: str = "", page: int = 1, limit: int = 30) -> Dict[str,
     out["limit"] = page_size
     out["hasMore"] = got >= page_size
     out["has_more"] = out["hasMore"]        # 兼容两种写法
-    out["total"] = None                      # javdb 不提供总数，前端显示已加载数
+
+    # 源站作品总数（javdb_web 从演员页解析）；拿不到时为 None，
+    # 前端退回「已显示条数」，不显示 0 也不报错。
+    total = None
+    try:
+        n = int(out.get("total"))
+        if n > 0:
+            total = n
+    except (TypeError, ValueError):
+        pass
+    out["total"] = total                     # 源站总数（无则为 None）
+    out["total_works"] = total               # 语义化别名
 
     return ok(out)
 
@@ -1040,6 +1053,32 @@ def _detail_pt_only(
         },
         "javdb 查不到，已改用 PT 站信息",
     )
+
+
+@router.get("/detail/quick")
+async def api_detail_quick(
+    number: str = "",
+    mid: str = "",
+    with_magnets: bool = False,
+) -> Dict[str, Any]:
+    """
+    分段读取第一段：只查内存缓存（含过期旧值），绝不走 javdb 网络。
+
+    详情页打开时先请求这个接口，命中就立刻把详情画出来；随后完整的 /detail
+    再慢慢刷新。缓存没命中时前端继续等完整请求，不会比原来更慢。
+    """
+    if not number:
+        return fail("缺少番号")
+    key = f"detail:{number}:{mid}:{int(with_magnets)}"
+    jc = javdb.get_client()
+    hit = jc.cache.get(key)
+    stale = False
+    if hit is None:
+        hit = jc.cache.get_stale(key)
+        stale = hit is not None
+    if hit is None:
+        return ok({"hit": False, "data": None, "stale": False})
+    return ok({"hit": True, "data": hit, "stale": stale})
 
 
 @router.get("/detail")
@@ -2126,6 +2165,85 @@ async def api_downloads(limit: int = 100, fresh: int = 0) -> Dict[str, Any]:
     return ok({"downloads": items, "items": items})
 
 
+@router.get("/downloads/resource-dir")
+async def api_download_resource_dir(key: str = "", number: str = "") -> Dict[str, Any]:
+    """
+    解析下载任务对应的资源目录，给下载页「打开资源目录」按钮用。
+
+    台账里的 path 在部分历史记录上是空的；这些任务的资源实际在归档目录里，
+    目录名以番号开头（见 scrape.folder_name）。所以优先查归档根下同番号目录，
+    再退回台账 path / 下载目录，找不到才返回失败。
+    """
+    from ..runtime import db
+    from ..services import scrape
+
+    row = None
+    if key:
+        row = db.query_one("SELECT key, number, path FROM downloads WHERE key=?", (key,))
+    if not row and number:
+        row = db.query_one("SELECT key, number, path FROM downloads WHERE number=?", (number,))
+    num = str((row or {}).get("number") or number or "").strip()
+    if not num:
+        return fail("这条记录没有番号")
+
+    code = str(scrape.extract_code(num) or num).strip().upper()
+    candidates: List[str] = []
+
+    # 首选刮削记录里的实际落盘位置：按演员命名时目录名不含番号，
+    # 只靠归档根扫「番号开头」会漏掉；recent() 里有 archived_to。
+    try:
+        from ..runtime import scrape_monitor
+
+        for rec in scrape_monitor.recent(200):
+            rec_code = str(rec.get("code") or "").strip().upper()
+            rec_key = str(rec.get("key") or "")
+            if rec_key != key and rec_code != code:
+                continue
+            for field in ("archived_to", "path"):
+                p = str(rec.get(field) or "").strip()
+                if not p:
+                    continue
+                pp = Path(p)
+                if pp.is_dir():
+                    candidates.append(str(pp))
+                    break
+                if field == "path" and pp.is_file():
+                    candidates.append(str(pp.parent))
+                    break
+            if candidates:
+                break
+    except Exception as e:                                  # noqa: BLE001
+        logger.debug(f"查刮削记录定位资源目录失败（忽略）：{e}")
+
+    try:
+        conf = scrape.get_conf() or {}
+        archive = str(conf.get("archive_dir") or "").strip()
+        if archive:
+            root = Path(archive)
+            if root.is_dir():
+                for d in root.iterdir():
+                    if not d.is_dir():
+                        continue
+                    name = d.name.upper()
+                    if name == code or name.startswith(code + " ") or name.startswith(code + "_"):
+                        candidates.append(str(d))
+                        break
+    except Exception as e:                                  # noqa: BLE001
+        logger.debug(f"查归档目录失败（忽略，继续退回台账路径）：{e}")
+
+    ledger_path = str((row or {}).get("path") or "").strip()
+    if ledger_path:
+        candidates.append(ledger_path)
+
+    for p in candidates:
+        try:
+            if Path(p).is_dir():
+                return ok({"path": p, "number": num, "source": "archive" if p in candidates[:1] else "ledger"})
+        except Exception:
+            continue
+    return fail("没找到这条任务的资源目录")
+
+
 @router.get("/logs")
 async def api_logs(limit: int = 1000) -> Dict[str, Any]:
     """
@@ -2969,6 +3087,7 @@ def _site_out(r: Dict[str, Any]) -> Dict[str, Any]:
 def _translate_public(cfg: Dict[str, Any]) -> Dict[str, Any]:
     """标题翻译配置的对外视图：密钥只回布尔与掩码，绝不回传明文。"""
     from ..core import secretbox
+    from ..services import title_translate
 
     return {
         "enabled": cfg["enabled"],
@@ -2982,6 +3101,7 @@ def _translate_public(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "has_api_key": bool(cfg["api_key"]),
         "baidu_secret_mask": secretbox.mask(cfg.get("baidu_secret", "")),
         "has_baidu_secret": bool(cfg.get("baidu_secret")),
+        "usage": title_translate.usage_info(cfg),
     }
 
 
@@ -3023,10 +3143,10 @@ async def api_translate_test(payload: Dict[str, Any] = Body(default={})) -> Dict
 @router.post("/translate/title")
 async def api_translate_title(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     """
-    翻译一个片名（详情页「译」按钮）。
+    翻译一个片名（详情页打开后自动调用；关闭翻译时也可手动点「译成中文」）。
 
     单独一个请求，不塞进 /api/detail：
-    详情页要秒开，翻译是 1-3 秒的额外 LLM 调用，不该拖住首屏。
+    详情页要秒开，翻译是 1-3 秒的额外网络调用，不该拖住首屏。
     命中缓存时几乎立刻返回。
     """
     from ..services import title_translate
@@ -3444,6 +3564,118 @@ async def api_check() -> Dict[str, Any]:
     )
 
 
+# ---------------------------------------------------------------- 媒体库关联
+
+@router.get("/library/status")
+async def api_library_status(
+    numbers: str = "",
+    refresh: int = 0,
+) -> Dict[str, Any]:
+    """
+    批量查询媒体库入库状态。
+
+    前端按番号批量取，未入库的也返回（in_library=false）。
+    缓存优先，陈旧缓存后台刷新；外部失败全部降级，不抛 500。
+    """
+    from ..services import library_link
+
+    raw_list = [x.strip() for x in str(numbers or "").split(",") if x.strip()]
+    if not raw_list:
+        return fail("缺少番号")
+    if len(raw_list) > 200:
+        raw_list = raw_list[:200]
+    try:
+        statuses = await asyncio.to_thread(
+            library_link.get_status, raw_list, None, None, bool(refresh)
+        )
+    except Exception:
+        logger.info("媒体库状态查询异常，已降级")
+        statuses = {}
+    return ok({"statuses": statuses or {}})
+
+
+@router.get("/library/config")
+async def api_library_config_get() -> Dict[str, Any]:
+    """读取媒体库关联配置（API Key 只回 configured 布尔值，绝不回原文）。"""
+    from ..services import library_link
+
+    try:
+        conf = library_link.get_public_config()
+    except Exception:
+        return fail("读取媒体库配置失败")
+    return ok({"conf": conf})
+
+
+@router.post("/library/config")
+async def api_library_config_save(
+    body: Optional[Dict[str, Any]] = Body(default=None),
+) -> Dict[str, Any]:
+    """保存媒体库关联配置。emby_api_key 留空 = 不改，__CLEAR__ = 清空。"""
+    from ..services import library_link
+
+    raw = body if isinstance(body, dict) else {}
+    conf = raw.get("conf") if isinstance(raw.get("conf"), dict) else raw
+    try:
+        saved = library_link.save_conf(conf)
+    except Exception as e:
+        # 不把任何配置值（尤其密钥）拼进错误消息
+        msg = str(e) if isinstance(e, ValueError) else "保存失败"
+        return fail(msg)
+    return ok({"conf": library_link.get_public_config(saved)}, "已保存")
+
+
+@router.get("/library/test")
+async def api_library_test(provider: str = "emby") -> Dict[str, Any]:
+    """测试媒体库连接，返回结果不含密钥。"""
+    from ..services import library_link
+
+    try:
+        result = await asyncio.to_thread(library_link.test_provider, provider)
+    except Exception:
+        return fail("连接测试失败")
+    if not result.get("ok"):
+        return fail(str(result.get("message") or "连接测试失败"))
+    return ok(
+        {
+            "provider": result.get("provider") or provider,
+            "ok": True,
+            "message": result.get("message") or "",
+        }
+    )
+
+
+@router.post("/library/link")
+async def api_library_link(
+    body: Optional[Dict[str, Any]] = Body(default=None),
+) -> Dict[str, Any]:
+    """手动关联媒体库条目（写入覆盖标记，自动刷新不覆盖）。"""
+    from ..services import library_link
+
+    try:
+        status = await asyncio.to_thread(library_link.link_item, body or {})
+    except ValueError as e:
+        return fail(str(e) or "关联失败")
+    except Exception:
+        return fail("关联失败")
+    return ok({"status": status}, "已关联媒体库")
+
+
+@router.post("/library/unlink")
+async def api_library_unlink(
+    body: Optional[Dict[str, Any]] = Body(default=None),
+) -> Dict[str, Any]:
+    """手动取消媒体库关联（写入覆盖标记，自动刷新不覆盖）。"""
+    from ..services import library_link
+
+    try:
+        status = await asyncio.to_thread(library_link.unlink_item, body or {})
+    except ValueError as e:
+        return fail(str(e) or "取消关联失败")
+    except Exception:
+        return fail("取消关联失败")
+    return ok({"status": status}, "已取消关联")
+
+
 # DEPRECATED(P2-6)：无前端调用的历史兼容路由，保留勿新增依赖。
 @router.post("/javdb/cache/clean")
 async def api_javdb_cache_clean() -> Dict[str, Any]:
@@ -3466,6 +3698,34 @@ async def api_auth() -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------- 图片代理
+
+@public_router.get("/library/image")
+async def api_library_image(item_id: str = "", tag: str = ""):
+    """
+    媒体库主图代理（匿名，给浏览器 <img> 用）。
+
+    只允许从后端配置的 Emby 拉 `/Items/{id}/Images/Primary`，
+    不把 Emby 地址或 API Key 暴露给前端；限制宽度 400 并落盘缓存。
+    失败返回空 404，不污染页面。
+    """
+    from fastapi.responses import Response
+
+    from ..services import library_link
+
+    try:
+        data, ctype = await asyncio.to_thread(
+            library_link.fetch_emby_image, item_id, tag
+        )
+    except Exception:
+        data, ctype = None, ""
+    if not data:
+        return Response(status_code=404, headers={"Cache-Control": "no-store"})
+    return Response(
+        content=data,
+        media_type=ctype or "image/jpeg",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
 
 @public_router.get("/actor-img")
 async def api_actor_img(path: str = ""):
