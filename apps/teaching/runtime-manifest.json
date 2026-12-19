@@ -1,7 +1,7 @@
 {
-  "version": "1.2.6",
-  "commit": "9cc25a0",
-  "generated_at": "2026-12-18T21:14:54Z",
+  "version": "1.2.7",
+  "commit": "2170bb2",
+  "generated_at": "2026-12-19T06:43:08Z",
   "files": {
     "server/config_store.py": {
       "sha256": "b31d1f0c87ecc62d3314add412ed998bcbae9dbc8f96f4bc7e601fb0624027b9",
@@ -32,7 +32,7 @@
       "size": 24901
     },
     "server/version.py": {
-      "sha256": "04bb1b8d6f4e3ee342ff63cc97b9bfc00606132b3f2e9e87887ca0d5ac670303",
+      "sha256": "e3fc5b04ffe578202ca58d139f02b6bbdbd1f95d6fd9cee343eb3fdf42289ca6",
       "size": 231
     },
     "server/backend/__init__.py": {
@@ -64,8 +64,8 @@
       "size": 0
     },
     "server/backend/api/compat.py": {
-      "sha256": "80bb9d5f552a259895a593ad6e5ea71c12459dccf0320538dd25b4ed13e57ca0",
-      "size": 140840
+      "sha256": "5c0cfacbb953b396362730a7ab7a33928a2849283cd062b07a4e3d6002ae8e0b",
+      "size": 141056
     },
     "server/backend/clients/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -256,17 +256,37 @@
       "size": 18247
     },
     "server/backend/services/title_translate.py": {
-      "sha256": "8335d7d3e95b548c73cedb05c8f284fe3ce1da6ab3efff7ac916f4315dce85c2",
-      "size": 10610
+      "sha256": "900d8b052107750c685c4bbf4fc2a78ed73315abf9504dc34ce194ad3ce73a74",
+      "size": 19493
     },
     "www/index.html": {
-      "sha256": "6e4e089e641b00d179c454d1a6c8c07c7777217ba5eefe54b51cf6888c6e1740",
-      "size": 600668
+      "sha256": "da43fe5362f42367501f1305d442c1a50cd699ae9595cdb75932515f8b754787",
+      "size": 607123
     }
   },
   "notes_schema": 1,
   "notes_url": "https://github.com/LittlePigeno217/fnos-apps/blob/main/apps/teaching/release-notes.json",
   "notes": [
+    {
+      "version": "1.2.7",
+      "date": "2026-12-19",
+      "title": "标题翻译免费接口",
+      "summary": "标题翻译多了免费来源可选。",
+      "items": [
+        {
+          "kind": "new",
+          "text": "标题翻译可用免费接口。"
+        },
+        {
+          "kind": "improve",
+          "text": "设置页可选翻译来源并测试。"
+        },
+        {
+          "kind": "fix",
+          "text": "旧翻译配置保持不变。"
+        }
+      ]
+    },
     {
       "version": "1.2.6",
       "date": "2026-12-19",

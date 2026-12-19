@@ -2966,6 +2966,25 @@ def _site_out(r: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _translate_public(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """标题翻译配置的对外视图：密钥只回布尔与掩码，绝不回传明文。"""
+    from ..core import secretbox
+
+    return {
+        "enabled": cfg["enabled"],
+        "provider": cfg.get("provider", "mymemory"),
+        "base_url": cfg["base_url"],
+        "model": cfg["model"],
+        "timeout": cfg["timeout"],
+        "mymemory_email": cfg.get("mymemory_email", ""),
+        "baidu_appid": cfg.get("baidu_appid", ""),
+        "api_key_mask": secretbox.mask(cfg["api_key"]),
+        "has_api_key": bool(cfg["api_key"]),
+        "baidu_secret_mask": secretbox.mask(cfg.get("baidu_secret", "")),
+        "has_baidu_secret": bool(cfg.get("baidu_secret")),
+    }
+
+
 @router.get("/translate")
 async def api_translate_get() -> Dict[str, Any]:
     """
@@ -2979,16 +2998,7 @@ async def api_translate_get() -> Dict[str, Any]:
     from ..services import title_translate
 
     cfg = title_translate.get_config()
-    return ok(
-        {
-            "enabled": cfg["enabled"],
-            "base_url": cfg["base_url"],
-            "model": cfg["model"],
-            "timeout": cfg["timeout"],
-            "api_key_mask": secretbox.mask(cfg["api_key"]),
-            "has_api_key": bool(cfg["api_key"]),
-        }
-    )
+    return ok(_translate_public(cfg))
 
 
 @router.post("/translate")
@@ -2998,16 +3008,7 @@ async def api_translate_save(payload: Dict[str, Any] = Body(...)) -> Dict[str, A
     from ..services import title_translate
 
     cfg = title_translate.save_config(payload or {})
-    return ok(
-        {
-            "enabled": cfg["enabled"],
-            "base_url": cfg["base_url"],
-            "model": cfg["model"],
-            "timeout": cfg["timeout"],
-            "api_key_mask": secretbox.mask(cfg["api_key"]),
-            "has_api_key": bool(cfg["api_key"]),
-        }
-    )
+    return ok(_translate_public(cfg))
 
 
 @router.post("/translate/test")

@@ -6,20 +6,26 @@
 javdb 没有中文译名 —— 实测它的 `title` 和 `origin_title` 是同一个日文串，
 切 locale=zh-CN 只翻 UI 不翻片名。所以详情页标题只能是日文原文。
 
-这里用 OpenAI 兼容接口（任意 OpenAI 兼容服务）翻一条，
+支持三种翻译来源（设置页可选）：
+- mymemory：MyMemory 翻译记忆库，免费、**不需要注册和 Key**（匿名每天约 5000 字；
+  填一个邮箱可提升到每天 5 万字）。默认选项，开箱即用。
+- baidu：百度翻译开放平台「通用文本翻译」，免费额度足够个人使用，
+  需要注册后手动填 APP ID 与密钥（设置页提供快捷打开官网的链接）。
+- llm：任意 OpenAI 兼容接口（本机网关 / 其它大模型），沿用原有配置。
+
 **按原文哈希缓存**：同一部片第二次打开 0 成本、0 延迟。
 
 调用时机
 --------
 用户点详情页标题旁的「译」按钮才翻，不自动翻。
-理由：详情页本身要秒开，翻译是一次额外 LLM 调用（1-3 秒），
+理由：详情页本身要秒开，翻译是一次额外网络调用（0.3-3 秒），
 不该在用户只是想看种子时也付这个代价。
 
 缓存表
 ------
 用 schema 里预留的 `translate` 表（cache_key 主键）。
-cache_key = sha1(模型 + 提示词版本 + 原文)，
-换模型或改提示词自动失效，不会把旧译名当新结果返回。
+cache_key = sha1(提示词版本 + 模型标识 + 原文)，
+换来源/模型或改提示词自动失效，不会把旧译名当新结果返回。
 
 ⚠️ 不要把 key 打进日志。错误信息里只保留 HTTP 状态码和响应前 120 字，
    OpenAI 兼容服务在 401 时会把 key 前缀回显在错误体里。
@@ -28,11 +34,15 @@ cache_key = sha1(模型 + 提示词版本 + 原文)，
 from __future__ import annotations
 
 import hashlib
+import html as html_mod
 import json
 import logging
 import os
 import time
-from typing import Any, Dict, Optional, Tuple
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -49,14 +59,23 @@ SYSTEM_PROMPT = (
     "4) 只输出一行译文。"
 )
 
-#: 默认配置。base_url 指向本机 AI 网关，模型用 main-fast
-#: （实测 1.3-2.6 秒/条，长 prompt 也不会拖到 30 秒）。
+PROVIDERS = ("mymemory", "baidu", "llm")
+
+MYMEMORY_URL = "https://api.mymemory.translated.net/get"
+BAIDU_URL = "https://fanyi-api.baidu.com/api/trans/vip/translate"
+
+#: 默认配置。默认用不需要注册的 MyMemory 免费接口；
+#: 旧版本已保存过 llm 配置的用户由 get_config() 自动识别为 llm，行为不变。
 DEFAULT_CFG: Dict[str, Any] = {
     "enabled": True,
+    "provider": "mymemory",
     "base_url": "http://127.0.0.1:3065/v1",
     "model": "main-fast",
     "api_key": "",
     "timeout": 40,
+    "mymemory_email": "",
+    "baidu_appid": "",
+    "baidu_secret": "",
 }
 
 
@@ -70,12 +89,17 @@ def _db():
     return db
 
 
+def _norm_provider(raw: Any) -> str:
+    p = str(raw or "").strip().lower()
+    return p if p in PROVIDERS else "mymemory"
+
+
 def get_config() -> Dict[str, Any]:
     """
     读翻译配置。
 
-    api_key 是密文存储（secretbox），这里返回**明文**给内部调用用；
-    API 层必须再脱敏，绝不能整串回传前端。
+    密钥字段（api_key / baidu_secret）是密文存储（secretbox），这里返回**明文**
+    给内部调用用；API 层必须再脱敏，绝不能整串回传前端。
     """
     from ..core import secretbox
 
@@ -85,16 +109,28 @@ def get_config() -> Dict[str, Any]:
         for k in DEFAULT_CFG:
             if k in raw:
                 cfg[k] = raw[k]
+        # 旧版本只保存过 base_url/model/api_key（OpenAI 兼容接口），
+        # 没写 provider → 视为 llm，保持原行为不变。
+        if raw and "provider" not in raw:
+            cfg["provider"] = "llm"
 
     cfg["enabled"] = bool(cfg.get("enabled"))
+    cfg["provider"] = _norm_provider(cfg.get("provider"))
     cfg["base_url"] = str(cfg.get("base_url") or "").rstrip("/")
     cfg["model"] = str(cfg.get("model") or "")
     cfg["timeout"] = max(5, min(120, int(cfg.get("timeout") or 40)))
+    cfg["mymemory_email"] = str(cfg.get("mymemory_email") or "").strip()
+    cfg["baidu_appid"] = str(cfg.get("baidu_appid") or "").strip()
     cfg["api_key"] = secretbox.decrypt(str(cfg.get("api_key") or ""))
+    cfg["baidu_secret"] = secretbox.decrypt(str(cfg.get("baidu_secret") or ""))
 
-    # 环境变量兜底：没在界面里填 key 时，允许用容器环境注入
+    # 环境变量兜底：没在界面里填 key 时，允许用环境注入
     if not cfg["api_key"]:
         cfg["api_key"] = os.environ.get("TRANSLATE_API_KEY") or ""
+    if not cfg["baidu_appid"]:
+        cfg["baidu_appid"] = os.environ.get("BAIDU_TRANSLATE_APPID") or ""
+    if not cfg["baidu_secret"]:
+        cfg["baidu_secret"] = os.environ.get("BAIDU_TRANSLATE_SECRET") or ""
 
     return cfg
 
@@ -103,8 +139,8 @@ def save_config(payload: Dict[str, Any]) -> Dict[str, Any]:
     """
     保存配置。
 
-    api_key 的特殊约定（和站点凭证一致）：
-      字段缺失 / 空串 → 保留原 key 不动（用户没改）
+    密钥字段（api_key / baidu_secret）的特殊约定（和站点凭证一致）：
+      字段缺失 / 空串 → 保留原值不动（用户没改）
       显式传 "__CLEAR__" → 清空
       其它值          → 覆盖
     这样设置页回显的是掩码，用户不碰就不会被掩码覆盖成真 key。
@@ -117,18 +153,23 @@ def save_config(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     out: Dict[str, Any] = {
         "enabled": bool(payload.get("enabled")),
+        "provider": _norm_provider(payload.get("provider")),
         "base_url": str(payload.get("base_url") or "").strip().rstrip("/"),
         "model": str(payload.get("model") or "").strip(),
         "timeout": max(5, min(120, int(payload.get("timeout") or 40))),
+        "mymemory_email": str(payload.get("mymemory_email") or "").strip(),
+        "baidu_appid": str(payload.get("baidu_appid") or "").strip(),
     }
 
-    new_key = payload.get("api_key")
-    if new_key is None or new_key == "":
-        out["api_key"] = cur.get("api_key") or ""
-    elif str(new_key) == "__CLEAR__":
-        out["api_key"] = ""
-    else:
-        out["api_key"] = secretbox.encrypt(str(new_key).strip())
+    def _secret(incoming: Any, current: Any) -> str:
+        if incoming is None or incoming == "":
+            return str(current or "")
+        if str(incoming) == "__CLEAR__":
+            return ""
+        return secretbox.encrypt(str(incoming).strip())
+
+    out["api_key"] = _secret(payload.get("api_key"), cur.get("api_key"))
+    out["baidu_secret"] = _secret(payload.get("baidu_secret"), cur.get("baidu_secret"))
 
     _db().set_setting("translate", out)
     return get_config()
@@ -137,6 +178,13 @@ def save_config(payload: Dict[str, Any]) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 # 缓存
 # ---------------------------------------------------------------------------
+
+def model_tag(cfg: Dict[str, Any]) -> str:
+    """缓存/展示用的来源标识：llm 用模型名，其它用来源名。"""
+    if cfg.get("provider") == "llm":
+        return str(cfg.get("model") or "llm")
+    return str(cfg.get("provider") or "mymemory")
+
 
 def _cache_key(source: str, model: str) -> str:
     h = hashlib.sha1()
@@ -172,7 +220,7 @@ def cache_put(source: str, translated: str, model: str) -> None:
                 source,
                 translated,
                 model,
-                "llm",
+                "llm" if model and model not in ("mymemory", "baidu") else model,
                 time.strftime("%Y-%m-%d %H:%M:%S"),
             ),
         )
@@ -181,19 +229,66 @@ def cache_put(source: str, translated: str, model: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 调用
+# HTTP 小工具
+# ---------------------------------------------------------------------------
+
+def _global_proxy() -> str:
+    """复用应用里的全局代理（设置 → 网络代理）；没配就返回空。"""
+    try:
+        from ..services import siteconfig
+
+        return str(siteconfig.global_proxy().get("url") or "").strip()
+    except Exception:
+        return ""
+
+
+def _open_url(req: urllib.request.Request, timeout: float, proxy: str = ""):
+    if proxy:
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": proxy, "https": proxy})
+        )
+        return opener.open(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def _clean_output(out: str) -> str:
+    """清掉模型偶尔加的包裹：引号、「译文：」前缀、多行只取第一行。"""
+    out = out.splitlines()[0].strip() if out else ""
+    for p in ("译文：", "译文:", "翻译：", "翻译:"):
+        if out.startswith(p):
+            out = out[len(p):].strip()
+    return out.strip().strip("「」“”\"'").strip()
+
+
+def _chunks(text: str, limit: int) -> List[str]:
+    """把长文本切成不超过 limit 的片段，按行/句末标点断开，尽量不拆句。"""
+    text = (text or "").strip()
+    if len(text) <= limit:
+        return [text] if text else []
+    seps = "。！？!?；;\n"
+    out: List[str] = []
+    buf = ""
+    for ch in text:
+        buf += ch
+        if ch in seps and len(buf) >= limit // 2:
+            out.append(buf.strip())
+            buf = ""
+        elif len(buf) >= limit:
+            out.append(buf.strip())
+            buf = ""
+    if buf.strip():
+        out.append(buf.strip())
+    return [c for c in out if c]
+
+
+# ---------------------------------------------------------------------------
+# 三种来源的调用
 # ---------------------------------------------------------------------------
 
 def _post_chat(cfg: Dict[str, Any], text: str) -> Tuple[str, str]:
     """
-    真正发一次请求。返回 (译文, 错误信息)，二者只有一个非空。
-
-    只用标准库 urllib：容器里没装 httpx/openai，
-    为了一个翻译请求多引一个依赖不值得。
+    真正发一次请求（OpenAI 兼容接口）。返回 (译文, 错误信息)，二者只有一个非空。
     """
-    import urllib.error
-    import urllib.request
-
     url = cfg["base_url"] + "/chat/completions"
     body = {
         "model": cfg["model"],
@@ -216,7 +311,7 @@ def _post_chat(cfg: Dict[str, Any], text: str) -> Tuple[str, str]:
     )
 
     try:
-        with urllib.request.urlopen(req, timeout=cfg["timeout"]) as r:
+        with _open_url(req, cfg["timeout"]) as r:
             raw = r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
         detail = ""
@@ -236,16 +331,141 @@ def _post_chat(cfg: Dict[str, Any], text: str) -> Tuple[str, str]:
     except Exception:
         return "", f"响应解析失败：{raw[:120]}"
 
-    # 清掉模型偶尔加的包裹：引号、「译文：」前缀、多行只取第一行
-    out = out.splitlines()[0].strip() if out else ""
-    for p in ("译文：", "译文:", "翻译：", "翻译:"):
-        if out.startswith(p):
-            out = out[len(p):].strip()
-    out = out.strip().strip("「」“”\"'").strip()
-
+    out = _clean_output(out)
     if not out:
         return "", "接口返回空译文"
     return out, ""
+
+
+def _mymemory_chunk(cfg: Dict[str, Any], chunk: str) -> Tuple[str, str]:
+    params = {"q": chunk, "langpair": "ja|zh-CN"}
+    email = str(cfg.get("mymemory_email") or "").strip()
+    if email:
+        params["de"] = email
+    url = MYMEMORY_URL + "?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, headers={"User-Agent": "teaching-translate/1.0"})
+    try:
+        with _open_url(req, cfg["timeout"], _global_proxy()) as r:
+            raw = r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        if e.code == 429:
+            return "", "MyMemory 今日免费额度已用完，请明天再试或到设置页改用百度翻译"
+        return "", f"MyMemory 返回 HTTP {e.code}"
+    except Exception as e:
+        return "", f"MyMemory 请求失败：{type(e).__name__}: {e}"
+
+    try:
+        d = json.loads(raw)
+    except Exception:
+        return "", f"MyMemory 响应解析失败：{raw[:120]}"
+
+    status = str(d.get("responseStatus") or "")
+    data = d.get("responseData") or {}
+    out = html_mod.unescape(str(data.get("translatedText") or "")).strip()
+    if status != "200":
+        detail = str(d.get("responseDetails") or "").strip()[:120]
+        if "quota" in detail.lower() or "limit" in detail.lower():
+            return "", "MyMemory 今日免费额度已用完，请明天再试或到设置页改用百度翻译"
+        return "", f"MyMemory 返回错误：{detail or status}"
+    if "MYMEMORY WARNING" in out.upper():
+        return "", "MyMemory 今日免费额度已用完，请明天再试或到设置页改用百度翻译"
+    if not out:
+        return "", "MyMemory 返回空译文"
+    return out, ""
+
+
+def _mymemory(cfg: Dict[str, Any], text: str) -> Tuple[str, str]:
+    # MyMemory 单次请求上限约 500 字，按 450 字分段
+    parts: List[str] = []
+    for chunk in _chunks(text, 450):
+        out, err = _mymemory_chunk(cfg, chunk)
+        if err:
+            return "", err
+        parts.append(out)
+    return "".join(parts), ""
+
+
+_BAIDU_ERRORS = {
+    "52001": "请求超时",
+    "52002": "百度翻译系统错误",
+    "52003": "APP ID 或密钥不正确",
+    "54001": "签名错误（检查密钥是否填错）",
+    "54003": "访问频率受限（标准版 QPS 为 1）",
+    "54004": "账户余额不足",
+    "54005": "请求过于频繁，请稍后再试",
+    "58000": "IP 不在白名单或非法",
+    "58001": "不支持的语言方向",
+    "58002": "服务已关闭",
+    "90107": "百度翻译账户未开通服务或未认证",
+}
+
+
+def _baidu_chunk(cfg: Dict[str, Any], chunk: str) -> Tuple[str, str]:
+    appid = str(cfg.get("baidu_appid") or "").strip()
+    secret = str(cfg.get("baidu_secret") or "").strip()
+    salt = str(int(time.time() * 1000))
+    sign = hashlib.md5((appid + chunk + salt + secret).encode("utf-8")).hexdigest()
+    form = urllib.parse.urlencode(
+        {"q": chunk, "from": "jp", "to": "zh", "appid": appid, "salt": salt, "sign": sign}
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        BAIDU_URL,
+        data=form,
+        headers={
+            "Content-Type": "application/x-www-form-urlencoded",
+            "User-Agent": "teaching-translate/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with _open_url(req, cfg["timeout"]) as r:
+            raw = r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return "", f"百度翻译返回 HTTP {e.code}"
+    except Exception as e:
+        return "", f"百度翻译请求失败：{type(e).__name__}: {e}"
+
+    try:
+        d = json.loads(raw)
+    except Exception:
+        return "", f"百度翻译响应解析失败：{raw[:120]}"
+
+    code = str(d.get("error_code") or "")
+    if code and code != "52000":
+        msg = _BAIDU_ERRORS.get(code) or str(d.get("error_msg") or "未知错误")
+        return "", f"百度翻译错误 {code}：{msg}"
+    out = "\n".join(
+        str(it.get("dst") or "") for it in (d.get("trans_result") or []) if isinstance(it, dict)
+    ).strip()
+    if not out:
+        return "", "百度翻译返回空译文"
+    return out, ""
+
+
+def _baidu(cfg: Dict[str, Any], text: str) -> Tuple[str, str]:
+    appid = str(cfg.get("baidu_appid") or "").strip()
+    secret = str(cfg.get("baidu_secret") or "").strip()
+    if not appid or not secret:
+        return "", "百度翻译未填写 APP ID 或密钥（设置 → 标题翻译）"
+    parts: List[str] = []
+    # 百度单次上限 6000 字符，保守按 1800 分段
+    for chunk in _chunks(text, 1800):
+        out, err = _baidu_chunk(cfg, chunk)
+        if err:
+            return "", err
+        parts.append(out)
+    return "".join(parts), ""
+
+
+def _dispatch(cfg: Dict[str, Any], text: str) -> Tuple[str, str]:
+    p = cfg.get("provider") or "mymemory"
+    if p == "llm":
+        if not cfg.get("base_url") or not cfg.get("model"):
+            return "", "翻译接口未配置（缺少接口地址或模型）"
+        return _post_chat(cfg, text)
+    if p == "baidu":
+        return _baidu(cfg, text)
+    return _mymemory(cfg, text)
 
 
 def translate_title(text: str, use_cache: bool = True) -> Dict[str, Any]:
@@ -263,21 +483,19 @@ def translate_title(text: str, use_cache: bool = True) -> Dict[str, Any]:
     cfg = get_config()
     if not cfg["enabled"]:
         return {"ok": False, "zh": "", "cached": False, "error": "翻译功能未开启"}
-    if not cfg["base_url"] or not cfg["model"]:
-        return {"ok": False, "zh": "", "cached": False, "error": "翻译接口未配置"}
 
     # 纯英文/数字（已经是英文片名）不用翻，省一次调用
     if not any("\u3040" <= ch <= "\u30ff" or "\u4e00" <= ch <= "\u9fff" for ch in src):
         return {"ok": True, "zh": src, "cached": False, "model": "", "ms": 0}
 
-    model = cfg["model"]
+    model = model_tag(cfg)
     if use_cache:
         hit = cache_get(src, model)
         if hit:
             return {"ok": True, "zh": hit, "cached": True, "model": model, "ms": 0}
 
     t0 = time.time()
-    zh, err = _post_chat(cfg, src)
+    zh, err = _dispatch(cfg, src)
     ms = int((time.time() - t0) * 1000)
 
     if err:
@@ -292,17 +510,19 @@ def test_config(cfg_override: Optional[Dict[str, Any]] = None) -> Dict[str, Any]
     """设置页「测试」按钮：拿一条固定日文片名试翻，不走缓存。"""
     cfg = get_config()
     if cfg_override:
-        for k in ("base_url", "model", "timeout"):
-            if cfg_override.get(k):
+        for k in ("provider", "base_url", "model", "timeout", "mymemory_email", "baidu_appid"):
+            if cfg_override.get(k) not in (None, ""):
                 cfg[k] = cfg_override[k]
-        # 测试时允许用界面上刚填但还没保存的 key
-        k = cfg_override.get("api_key")
-        if k and str(k) != "__CLEAR__":
-            cfg["api_key"] = str(k)
+        cfg["provider"] = _norm_provider(cfg.get("provider"))
+        # 测试时允许用界面上刚填但还没保存的密钥
+        for k in ("api_key", "baidu_secret"):
+            v = cfg_override.get(k)
+            if v and str(v) != "__CLEAR__":
+                cfg[k] = str(v)
 
     sample = "【期間限定】新人NO.1STYLE 専属デビュー 3時間スペシャル"
     t0 = time.time()
-    zh, err = _post_chat(cfg, sample)
+    zh, err = _dispatch(cfg, sample)
     ms = int((time.time() - t0) * 1000)
     if err:
         return {"ok": False, "ms": ms, "error": err}

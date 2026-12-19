@@ -4,13 +4,16 @@
  *
  * 为什么是「按钮触发」而不是自动翻
  * -------------------------------
- * 详情页本身要秒开（缓存命中），翻译是一次额外 LLM 调用（1-3 秒）。
+ * 详情页本身要秒开（缓存命中），翻译是一次额外网络调用（0.3-3 秒）。
  * 用户很多时候只是想看种子，不该为每条详情都付这个代价。
  * 所以详情页标题旁放一个「译」按钮，点了才翻，翻完按原文缓存。
  *
- * 这里只配置「用哪个接口翻」，不负责翻本身。
+ * 这里只配置「用哪个来源翻」，不负责翻本身。
+ * 默认用 MyMemory 免费接口（无需注册）；百度翻译免费额度够个人用，需注册后
+ * 手动填 APP ID 和密钥（界面提供快捷打开官网的链接）；也可继续用自定义
+ * OpenAI 兼容接口（本机网关等）。
  */
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { api } from '../api'
 import { toast } from '../store'
 import { useDirty } from './useDirty'
@@ -22,19 +25,35 @@ const testResult = ref(null)
 
 const form = ref({
   enabled: true,
+  provider: 'mymemory',
   base_url: '',
   model: '',
   timeout: 40,
   api_key: '',
+  mymemory_email: '',
+  baidu_appid: '',
+  baidu_secret: '',
 })
 
-/** key 是否已配置（决定 placeholder 文案，绝不回显真 key） */
+/** 密钥是否已配置（决定 placeholder 文案，绝不回显真密钥） */
 const hasKey = ref(false)
 const keyMask = ref('')
+const hasBaiduSecret = ref(false)
+const baiduMask = ref('')
 
 onMounted(load)
 
 const { dirty, markSaved } = useDirty(() => form.value)
+
+/** 当前来源是否填齐了必填项（决定「测试翻译」按钮能否点击） */
+const canTest = computed(() => {
+  const f = form.value
+  if (f.provider === 'mymemory') return true
+  if (f.provider === 'baidu') {
+    return !!f.baidu_appid.trim() && (!!f.baidu_secret || hasBaiduSecret.value)
+  }
+  return !!f.base_url && !!f.model
+})
 
 async function load() {
   loading.value = true
@@ -42,13 +61,19 @@ async function load() {
     const d = await api.translateCfg()
     form.value = {
       enabled: !!d.enabled,
+      provider: d.provider || 'mymemory',
       base_url: d.base_url || '',
       model: d.model || '',
       timeout: d.timeout || 40,
       api_key: '',
+      mymemory_email: d.mymemory_email || '',
+      baidu_appid: d.baidu_appid || '',
+      baidu_secret: '',
     }
     hasKey.value = !!d.has_api_key
     keyMask.value = d.api_key_mask || ''
+    hasBaiduSecret.value = !!d.has_baidu_secret
+    baiduMask.value = d.baidu_secret_mask || ''
     markSaved()
   } catch (e) {
     toast(e.message, 'err')
@@ -60,17 +85,24 @@ async function load() {
 async function save() {
   saving.value = true
   try {
-    // api_key 空串 = 不改动已保存的 key（见后端 save_config）
+    // 密钥字段空串 = 不改动已保存的值（见后端 save_config）
     const d = await api.saveTranslateCfg({
       enabled: form.value.enabled,
+      provider: form.value.provider,
       base_url: form.value.base_url,
       model: form.value.model,
       timeout: form.value.timeout,
       api_key: form.value.api_key,
+      mymemory_email: form.value.mymemory_email,
+      baidu_appid: form.value.baidu_appid,
+      baidu_secret: form.value.baidu_secret,
     })
     hasKey.value = !!d.has_api_key
     keyMask.value = d.api_key_mask || ''
+    hasBaiduSecret.value = !!d.has_baidu_secret
+    baiduMask.value = d.baidu_secret_mask || ''
     form.value.api_key = ''
+    form.value.baidu_secret = ''
     markSaved()
     toast('已保存', 'ok')
   } catch (e) {
@@ -86,14 +118,47 @@ async function clearKey() {
   try {
     const d = await api.saveTranslateCfg({
       enabled: form.value.enabled,
+      provider: form.value.provider,
       base_url: form.value.base_url,
       model: form.value.model,
       timeout: form.value.timeout,
       api_key: '__CLEAR__',
+      mymemory_email: form.value.mymemory_email,
+      baidu_appid: form.value.baidu_appid,
+      baidu_secret: form.value.baidu_secret,
     })
     hasKey.value = !!d.has_api_key
     keyMask.value = d.api_key_mask || ''
+    hasBaiduSecret.value = !!d.has_baidu_secret
+    baiduMask.value = d.baidu_secret_mask || ''
     toast('已清除 API Key', 'ok')
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function clearBaiduSecret() {
+  if (!hasBaiduSecret.value) return
+  saving.value = true
+  try {
+    const d = await api.saveTranslateCfg({
+      enabled: form.value.enabled,
+      provider: form.value.provider,
+      base_url: form.value.base_url,
+      model: form.value.model,
+      timeout: form.value.timeout,
+      api_key: form.value.api_key,
+      mymemory_email: form.value.mymemory_email,
+      baidu_appid: form.value.baidu_appid,
+      baidu_secret: '__CLEAR__',
+    })
+    hasKey.value = !!d.has_api_key
+    keyMask.value = d.api_key_mask || ''
+    hasBaiduSecret.value = !!d.has_baidu_secret
+    baiduMask.value = d.baidu_secret_mask || ''
+    toast('已清除百度密钥', 'ok')
   } catch (e) {
     toast(e.message, 'err')
   } finally {
@@ -106,10 +171,14 @@ async function test() {
   testResult.value = null
   try {
     const d = await api.testTranslate({
+      provider: form.value.provider,
       base_url: form.value.base_url,
       model: form.value.model,
       timeout: form.value.timeout,
       api_key: form.value.api_key || undefined,
+      mymemory_email: form.value.mymemory_email || undefined,
+      baidu_appid: form.value.baidu_appid || undefined,
+      baidu_secret: form.value.baidu_secret || undefined,
     })
     testResult.value = d.ok
       ? { ok: true, text: `成功 · ${d.ms}ms · ${d.zh}` }
@@ -148,57 +217,148 @@ async function test() {
       </section>
 
       <section class="sec">
+        <div class="sec-title">翻译来源</div>
+
+        <div class="card">
+          <div class="prov-list">
+            <label class="prov-opt" :class="{ on: form.provider === 'mymemory' }">
+              <input v-model="form.provider" type="radio" value="mymemory" />
+              <span class="prov-text">
+                <span class="prov-name">MyMemory 免费翻译 <em class="prov-tag free">无需注册</em></span>
+                <span class="prov-hint">免费使用，不填邮箱每天约 5000 字；填邮箱可提升到每天 5 万字。</span>
+              </span>
+            </label>
+            <label class="prov-opt" :class="{ on: form.provider === 'baidu' }">
+              <input v-model="form.provider" type="radio" value="baidu" />
+              <span class="prov-text">
+                <span class="prov-name">百度翻译 <em class="prov-tag free">免费额度</em></span>
+                <span class="prov-hint">国内直连稳定；需注册后手动填 APP ID 与密钥，标准版免费。</span>
+              </span>
+            </label>
+            <label class="prov-opt" :class="{ on: form.provider === 'llm' }">
+              <input v-model="form.provider" type="radio" value="llm" />
+              <span class="prov-text">
+                <span class="prov-name">自定义接口（OpenAI 兼容）</span>
+                <span class="prov-hint">本机网关或其它大模型接口，按原有方式配置。</span>
+              </span>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec">
         <div class="sec-title">接口</div>
 
         <div class="card">
-          <div class="field">
-            <label class="field-label">接口地址</label>
-            <input
-              v-model="form.base_url"
-              class="inp"
-              type="text"
-              placeholder="http://192.168.1.100:3065/v1"
-              autocapitalize="off"
-              autocorrect="off"
-              spellcheck="false"
-            />
-            <span class="field-hint">
-              兼容 OpenAI 的 /v1 地址，填到 /v1，不要带 /chat/completions。
-            </span>
-          </div>
+          <template v-if="form.provider === 'mymemory'">
+            <div class="field">
+              <label class="field-label">邮箱（可选）</label>
+              <input
+                v-model="form.mymemory_email"
+                class="inp"
+                type="email"
+                placeholder="不填也能用；填了每天额度从 5000 提高到 5 万字"
+                autocapitalize="off"
+                autocorrect="off"
+                spellcheck="false"
+              />
+              <span class="field-hint">
+                邮箱只作为调用参数传给 MyMemory（不注册账号、不发邮件），用于提高每日免费额度。
+              </span>
+              <a class="prov-link" href="https://mymemory.translated.net/" target="_blank" rel="noopener noreferrer">
+                打开 MyMemory 官网 ↗
+              </a>
+            </div>
+          </template>
 
-          <div class="field">
-            <label class="field-label">模型</label>
-            <input
-              v-model="form.model"
-              class="inp"
-              type="text"
-              placeholder="main-fast"
-              autocapitalize="off"
-              autocorrect="off"
-              spellcheck="false"
-            />
-            <span class="field-hint">
-              建议用快模型（main-fast 实测 1-3 秒/条）。带思考的模型会慢很多。
-            </span>
-          </div>
+          <template v-else-if="form.provider === 'baidu'">
+            <div class="field">
+              <div class="field-head">
+                <label class="field-label">APP ID</label>
+                <a class="prov-link" href="https://fanyi-api.baidu.com/choose" target="_blank" rel="noopener noreferrer">
+                  打开百度翻译开放平台获取 ↗
+                </a>
+              </div>
+              <input
+                v-model="form.baidu_appid"
+                class="inp"
+                type="text"
+                placeholder="在开发者信息页复制 APP ID"
+                autocapitalize="off"
+                autocorrect="off"
+                spellcheck="false"
+              />
+              <span class="field-hint">
+                打开上面的网址 → 选择「通用文本翻译」开通 → 创建应用后在「开发者信息」查看 APP ID 和密钥，回来手动填写并保存。
+              </span>
+            </div>
 
-          <div class="field">
-            <label class="field-label">API Key</label>
-            <input
-              v-model="form.api_key"
-              class="inp"
-              type="password"
-              :placeholder="hasKey ? `已配置 ${keyMask}（留空不改）` : '未配置'"
-              autocapitalize="off"
-              autocorrect="off"
-              spellcheck="false"
-            />
-            <span class="field-hint">
-              加密存在本地数据库，界面只显示掩码。本机网关若不校验 key 可留空。
-            </span>
-            <button v-if="hasKey" class="btn-clear" @click="clearKey">清除已保存的 Key</button>
-          </div>
+            <div class="field">
+              <label class="field-label">密钥</label>
+              <input
+                v-model="form.baidu_secret"
+                class="inp"
+                type="password"
+                :placeholder="hasBaiduSecret ? `已配置 ${baiduMask}（留空不改）` : '未配置'"
+                autocapitalize="off"
+                autocorrect="off"
+                spellcheck="false"
+              />
+              <span class="field-hint">加密存在本地数据库，界面只显示掩码。</span>
+              <button v-if="hasBaiduSecret" class="btn-clear" @click="clearBaiduSecret">清除已保存的密钥</button>
+            </div>
+          </template>
+
+          <template v-else>
+            <div class="field">
+              <label class="field-label">接口地址</label>
+              <input
+                v-model="form.base_url"
+                class="inp"
+                type="text"
+                placeholder="http://192.168.1.100:3065/v1"
+                autocapitalize="off"
+                autocorrect="off"
+                spellcheck="false"
+              />
+              <span class="field-hint">
+                兼容 OpenAI 的 /v1 地址，填到 /v1，不要带 /chat/completions。
+              </span>
+            </div>
+
+            <div class="field">
+              <label class="field-label">模型</label>
+              <input
+                v-model="form.model"
+                class="inp"
+                type="text"
+                placeholder="main-fast"
+                autocapitalize="off"
+                autocorrect="off"
+                spellcheck="false"
+              />
+              <span class="field-hint">
+                建议用快模型（main-fast 实测 1-3 秒/条）。带思考的模型会慢很多。
+              </span>
+            </div>
+
+            <div class="field">
+              <label class="field-label">API Key</label>
+              <input
+                v-model="form.api_key"
+                class="inp"
+                type="password"
+                :placeholder="hasKey ? `已配置 ${keyMask}（留空不改）` : '未配置'"
+                autocapitalize="off"
+                autocorrect="off"
+                spellcheck="false"
+              />
+              <span class="field-hint">
+                加密存在本地数据库，界面只显示掩码。本机网关若不校验 key 可留空。
+              </span>
+              <button v-if="hasKey" class="btn-clear" @click="clearKey">清除已保存的 Key</button>
+            </div>
+          </template>
 
           <div class="field">
             <label class="field-label">超时（秒）</label>
@@ -206,7 +366,7 @@ async function test() {
           </div>
 
           <div class="field">
-            <button class="btn-test" :disabled="testing || !form.base_url || !form.model" @click="test">
+            <button class="btn-test" :disabled="testing || !canTest" @click="test">
               {{ testing ? '测试中…' : '测试翻译' }}
             </button>
             <div v-if="testResult" class="test-result" :class="testResult.ok ? 'is-ok' : 'is-err'">
@@ -273,6 +433,61 @@ async function test() {
   color: var(--tx-4);
 }
 
+.prov-list {
+  display: flex;
+  flex-direction: column;
+}
+.prov-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--bd);
+  cursor: pointer;
+}
+.prov-opt:last-child {
+  border-bottom: none;
+}
+.prov-opt.on {
+  background: var(--bg-1);
+}
+.prov-opt input {
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  accent-color: var(--ac);
+  flex: none;
+}
+.prov-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.prov-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--tx-1);
+}
+.prov-tag {
+  font-style: normal;
+  font-size: var(--fs-caption2);
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--ac-soft, rgba(0, 122, 255, 0.12));
+  color: var(--ac);
+}
+.prov-hint {
+  font-size: var(--fs-caption2);
+  color: var(--tx-4);
+  line-height: 1.45;
+}
+
 .field {
   display: flex;
   flex-direction: column;
@@ -282,6 +497,13 @@ async function test() {
 }
 .field:last-child {
   border-bottom: none;
+}
+.field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 .field-label {
   font-size: var(--fs-footnote);
@@ -308,6 +530,18 @@ async function test() {
   font-size: var(--fs-caption2);
   color: var(--tx-4);
   line-height: 1.45;
+}
+
+.prov-link {
+  align-self: flex-start;
+  font-size: var(--fs-caption2);
+  font-weight: 600;
+  color: var(--ac);
+  text-decoration: none;
+  padding: 4px 0;
+}
+.prov-link:hover {
+  text-decoration: underline;
 }
 
 .btn-clear {
