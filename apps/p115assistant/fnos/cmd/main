@@ -1,21 +1,45 @@
 #!/bin/sh
-# 115网盘助手 生命周期脚本（Node.js 版）
+# 115网盘助手 生命周期脚本（Python/FastAPI 版）
+#
+# 后端为 Python/FastAPI。Python 3.12 解释器与全部依赖随安装包自带
+# （server/runtime/），不依赖目标 NAS 是否安装 python312 或系统 python3。
+# 服务以 uvicorn 监听 Unix Socket（$TRIM_APPDEST/app.sock），不监听 TCP。
 set -u
 
-# 服务是 node 脚本。解释器由 install_dep_apps=nodejs_v24 提供，但不同 fnOS
-# 版本可能把 node 放进不同 PATH；这里按依赖顺序探测常见位置。
-find_node() {
-  if command -v node >/dev/null 2>&1; then
-    printf '%s' "node"
+# 生命周期脚本可能拿不到 PATH（fnOS 只注入 TRIM_* 环境），显式导出安全 PATH
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
+
+APP_DIR="${TRIM_APPDEST:-.}"
+SERVER_DIR="$APP_DIR/server"
+SERVER_ENTRY="$SERVER_DIR/main.py"
+VAR_DIR="${TRIM_PKGVAR:-/tmp/p115assistant_data}"
+PID_FILE="$VAR_DIR/p115assistant.pid"
+LOG_FILE="$VAR_DIR/app.log"
+SOCKET_FILE="$APP_DIR/app.sock"
+
+# ---- 自带运行时（首选）----
+# 运行时二进制内嵌 RUNPATH=/var/apps/python312/target/lib，用 LD_LIBRARY_PATH 覆盖；
+# 标准库与第三方依赖通过 PYTHONPATH 显式注入，完全脱离外部 python312 应用。
+BUNDLED_RT="$SERVER_DIR/runtime"
+BUNDLED_PY="$BUNDLED_RT/python3.12"
+if [ -x "$BUNDLED_PY" ]; then
+  export LD_LIBRARY_PATH="$BUNDLED_RT/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  export PYTHONPATH="$BUNDLED_RT/lib/python3.12:$BUNDLED_RT/site-packages${PYTHONPATH:+:$PYTHONPATH}"
+fi
+
+find_python() {
+  # 优先包内自带运行时（脱离 NAS 环境）
+  if [ -x "$BUNDLED_PY" ]; then
+    printf '%s' "$BUNDLED_PY"
     return
   fi
-  # nodejs_v24 依赖应用装好的典型路径（含 fnOS 应用中心目录）
+  if command -v python3 >/dev/null 2>&1; then
+    printf '%s' "python3"
+    return
+  fi
   for cand in \
-    "$TRIM_APPDEST/.runtime/nodejs_v24/bin/node" \
-    /vol*/@appcenter/nodejs_v24/bin/node \
-    /opt/nodejs_v24/bin/node \
-    /usr/lib/nodejs_v24/bin/node \
-    /usr/local/lib/nodejs_v24/bin/node; do
+    /vol*/@appcenter/python312/bin/python3 \
+    /opt/python312/bin/python3; do
     if [ -x "$cand" ]; then
       printf '%s' "$cand"
       return
@@ -24,20 +48,16 @@ find_node() {
   return 1
 }
 
-NODE_BIN="${NODE_BIN:-}"
-if [ -z "$NODE_BIN" ]; then
-  NODE_BIN="$(find_node 2>/dev/null)" || NODE_BIN=""
+PY_BIN="${PY_BIN:-}"
+if [ -z "$PY_BIN" ]; then
+  PY_BIN="$(find_python 2>/dev/null)" || PY_BIN=""
 fi
 
-APP_DIR="${TRIM_APPDEST:-.}"
-SERVER_DIR="$APP_DIR/server"
-SERVER_JS="$SERVER_DIR/main.js"
-VAR_DIR="${TRIM_PKGVAR:-/tmp/p115assistant_data}"
-PID_FILE="$VAR_DIR/p115assistant.pid"
-LOG_FILE="$VAR_DIR/app.log"
-SOCKET_FILE="$APP_DIR/app.sock"
-
 mkdir -p "$VAR_DIR"
+
+service_python() {
+  printf '%s' "$PY_BIN"
+}
 
 is_running() {
   [ -f "$PID_FILE" ] || return 1
@@ -50,28 +70,34 @@ start_serve() {
   if is_running; then
     return 0
   fi
-  if [ -z "$NODE_BIN" ] || [ ! -f "$SERVER_JS" ]; then
-    echo "115网盘助手启动失败：找不到 node（依赖 nodejs_v24）或后端入口缺失。" > "${TRIM_TEMP_LOGFILE:-/tmp/p115assistant-start.err}"
+  py="$(service_python)"
+  if [ -z "$py" ] || [ ! -f "$SERVER_ENTRY" ]; then
+    echo "115网盘助手启动失败：找不到内置 Python 运行时或后端入口缺失。" > "${TRIM_TEMP_LOGFILE:-/tmp/p115assistant-start.err}"
     return 1
   fi
   # 上一次异常退出可能遗留 pid/socket
   rm -f "$PID_FILE" "$SOCKET_FILE"
-  nohup "$NODE_BIN" "$SERVER_JS" \
-    --socket "$SOCKET_FILE" \
-    --data "$VAR_DIR" \
-    --log "$LOG_FILE" \
+  # 应用入口依赖同目录模块，必须 cd 到 server 目录
+  cd "$SERVER_DIR" || return 1
+  nohup "$py" -m uvicorn main:app \
+    --uds "$SOCKET_FILE" \
+    --log-level info \
     >> "$LOG_FILE" 2>&1 &
   pid=$!
   echo "$pid" > "$PID_FILE"
-  # 等待 socket 出现，最多约 5 秒
+  # 等待 socket 出现，最多约 15 秒（首次导入较慢）
   i=0
-  while [ ! -S "$SOCKET_FILE" ] 2>/dev/null && [ "$i" -lt 25 ]; do
+  while [ ! -S "$SOCKET_FILE" ] 2>/dev/null && [ "$i" -lt 75 ]; do
     sleep 0.2
     i=$((i + 1))
   done
   if ! kill -0 "$pid" 2>/dev/null; then
     rm -f "$PID_FILE" "$SOCKET_FILE"
     echo "115网盘助手启动失败：进程未存活，见 $LOG_FILE" > "${TRIM_TEMP_LOGFILE:-/tmp/p115assistant-start.err}"
+    return 1
+  fi
+  if [ ! -S "$SOCKET_FILE" ]; then
+    echo "115网盘助手启动失败：socket 未就绪（$SOCKET_FILE），见 $LOG_FILE" > "${TRIM_TEMP_LOGFILE:-/tmp/p115assistant-start.err}"
     return 1
   fi
   return 0
@@ -97,7 +123,7 @@ stop_serve() {
 
 case "${1:-}" in
   start)
-    start_serve
+    start_serve || exit 1
     ;;
   stop)
     stop_serve

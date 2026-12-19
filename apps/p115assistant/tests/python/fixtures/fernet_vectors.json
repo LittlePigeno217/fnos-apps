@@ -1,0 +1,43 @@
+{
+  "key": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32
+  ],
+  "plain": "hello-世界-fernet",
+  "enc": "gAAAAABrJa4b1LBWU5xc8hnSSh6lOkaCdW12t5aVSOY8nB_lZch3yQ1AxGSM8mnIU9n005AYwv1rBXhzTA0yFR-rCaO3ASOgzaP-volUEDegqwh2qsMZRpY",
+  "tokens_plain": {
+    "a": 1,
+    "b": "中文"
+  },
+  "tokens": "gAAAAABrJa4bOiatsHO7-4YHkhaT_3lOGfLrB-NVgSoGFYCr86YHUAkY96WeSJCdeu0_UCxDDUwbHsRDfkY9D0AjJ-dn5GY8_6s50QdQlyeju1o9v8RQHbA"
+}

@@ -39,7 +39,18 @@ build_app_tgz() {
         # FPK 包根的 ui/、config/ 不会被部署（解包后为空目录）→ 桌面图标/appServiceInfo 不注册 → 应用中心找不到。
         # 因此桌面图标配置（fnos/ui）和 config/ 必须打进 app.tgz。
         mkdir -p "${work_dir}/server" "${work_dir}/www" "${work_dir}/ui" "${work_dir}/config"
-        cp -a "${fnos_dir}/app/server/." "${work_dir}/server/"
+        # 排除开发机产生的运行数据/缓存/备份，避免被打进 FPK：
+        #   - /data/ 只排除 server 根下的本机运行数据（不误伤依赖包内同名目录）
+        #   - __pycache__/*.pyc/*.bak-* 属开发期产物，运行时不需要
+        rsync -a \
+            --exclude '/data/' \
+            --exclude '__pycache__/' \
+            --exclude '*.pyc' \
+            --exclude '*.pyo' \
+            --exclude '*.bak' \
+            --exclude '*.bak-*' \
+            --exclude '.DS_Store' \
+            "${fnos_dir}/app/server/." "${work_dir}/server/"
         cp -a "${fnos_dir}/app/ui/." "${work_dir}/www/"
         cp -a "${fnos_dir}/ui/." "${work_dir}/ui/"
         if [ -d "${fnos_dir}/config" ]; then
@@ -67,7 +78,8 @@ EOF
         # Node 后端应用沿用原 node --check，互不影响。
         if compgen -G "${work_dir}/server/*.py" >/dev/null 2>&1; then
             if command -v python3 >/dev/null 2>&1; then
-                PYTHONDONTWRITEBYTECODE=1 python3 -m py_compile "${work_dir}"/server/*.py \
+                # 只用内置 compile() 做语法自检，不在打包目录里生成 __pycache__
+                python3 -c 'import glob,pathlib,sys; [compile(pathlib.Path(f).read_text(encoding="utf-8"), f, "exec") for f in sorted(glob.glob(sys.argv[1] + "/server/*.py"))]' "${work_dir}" \
                     || { echo "[${slug}] ERROR: Python 语法检查失败" >&2; exit 1; }
                 echo "[${slug}] Python 语法自检通过"
             fi
