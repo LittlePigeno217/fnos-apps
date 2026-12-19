@@ -21,7 +21,7 @@
 | [教材管理](apps/teaching/) | `teaching` | 以 `VERSION` 为准 | micro_app / Python+Vue3 | 工程资料与媒体任务管理、多源检索、下载推送与刮削归档 |
 
 功能版本单一事实源 = `apps/<slug>/VERSION`。FPK 安装包版本以各应用 `fnos/manifest` 为准：
-`p115assistant`、`checkin` 当前为 `1.0.1`，`teaching` 固定为 `1.0.0`。功能更新优先走应用内热更，
+`p115assistant` 固定为 `1.0.0`（Python 版新基线），`checkin` 为 `1.0.1`，`teaching` 固定为 `1.0.0`。功能更新优先走应用内热更，
 FPK 仅在需要变更安装骨架或运行时依赖时递增。
 
 ## 目录布局

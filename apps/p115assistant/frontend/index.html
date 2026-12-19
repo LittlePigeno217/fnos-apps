@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-density="regular">
+<head>
+<meta charset="utf-8">
+<title>115网盘助手</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script id="themeBoot">
+/* 主题首帧：在样式生效前定好 data-theme，默认亮色。
+   pref = light | dark | system（记在 localStorage），eff = 实际渲染的 light | dark。
+   <html> 的静态标记带 data-theme="light"：脚本没跑起来时按亮色（新版默认风格）。 */
+(function(){
+  var K = "p115.theme", pref = "light", v = null;
+  try { v = localStorage.getItem(K); } catch (e) {}
+  if (v === "light" || v === "dark" || v === "system") pref = v;
+  var m = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
+  var eff = pref === "light" ? "light" : pref === "dark" ? "dark" : (m && m.matches ? "light" : "dark");
+  var d = document.documentElement;
+  d.setAttribute("data-theme", eff);
+  d.setAttribute("data-theme-pref", pref);
+})();
+</script>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

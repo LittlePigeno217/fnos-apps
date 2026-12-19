@@ -1,0 +1,12 @@
+{
+  "server": {
+    "recursive": true,
+    "include": ["*.py"],
+    "exclude": ["*.test.py", "*.pyc", "__pycache__/*", "runtime/*"]
+  },
+  "ui": {
+    "recursive": true,
+    "include": ["*"],
+    "exclude": ["*.map"]
+  }
+}

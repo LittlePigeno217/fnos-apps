@@ -10,9 +10,9 @@
 `manifest` 放在应用包根目录，无扩展名（本仓库：`apps/<slug>/fnos/manifest`）。
 
 - `appname`：应用唯一标识（本仓库约定全小写无连字符：`p115assistant` / `checkin`）。
-- `version`：fnOS 应用包版本。**官方语义：随 fpk 发布递增**（应用中心按「版本号高于已安装」判定可升级）。本仓库发布模型=**纯热更**：功能更新只升 `apps/<slug>/VERSION`，**不触碰本字段**，FPK 版本当前稳定为 `1.0.1`（`teaching` 固定 `1.0.0`；均不随功能热更递增，避免 fpk 版本漂移）；若未来启用 fpk 升级通道，按官方语义随 fpk 发布递增（勿降级）。见 §9 双版本体系。
+- `version`：fnOS 应用包版本。**官方语义：随 fpk 发布递增**（应用中心按「版本号高于已安装」判定可升级）。本仓库发布模型=**纯热更**：功能更新只升 `apps/<slug>/VERSION`，**不触碰本字段**，FPK 版本当前 p115assistant 固定 `1.0.0`（Python 版新基线，旧版需卸载保留数据后重装）、checkin 为 `1.0.1`、`teaching` 固定 `1.0.0`（均不随功能热更递增，避免 fpk 版本漂移）；若未来启用 fpk 升级通道，按官方语义随 fpk 发布递增（勿降级）。见 §9 双版本体系。
 - `display_name` / `desc` / `source=thirdparty`：应用中心展示信息。
-- `platform`：x86 / arm / **all**（仅包内无特定架构二进制时用 all）。本仓库 p115assistant / checkin 为纯解释型（Node），维持 all；**teaching 自带 Python 3.12 运行时（含 x86_64 架构的 `.so`），必须声明 `platform = x86`**，不可写 all——否则 arm 设备装上后会因架构不符崩溃。若将来要支持 arm，需单独打 arm 运行时包并按架构分发。
+- `platform`：x86 / arm / **all**（仅包内无特定架构二进制时用 all）。本仓库 `checkin` 为纯解释型（Node），维持 all；**p115assistant、teaching 自带 Python 3.12 运行时（含 x86_64 架构的 `.so`），必须声明 `platform = x86`**，不可写 all——否则 arm 设备装上后会因架构不符崩溃。若将来要支持 arm，需单独打 arm 运行时包并按架构分发。
 - `maintainer` / `maintainer_url`：开发者信息须填写。
 - `os_min_version` / `os_max_version`：**只声明实测支持过的范围，不得虚高**。
 - `ctl_stop`：静态/配置型应用可 false（不显示启停）。
@@ -103,7 +103,7 @@
 
 | 官方要求 | 本仓库落实 |
 |---|---|
-| 功能版本与 FPK 版本分离 | `apps/<slug>/VERSION`（功能热更线，每次热更递增）+ `fnos/manifest version`（当前 p115assistant/checkin 为 1.0.1、teaching 固定 1.0.0；纯热更模型下稳定不递增，避免 fpk 版本漂移；若启用 fpk 升级通道按官方语义随发布递增）双版本体系 |
+| 功能版本与 FPK 版本分离 | `apps/<slug>/VERSION`（功能热更线，每次热更递增）+ `fnos/manifest version`（当前 p115assistant 1.0.0、checkin 1.0.1、teaching 1.0.0；p115assistant 为 Python 版新基线，旧版需卸载保留数据后重装；纯热更模型下稳定不递增，避免 fpk 版本漂移；若启用 fpk 升级通道按官方语义随发布递增）双版本体系 |
 | 热更清单 | `scripts/gen_runtime_manifest.py --bump/--check`（版本字面量同步 `store.js` 与 `ui/index.html`；p115assistant 的 `update.js` 已无版本字面量） |
 | 生命周期脚本幂等 | shared/cmd 通用框架 + upgrade 保留 venv/data（PKGHOME） |
 | 不硬编码路径 | 部署脚本统一环境变量；运行时代码禁 IP/端口硬编码（p115assistant 1.2.2 审计） |

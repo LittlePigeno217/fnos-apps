@@ -1,0 +1,780 @@
+{
+ "actions": [
+  {
+   "action": "get_config",
+   "http": "GET",
+   "method": "getConfig"
+  },
+  {
+   "action": "save_config",
+   "http": "POST",
+   "method": "saveConfig"
+  },
+  {
+   "action": "status",
+   "http": "GET",
+   "method": "status"
+  },
+  {
+   "action": "qrcode",
+   "http": "GET",
+   "method": "qrcode"
+  },
+  {
+   "action": "check_login",
+   "http": "GET",
+   "method": "checkLogin"
+  },
+  {
+   "action": "logout",
+   "http": "POST",
+   "method": "logout"
+  },
+  {
+   "action": "dirs_only",
+   "http": "GET",
+   "method": "dirsOnly"
+  },
+  {
+   "action": "disk_list",
+   "http": "GET",
+   "method": "diskList"
+  },
+  {
+   "action": "disk_mkdir",
+   "http": "POST",
+   "method": "diskMkdir"
+  },
+  {
+   "action": "disk_rename",
+   "http": "POST",
+   "method": "diskRename"
+  },
+  {
+   "action": "disk_delete",
+   "http": "POST",
+   "method": "diskDelete"
+  },
+  {
+   "action": "upload_mappings",
+   "http": "GET",
+   "method": "uploadMappings"
+  },
+  {
+   "action": "save_upload_mapping",
+   "http": "POST",
+   "method": "saveUploadMapping"
+  },
+  {
+   "action": "delete_upload_mapping",
+   "http": "POST",
+   "method": "deleteUploadMapping"
+  },
+  {
+   "action": "upload_status",
+   "http": "GET",
+   "method": "uploadStatus"
+  },
+  {
+   "action": "upload_failures",
+   "http": "GET",
+   "method": "uploadFailures"
+  },
+  {
+   "action": "upload_failures_retry",
+   "http": "POST",
+   "method": "retryUploadFailure"
+  },
+  {
+   "action": "upload_failures_dismiss",
+   "http": "POST",
+   "method": "dismissUploadFailure"
+  },
+  {
+   "action": "upload_sweep",
+   "http": "POST",
+   "method": "uploadSweep"
+  },
+  {
+   "action": "watcher_start",
+   "http": "POST",
+   "method": "watcherStart"
+  },
+  {
+   "action": "watcher_stop",
+   "http": "POST",
+   "method": "watcherStop"
+  },
+  {
+   "action": "watcher_status",
+   "http": "GET",
+   "method": "watcherStatus"
+  },
+  {
+   "action": "cloud_index_rebuild",
+   "http": "GET",
+   "method": "cloudIndexRebuildAll"
+  },
+  {
+   "action": "strm_mappings",
+   "http": "GET",
+   "method": "strmMappings"
+  },
+  {
+   "action": "save_strm_mapping",
+   "http": "POST",
+   "method": "saveStrmMapping"
+  },
+  {
+   "action": "delete_strm_mapping",
+   "http": "POST",
+   "method": "deleteStrmMapping"
+  },
+  {
+   "action": "strm_status",
+   "http": "GET",
+   "method": "strmStatus"
+  },
+  {
+   "action": "strm_sync",
+   "http": "POST",
+   "method": "strmSync"
+  },
+  {
+   "action": "strm_cleanup_force",
+   "http": "POST",
+   "method": "strmCleanupForce"
+  },
+  {
+   "action": "strm_job",
+   "http": "GET",
+   "method": "strmJob"
+  },
+  {
+   "action": "strm_cancel",
+   "http": "POST",
+   "method": "strmCancel"
+  },
+  {
+   "action": "strm_once",
+   "http": "POST",
+   "method": "strmOnce"
+  },
+  {
+   "action": "upload_once",
+   "http": "POST",
+   "method": "uploadOnce"
+  },
+  {
+   "action": "upload_conflicts",
+   "http": "GET",
+   "method": "uploadConflicts"
+  },
+  {
+   "action": "upload_conflicts_resolve",
+   "http": "POST",
+   "method": "resolveUploadConflicts"
+  },
+  {
+   "action": "strm_delete_status",
+   "http": "GET",
+   "method": "strmDeleteStatus"
+  },
+  {
+   "action": "strm_state_compare",
+   "http": "GET",
+   "method": "strmStateCompare"
+  },
+  {
+   "action": "strm_state_switch",
+   "http": "POST",
+   "method": "strmStateSwitch"
+  },
+  {
+   "action": "strm_state_rollback",
+   "http": "POST",
+   "method": "strmStateRollback"
+  },
+  {
+   "action": "shadow_report",
+   "http": "GET",
+   "method": "shadowReport"
+  },
+  {
+   "action": "logs_list",
+   "http": "GET",
+   "method": "logsList"
+  },
+  {
+   "action": "logs_clear",
+   "http": "POST",
+   "method": "logsClear"
+  },
+  {
+   "action": "shadow_rebuild",
+   "http": "POST",
+   "method": "shadowRebuild"
+  },
+  {
+   "action": "strm_reverse_retry",
+   "http": "POST",
+   "method": "strmReverseRetry"
+  },
+  {
+   "action": "strm_delete_resolve",
+   "http": "POST",
+   "method": "strmDeleteResolve"
+  },
+  {
+   "action": "task_cancel",
+   "http": "POST",
+   "method": "taskCancel"
+  },
+  {
+   "action": "checkin_now",
+   "http": "POST",
+   "method": "checkinNow"
+  },
+  {
+   "action": "check_hotfix",
+   "http": "GET",
+   "method": "checkHotfix"
+  },
+  {
+   "action": "apply_hotfix",
+   "http": "POST",
+   "method": "applyHotfix"
+  },
+  {
+   "action": "link",
+   "http": "GET",
+   "method": "link"
+  },
+  {
+   "action": "history",
+   "http": "GET",
+   "method": "history"
+  },
+  {
+   "action": "history_clear",
+   "http": "POST",
+   "method": "clearHistory"
+  },
+  {
+   "action": "browse_local",
+   "http": "GET",
+   "method": "browseLocal"
+  },
+  {
+   "action": "log_tail",
+   "http": "GET",
+   "method": "logTail"
+  },
+  {
+   "action": "records",
+   "http": "GET",
+   "method": "records"
+  },
+  {
+   "action": "records_clear",
+   "http": "POST",
+   "method": "recordsClear"
+  },
+  {
+   "action": "records_count",
+   "http": "GET",
+   "method": "recordsCount"
+  },
+  {
+   "action": "strm_mapping_stats",
+   "http": "GET",
+   "method": "strmMappingStats"
+  },
+  {
+   "action": "dup_scan",
+   "http": "POST",
+   "method": "dupScan"
+  },
+  {
+   "action": "dup_orphan_prune",
+   "http": "POST",
+   "method": "dupPruneOrphans"
+  },
+  {
+   "action": "dup_report",
+   "http": "GET",
+   "method": "dupReport"
+  },
+  {
+   "action": "dup_clear_preview",
+   "http": "GET",
+   "method": "dupClearPreview"
+  },
+  {
+   "action": "dup_clear_history",
+   "http": "POST",
+   "method": "dupClearHistory"
+  },
+  {
+   "action": "dup_execute",
+   "http": "POST",
+   "method": "dupExecute"
+  },
+  {
+   "action": "dup_restore",
+   "http": "POST",
+   "method": "dupRestore"
+  },
+  {
+   "action": "dup_queue",
+   "http": "GET",
+   "method": "dupQueue"
+  },
+  {
+   "action": "dup_cloud_status",
+   "http": "POST",
+   "method": "dupCloudStatus"
+  },
+  {
+   "action": "dup_purge",
+   "http": "POST",
+   "method": "dupPurge"
+  },
+  {
+   "action": "dup_suppress",
+   "http": "GET",
+   "method": "dupSuppress"
+  },
+  {
+   "action": "dup_suppress_remove",
+   "http": "POST",
+   "method": "dupSuppressRemove"
+  },
+  {
+   "action": "dup_suppress_clear",
+   "http": "POST",
+   "method": "dupSuppressClear"
+  },
+  {
+   "action": "dup_suppress_prune_test",
+   "http": "POST",
+   "method": "dupSuppressPruneTest"
+  },
+  {
+   "action": "dup_suppress_reconcile",
+   "http": "POST",
+   "method": "dupSuppressReconcile"
+  },
+  {
+   "action": "test_notify",
+   "http": "POST",
+   "method": "testNotify"
+  }
+ ],
+ "server_methods": [
+  "_accessibleRoots",
+  "_acquireExec",
+  "_addTombstone",
+  "_alignLedgerIdentities",
+  "_appDir",
+  "_appendHistory",
+  "_authorizedLocalPath",
+  "_autoDeleteEffective",
+  "_baselineFilePath",
+  "_beginAutoDeleteRun",
+  "_beginRetransfer",
+  "_breakerActive",
+  "_breakerTripped",
+  "_buildInfo",
+  "_bumpRun",
+  "_checkinDoneToday",
+  "_checkinLedger",
+  "_checkinStatePath",
+  "_cleanupCloudDirs",
+  "_cleanupForcedCount24h",
+  "_cleanupGuard",
+  "_cleanupGuardFile",
+  "_cleanupGuardStatus",
+  "_clearLegacyRecords",
+  "_clearRebuildGuard",
+  "_clearRebuildPending",
+  "_clearRetransferBusy",
+  "_clearSelfDelete",
+  "_clearTaskRecords",
+  "_clearUploadFailure",
+  "_clearWatchRetry",
+  "_clientSignatureFromConfig",
+  "_closeWatcher",
+  "_closeWatchers",
+  "_cloudMediaIndex",
+  "_collectScanRoots",
+  "_compactLog",
+  "_confirmCloudStat",
+  "_consumeSelfCleaned",
+  "_consumeSelfUnlink",
+  "_copySidecarFile",
+  "_copySidecarsForTarget",
+  "_countExpirablePending",
+  "_dataFile",
+  "_deferTombstone",
+  "_degradeToConfirm",
+  "_deleteTombstone",
+  "_deleteTrackedEntry",
+  "_deletionCovered",
+  "_directoryOverlap",
+  "_drain",
+  "_drainTombstones",
+  "_dropSelfCleaned",
+  "_dualWriteProjection",
+  "_dupApplyResultToReport",
+  "_dupAuditAppend",
+  "_dupAuditCount",
+  "_dupAuditEntries",
+  "_dupAuditFile",
+  "_dupBaseName",
+  "_dupClearGuardFiles",
+  "_dupClearGuardStats",
+  "_dupCloudFromLedger",
+  "_dupCoords",
+  "_dupDiskId",
+  "_dupEpSuffix",
+  "_dupExecuteApply",
+  "_dupGroupId",
+  "_dupIdCandidates",
+  "_dupIdInfo",
+  "_dupIdSuffixType",
+  "_dupIntentSnapshot",
+  "_dupLedgerMtime",
+  "_dupLedgerPath",
+  "_dupLedgerSnapshot",
+  "_dupNameNorm",
+  "_dupNormalizePath",
+  "_dupNormalizeStrm",
+  "_dupParseId",
+  "_dupParseTvId",
+  "_dupQueueBegin",
+  "_dupQueueEnd",
+  "_dupQueueMark",
+  "_dupQueueSettle",
+  "_dupQueueState",
+  "_dupQueueText",
+  "_dupReadLedger",
+  "_dupReadReport",
+  "_dupReportPath",
+  "_dupResetOrphanReport",
+  "_dupRoots",
+  "_dupSuppressAdd",
+  "_dupSuppressCheck",
+  "_dupSuppressFile",
+  "_dupSuppressMarkCloud",
+  "_dupSuppressPruneTest",
+  "_dupSuppressRead",
+  "_dupSuppressRemove",
+  "_dupSuppressWrite",
+  "_dupSuppressedEntry",
+  "_dupTrackedFile",
+  "_dupUnambiguousCoords",
+  "_dupVariantLabel",
+  "_enabledTargetDirs",
+  "_enrichConfirmCloud",
+  "_ensureCheckinLedgerMigrated",
+  "_ensureRecordsMigrated",
+  "_ensureSnapshot",
+  "_ensureTombstones",
+  "_expireStalePendingIntents",
+  "_failRetransfer",
+  "_fetchRedirectUrlWithRetry",
+  "_finalizeParkedDuplicate",
+  "_finishRetransfer",
+  "_flushAutoDeleteRun",
+  "_flushSkipTrace",
+  "_fmtMs",
+  "_fpkVersion",
+  "_freezeBatchForRoot",
+  "_fsOp",
+  "_functionVersion",
+  "_getClient",
+  "_getStrmRecords",
+  "_handleIdentityConflict",
+  "_handleSettledPath",
+  "_hasWatchableMappings",
+  "_inferCheckinToday",
+  "_inferType",
+  "_instrumentClient",
+  "_intentLedgerSummary",
+  "_intentStatus",
+  "_intentSweepSeconds",
+  "_intents",
+  "_intervalSeconds",
+  "_invalidateBrowseCache",
+  "_isCloudDeletedByUser",
+  "_isPendingConfirm",
+  "_isRebuildPending",
+  "_isTodayCheckinRecord",
+  "_itemIdFromRecord",
+  "_journalBegin",
+  "_journalEnabled",
+  "_journalStage",
+  "_journalStatsSafe",
+  "_journalTransient",
+  "_journalUpdate",
+  "_ledgerWriteStatus",
+  "_legacyProjectionState",
+  "_legacyRecords",
+  "_listWatchDirs",
+  "_loadBaseline",
+  "_loadPersistedLog",
+  "_loadState",
+  "_localDateKey",
+  "_logRecords",
+  "_lookupTrackedEntry",
+  "_loopStats",
+  "_mappingIdsInConfig",
+  "_mappingTargetOverlaps",
+  "_markCheckinSuccess",
+  "_markDeleteIntent",
+  "_markRebuildPending",
+  "_markRecordsCloudDeleted",
+  "_markRetransferBusy",
+  "_maybeAutoStrmForFile",
+  "_mediaBaseFromStrm",
+  "_mediaFullNameFromStrm",
+  "_normLocalPath",
+  "_noteAutoDelete",
+  "_noteAutoStrmSkip",
+  "_noteLedgerWriteFailure",
+  "_noteProjectionBlocked",
+  "_noteResolveFailure",
+  "_noteReverseDeletedForIndex",
+  "_noteSelfDelete",
+  "_noteWatchStartFailure",
+  "_onTokensChanged",
+  "_onWatchEvent",
+  "_openWatcher",
+  "_ownerRootFor",
+  "_parkCloudDuplicate",
+  "_persistLog",
+  "_pickEntry",
+  "_pickcodeClaimedByOther",
+  "_pickcodeForLedger",
+  "_probe",
+  "_processTombstone",
+  "_projectionBlocked",
+  "_projectionCompareRun",
+  "_promoteLedgerIntentsToTombstones",
+  "_proxyHttpRequest",
+  "_pruneOrphanUploadFailures",
+  "_readCheckinState",
+  "_readCleanupGuard",
+  "_rebuildPending",
+  "_rebuildPendingList",
+  "_rebuildPendingReason",
+  "_reconcileRecordIdentity",
+  "_reconcileRetransfers",
+  "_recordDeleteIntent",
+  "_recordIdentityConflict",
+  "_recordSinkWrite",
+  "_recordTombstoneFailure",
+  "_recordUploadFailure",
+  "_recordsLocalDayRange",
+  "_recordsTableActive",
+  "_redirectSignExpires",
+  "_redirectUrlTtlMs",
+  "_relayHost",
+  "_relayPort",
+  "_releaseExec",
+  "_rememberRootIdentities",
+  "_removeEntry",
+  "_removeFixedScrapes",
+  "_removeMediaSidecars",
+  "_removeRecordByPath",
+  "_resolveFailureStatus",
+  "_resolveSource",
+  "_resolveSourcePath",
+  "_resolveStrmBaseUrl",
+  "_restoreParkedDuplicate",
+  "_retransferBusyPaths",
+  "_reuploadReverseDeleteConflict",
+  "_reviveDeleteIntent",
+  "_reviveResolveFailedIfRestored",
+  "_riskCooldownRemaining",
+  "_riskLimited",
+  "_riskPause",
+  "_riskProfileConfig",
+  "_riskSleep",
+  "_riskStatus",
+  "_runShadowOnce",
+  "_runStrmMapping",
+  "_runUploadMapping",
+  "_runUploadScanOnce",
+  "_runWorkerJob",
+  "_saveBaseline",
+  "_saveSnapshot",
+  "_saveState",
+  "_saveStrmRecords",
+  "_saveTombstones",
+  "_scanDir",
+  "_scanDirAsync",
+  "_scanMapping",
+  "_scanStrmRoot",
+  "_scheduleDrain",
+  "_scheduleEmptyDirPrune",
+  "_scheduleSuppressReconcileOnce",
+  "_scheduleUploadStrmSync",
+  "_scheduleWatchRetry",
+  "_seedProjectionFromLegacy",
+  "_selfCleanedKey",
+  "_setRebuildGuard",
+  "_shadowEnabled",
+  "_shadowIntervalMs",
+  "_skipTrace",
+  "_snapshotPath",
+  "_stageRetransfer",
+  "_strmApplyProgress",
+  "_strmCancelled",
+  "_strmContentFresh",
+  "_strmContentFreshInner",
+  "_strmCreateJob",
+  "_strmDirsTotals",
+  "_strmExecuteJob",
+  "_strmFsTimeoutMs",
+  "_strmRememberDirsTotal",
+  "_strmRunLoop",
+  "_strmScheduleJobClear",
+  "_strmTiming",
+  "_strmTimingDone",
+  "_subtreeHasMedia",
+  "_sweepIntents",
+  "_syncCloudRename",
+  "_syncIntentSweeper",
+  "_syncProjectionCompare",
+  "_syncShadowLedger",
+  "_syncStrmDeleteWatcher",
+  "_syncStrmIdentityForPath",
+  "_syncWatcher",
+  "_taskRecords",
+  "_tick",
+  "_tombstonePath",
+  "_updateDataDir",
+  "_uploadDeleteSourceConflict",
+  "_uploadMappingForPath",
+  "_uploadedFileFacts",
+  "_upsertStrmRecord",
+  "_validateDangerousCombos",
+  "_verifyOutputRoot",
+  "_warnMappingTargetOverlaps",
+  "_watcherMappingStatus",
+  "_writeCheckinState",
+  "_writeCleanupGuard",
+  "active",
+  "applyHotfix",
+  "autoDeleteRunsReport",
+  "browseLocal",
+  "buildRedirectSignature",
+  "cancel",
+  "cancelled",
+  "checkHotfix",
+  "checkLogin",
+  "checkinNow",
+  "clearHistory",
+  "clearSelfUnlink",
+  "cloudIndexRebuildAll",
+  "constructor",
+  "deleteStrmMapping",
+  "deleteUploadMapping",
+  "dirsOnly",
+  "diskDelete",
+  "diskList",
+  "diskMkdir",
+  "diskRename",
+  "dismissPending",
+  "dismissUploadFailure",
+  "dupClearHistory",
+  "dupClearPreview",
+  "dupCloudStatus",
+  "dupExecute",
+  "dupPruneOrphans",
+  "dupPurge",
+  "dupQueue",
+  "dupReport",
+  "dupRestore",
+  "dupScan",
+  "dupSuppress",
+  "dupSuppressClear",
+  "dupSuppressPruneTest",
+  "dupSuppressReconcile",
+  "dupSuppressRemove",
+  "execBusy",
+  "for",
+  "getConfig",
+  "history",
+  "if",
+  "link",
+  "logTail",
+  "logout",
+  "logsClear",
+  "logsList",
+  "noteSelfCleaned",
+  "noteSelfUnlink",
+  "pending",
+  "pendingConfirmList",
+  "probeStats",
+  "pruneSnapshots",
+  "qrcode",
+  "recordLog",
+  "records",
+  "recordsClear",
+  "recordsCount",
+  "recordsMigrationStatus",
+  "recordsSinkStatus",
+  "redirectTarget",
+  "relayPort",
+  "resetBaseline",
+  "resetLoopStats",
+  "resolveUploadConflicts",
+  "retransferJournal",
+  "retryPending",
+  "retryUploadFailure",
+  "saveConfig",
+  "saveStrmMapping",
+  "saveUploadMapping",
+  "schedulerTick",
+  "shadowRebuild",
+  "shadowReport",
+  "start",
+  "status",
+  "stop",
+  "streamProxy",
+  "strmCancel",
+  "strmCleanupForce",
+  "strmDeleteResolve",
+  "strmDeleteStatus",
+  "strmJob",
+  "strmMappingStats",
+  "strmMappings",
+  "strmOnce",
+  "strmReverseRetry",
+  "strmStateCompare",
+  "strmStateRollback",
+  "strmStateSwitch",
+  "strmStatus",
+  "strmSync",
+  "submit",
+  "syncWatchTargets",
+  "taskCancel",
+  "testNotify",
+  "tombstoneFor",
+  "tombstonesSnapshot",
+  "updateSnapshotIdentity",
+  "uploadConflicts",
+  "uploadFailures",
+  "uploadMappings",
+  "uploadOnce",
+  "uploadStatus",
+  "uploadSweep",
+  "verifyRedirectSignature",
+  "watcherStart",
+  "watcherStatus",
+  "watcherStop"
+ ]
+}
