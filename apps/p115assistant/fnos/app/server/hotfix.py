@@ -45,7 +45,20 @@ APP_NAME = "p115assistant"
 
 GH_PROXIES = ["https://ghproxy.net/", "https://ghproxy.com/"]
 
-hotfixLastOk: dict | None = None  # 最近一次成功检查结果（仅 raw 拉取失败时兜底返回）
+# P0-2：清单结构护栏（Python 版布局）
+MANIFEST_SCHEMA = 1
+MANIFEST_LAYOUT = "python"
+_ALLOWED_WWW_SUFFIXES = {
+    ".html", ".htm", ".js", ".mjs", ".css", ".json", ".txt", ".xml",
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico",
+    ".woff", ".woff2", ".ttf", ".otf", ".eot",
+}
+APPCENTER_CLI_CANDIDATES = (
+    "/usr/local/bin/appcenter-cli",
+    "/usr/trim/bin/appcenter-cli",
+)
+
+hotfixLastOk: dict | None = None  # 最近一次成功检查结果（含 URL/版本/schema 指纹，仅拉取失败时兜底）
 
 
 def _js_number(value: Any) -> float:
@@ -235,6 +248,134 @@ def bust(url: str) -> str:
     return url + ("&" if "?" in url else "?") + "t=" + str(int(time.time() * 1000))
 
 
+def validateManifestLayout(m: dict) -> dict:
+    """P0-2：校验清单符合 Python 版布局（拒绝 Node 版 server/*.js 清单）。
+
+    规则：
+      - server/ 下全部文件必须以 .py 结尾，且必须包含 server/main.py；
+      - www/ 下只允许静态资源白名单后缀（拒绝未知/旧布局文件）；
+      - 至少包含一个文件。
+    """
+    files = m.get("files") if isinstance(m, dict) else None
+    if not isinstance(files, dict) or not files:
+        raise ValueError("清单格式错误（files 为空）")
+    has_main = False
+    for rel0 in files.keys():
+        rel = safeRel(rel0)
+        if rel.startswith("server/"):
+            if not rel.endswith(".py"):
+                raise ValueError(f"清单格式不兼容：server/ 下仅允许 .py 文件（拒绝 {rel}）")
+            if rel == "server/main.py":
+                has_main = True
+        elif rel.startswith("www/"):
+            suffix = posixpath.splitext(rel)[1].lower()
+            if suffix not in _ALLOWED_WWW_SUFFIXES:
+                raise ValueError(f"清单格式不兼容：www/ 下不支持的文件类型（{rel}）")
+        else:
+            raise ValueError(f"清单格式不兼容：未知前缀（{rel}）")
+    if not has_main:
+        raise ValueError("清单格式不兼容：缺少 server/main.py")
+    return m
+
+
+def _version_tuple(v: Any):
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", str(v or "").strip())
+    if not m:
+        return None
+    return tuple(int(x) for x in m.groups())
+
+
+def compareVersions(a: Any, b: Any) -> int | None:
+    """比较两个 x.y.z 版本：a>b 返回 1，相等 0，a<b 返回 -1；格式非法返回 None。"""
+    ta = _version_tuple(a)
+    tb = _version_tuple(b)
+    if ta is None or tb is None:
+        return None
+    if ta > tb:
+        return 1
+    if ta < tb:
+        return -1
+    return 0
+
+
+compare_versions = compareVersions
+
+
+def _localVersion(appDir: str | None = None) -> str:
+    """读取当前本地功能版本：优先 appDir 下 VERSION / server/version.py，再回退模块常量。"""
+    candidates = []
+    if appDir:
+        candidates.append(os.path.join(appDir, "VERSION"))
+        candidates.append(os.path.join(appDir, "server", "version.py"))
+    for path in candidates:
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                text = fh.read()
+        except Exception:
+            continue
+        mm = re.search(r"(\d+\.\d+\.\d+)", text)
+        if mm and isVersionLine(mm.group(1)):
+            return mm.group(1)
+    for importer in (lambda: __import__("version"),):
+        try:
+            mod = importer()
+            v = getattr(mod, "VERSION", None)
+            if isinstance(v, str) and isVersionLine(v):
+                return v.strip()
+        except Exception:
+            pass
+    try:
+        from . import version as _v  # type: ignore
+        v = getattr(_v, "VERSION", None)
+        if isinstance(v, str) and isVersionLine(v):
+            return v.strip()
+    except Exception:
+        pass
+    return ""
+
+
+local_version = _localVersion
+
+
+def _cacheFingerprint(manifest: dict | None = None) -> dict:
+    return {
+        "url": MANIFEST_URL,
+        "schema": MANIFEST_SCHEMA,
+        "layout": MANIFEST_LAYOUT,
+        "version": str((manifest or {}).get("version") or ""),
+    }
+
+
+def _rememberHotfixOk(payload: dict, manifest: dict) -> None:
+    global hotfixLastOk
+    fp = _cacheFingerprint(manifest)
+    hotfixLastOk = {
+        "url": fp["url"],
+        "schema": fp["schema"],
+        "layout": fp["layout"],
+        "version": payload.get("version") or fp["version"],
+        "payload": payload,
+    }
+
+
+def _cachedHotfixOk() -> dict | None:
+    global hotfixLastOk
+    cached = hotfixLastOk
+    if not isinstance(cached, dict):
+        hotfixLastOk = None
+        return None
+    if (
+        cached.get("url") != MANIFEST_URL
+        or cached.get("schema") != MANIFEST_SCHEMA
+        or cached.get("layout") != MANIFEST_LAYOUT
+        or not isVersionLine(cached.get("version"))
+        or not isinstance(cached.get("payload"), dict)
+    ):
+        hotfixLastOk = None
+        return None
+    return cached["payload"]
+
+
 async def fetchManifest() -> dict:
     """清单是热更的信任根：只信任 GitHub raw 主源，绝不走镜像。"""
     buf = await httpsGet(bust(MANIFEST_URL))
@@ -253,6 +394,7 @@ async def fetchManifest() -> dict:
             raise ValueError(f"清单字段非法（sha256）：{rel0}")
         if "size" not in info or not _is_nonneg_integer(info.get("size")):
             raise ValueError(f"清单字段非法（size）：{rel0}")
+    validateManifestLayout(m)
     return m
 
 
@@ -261,9 +403,25 @@ fetch_manifest = fetchManifest
 
 async def checkHotfix(appDir: str) -> dict:
     """检查差异：返回 { version, has_update, changed: [{rel, size}] }。"""
-    global hotfixLastOk
     try:
         manifest = await fetchManifest()
+        local_v = _localVersion(appDir)
+        cmp = compareVersions(manifest["version"], local_v)
+        if cmp is not None and cmp <= 0:
+            if cmp < 0:
+                message = f"清单版本 {manifest['version']} 低于当前版本 {local_v}，已忽略"
+            else:
+                message = "已是最新功能版本"
+            payload = {
+                "version": manifest["version"],
+                "generated_at": manifest.get("generated_at") or "",
+                "has_update": False,
+                "changed": [],
+                "current_version": local_v,
+                "message": message,
+            }
+            _rememberHotfixOk(payload, manifest)
+            return payload
         changed = []
         for rel0, info in manifest["files"].items():
             rel = safeRel(rel0)
@@ -281,13 +439,15 @@ async def checkHotfix(appDir: str) -> dict:
             "generated_at": manifest.get("generated_at") or "",
             "has_update": len(changed) > 0,
             "changed": changed,
+            "current_version": local_v,
         }
-        hotfixLastOk = payload
+        _rememberHotfixOk(payload, manifest)
         return payload
     except Exception:
-        # raw 拉取失败时兜底返回最近一次成功检查结果（陈旧可用）
-        if hotfixLastOk:
-            return hotfixLastOk
+        # raw 拉取失败时兜底返回最近一次成功检查结果（仅指纹一致时）
+        cached = _cachedHotfixOk()
+        if cached is not None:
+            return cached
         raise
 
 
@@ -304,6 +464,16 @@ def _cred_get(creds: Any, key: str) -> Any:
 
 async def applyHotfix(appDir: str, dataDir: str, creds: Any = None) -> dict:
     manifest = await fetchManifest()
+    local_v = _localVersion(appDir)
+    cmp = compareVersions(manifest["version"], local_v)
+    if cmp is not None and cmp <= 0:
+        return {
+            "success": True,
+            "applied": [],
+            "message": "已是最新功能版本" if cmp == 0 else "清单版本低于当前版本，已忽略",
+            "version": manifest["version"],
+            "current_version": local_v,
+        }
     changed_all = []
     for rel0, info in manifest["files"].items():
         rel = safeRel(rel0)
@@ -459,11 +629,21 @@ async def runCli(cli: str, args: list, env: dict | None) -> dict:
     return await asyncio.to_thread(_run_cli_sync, cli, list(args), env)
 
 
+def _appcenter_cli_path(candidates=None) -> str:
+    for cand in (candidates if candidates is not None else APPCENTER_CLI_CANDIDATES):
+        try:
+            if os.path.exists(cand):
+                return cand
+        except Exception:
+            pass
+    return ""
+
+
 async def restartApp(dataDir: str, creds: Any = None) -> dict:
     """请求系统重启（root 时优先 appcenter-cli 免凭据；否则 trim-cli 登录重启）。"""
-    app_cli = "/usr/local/bin/appcenter-cli"
+    app_cli = _appcenter_cli_path()
     try:
-        if os.path.exists(app_cli):
+        if app_cli:
             script = (
                 f'"{app_cli}" stop {APP_NAME} >/dev/null 2>&1; '
                 f'sleep 2; "{app_cli}" start {APP_NAME} >/dev/null 2>&1'
@@ -531,7 +711,16 @@ __all__ = [
     "is_sha256_hex",
     "isVersionLine",
     "is_version_line",
+    "localVersion",
+    "local_version",
     "bust",
+    "MANIFEST_SCHEMA",
+    "MANIFEST_LAYOUT",
+    "APPCENTER_CLI_CANDIDATES",
+    "validateManifestLayout",
+    "validate_manifest_layout",
+    "compareVersions",
+    "compare_versions",
     "fetchManifest",
     "fetch_manifest",
     "checkHotfix",

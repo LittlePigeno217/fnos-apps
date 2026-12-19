@@ -577,6 +577,42 @@ def _mime_for(name: str) -> str:
     return "text/html; charset=utf-8"
 
 
+def _shutdown_components(api) -> None:
+    """停机清理：停止 STRM 联动监听、文件监听与重试定时器，避免退出阶段继续扫描/写盘。"""
+    try:
+        watcher = getattr(api, "_strmDeleteWatcher", None)
+        if watcher is not None and hasattr(watcher, "stop"):
+            watcher.stop()
+    except Exception:
+        pass
+    try:
+        file_watcher = getattr(api, "_fileWatcher", None)
+        if file_watcher is not None and hasattr(file_watcher, "stop"):
+            file_watcher.stop()
+    except Exception:
+        pass
+    try:
+        clear_retry = getattr(api, "_clearWatchRetry", None)
+        if callable(clear_retry):
+            clear_retry()
+    except Exception:
+        pass
+    try:
+        retry_timer = getattr(api, "_watchRetryTimer", None)
+        if retry_timer is not None:
+            try:
+                from server_common import clearTimeout
+            except Exception:
+                clearTimeout = None
+            if clearTimeout is not None:
+                clearTimeout(retry_timer)
+            elif hasattr(retry_timer, "cancel"):
+                retry_timer.cancel()
+            api._watchRetryTimer = None
+    except Exception:
+        pass
+
+
 def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathLike | None = None) -> FastAPI:
     from server import Server
     from store import Store
@@ -603,6 +639,29 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
             server_common.set_event_loop(loop)
         except Exception:
             pass
+        # P2-1：仅在真实服务（cmd/main 设置 P115_APP_LOG）时启用统一时间戳与日志轮转
+        log_path = os.environ.get("P115_APP_LOG") or ""
+        rotate_task = None
+        if log_path:
+            try:
+                import log_rotate
+                log_rotate.installTimestampStreams()
+                log_rotate.configureLoggingFormat()
+                max_bytes, interval = log_rotate.rotationSettings()
+
+                async def _log_rotate_loop():
+                    while True:
+                        await asyncio.sleep(interval)
+                        try:
+                            await asyncio.to_thread(log_rotate.rotateLogIfNeeded, log_path, max_bytes)
+                        except Exception:
+                            pass
+
+                rotate_task = asyncio.create_task(_log_rotate_loop())
+            except Exception as err:  # noqa: BLE001
+                logger.warning("日志轮转初始化失败：%s", err)
+                rotate_task = None
+        state["log_rotate"] = rotate_task
         relay = RelayManager(api, loop)
         state["relay"] = relay
         try:
@@ -654,12 +713,14 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
                     await sched_task
             except Exception:
                 pass
-            try:
-                watcher = getattr(api, "_strmDeleteWatcher", None)
-                if watcher is not None and hasattr(watcher, "stop"):
-                    watcher.stop()
-            except Exception:
-                pass
+            if rotate_task is not None:
+                try:
+                    rotate_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await rotate_task
+                except Exception:
+                    pass
+            _shutdown_components(api)
             try:
                 relay.stop()
             except Exception:

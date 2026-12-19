@@ -11,6 +11,7 @@ import os
 import re
 import stat as _stat_mod
 import threading
+import time
 
 from server_common import *
 
@@ -217,92 +218,172 @@ def _list_dir_entries(dir_path: str):
     return out
 
 
-class _DirPollWatcher:
-    """替代 Node fs.watch：后台守护线程轮询目录内 .strm 文件列表变化。"""
-
-    POLL_INTERVAL = 0.5
-
-    def __init__(self, dir_path, owner, info):
-        self._dir = dir_path
-        self._owner = owner
-        self._info = info
-        self._stop = threading.Event()
-        self._closed = False
-        self._state = self._snapshot()  # 不可读时抛异常，由 _openWatcher 捕获
-        self._thread = threading.Thread(
-            target=self._run, daemon=True, name="strm-watch-poller"
-        )
-
-    def _snapshot(self):
-        out = {}
-        with os.scandir(self._dir) as it:
-            for entry in it:
-                name = entry.name
-                if not name or name.startswith("."):
-                    continue
-                try:
-                    if entry.is_symlink():
-                        continue
-                    if not entry.is_file(follow_symlinks=False):
-                        continue
-                except OSError:
-                    continue
-                if not name.lower().endswith(".strm"):
-                    continue
-                try:
-                    st = entry.stat(follow_symlinks=False)
-                    out[name] = (st.st_size, st.st_mtime_ns, st.st_ino)
-                except OSError:
-                    continue
-        return out
-
-    def start(self):
-        self._thread.start()
-
-    def _fail(self, err):
-        info = self._info
-        info["ok"] = False
-        info["error"] = _err_message(err)
-        print(
-            f"[STRM] 联动删网盘目录监听异常（已退回轮询）：{self._dir}：{info['error']}",
-            flush=True,
-        )
-        self.close()
-        if info.get("watcher") is self:
-            info["watcher"] = None
-
-    def _run(self):
-        while not self._stop.wait(self.POLL_INTERVAL):
-            try:
-                current = self._snapshot()
-            except Exception as err:  # noqa: BLE001
-                self._fail(err)
-                return
-            old = self._state
-            if current == old:
+def _snapshot_dir_files(dir_path):
+    """读取目录下 .strm 文件快照：name -> (size, mtime_ns, ino)。"""
+    out = {}
+    with os.scandir(dir_path) as it:
+        for entry in it:
+            name = entry.name
+            if not name or name.startswith("."):
                 continue
-            self._state = current
-            for name in sorted(set(old.keys()) | set(current.keys())):
-                if old.get(name) == current.get(name):
+            try:
+                if entry.is_symlink():
                     continue
-                if self._stop.is_set():
-                    return
-                try:
-                    self._owner._dispatch_watch_event(self._dir, self._info, name)
-                except Exception:
-                    pass
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+            except OSError:
+                continue
+            if not name.lower().endswith(".strm"):
+                continue
+            try:
+                st = entry.stat(follow_symlinks=False)
+                out[name] = (st.st_size, st.st_mtime_ns, st.st_ino)
+            except OSError:
+                continue
+    return out
+
+
+class _DirWatchHandle:
+    """共享轮询器里单个监听目录的注册句柄（兼容旧 watcher.close() 语义）。"""
+
+    def __init__(self, poller, dir_path, info):
+        self._poller = poller
+        self._dir = dir_path
+        self._info = info
+        self._closed = False
+        self._lock = threading.Lock()
 
     def close(self):
-        if self._closed:
-            return
-        self._closed = True
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+        self._poller.unregister(self._dir, self)
+
+
+class _SharedDirPoller:
+    """单个后台线程轮询全部监听目录（替代旧版每目录一个线程）。
+
+    维护 dir -> snapshot 字典，每轮遍历全部目录（每批 64 个让出 GIL）；
+    发现变化仍走 owner._dispatch_watch_event → 300ms 防抖 → _handleSettledPath。
+    """
+
+    POLL_INTERVAL = 1.0
+    BATCH_SIZE = 64
+
+    def __init__(self, owner):
+        self._owner = owner
+        self._lock = threading.Lock()
+        self._targets = {}  # dir_path -> {"info", "state", "handle"}
+        self._stop = threading.Event()
+        self._wake = threading.Event()
+        self._thread = None
+
+    def register(self, dir_path, info):
+        # 初始快照读取失败直接抛异常，由 _openWatcher 捕获并标记不可用
+        state = _snapshot_dir_files(dir_path)
+        handle = _DirWatchHandle(self, dir_path, info)
+        with self._lock:
+            self._targets[dir_path] = {"info": info, "state": state, "handle": handle}
+        self._ensure_started()
+        self._wake.set()
+        return handle
+
+    def unregister(self, dir_path, handle=None):
+        with self._lock:
+            cur = self._targets.get(dir_path)
+            if cur is not None and (handle is None or cur.get("handle") is handle):
+                self._targets.pop(dir_path, None)
+        self._wake.set()
+
+    def active_count(self):
+        with self._lock:
+            return len(self._targets)
+
+    def _ensure_started(self):
+        with self._lock:
+            if self._stop.is_set():
+                self._stop.clear()
+            t = self._thread
+            if t is not None and t.is_alive():
+                return
+            t = threading.Thread(target=self._run, daemon=True, name="strm-watch-poller")
+            self._thread = t
+            t.start()
+
+    def stop(self):
         self._stop.set()
-        t = self._thread
+        self._wake.set()
+        with self._lock:
+            t = self._thread
+            self._thread = None
+            self._targets.clear()
         if t is not None and t.is_alive() and t is not threading.current_thread():
             try:
                 t.join(timeout=1.0)
             except Exception:
                 pass
+
+    def _mark_failed(self, dir_path, info, handle, err):
+        with self._lock:
+            cur = self._targets.get(dir_path)
+            if cur is not None and cur.get("handle") is handle:
+                self._targets.pop(dir_path, None)
+        info["ok"] = False
+        info["error"] = _err_message(err)
+        if info.get("watcher") is handle:
+            info["watcher"] = None
+        # 保留 owner._watchTargets 里的目录项（ok=False），由下一轮 syncWatchTargets 自动重开
+        try:
+            self._owner._noteWatcherFailure(dir_path, info, err)
+        except Exception:
+            pass
+
+    def _run(self):
+        while not self._stop.is_set():
+            self._wake.wait(self.POLL_INTERVAL)
+            self._wake.clear()
+            if self._stop.is_set():
+                return
+            with self._lock:
+                entries = [
+                    (d, t["handle"]) for d, t in self._targets.items()
+                ]
+            processed = 0
+            for dir_path, handle in entries:
+                if self._stop.is_set():
+                    return
+                with self._lock:
+                    cur = self._targets.get(dir_path)
+                    if cur is None or cur.get("handle") is not handle:
+                        continue
+                    info = cur["info"]
+                    old = cur["state"]
+                try:
+                    current = _snapshot_dir_files(dir_path)
+                except Exception as err:  # noqa: BLE001
+                    self._mark_failed(dir_path, info, handle, err)
+                    continue
+                if current != old:
+                    with self._lock:
+                        cur = self._targets.get(dir_path)
+                        if cur is not None and cur.get("handle") is handle:
+                            cur["state"] = current
+                    for name in sorted(set(old.keys()) | set(current.keys())):
+                        if old.get(name) == current.get(name):
+                            continue
+                        if self._stop.is_set():
+                            return
+                        try:
+                            self._owner._dispatch_watch_event(dir_path, info, name)
+                        except Exception:
+                            pass
+                processed += 1
+                if processed % self.BATCH_SIZE == 0:
+                    try:
+                        time.sleep(0)
+                    except Exception:
+                        pass
 
 
 class StrmDeleteWatcher:
@@ -322,6 +403,8 @@ class StrmDeleteWatcher:
         self._runSeen = {}
         self._watchTargets = {}
         self._watchTimers = {}
+        self._poller = None
+        self._watchErrLogAt = {}
         self._selfUnlinks = {}
         self._selfCleaned = {}
         self._unresolvedLogged = set()
@@ -1220,11 +1303,33 @@ class StrmDeleteWatcher:
                 continue
             self._closeWatcher(dir_path, info)
         for dir_path in desired:
-            if dir_path in self._watchTargets:
+            info = self._watchTargets.get(dir_path)
+            if info is not None and info.get("ok") is True and info.get("watcher") is not None:
                 continue
+            if info is not None:
+                # P2-4：监听失败（ok=False）或句柄缺失的目录自动关闭重开
+                self._closeWatcher(dir_path, info)
             self._openWatcher(dir_path)
 
+    def _logWatchErrorThrottled(self, dir_path, message):
+        """目录监听错误日志 60s 节流，避免每 10s 刷屏。"""
+        now = now_ms()
+        last = self._watchErrLogAt.get(dir_path, 0)
+        if last and now - last < 60000:
+            return
+        self._watchErrLogAt[dir_path] = now
+        print(message, flush=True)
+
+    def _noteWatcherFailure(self, dir_path, info, err):
+        message = (
+            f"[STRM] 联动删网盘目录监听异常（已退回轮询）：{dir_path}：{_err_message(err)}"
+        )
+        self._logWatchErrorThrottled(dir_path, message)
+
     def _openWatcher(self, dir_path):
+        existing = self._watchTargets.get(dir_path)
+        if isinstance(existing, dict) and existing.get("watcher") is not None:
+            self._closeWatcher(dir_path, existing)
         info = {"watcher": None, "ok": False, "error": ""}
         self._watchTargets[dir_path] = info
         try:
@@ -1235,17 +1340,18 @@ class StrmDeleteWatcher:
             except Exception:
                 info["dev"] = -1
                 info["ino"] = -1
-            watcher = _DirPollWatcher(dir_path, self, info)
+            if self._poller is None:
+                self._poller = _SharedDirPoller(self)
+            watcher = self._poller.register(dir_path, info)
             info["watcher"] = watcher
             info["ok"] = True
             info["error"] = ""
-            watcher.start()
         except Exception as err:
             info["ok"] = False
             info["error"] = _err_message(err)
-            print(
+            self._logWatchErrorThrottled(
+                dir_path,
                 f"[STRM] 联动删网盘目录监听不可用（已退回轮询）：{dir_path}：{info['error']}",
-                flush=True,
             )
 
     def _closeWatcher(self, dir_path, info):
@@ -1254,6 +1360,9 @@ class StrmDeleteWatcher:
                 info["watcher"].close()
         except Exception:
             pass
+        if isinstance(info, dict):
+            info["watcher"] = None
+            info["ok"] = False
         self._watchTargets.pop(dir_path, None)
 
     def _closeWatchers(self):
@@ -1262,6 +1371,13 @@ class StrmDeleteWatcher:
         for timer in list(self._watchTimers.values()):
             clearTimeout(timer)
         self._watchTimers.clear()
+        poller = self._poller
+        self._poller = None
+        if poller is not None:
+            try:
+                poller.stop()
+            except Exception:
+                pass
 
     def _dispatch_watch_event(self, dir_path, info, name):
         loop = get_event_loop()

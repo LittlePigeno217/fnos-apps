@@ -1128,6 +1128,9 @@ class ManageMixin:
         })
 
     async def checkinNow(self, source="manual"):
+        # P2-5：忽略非字符串/非法 source（POST 请求体 {} 等一律按 manual 走开关校验）
+        if not isinstance(source, str) or source not in ("auto", "manual"):
+            source = "manual"
         if source == "manual":
             cfg = self.store.getConfig()
             if _jget(cfg, "enabled") is not True:

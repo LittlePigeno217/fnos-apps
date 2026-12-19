@@ -76,6 +76,8 @@ class FileWatcher:
         self._stabilityMs = 60000         # 文件稳定等待期（需保持 size 不变）
         self._snapshots = {}              # mappingId → { ts, snapshot: Map<relPath,size>, pending: Map<relPath,{firstSeen,stabilizing,size}> }
         self._started = False
+        self._tickBusy = False
+        self._nextTimer = None
         # 持久化监听状态：区分「真正首次配置（只建基线）」与「重启恢复（补传未记录文件）」
         store_dir = getattr(getattr(self._server, "store", None), "_dir", None) or "."
         self._statePath = os.path.join(store_dir, "watcher_state.json")
@@ -101,12 +103,34 @@ class FileWatcher:
                 except Exception:
                     pass
 
-    def start(self):
-        if self._interval:
+    def _scheduleNext(self, delayMs=None):
+        """P2-3：链式调度——本轮扫描完成后再排下一轮，避免慢扫描重叠。"""
+        if not self._started:
             return
-        self._interval = setInterval(lambda: self._tick(), self._intervalMs)
+        if self._nextTimer is not None:
+            try:
+                clearTimeout(self._nextTimer)
+            except Exception:
+                pass
+        delay = self._intervalMs if delayMs is None else delayMs
+        self._nextTimer = setTimeout(self._scheduledTick, delay)
+
+    async def _scheduledTick(self):
+        if not self._started:
+            return
+        try:
+            await self._tick()
+        finally:
+            if self._started:
+                self._scheduleNext()
+
+    def start(self):
+        if self._started:
+            return
         self._started = True
-        setImmediate(lambda: self._tick())  # 立即跑第一轮
+        self._interval = True
+        self._tickBusy = False
+        self._scheduleNext(0)  # 立即跑第一轮
         # P1 断点续跑：上次没传成功的文件所在配对，启动后立刻补跑一轮
         try:
             ids = self._server._uploadDirty.mappingIds()
@@ -119,11 +143,17 @@ class FileWatcher:
         print(f"[FileWatcher] 已启动，轮询间隔 {_num_text(self._intervalMs / 1000)}s", flush=True)
 
     def stop(self):
+        self._started = False
+        if self._nextTimer is not None:
+            try:
+                clearTimeout(self._nextTimer)
+            except Exception:
+                pass
+            self._nextTimer = None
         if self._interval:
             clearInterval(self._interval)
             self._interval = None
         self._snapshots.clear()
-        self._started = False
         print("[FileWatcher] 已停止", flush=True)
 
     def status(self):
@@ -186,6 +216,16 @@ class FileWatcher:
     async def _tick(self):
         if not self._started:
             return
+        # P2-3：防重入（定时调度与 _syncWatcher 的 _kick_tick 并发触发时只跑一轮）
+        if self._tickBusy:
+            return
+        self._tickBusy = True
+        try:
+            await self._tickInner()
+        finally:
+            self._tickBusy = False
+
+    async def _tickInner(self):
         if self._server._riskLimited():
             if not getattr(self, "_riskSkipLogged", False):
                 self._riskSkipLogged = True

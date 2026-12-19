@@ -79,9 +79,13 @@ start_serve() {
   rm -f "$PID_FILE" "$SOCKET_FILE"
   # 应用入口依赖同目录模块，必须 cd 到 server 目录
   cd "$SERVER_DIR" || return 1
+  # 日志路径交给应用做 5MB 轮转与统一时间戳；--no-access-log 避免把
+  # /redirect?sign=... /action/link?pickcode=... 等敏感查询串写入 app.log
+  export P115_APP_LOG="$LOG_FILE"
   nohup "$py" -m uvicorn main:app \
     --uds "$SOCKET_FILE" \
     --log-level info \
+    --no-access-log \
     >> "$LOG_FILE" 2>&1 &
   pid=$!
   echo "$pid" > "$PID_FILE"

@@ -13,7 +13,7 @@
 | 核心业务 | `fnos/app/server/server.py` + `server_core.py` / `server_intents.py` / `server_manage.py` / `server_strm_run.py` / `server_dup.py` / `server_misc.py` | `Server` 按业务域拆分为 mixin；保持原 Node 方法名与行为 |
 | 数据与账本 | `store.py`、`records.py`、`record_model.py`、`logs.py`、`upload_incremental.py`、`strm_dir_state.py`、`intent_ledger.py`、`checkin_ledger.py`、`auto_delete_runs.py`、`retransfer_journal.py`、`rebuild_pending.py`、`shadow.py` | JSON/NDJSON 文件格式、Fernet 密文、原子写与损坏保护完全兼容 |
 | 115 客户端 | `client.py`、`crypto.py`、`limiter.py` | 扫码/Cookie/Open 授权、上传秒传与 OSS 分片、取链、改名/删除、签到；RSA/XOR 加密与 Node 版逐字节一致 |
-| 其它模块 | `hotfix.py`、`update.py`、`notify.py`、`qrcode_encoder.py`、`cleanup.py`、`empty_dir_prune.py`、`server_watchers.py`、`server_strmdelete.py` | 热更/备份回滚/trim-cli 重启、飞书通知、二维码编码、启动清理、文件监听与 STRM 反向删除 |
+| 其它模块 | `hotfix.py`、`update.py`、`notify.py`、`qrcode_encoder.py`、`cleanup.py`、`empty_dir_prune.py`、`server_watchers.py`、`server_strmdelete.py`、`log_rotate.py` | 热更（含 Python 清单/版本护栏）、备份回滚与 trim-cli 重启、飞书通知、二维码编码、启动清理、文件监听与 STRM 反向删除（共享单线程目录轮询）、日志 5MB 轮转与统一时间戳 |
 | 前端源码 | `frontend/` | Vue3 + Vite（`base:'./'`、IIFE、`target es2015`、`outDir ../fnos/app/ui`）；页面/交互/文案与原 `index.html` 对齐；二维码用 npm `qrcode`，宿主 SDK 用 `@trimjs/web-app` |
 | 前端产物 | `fnos/app/ui/index.html` | 构建后内联的单个 HTML 文件（`www/index.html`） |
 | 测试 | `tests/python/` | pytest / unittest 风格用例（加密对照、数据备份兼容、接口契约、业务域回归） |
@@ -149,3 +149,18 @@ python3 scripts/gen_runtime_manifest.py --app p115assistant --check
 | `meta.env` | 构建合约（唯一差异承载点：FILE_PREFIX / RELEASE_TITLE / DEFAULT_PORT / HOMEPAGE_URL / CATEGORY / POST_INSTALL_NOTE） |
 | （统一引擎）`scripts/update.sh` | 构建 → `dist/<file_prefix>_<fpk_version>_all.fpk` + 自动重生成热更清单 |
 | （统一引擎）`scripts/gen_runtime_manifest.py` | 生成/校验热更新清单（自动发现 + 双向映射校验；`--check` 模式供 CI） |
+
+## 真机验证问题修复（2026-12-19）
+
+依据 `docs/migration/p115-python-vue-realfunc-verify.md` 第四节完成全部修复（74 个 action 契约与数据格式不变）：
+
+- **P0-1 监听线程爆炸**：`server_strmdelete.py` 用共享单线程 `_SharedDirPoller` 替换每目录一层的 `_DirPollWatcher`；每轮遍历全部监听目录（每批 64 个让出 GIL），复用原有 300ms 防抖与 `_handleSettledPath` 流程。
+- **P0-2 热更清单护栏**：`hotfix.py` 校验清单必须为 Python 布局（`server/*.py` 且含 `server/main.py`，拒绝 Node `.js` 清单；`www/` 静态后缀白名单），`check_hotfix`/`apply_hotfix` 仅在清单版本高于本地 `VERSION` 时才视为可更新，`hotfixLastOk` 缓存绑定 URL/版本/schema 指纹，`restartApp` 补充 `/usr/trim/bin/appcenter-cli` 候选路径。
+- **P1-1 访问日志脱敏**：`fnos/cmd/main` 给 uvicorn 加 `--no-access-log`，不再把 `sign`/`pickcode` 查询串写入 `app.log`。
+- **P2-1 日志轮转与时间戳**：新增 `log_rotate.py`；`cmd/main` 导出 `P115_APP_LOG`，应用启动后统一 `print` 与 uvicorn 日志为 ISO 时间戳，每 60s 检查并在达到 5MB 时轮转为 `app.log` + `app.log.1`（通过 `dup2` 继续写新文件）。
+- **P2-2 `log_tail` 参数**：`server_misc.py` 的 `logTail` 兼容 GET 查询字典入参（`limit`/`offset` 生效）并保留位置/关键字调用兼容。
+- **P2-3 FileWatcher 防重入**：`server_watchers.py` 增加 `_tickBusy` 互斥，并把定时扫描改为完成后链式调度（`setTimeout`），避免慢扫描重叠。
+- **P2-4 监听失败重开与停机清理**：`syncWatchTargets` 自动重开 `ok=False`/无句柄目录（错误日志 60s 节流）；`main.py` 停机清理统一停止 STRM 监听、`FileWatcher` 与 `_watchRetryTimer`。
+- **P2-5 签到 source 规范化**：`checkinNow` 忽略非字符串/非法 `source` 并按 `manual` 走总开关与签到开关校验。
+
+回归测试见 `tests/python/test_regression_fixes.py`（18 条），全套共 90 条通过。

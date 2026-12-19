@@ -1986,6 +1986,12 @@ class MiscMixin:
     # ── 日志 ─────────────────────────────────────────────────────────────
 
     def logTail(self, offset=None, limit=None):
+        # P2-2：GET 查询字典整体作为单参传入（offset={"offset":..,"limit":..}）；
+        # 同时兼容直接位置/关键字调用 logTail(offset, limit)。
+        if isinstance(offset, dict):
+            params = offset
+            offset = params.get("offset")
+            limit = params.get("limit")
         raw_limit = limit if _js_truthy(limit) else 300
         parsed_limit = _parse_int(raw_limit)
         limit = min(parsed_limit if parsed_limit else 300, 500)
