@@ -9,7 +9,11 @@ import { ref, computed, nextTick, onMounted, onUnmounted, onActivated, onDeactiv
 import { api, imgUrl } from '../api'
 import { toast } from '../store'
 import { openFolder } from '../settings/useDirPicker'
-import { getDetail, putDetail } from '../composables/detailCache'
+import {
+  getDetail,
+  prefetchDetail as prefetchDetailRequest,
+  prefetchDetailQuick,
+} from '../composables/detailCache'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import LibraryBadge from '../components/LibraryBadge.vue'
 
@@ -174,20 +178,32 @@ function onImgError(key) {
 
 const prefetched = new Set()
 const prefetching = new Set()
+const quickWarmed = new Set()
 const warmTimers = []
 let prefetchTimer = 0
 
-/** 真要开详情前先把详情塞进模块缓存；卡片悬停/进入视口就预热。 */
+function numKey(it) {
+  return String(it?.number || it?.hash || '').trim().toUpperCase()
+}
+
+/** 首屏可见卡片只探 /detail/quick（后端只读内存缓存），不触发 javdb 网络。 */
+function startQuickWarm(it) {
+  const num = numKey(it)
+  if (!num || quickWarmed.has(num) || getDetail(num, '')) return
+  quickWarmed.add(num)
+  prefetchDetailQuick(num, '').catch(() => {})
+}
+
+/** 悬停/聚焦确实要点开时再拉完整详情；与详情页共用同一个 in-flight Promise。 */
 function startPrefetch(it) {
-  const num = String(it?.number || it?.hash || '').trim().toUpperCase()
+  const num = numKey(it)
   if (!num || prefetched.has(num) || prefetching.has(num) || getDetail(num, '')) return
   prefetching.add(num)
-  api
-    .detail(num, '', true)
+  prefetchDetailRequest(num, '', true)
     .then((d) => {
       if (!d) return
-      putDetail(num, '', d)
       prefetched.add(num)
+      quickWarmed.add(num)
     })
     .catch(() => {})
     .finally(() => prefetching.delete(num))
@@ -203,7 +219,7 @@ function cancelPrefetch() {
   clearTimeout(prefetchTimer)
 }
 
-/** 手机没有悬停：列表加载后把首屏前几张卡片也预热，点开基本秒出。 */
+/** 手机没有悬停：列表加载后把首屏前几张卡片做 quick 预热，点开基本秒出。 */
 function warmVisibleCards() {
   warmTimers.forEach(clearTimeout)
   warmTimers.length = 0
@@ -213,8 +229,8 @@ function warmVisibleCards() {
     const r = el.getBoundingClientRect()
     if (r.bottom <= 0 || r.top >= window.innerHeight) continue
     const num = String(el.dataset.num || '').trim().toUpperCase()
-    if (!num || prefetched.has(num) || prefetching.has(num) || getDetail(num, '')) continue
-    warmTimers.push(window.setTimeout(() => startPrefetch({ number: num }), 400 + n * 250))
+    if (!num || quickWarmed.has(num) || getDetail(num, '')) continue
+    warmTimers.push(window.setTimeout(() => startQuickWarm({ number: num }), 400 + n * 250))
     if (++n >= 4) break
   }
 }
@@ -344,9 +360,11 @@ onUnmounted(() => {
 function openDetail(it) {
   emit('open', {
     number: it.number || '',
-    id: it.hash || '',
+    // id 是下载任务 hash，不是 javdb 内部 id；传空避免详情页按错 id 查询
+    id: '',
     title: it.title || '',
     thumb: it.thumb || '',
+    cover: it.thumb || '',
     date: it.completed_at || '',
     actor: it.actor || '',
   })

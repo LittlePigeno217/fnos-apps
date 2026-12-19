@@ -1,7 +1,7 @@
 {
-  "version": "1.2.8",
-  "commit": "0bea8cb",
-  "generated_at": "2026-12-19T14:38:55Z",
+  "version": "1.2.9",
+  "commit": "9b4d8b2",
+  "generated_at": "2026-12-19T16:23:33Z",
   "files": {
     "server/config_store.py": {
       "sha256": "b31d1f0c87ecc62d3314add412ed998bcbae9dbc8f96f4bc7e601fb0624027b9",
@@ -32,7 +32,7 @@
       "size": 24901
     },
     "server/version.py": {
-      "sha256": "ea34e3f6c9f4dc12a12138fc3df46cf5e6281fd3d0a08bb9eba0083ce6cf1988",
+      "sha256": "9ef8e101761dcf6a5e169589ba7da961f564b7d285b81bce2832a1e71a3d4801",
       "size": 231
     },
     "server/backend/__init__.py": {
@@ -64,8 +64,8 @@
       "size": 0
     },
     "server/backend/api/compat.py": {
-      "sha256": "fc80560770c0ca29a018c090a3d3b3fdf79d02b31a37992d0d57f6bc7d47e7d9",
-      "size": 150471
+      "sha256": "b7ac8f786824f4821282d7bc1482e44de1cb85f0801dbd7be812974997477f8e",
+      "size": 154290
     },
     "server/backend/clients/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -76,12 +76,12 @@
       "size": 16200
     },
     "server/backend/clients/javdb.py": {
-      "sha256": "193bb7739df25e8e4f3c4670d7bf679eedc28bae8625fab25f4047e27386f4fc",
-      "size": 52886
+      "sha256": "f21dc916e8e326c19dc396acaf3d5e39c466ccbba01817c953648da9905646f1",
+      "size": 54485
     },
     "server/backend/clients/javdb_web.py": {
-      "sha256": "7aa114b57ef66b84ee5adeae5664819280090d89da9d11eca6d7061e8c0232d3",
-      "size": 48697
+      "sha256": "3f76400b4ac498f597025c67637b4ed583cfbece230f7bf5a0c1f9d721e52041",
+      "size": 52149
     },
     "server/backend/clients/qbittorrent.py": {
       "sha256": "478491929c6ab99a5be8ee6b1986aabe2b21015f3d0c74da3b9cd091d992f055",
@@ -132,8 +132,8 @@
       "size": 0
     },
     "server/backend/db/conn.py": {
-      "sha256": "5db9d2ace5fb4d227d473095310894467d2407c86f4885ef86f5197f8c9e00ea",
-      "size": 56233
+      "sha256": "a4f36c2ce54aa6daca7fad43480dc49a0465c02de2e9461bdb9671549b374675",
+      "size": 56818
     },
     "server/backend/scrapers/__init__.py": {
       "sha256": "bab4d81aca69e33616cd2eceb6bd1bd278904b908a053107bcbfe1857f5dbb19",
@@ -264,13 +264,45 @@
       "size": 21370
     },
     "www/index.html": {
-      "sha256": "2f9471ea0e3573a258289aa17cb3351e21bf5f42e694dbea92157e80a32b2ebf",
-      "size": 642861
+      "sha256": "0a5a36f63723b2d0efae97bf7d73d3d9b895065be78e940ef5569550613c72e7",
+      "size": 645202
     }
   },
   "notes_schema": 1,
   "notes_url": "https://github.com/LittlePigeno217/fnos-apps/blob/main/apps/teaching/release-notes.json",
   "notes": [
+    {
+      "version": "1.2.9",
+      "date": "2026-12-20",
+      "title": "演员页与详情页体验优化",
+      "summary": "演员作品更准，详情更快更好看。",
+      "items": [
+        {
+          "kind": "improve",
+          "text": "演员作品数与演员对应更准。"
+        },
+        {
+          "kind": "improve",
+          "text": "演员热门标签可在页内筛选。"
+        },
+        {
+          "kind": "improve",
+          "text": "详情打开更快，首屏先出。"
+        },
+        {
+          "kind": "improve",
+          "text": "标签与演员按钮更好看。"
+        },
+        {
+          "kind": "improve",
+          "text": "入库状态移到右上角。"
+        },
+        {
+          "kind": "improve",
+          "text": "搜索页资源统一海报显示。"
+        }
+      ]
+    },
     {
       "version": "1.2.8",
       "date": "2026-12-19",
@@ -287,7 +319,7 @@
         },
         {
           "kind": "improve",
-          "text": "详情页支持关联或取消媒体库。"
+          "text": "设置页可关联或取消媒体库。"
         },
         {
           "kind": "improve",

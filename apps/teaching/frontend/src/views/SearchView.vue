@@ -11,7 +11,7 @@ import { api } from '../api'
 import { toast } from '../store'
 import PosterCard from '../components/PosterCard.vue'
 import LibraryBadge from '../components/LibraryBadge.vue'
-import { dlMeta, dlDisabled } from '../dlState'
+import { queueMissing, covers as fillCovers } from '../composables/coverQueue'
 
 const emit = defineEmits(['open'])
 
@@ -93,6 +93,9 @@ async function doSearch(kw) {
       if (token !== searchToken) return
       ptResults.value = d.items || []
       ptMessages.value = d.messages || []
+      queueMissing(
+        ptResults.value.map((g) => ({ number: ptNumOf(g), cover: ptCoverOf(g) })),
+      )
     })
     .catch(() => {
       if (token !== searchToken) return
@@ -132,30 +135,134 @@ watch(
   { immediate: true },
 )
 
-/** PT 结果行的稳定 key：优先站点+种子 id，缺字段时退回数组索引以外的字段兜底 */
-function ptKey(item, i = 0) {
-  if (item?.site_id || item?.torrent_id) {
-    return `${item.site_id || ''}:${item.torrent_id || item.id || ''}`
+/**
+ * PT 结果兼容两种形状：按番号聚合的组（含 best/torrents）与单条种子行。
+ * 卡片统一走 PosterCard，由这里把 PT 字段映射成海报卡所需字段。
+ */
+function ptTorrentOf(g) {
+  if (!g) return {}
+  if (g.best && typeof g.best === 'object') return g.best
+  if (Array.isArray(g.torrents) && g.torrents.length) return g.torrents[0]
+  return g
+}
+
+function ptNumOf(g) {
+  const t = ptTorrentOf(g)
+  return String(g?.number || t?.parsed?.number || t?.number || '').trim()
+}
+
+function ptTitleOf(g) {
+  const t = ptTorrentOf(g)
+  return String(g?.title || t?.title || '').trim()
+}
+
+function ptOwnCoverOf(g) {
+  const t = ptTorrentOf(g)
+  return String(g?.cover || t?.cover_hint || t?.cover || '').trim()
+}
+
+/** 封面：组/种子自带 → 串行补图队列结果（与广场页同口径） */
+function ptCoverOf(g) {
+  const own = ptOwnCoverOf(g)
+  if (own) return own
+  return fillCovers.value[ptNumOf(g)] || ''
+}
+
+function ptSiteOf(g) {
+  const t = ptTorrentOf(g)
+  return String(
+    t?.site_name || g?.best?.site_name || (Array.isArray(g?.sites) ? g.sites[0] : '') || '',
+  ).trim()
+}
+
+function ptResolutionOf(g) {
+  const t = ptTorrentOf(g)
+  return String(g?.best?.resolution || t?.parsed?.resolution || t?.resolution || '').trim()
+}
+
+function ptSizeOf(g) {
+  const t = ptTorrentOf(g)
+  return Number(t?.size || g?.best?.size || g?.total_size || 0)
+}
+
+function ptSeedersOf(g) {
+  const t = ptTorrentOf(g)
+  return Number(t?.seeders ?? g?.best?.seeders ?? g?.max_seeders ?? 0)
+}
+
+function ptSpecOf(g) {
+  const parts = []
+  const res = ptResolutionOf(g)
+  if (res) parts.push(res)
+  const size = ptSizeOf(g)
+  if (size) parts.push(fmtSize(size))
+  const seeds = ptSeedersOf(g)
+  if (seeds) parts.push(`↑${seeds}`)
+  const site = ptSiteOf(g)
+  if (site) parts.push(site)
+  return parts.join(' · ')
+}
+
+function ptMovieOf(g) {
+  const t = ptTorrentOf(g)
+  const p = t?.parsed || {}
+  const best = g?.best || {}
+  const hasSub = best.has_sub ?? p.has_sub
+  const isUnc = best.is_uncensored ?? p.is_uncensored
+  const isAi = best.is_ai ?? p.is_ai
+  return {
+    number: ptNumOf(g),
+    title: ptTitleOf(g),
+    cover: ptCoverOf(g),
+    cnsub: !!hasSub,
+    is_uncensored: !!isUnc,
+    crack: isAi ? 'AI' : '',
   }
-  return `${item?.hash || item?.title || ''}:${i}`
 }
 
-function rowStateOf(item, i = 0) {
-  return rowStates.value[ptKey(item, i)] || ''
+function fmtSize(bytes) {
+  const n = Number(bytes || 0)
+  if (!n) return ''
+  if (n >= 1024 ** 4) return (n / 1024 ** 4).toFixed(2) + ' TB'
+  if (n >= 1024 ** 3) return (n / 1024 ** 3).toFixed(2) + ' GB'
+  return (n / 1024 ** 2).toFixed(0) + ' MB'
 }
 
-/** 单行推送：只禁用当前行，成功后置 done 显示「已提交」，失败恢复可重试 */
-async function download(item, i = 0) {
-  const key = ptKey(item, i)
+/** PT 结果的稳定 key：优先站点+种子 id，缺字段时退回番号/标题兜底 */
+function ptKey(g, i = 0) {
+  const t = ptTorrentOf(g)
+  if (t?.site_id || t?.torrent_id) {
+    return `${t.site_id || ''}:${t.torrent_id || t.id || ''}`
+  }
+  const num = ptNumOf(g)
+  if (num) return `num:${num}`
+  return `${g?.hash || ptTitleOf(g) || ''}:${i}`
+}
+
+/** 下载状态：本次会话提交态优先，其次后端台账状态 */
+function ptDlState(g, i = 0) {
+  return rowStates.value[ptKey(g, i)] || g?.dl_state || g?.best?.dl_state || ''
+}
+
+/** 单卡下载：只禁用当前卡，成功后置 done 显示「已提交」，失败恢复可重试 */
+async function download(g, i = 0) {
+  const t = ptTorrentOf(g)
+  const key = ptKey(g, i)
   if (rowStates.value[key]) return
+  const siteId = t?.site_id
+  const torrentId = t?.torrent_id || t?.id
+  if (!siteId || !torrentId) {
+    toast('这条资源缺少站点或种子编号，无法下载', 'err', 4000)
+    return
+  }
   rowStates.value = { ...rowStates.value, [key]: 'busy' }
   try {
     const r = await api.taskDownload({
-      site_id: item.site_id,
-      torrent_id: item.torrent_id || item.id,
-      title: item.title || '',
-      number: item.parsed?.number || item.number || '',
-      size: item.size || 0,
+      site_id: siteId,
+      torrent_id: torrentId,
+      title: t?.title || ptTitleOf(g) || '',
+      number: ptNumOf(g) || t?.parsed?.number || '',
+      size: t?.size || 0,
     })
     rowStates.value = { ...rowStates.value, [key]: 'done' }
     toast(r?.message || '已推送下载', 'ok')
@@ -165,6 +272,21 @@ async function download(item, i = 0) {
     rowStates.value = next
     toast(e.message, 'err', 4000)
   }
+}
+
+/** 打开 PT 资源详情：没有番号的合集包没有影片详情可看 */
+function openPt(g) {
+  const num = ptNumOf(g)
+  if (!num || g?.has_number === false) {
+    toast('这条资源没有番号，无法打开详情', 'info', 2500)
+    return
+  }
+  const seed = {}
+  const cover = ptCoverOf(g)
+  const title = ptTitleOf(g)
+  if (cover) seed.cover = cover
+  if (title) seed.title = title
+  emit('open', { number: num, id: '', seed })
 }
 
 /** 清空搜索，回到「试试这些」 */
@@ -374,35 +496,22 @@ watch(results, (r) => {
           <p class="empty-title">没搜到 PT 种子</p>
           <p class="empty-desc">换个关键词，或去「广场」看看最新发布。</p>
         </div>
-        <!-- PT 结果列表 -->
+        <!-- PT 结果：与番号结果同一套海报卡网格，不切列表 -->
         <template v-else>
-          <ul class="pt-list">
-            <li v-for="(it, i) in ptResults" :key="ptKey(it, i)" class="pt-item">
-              <div class="pt-main">
-                <p class="pt-title clamp-2">{{ it.title }}</p>
-                <ul class="pt-meta">
-                  <li v-if="it.parsed?.number" class="pt-num">{{ it.parsed.number }}</li>
-                  <li v-if="it.site_name" class="badge badge-site">{{ it.site_name }}</li>
-                  <li v-if="it.size" class="mono t3">
-                    {{ (it.size / 1024 / 1024 / 1024).toFixed(2) }} GB
-                  </li>
-                  <li v-if="it.seeders" class="pt-seed">↑{{ it.seeders }}</li>
-                  <li v-if="it.parsed?.resolution" class="t3">{{ it.parsed.resolution }}</li>
-                  <li v-if="it.parsed?.has_sub" class="badge badge-cnsub">中字</li>
-                </ul>
-              </div>
-              <button
-                class="btn btn-sm pt-dl"
-                type="button"
-                :class="rowStateOf(it, i) === 'done' ? 'pt-dl-done' : 'btn-primary'"
-                :disabled="dlDisabled(rowStateOf(it, i))"
-                @click="download(it, i)"
-              >
-                <span v-if="rowStateOf(it, i) === 'busy'" class="spinner spinner-sm" />
-                {{ dlMeta(rowStateOf(it, i)).label }}
-              </button>
-            </li>
-          </ul>
+          <div class="grid archive-grid">
+            <PosterCard
+              v-for="(g, i) in ptResults"
+              :key="ptKey(g, i)"
+              :movie="ptMovieOf(g)"
+              show-download
+              :spec="ptSpecOf(g)"
+              :dl-state="ptDlState(g, i)"
+              :eager="i < 6"
+              :priority="i === 0"
+              @tap="openPt(g)"
+              @download="download(g, i)"
+            />
+          </div>
 
           <details v-if="ptMessages.length" class="pt-msgs">
             <summary>各站情况</summary>
@@ -624,66 +733,7 @@ watch(results, (r) => {
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* ---------- PT 结果 ---------- */
-.pt-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  animation: results-in var(--t-view) var(--ease-out) both;
-}
-.pt-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 11px 13px;
-  background: var(--bg-2);
-  border: 1px solid var(--bd);
-  border-radius: var(--r-m);
-}
-.pt-main {
-  flex: 1;
-  min-width: 0;
-}
-.pt-title {
-  font-size: var(--fs-footnote);
-  line-height: 1.5;
-  color: var(--tx-1);
-  margin-bottom: 6px;
-}
-.pt-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 7px;
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  font-size: var(--fs-caption2);
-}
-.pt-num {
-  font-family: var(--font-code);
-  font-variant-numeric: tabular-nums;
-  color: var(--verd);
-  font-weight: 600;
-}
-.pt-seed {
-  font-family: var(--font-code);
-  color: var(--ok);
-}
-/* 行内下载键：动作按钮纸白+墨字；已提交用完成态色，不用金色 */
-.pt-dl {
-  flex: none;
-  min-width: 78px;
-}
-.pt-dl-done {
-  background: var(--ok-dim);
-  color: var(--ok);
-  border-color: var(--ok-line);
-}
-
+/* ---------- PT 各站搜索情况 ---------- */
 .pt-msgs {
   margin-top: 14px;
   font-size: var(--fs-caption1);

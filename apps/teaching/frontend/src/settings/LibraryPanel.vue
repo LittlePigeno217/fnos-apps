@@ -2,7 +2,7 @@
 /**
  * 媒体库关联设置。
  *
- * 配置 Emby / 飞牛影视 / 网盘媒体库，供列表海报显示“已入库”徽标与详情页关联。
+ * 配置 Emby / 飞牛影视 / 网盘媒体库，供列表海报与详情页显示入库状态。
  * API Key 只写不读：保存后后端只回 configured 布尔值，输入框留空表示不改。
  */
 import { ref, computed, onMounted } from 'vue'
@@ -166,7 +166,7 @@ async function save() {
             <span class="switch-text">
               <span class="switch-label">启用入库标记</span>
               <span class="switch-hint">
-                在列表海报显示「已入库」，详情页可手动关联或取消。
+                在列表海报和详情页右上角显示入库状态。
               </span>
             </span>
           </label>

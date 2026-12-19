@@ -84,6 +84,7 @@ const worksHasMore = ref(false)
 const worksTotal = ref(0)
 const activeTag = ref('')       // 源站题材筛选码
 const actorHotTags = ref([])    // 源站标签云：{name, count, code}
+let worksSeq = 0                // 请求序号：切演员/切筛选时丢弃过期响应
 
 /** 热门标签优先用源站标签云；没有时退回作品自带标签。 */
 const hotTags = computed(() => {
@@ -117,8 +118,24 @@ const shownWorks = computed(() => {
   return (works.value || []).filter((m) => (m.tags || []).includes(code))
 })
 
+function setTag(code) {
+  const next = String(code || '').trim()
+  if (next === activeTag.value) return
+  activeTag.value = next
+  if (!picked.value) return
+  worksPage.value = 1
+  works.value = []
+  worksHasMore.value = false
+  worksError.value = ''
+  loadWorks(true)
+}
+
 function toggleTag(code) {
-  activeTag.value = activeTag.value === code ? '' : code
+  setTag(activeTag.value === code ? '' : code)
+}
+
+function clearTag() {
+  setTag('')
 }
 
 const emit = defineEmits(['open'])
@@ -127,26 +144,30 @@ const props = defineProps({
   focus: { type: String, default: '' },
   /** 从详情页点演员时带过来的头像（详情接口的 avatar_url），首帧就用它 */
   focusAvatar: { type: String, default: '' },
+  /** 从详情页点演员时带过来的源站演员 ID，优先按 ID 取作品 */
+  focusJid: { type: String, default: '' },
 })
 
 /** 直接按名字打开某人的作品史（不要求他已被收藏）。 */
 function openActorByName(name) {
   const nm = String(name || '').trim()
   if (!nm) return
-  // 已在收藏里就带上头像和中文名；否则用详情页传来的头像。
+  // 已在收藏里就带上头像、中文名和源站 ID；否则用详情页传来的头像/ID。
   // 作品史首帧就有脸，不用等接口回来。
   const known = favs.value.find((f) => String(f.name || '').trim() === nm)
+  const jid = known?.jid || props.focusJid || ''
   openActor({
     ...(known || {}),
     name: nm,
     zh: known?.zh || '',
     avatar: known?.avatar || props.focusAvatar || '',
+    jid,
   })
 }
 
 watch(
-  () => props.focus,
-  (v) => {
+  () => [props.focus, props.focusJid],
+  ([v]) => {
     if (!v) return
     // 推迟一拍：组件刚挂载时 openActor 里的 loadWorks 会和首帧渲染抢，
     // 加上 KeepAlive 的激活时序，直接调用会拿到空列表。
@@ -271,6 +292,7 @@ async function addFav(a) {
       //    后端 _proxy_url 会再包一层，双层代理会 404。
       //    演员榜返回 avatar（已代理），详情页返回 avatar_url（原始），两者都收。
       avatar: a.avatar || a.avatar_url || '',
+      jid: a.id || a.jid || '',
     })
     favs.value = d.favs || favs.value
     pickerAdded.value.add(a.name)
@@ -310,6 +332,7 @@ async function toggleFav(a) {
         name: key,
         zh: a.zh || '',
         avatar: a.avatar || a.avatar_url || '',
+        jid: a.jid || a.id || '',
       })
       favs.value = d.favs || favs.value
       toast(`已收藏 ${displayName(a)}`, 'ok')
@@ -341,14 +364,22 @@ async function openActor(a) {
   worksHasMore.value = false
   worksError.value = ''
   activeTag.value = ''
+  actorHotTags.value = []
+  worksTotal.value = 0
   await loadWorks(true)
 }
 
 function backToList() {
+  worksSeq += 1
+  worksLoading.value = false
   picked.value = null
   works.value = []
   worksPage.value = 1
   activeTag.value = ''
+  actorHotTags.value = []
+  worksTotal.value = 0
+  worksHasMore.value = false
+  worksError.value = ''
 }
 
 /** 演员作品页的下钻层：系统返回先回演员列表，再退栏目 */
@@ -367,55 +398,104 @@ watch(picked, (a) => {
 })
 
 async function loadWorks(reset = false) {
-  if (!picked.value) return
+  if (!picked.value) return false
+  const seq = ++worksSeq
+  const filtered = !!activeTag.value
+  // 只有源站标签云里的筛选码才发给源站；没有源站码时在前端按作品标签筛选。
+  const serverTag =
+    activeTag.value && actorHotTags.value.some((t) => t.code === activeTag.value)
+      ? activeTag.value
+      : ''
+  const target = picked.value
   worksLoading.value = true
   worksError.value = ''
   try {
-    const d = await api.actor(picked.value.name, worksPage.value, 30, activeTag.value)
+    const d = await api.actor(
+      target.name,
+      worksPage.value,
+      30,
+      serverTag,
+      target.jid || target.id || '',
+    )
+    if (seq !== worksSeq) return true
     const list = d.movies || []
-    if (!activeTag.value && Array.isArray(d.hot_tags) && d.hot_tags.length) {
+    if (!filtered && Array.isArray(d.hot_tags)) {
       actorHotTags.value = d.hot_tags
     }
     if (reset) {
       works.value = list
     } else {
-      const seen = new Set(works.value.map((m) => m.number))
-      works.value = works.value.concat(list.filter((m) => !seen.has(m.number)))
+      const keyOf = (m) => String(m?.number || m?.id || '')
+      const seen = new Set(works.value.map(keyOf))
+      const extra = list.filter((m) => {
+        const k = keyOf(m)
+        if (!k || seen.has(k)) return false
+        seen.add(k)
+        return true
+      })
+      works.value = works.value.concat(extra)
     }
-    worksHasMore.value = !!d.hasMore
-    // 源站总数优先；拿不到时才退回「已加载条数」，加载更多不会覆盖它。
-    worksTotal.value = Number(d.total || d.total_works || 0) || works.value.length
+    worksHasMore.value = !!(d.has_more ?? d.hasMore)
+    // 头部总数只认源站「N 部影片」；筛选与翻页都不改写它。
+    if (!filtered) {
+      const t = Number(d.total || d.total_works || 0)
+      if (t > 0) worksTotal.value = t
+    }
     if (d.entity) {
       // 档案信息回填。字段名必须归一：接口给 avatar_url，模板读 avatar。
       const ent = d.entity
+      const oldJid = String(target.jid || target.id || '').trim()
+      const newJid = String(ent.id || oldJid || '').trim()
       picked.value = {
         ...picked.value,
         ...ent,
+        jid: newJid,
         name: ent.name || picked.value?.name || '',
         zh: ent.name_zht || picked.value?.zh || '',
         avatar: ent.avatar_url || picked.value?.avatar || '',
       }
+      // 老收藏缺少源站 ID：按姓名唯一匹配成功后，顺手把回填到的 ID 存回收藏，
+      // 之后直接按 ID 取，避免以后再遇到同名串人。
+      if (newJid && !oldJid) {
+        const oldName = String(target.name || '').trim()
+        const fav = favs.value.find((f) => String(f.name || '').trim() === oldName)
+        if (fav) {
+          api.favAdd({
+            name: fav.name,
+            zh: fav.zh || '',
+            avatar: fav.avatar || '',
+            jid: newJid,
+          })
+            .then((r) => {
+              if (r?.favs) favs.value = r.favs
+            })
+            .catch(() => {})
+        }
+      }
     }
+    return true
   } catch (e) {
+    if (seq !== worksSeq) return true
     worksError.value = e.message
+    return false
   } finally {
-    worksLoading.value = false
+    if (seq === worksSeq) worksLoading.value = false
   }
 }
 
 async function loadMore() {
-  worksPage.value += 1
-  await loadWorks(false)
+  if (worksLoading.value || !worksHasMore.value) return
+  const next = worksPage.value + 1
+  worksPage.value = next
+  const ok = await loadWorks(false)
+  if (!ok) worksPage.value = next - 1
 }
 
-// 切换题材时直接从源站取该演员的筛选结果，不跳出演员页。
-watch(activeTag, () => {
-  if (!picked.value) return
+function retryWorks() {
   worksPage.value = 1
-  works.value = []
-  worksHasMore.value = false
+  worksError.value = ''
   loadWorks(true)
-})
+}
 
 function openFilm(m) {
   if (!m.number) return
@@ -589,7 +669,7 @@ async function subscribeWork(m) {
           <h3 class="pf-name">{{ picked.name }}</h3>
           <p v-if="picked.zh && picked.zh !== picked.name" class="pf-zh">{{ picked.zh }}</p>
           <dl class="pf-kv">
-            <div><dt>作品</dt><dd>{{ worksTotal || works.length }}</dd></div>
+            <div><dt>作品</dt><dd>{{ worksTotal || '—' }}</dd></div>
             <div v-if="picked.age"><dt>年龄</dt><dd>{{ picked.age }}</dd></div>
             <div v-if="picked.height"><dt>身高</dt><dd>{{ picked.height }}cm</dd></div>
             <div v-if="picked.cup"><dt>罩杯</dt><dd>{{ picked.cup }}</dd></div>
@@ -607,7 +687,7 @@ async function subscribeWork(m) {
           >
             {{ t.name }}
           </button>
-          <button v-if="activeTag" class="pf-tag-clear" type="button" @click="activeTag = ''">
+          <button v-if="activeTag" class="pf-tag-clear" type="button" @click="clearTag">
             清除筛选
           </button>
         </div>
@@ -622,7 +702,7 @@ async function subscribeWork(m) {
       </div>
       <div v-else-if="worksError" class="errbar">
         <span>{{ worksError }}</span>
-        <button class="btn btn-sm btn-ghost" type="button" @click="loadWorks(true)">重试</button>
+        <button class="btn btn-sm btn-ghost" type="button" @click="retryWorks">重试</button>
       </div>
       <div v-else-if="!shownWorks.length" class="empty">
         <p class="empty-title">{{ activeTag ? '没有匹配的作品' : '没有作品记录' }}</p>
@@ -641,8 +721,8 @@ async function subscribeWork(m) {
             type="button"
             :aria-label="'查看 ' + m.number + ' 详情'"
             @click="openFilm(m)"
-          >
-            <span class="wk-cover poster-cover">
+          ></button>
+          <div class="wk-cover poster-cover">
               <img
                 v-if="(m.cover || m.cover_url) && !brokenWorks[m.number || m.id]"
                 :src="imgUrl(m.cover || m.cover_url)"
@@ -667,8 +747,7 @@ async function subscribeWork(m) {
                 </span>
               </span>
 
-            </span>
-          </button>
+          </div>
 
           <LibraryBadge :number="m.number || ''" />
 
@@ -1240,6 +1319,7 @@ async function subscribeWork(m) {
 .work {
   padding: 0;
   min-height: 0;
+  min-width: 0;
   text-align: left;
 }
 .work:active {
@@ -1252,14 +1332,27 @@ async function subscribeWork(m) {
   z-index: 2;
   display: block;
   width: 100%;
+  min-height: 0;
   padding: 0;
   border: 0;
+  border-radius: inherit;
   background: transparent;
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+}
+.wk-hit:focus-visible {
+  outline: 2px solid var(--verd);
+  outline-offset: -2px;
+}
+.wk-hit:active ~ .wk-cover {
+  opacity: 0.86;
+}
+.wk-cover {
+  min-width: 0;
+  transition: opacity var(--t-fast);
 }
 /* 右下角悬浮键给番号/日期让位 */
 .work.has-acts .poster-overlay {

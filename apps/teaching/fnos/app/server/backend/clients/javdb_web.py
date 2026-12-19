@@ -1171,15 +1171,36 @@ def actors_library(page: int = 1, kind: str = "censored") -> Optional[Dict[str, 
     }
 
 
+def _actor_entity(doc, aid: str, fallback: str) -> Dict[str, Any]:
+    """用源站演员页回填真实姓名/别名，避免按 ID 取作品却显示传入的错名。"""
+    h2 = doc.select_one("h2")
+    raw = _text(h2) if h2 else ""
+    raw = re.sub(r"\s*\d[\d,]*\s*部\s*影片.*$", "", raw).strip()
+    parts = [p.strip() for p in re.split(r"[,，]", raw) if p.strip()]
+    name = parts[0] if parts else str(fallback or "")
+    aliases: List[str] = []
+    for part in parts[1:]:
+        aliases.extend([x.strip() for x in part.split() if x.strip()])
+    return {
+        "id": aid,
+        "name": name,
+        "aliases": aliases,
+        "avatar_url": _avatar_for(aid),
+    }
+
+
 def _actor_total(doc) -> Optional[int]:
     """从演员页提取源站作品总数，取不到返回 None。"""
     text = doc.get_text(" ", strip=True)
-    # 简繁中文与英文页都兼容；数字可能有千位逗号。
-    m = re.search(
-        r"(?:出演过(?:的)?电影|出演過(?:的)?電影|Movies?|电影|電影)[^\d]{0,12}(\d[\d,]*)",
-        text,
-        re.I,
-    )
+    # 演员页头部形如「三上悠亜, 三上悠亞 鬼头桃菜 324 部影片」。
+    # 必须先认「N 部影片」，否则会误命中标签云里的「美少女電影(81)」。
+    m = re.search(r"(\d[\d,]*)\s*部\s*影片", text)
+    if not m:
+        m = re.search(
+            r"(?:出演过(?:的)?电影|出演過(?:的)?電影|Movies?)[^\d]{0,12}(\d[\d,]*)",
+            text,
+            re.I,
+        )
     if not m:
         return None
     try:
@@ -1192,82 +1213,146 @@ def _actor_total(doc) -> Optional[int]:
 def _actor_hot_tags(doc) -> List[Dict[str, Any]]:
     """从演员页标签云取热门题材：名称、数量、筛选码。"""
     out: List[Dict[str, Any]] = []
-    blocks = doc.select("div.tags")
-    if not blocks:
-        return out
     seen = set()
-    for a in blocks[0].select("a[href]"):
-        text = _text(a)
-        m = re.match(r"(.+?)\s*[\(（](\d+)[\)）]$", text)
-        if not m:
-            continue
-        name = m.group(1).strip()
-        count = int(m.group(2))
-        if not name or count <= 0 or name in seen:
-            continue
-        if any(x in name for x in ("含磁", "破解", "可播放", "字幕")):
-            continue
-        href = str(a.get("href") or "")
-        cm = re.search(r"[?&]t=([^&]+)", href)
-        if not cm:
-            continue
-        code = cm.group(1).strip()
-        if not code:
-            continue
-        seen.add(name)
-        out.append({"name": name, "count": count, "code": code})
-        if len(out) >= 8:
-            break
+    # 页面上可能先出现影片卡片的 div.tags（只有题材名、没有括号计数），
+    # 不能只认第一个块；逐块扫描，只收带「名称(N)」且带 t= 筛选码的标签云项。
+    for block in doc.select("div.tags"):
+        for a in block.select("a[href]"):
+            text = _text(a)
+            m = re.match(r"(.+?)\s*[\(（](\d+)[\)）]$", text)
+            if not m:
+                continue
+            name = m.group(1).strip()
+            count = int(m.group(2))
+            if not name or count <= 0 or name in seen:
+                continue
+            if any(x in name for x in ("含磁", "破解", "可播放", "字幕")):
+                continue
+            href = str(a.get("href") or "")
+            cm = re.search(r"[?&]t=([^&]+)", href)
+            if not cm:
+                continue
+            code = cm.group(1).strip()
+            if not code:
+                continue
+            seen.add(name)
+            out.append({"name": name, "count": count, "code": code})
+            if len(out) >= 8:
+                return out
     return out
 
 
-def actor(name: str, page: int = 1, limit: int = 30, tag: str = "") -> Optional[Dict[str, Any]]:
-    """演员作品列表。只接受官网明确列出的同名演员，避免相似姓名误命中。"""
+def _actor_error(message: str) -> Dict[str, Any]:
+    """演员解析失败时返回带明确原因的结构，避免上层只报「未知错误」。"""
+    return {
+        "movies": [],
+        "entity": None,
+        "source": "web",
+        "total": None,
+        "total_works": None,
+        "hot_tags": [],
+        "error": message,
+    }
+
+
+def actor(
+    name: str, page: int = 1, limit: int = 30, tag: str = "", jid: str = ""
+) -> Optional[Dict[str, Any]]:
+    """演员作品列表。有源站 ID 时按 ID 取；无 ID 时只接受官网明确列出的同名演员。"""
     nm = str(name or "").strip()
-    if not nm:
+    aid = str(jid or "").strip()
+    if not nm and not aid:
         return None
+    if aid:
+        if not re.fullmatch(r"[A-Za-z0-9]+", aid):
+            return _actor_error("源站演员 ID 格式不正确")
+        ent = {"id": aid, "name": nm, "aliases": [], "avatar_url": _avatar_for(aid)}
+    else:
+        try:
+            cands = _actors(_doc("/search", q=nm, f="actor"))
+        except WebError:
+            return None
+        matches = [a for a in cands if nm in [a["name"], *a["aliases"]]]
+        if not matches:
+            return _actor_error(
+                f"未找到与「{nm}」匹配的演员；老收藏若缺少源站 ID，请从演员榜重新收藏"
+            )
+        if len(matches) > 1:
+            return _actor_error(
+                f"姓名「{nm}」匹配到 {len(matches)} 位演员，无法确定是哪一位；"
+                "请从演员榜重新收藏以保存源站 ID"
+            )
+        ent = matches[0]
+
     try:
-        cands = _actors(_doc("/search", q=nm, f="actor"))
-    except WebError:
-        return None
-    matches = [a for a in cands if nm in [a["name"], *a["aliases"]]]
-    if len(matches) != 1:
-        return None
-    ent = matches[0]
-    start = max((int(page) - 1) * int(limit), 0)
+        pg = max(1, int(page))
+    except (TypeError, ValueError):
+        pg = 1
+    try:
+        lim = max(1, int(limit))
+    except (TypeError, ValueError):
+        lim = 30
+    start = max((pg - 1) * lim, 0)
     first, skip = divmod(start, 40)
     movies: List[Dict[str, Any]] = []
     total: Optional[int] = None
     hot_tags: List[Dict[str, Any]] = []
     last_doc = None
     tag_code = str(tag or "").strip()
-    for idx in range(first + 1, (start + int(limit) - 1) // 40 + 2):
+
+    # 演员页每页约 40 部；按起始偏移取到覆盖 [start, start+limit) 所需的源站页。
+    # 有源站 ID 时，实体姓名/别名一律从演员页回填，传入错名也不影响归属。
+    entity_filled = False
+    has_next_link = False
+    idx = first + 1
+    while True:
         params = {"page": idx}
         if tag_code:
             params["t"] = tag_code
             params["sort_type"] = "0"
         try:
-            doc = _doc("/actors/" + ent["id"], **params)
+            doc = _doc("/actors/" + str(ent.get("id") or ""), **params)
         except WebError:
+            if not movies:
+                return _actor_error("演员页暂时无法访问，请检查网页登录状态后重试")
             break
         last_doc = doc
+        if aid and not entity_filled:
+            ent = _actor_entity(doc, aid, nm)
+            entity_filled = True
         if total is None:
             total = _actor_total(doc)
             hot_tags = _actor_hot_tags(doc)
         got = _movies(doc)
         if not got:
+            has_next_link = False
             break
         movies.extend(got)
-        if not doc.select('a[rel="next"]'):
+        has_next_link = bool(doc.select('a[rel="next"]'))
+        if len(movies) >= skip + lim or not has_next_link:
             break
-    if total is None and last_doc is not None and not last_doc.select('a[rel="next"]'):
-        total = len(movies)
+        idx += 1
+        if idx > first + 50:
+            break
+
+    page_movies = movies[skip:skip + lim]
+    if tag_code or total is None:
+        has_more = has_next_link or len(movies) > skip + lim
+    else:
+        # 有源站总数时，hasMore 与总数保持一致（避免 p*limit == total 时还多给一页）。
+        has_more = (start + lim) < total or len(movies) > skip + lim
+    if total is None and last_doc is not None and not has_next_link and movies:
+        total = first * 40 + len(movies)
     return {
-        "movies": movies[skip:skip + int(limit)],
+        "movies": page_movies,
         "entity": ent,
         "source": "web",
+        "page": pg,
+        "limit": lim,
         "total": total,
         "total_works": total,
+        "has_more": has_more,
+        "hasMore": has_more,
         "hot_tags": hot_tags,
     }
 

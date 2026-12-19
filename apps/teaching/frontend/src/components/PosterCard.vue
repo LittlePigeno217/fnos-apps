@@ -14,6 +14,8 @@ const props = defineProps({
   showBadges: { type: Boolean, default: true },
   /** 是否显示下载按钮（发现页/搜索页传 true） */
   showDownload: { type: Boolean, default: false },
+  /** 可选的底部规格行（资源页用：分辨率 · 体积 · 做种 · 站点） */
+  spec: { type: String, default: '' },
   /** 首屏前几张传 true：不懒加载，避免 WebView 首屏迟迟不出图 */
   eager: { type: Boolean, default: false },
   /** 首屏第一张传 true：fetchpriority=high */
@@ -63,9 +65,12 @@ const dlOff = computed(() => dlDisabled(props.dlState))
     >
       <!-- 底部信息浮层：标题 / 番号+时长 -->
       <span class="poster-overlay">
-        <span v-if="title" class="poster-title clamp-2">{{ title }}</span>
+        <span v-if="title" class="poster-title clamp-2" :title="title">{{ title }}</span>
         <span class="poster-num-row">
           <span class="poster-num">{{ number }}<template v-if="duration"> · {{ duration }}分钟</template></span>
+        </span>
+        <span v-if="spec" class="poster-foot">
+          <span class="poster-spec" :title="spec">{{ spec }}</span>
         </span>
       </span>
     </button>

@@ -243,8 +243,8 @@ export const api = {
   favs: () => req('/favs'),
   favAdd: (body) => req('/favs', { method: 'POST', body }),
   favDel: (name) => req(`/favs?name=${encodeURIComponent(name)}`, { method: 'DELETE' }),
-  actor: (name, page = 1, limit = 30, tag = '') =>
-    req('/actor', { params: { name, page, limit, tag } }),
+  actor: (name, page = 1, limit = 30, tag = '', jid = '') =>
+    req('/actor', { params: { name, page, limit, tag, jid } }),
   search: (keyword) => req('/search', { params: { keyword } }),
   /** 类别标签清单（搜索页热门标签入口）。 */
   tags: () => req('/tags'),
@@ -254,10 +254,12 @@ export const api = {
     req('/detail', {
       params: { number, mid, with_magnets: withMagnets ? 'true' : '' },
     }),
-  /** 分段读取第一段：只读后端内存缓存，不触发 javdb 网络请求。 */
+  /** 分段读取第一段：只读后端内存缓存（已加工成前端契约字段），不触发 javdb 网络请求。 */
   detailQuick: (number, mid = '', withMagnets = false) =>
     req('/detail/quick', {
       params: { number, mid, with_magnets: withMagnets ? 'true' : '' },
+      // 纯内存命中应毫秒级返回；超时快速放弃，完整详情请求仍在进行
+      timeout: 8000,
     }),
 
   /**

@@ -63,7 +63,10 @@
   flex-direction: column;
   justify-content: flex-end;
   gap: 2px;
+  min-width: 0;
+  max-width: 100%;
   padding: 20px 6px 6px;
+  overflow: hidden;
   pointer-events: none;
 }
 .poster-overlay::before {
@@ -82,6 +85,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  min-width: 0;
 }
 .poster-num {
   position: relative;
@@ -98,10 +102,13 @@
 }
 .poster-title {
   position: relative;
+  min-width: 0;
   font-size: var(--fs-caption1);
   line-height: 1.35;
   color: #fff;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .poster-sub {
   position: relative;
@@ -119,8 +126,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  min-width: 0;
 }
 .poster-spec {
+  min-width: 0;
   font-family: var(--font-code);
   font-variant-numeric: tabular-nums;
   font-size: var(--fs-caption2);

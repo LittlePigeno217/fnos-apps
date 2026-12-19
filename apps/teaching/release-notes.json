@@ -2,6 +2,20 @@
   "schema": 1,
   "releases": [
     {
+      "version": "1.2.9",
+      "date": "2026-12-20",
+      "title": "演员页与详情页体验优化",
+      "summary": "演员作品更准，详情更快更好看。",
+      "items": [
+        { "kind": "improve", "text": "演员作品数与演员对应更准。" },
+        { "kind": "improve", "text": "演员热门标签可在页内筛选。" },
+        { "kind": "improve", "text": "详情打开更快，首屏先出。" },
+        { "kind": "improve", "text": "标签与演员按钮更好看。" },
+        { "kind": "improve", "text": "入库状态移到右上角。" },
+        { "kind": "improve", "text": "搜索页资源统一海报显示。" }
+      ]
+    },
+    {
       "version": "1.2.8",
       "date": "2026-12-19",
       "title": "媒体库关联与详情体验优化",
@@ -9,7 +23,7 @@
       "items": [
         { "kind": "new", "text": "海报显示已入库标记。" },
         { "kind": "new", "text": "可连接 Emby、飞牛影视和媒体目录。" },
-        { "kind": "improve", "text": "详情页支持关联或取消媒体库。" },
+        { "kind": "improve", "text": "设置页可关联或取消媒体库。" },
         { "kind": "improve", "text": "点封面后详情打开更快。" },
         { "kind": "improve", "text": "剧照下方不再重复显示标签。" },
         { "kind": "fix", "text": "打开资源目录不再误判环境。" }

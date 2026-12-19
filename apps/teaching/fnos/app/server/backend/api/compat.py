@@ -779,7 +779,12 @@ async def api_favs_add(payload: Dict[str, Any] = Body(default={})) -> Dict[str, 
         except Exception:
             pass
 
-    db.fav_add(name, zh, str(payload.get("avatar") or ""))
+    db.fav_add(
+        name,
+        zh,
+        str(payload.get("avatar") or ""),
+        str(payload.get("jid") or payload.get("id") or ""),
+    )
     favs = await asyncio.to_thread(_enriched_favs)
     return ok({"favs": favs, "count": len(favs)}, f"已收藏 {name}")
 
@@ -799,18 +804,28 @@ async def api_favs_del(name: str = "") -> Dict[str, Any]:
 
 @router.get("/actor")
 async def api_actor(
-    name: str = "", page: int = 1, limit: int = 30, tag: str = ""
+    name: str = "", page: int = 1, limit: int = 30, tag: str = "", jid: str = ""
 ) -> Dict[str, Any]:
-    """演员档案 + 作品史。tag 为演员页题材筛选码。"""
-    if not name:
+    """演员档案 + 作品史。tag 为题材筛选码，jid 为源站演员 id。"""
+    name = str(name or "").strip()
+    jid = str(jid or "").strip()
+    if not name and not jid:
         return fail("缺少演员名", {"movies": []})
 
     jc = javdb.get_client()
     data = await asyncio.to_thread(
-        jc.actor, name, page=max(1, page), limit=min(max(1, limit), 60), tag=tag
+        lambda: jc.actor(
+            name,
+            page=max(1, page),
+            limit=min(max(1, limit), 60),
+            tag=tag,
+            jid=jid,
+        )
     )
     if data is None:
         return fail(f"演员数据抓取失败：{jc.last_error or '未知错误'}", {"movies": []})
+    if isinstance(data, dict) and data.get("error"):
+        return fail(str(data.get("error")), {"movies": []})
 
     # ---------------------------------------------------------------
     # 图片代理化
@@ -829,7 +844,12 @@ async def api_actor(
     if isinstance(ent, dict):
         out["entity"] = {
             **ent,
-            "avatar_url": _avatar_url(name, ent.get("avatar_url") or "", thumbs, avatar_writes),
+            "avatar_url": _avatar_url(
+                str(ent.get("name") or ent.get("id") or name or jid or ""),
+                ent.get("avatar_url") or "",
+                thumbs,
+                avatar_writes,
+            ),
         }
 
     movies = out.get("movies")
@@ -902,15 +922,23 @@ async def api_actor(
     #   修法：按「本页是否取满」推断还有没有下一页。
     #   返回满 30 条（等于请求的 limit）= 大概率还有；不足 = 到底了。
     #   这是唯一能从 javdb-cli 拿到的信号，多翻一页最多多一次空请求。
-    got = len(out.get("movies") or [])
     page_size = min(max(1, limit), 60)
-    out["page"] = max(1, page)
+    page_no = max(1, page)
+    got = len(out.get("movies") or [])
+    out["page"] = page_no
     out["limit"] = page_size
-    out["hasMore"] = got >= page_size
+    # 数据源（网页通道）已按源站总数/下一页链接给出 has_more 时以它为准；
+    # 只有老命令行通道没给时才按「本页是否取满」推断。
+    raw_has_more = out.get("has_more")
+    if raw_has_more is None:
+        raw_has_more = out.get("hasMore")
+    if raw_has_more is None:
+        raw_has_more = got >= page_size
+    out["hasMore"] = bool(raw_has_more)
     out["has_more"] = out["hasMore"]        # 兼容两种写法
 
     # 源站作品总数（javdb_web 从演员页解析）；拿不到时为 None，
-    # 前端退回「已显示条数」，不显示 0 也不报错。
+    # 前端显示占位，不拿标签云数字或已显示条数冒充总数。
     total = None
     try:
         n = int(out.get("total"))
@@ -1055,6 +1083,61 @@ def _detail_pt_only(
     )
 
 
+_DETAIL_QUICK_TTL = getattr(javdb, "TTL_DETAIL", 3600)
+
+
+def _detail_cache_keys(number: str, mid: str, with_magnets: bool) -> List[str]:
+    """
+    详情缓存键：与 javdb.JavDBClient.detail 的 key 公式保持一致，
+    番号存在时额外给一个不带 mid 的别名 —— 列表页按 javdb id 查、下载页/订阅页
+    按番号查，访问的是同一部片，quick 命中不该因为 mid 不同而落空。
+    """
+    flag = int(bool(with_magnets))
+    num = str(number or "").strip()
+    mid_s = str(mid or "").strip()
+    keys: List[str] = []
+    if num:
+        keys.append(f"detail:{num}:{mid_s}:{flag}")
+        if mid_s:
+            keys.append(f"detail:{num}::{flag}")
+    elif mid_s:
+        keys.append(f"detail::{mid_s}:{flag}")
+    return keys
+
+
+def _remember_quick_detail(
+    jc: Any, number: str, mid: str, with_magnets: bool, data: Any
+) -> None:
+    """把已经过 _proxy_images / 状态补全的详情结果放进 quick 缓存。"""
+    if not isinstance(data, dict):
+        return
+    qc = getattr(jc, "detail_quick_cache", None)
+    if qc is None:
+        return
+    for key in _detail_cache_keys(number, mid, with_magnets):
+        try:
+            qc.set(key, data, _DETAIL_QUICK_TTL)
+        except Exception:
+            logger.debug("写详情 quick 缓存失败", exc_info=True)
+
+
+def _quick_detail_from_raw(raw: Dict[str, Any], number: str) -> Dict[str, Any]:
+    """
+    旧缓存里只有 javdb 原始字段时的兜底转换：
+    补成前端契约（cover / thumb / title_ja / title_zh / actors / date 等），
+    只做本地映射，不触发 javdb 网络请求。
+    """
+    if not isinstance(raw, dict):
+        return {}
+    # 已是加工后的结构（异常兜底写入等）直接返回副本
+    if "cover" in raw and "title_zh" in raw and "cover_url" not in raw:
+        return dict(raw)
+    out = _proxy_images(dict(raw), None, None)
+    if number and not out.get("number"):
+        out["number"] = number
+    return out
+
+
 @router.get("/detail/quick")
 async def api_detail_quick(
     number: str = "",
@@ -1062,23 +1145,69 @@ async def api_detail_quick(
     with_magnets: bool = False,
 ) -> Dict[str, Any]:
     """
-    分段读取第一段：只查内存缓存（含过期旧值），绝不走 javdb 网络。
+    分段读取第一段：只读后端内存缓存（含过期旧值），绝不走 javdb 网络。
 
-    详情页打开时先请求这个接口，命中就立刻把详情画出来；随后完整的 /detail
-    再慢慢刷新。缓存没命中时前端继续等完整请求，不会比原来更慢。
+    1. 优先返回 `/api/detail` 加工后的结果缓存（字段与完整详情一致，
+       含封面代理、演员头像、下载/订阅状态等），前端可直接渲染首屏；
+    2. 如果只有 javdb 原始缓存，做一次本地字段转换后返回；
+    3. 都没有则返回 hit=false，由前端继续等完整 /detail。
     """
-    if not number:
+    if not number and not mid:
         return fail("缺少番号")
-    key = f"detail:{number}:{mid}:{int(with_magnets)}"
+    keys = _detail_cache_keys(number, mid, with_magnets)
     jc = javdb.get_client()
-    hit = jc.cache.get(key)
+
     stale = False
-    if hit is None:
-        hit = jc.cache.get_stale(key)
-        stale = hit is not None
-    if hit is None:
+    qc = getattr(jc, "detail_quick_cache", None)
+    if qc is not None:
+        hit = None
+        for key in keys:
+            try:
+                hit = qc.get(key)
+            except Exception:
+                hit = None
+            if hit is not None:
+                break
+        if hit is None:
+            for key in keys:
+                try:
+                    hit = qc.get_stale(key)
+                except Exception:
+                    hit = None
+                if hit is not None:
+                    stale = True
+                    break
+        if hit is not None:
+            return ok({"hit": True, "data": hit, "stale": stale})
+
+    raw = None
+    for key in keys:
+        try:
+            raw = jc.cache.get(key)
+        except Exception:
+            raw = None
+        if raw is not None:
+            break
+    if raw is None:
+        for key in keys:
+            try:
+                raw = jc.cache.get_stale(key)
+            except Exception:
+                raw = None
+            if raw is not None:
+                stale = True
+                break
+    if raw is None:
         return ok({"hit": False, "data": None, "stale": False})
-    return ok({"hit": True, "data": hit, "stale": stale})
+
+    try:
+        data = await asyncio.to_thread(
+            _quick_detail_from_raw, raw, number or str(raw.get("number") or "")
+        )
+    except Exception:
+        logger.debug("详情 quick 原始缓存转换失败", exc_info=True)
+        data = raw
+    return ok({"hit": True, "data": data, "stale": stale})
 
 
 @router.get("/detail")
@@ -1118,9 +1247,12 @@ async def api_detail(
     if data is None:
         logger.warning(f"[详情降级] javdb 查不到 {number}，尝试 PT 兜底")
         # _detail_pt_only 内含同步查缓存/磁盘，丢线程池
-        return await asyncio.to_thread(
+        res = await asyncio.to_thread(
             _detail_pt_only, number, with_magnets, jc.last_error or '未知错误'
         )
+        if isinstance(res, dict) and res.get("success") and isinstance(res.get("data"), dict):
+            _remember_quick_detail(jc, number, mid, with_magnets, res["data"])
+        return res
 
     # 影片本体走字段映射；actor_movies 只转图片
     thumbs = pt_square._thumbs_load()
@@ -1239,25 +1371,9 @@ async def api_detail(
     out["magnets"] = magnet_list
 
     # ---------------------------------------------------------------
-    # PT 站种子：和磁力放一起显示，**排在磁力前面**
+    # PT 种子：统一走独立的 /api/detail/pt（前端并发二次请求补齐），
+    # 不再在 /api/detail 里做任何广场缓存/磁盘查询，保证首屏路径最短。
     # ---------------------------------------------------------------
-    # 用户的诉求：「PT 站有下载链接的话，和磁力链接融合一起显示，PT 放前面」。
-    # 原因很实际：PT 站的种子有稳定做种，比 javdb 上那些年久失修的磁力靠谱；
-    # 而且用户已经在馒头/Rousi 上有账号，走 PT 不会断种。
-    #
-    # ⚠️ 2026-12-07 改：这里**只查广场缓存，不再实时搜站**。
-    #   原来 allow_search=True，缓存没命中就向馒头/Rousi 按番号搜索，
-    #   实测 Rousi 读超时卡满 46 秒，把 /api/detail 拖穿反代窗口 → 502。
-    #   现在实时搜索挪到独立的 /api/detail/pt，由前端二次请求补齐。
-    #   缓存命中的种子仍然在这里返回，详情页首屏就能显示。
-    try:
-        # find_by_number 走缓存查询（可能读盘），丢线程池
-        out["pt_torrents"] = await asyncio.to_thread(
-            pt_square.find_by_number, number, allow_search=False
-        )
-    except Exception:
-        logger.debug("PT 种子缓存查询失败", exc_info=True)
-        out["pt_torrents"] = []
 
     # ---------------------------------------------------------------
     # 详情页的两个状态标记（2026-12-14 新增）
@@ -1266,7 +1382,11 @@ async def api_detail(
     # subscribed  该番号是否已订阅 -> 订阅按钮显示「已订阅」并置灰
     from ..runtime import db
 
-    out.update(_dz_states(db, number))
+    # 台账/订阅查询走本地库，丢线程池，避免阻塞事件循环
+    out.update(await asyncio.to_thread(_dz_states, db, number))
+
+    # 加工后的完整结果写入 quick 内存缓存：下一次打开首屏直接拿契约字段
+    _remember_quick_detail(jc, number, mid, with_magnets, out)
 
     return ok(out)
 

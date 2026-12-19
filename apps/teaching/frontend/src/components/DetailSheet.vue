@@ -13,7 +13,12 @@ import { ref, computed, watch } from 'vue'
 import { api, imgUrl } from '../api'
 import { pushBackLayer, popBackLayer } from '../composables/mobileBack'
 import { toast } from '../store'
-import { getDetail, putDetail } from '../composables/detailCache'
+import {
+  getDetail,
+  isDetailFresh,
+  requestDetail,
+  requestDetailQuick,
+} from '../composables/detailCache'
 import { useLibraryBadges, LIB_PROVIDER_LABELS } from '../composables/useLibraryBadges'
 import { DL_STATES as DL_META } from '../dlState'
 import Sheet from './Sheet.vue'
@@ -151,6 +156,8 @@ const displayTitle = computed(() => formattedZh.value || title.value)
 /** 换片/重译时让在途请求作废，避免上一部的译文写进这一部。 */
 let translateSeq = 0
 let autoKey = ''
+let autoPendingKey = ''
+let translateTimer = 0
 let cfgPromise = null
 
 function ensureTranslateCfg() {
@@ -171,6 +178,19 @@ function ensureTranslateCfg() {
 }
 
 /**
+ * 首屏渲染完成后再启动自动翻译：配置请求和翻译请求都异步进行，
+ * 不挂在详情加载链路里等待；译文未到之前标题一直显示原文。
+ */
+function scheduleAutoTranslate() {
+  clearTimeout(translateTimer)
+  translateTimer = setTimeout(() => {
+    translateTimer = 0
+    if (!props.modelValue) return
+    void maybeAutoTranslate()
+  }, 0)
+}
+
+/**
  * 开启标题翻译后，详情一打开就自动翻原标题。
  * 后端按原文缓存，第二次打开几乎零延迟；失败只给轻提示，不挤占标题位置。
  */
@@ -178,14 +198,19 @@ async function maybeAutoTranslate() {
   const src = sourceTitle.value
   if (!src || !canTranslate.value || zhText.value || zhBusy.value) return
   const sig = `${props.number || ''}|${props.mid || ''}|${src}`
-  if (autoKey === sig) return
+  if (autoKey === sig || autoPendingKey === sig) return
+  autoPendingKey = sig
 
-  const seq = translateSeq
-  const cfg = await ensureTranslateCfg()
-  if (seq !== translateSeq || !cfg || !cfg.enabled) return
-  if (zhText.value || zhBusy.value || sourceTitle.value !== src) return
-  autoKey = sig
-  await doTranslate(false)
+  try {
+    const seq = translateSeq
+    const cfg = await ensureTranslateCfg()
+    if (seq !== translateSeq || !cfg || !cfg.enabled) return
+    if (zhText.value || zhBusy.value || sourceTitle.value !== src) return
+    autoKey = sig
+    await doTranslate(false)
+  } finally {
+    if (autoPendingKey === sig) autoPendingKey = ''
+  }
 }
 
 async function doTranslate(noCache = false) {
@@ -280,15 +305,16 @@ function formatTranslatedTitle(src, zh) {
 }
 
 const number = computed(() => detail.value?.number || props.number)
-const baseCover = computed(() => imgUrl(detail.value?.cover || props.seed?.cover || ''))
+const baseCover = computed(() =>
+  imgUrl(detail.value?.cover || props.seed?.cover || props.seed?.thumb || ''),
+)
 
 /* ---------------------------------------------------------------
- * 媒体库入库状态 + 手动关联 / 取消关联
+ * 媒体库入库状态（只在面板右上角展示状态，不提供手动关联）
  * --------------------------------------------------------------- */
 const {
   statusFor,
   ensureNumbers,
-  setStatus,
   loadConfig: loadLibraryConfig,
   config: libraryCfg,
 } = useLibraryBadges()
@@ -304,82 +330,32 @@ const cover = computed(() => {
   return ''
 })
 
-const linkOpen = ref(false)
-const linkProvider = ref('emby')
-const linkItemId = ref('')
-const linkPath = ref('')
-const linkBusy = ref(false)
+let libTimer = 0
+
+/**
+ * 媒体库配置 / 入库状态属于次要信息：等首屏这一帧画完再批量探一次，
+ * 不阻塞标题、封面、番号、演员、发行日的渲染。
+ */
+function scheduleLibraryProbe(num) {
+  clearTimeout(libTimer)
+  if (!num) return
+  libTimer = setTimeout(() => {
+    libTimer = 0
+    if (!props.modelValue) return
+    ensureNumbers([num])
+    loadLibraryConfig()
+  }, 0)
+}
 
 watch(
   () => [props.modelValue, number.value],
   ([open, num]) => {
-    if (open && num) {
-      ensureNumbers([num])
-      loadLibraryConfig()
-    }
+    if (open && num) scheduleLibraryProbe(num)
+    else clearTimeout(libTimer)
   },
   { immediate: true },
 )
 
-function openLinkForm() {
-  linkProvider.value = 'emby'
-  linkItemId.value = libStatus.value?.provider === 'emby' ? libStatus.value?.item_id || '' : ''
-  linkPath.value = libStatus.value?.path || ''
-  linkOpen.value = true
-}
-
-function closeLinkForm() {
-  linkOpen.value = false
-}
-
-async function saveLink() {
-  const num = number.value
-  if (!num || linkBusy.value) return
-  const provider = linkProvider.value
-  const itemId = linkItemId.value.trim()
-  const path = linkPath.value.trim()
-  if (provider === 'emby' && !itemId) {
-    toast('请填写 Emby 条目 ID', 'err')
-    return
-  }
-  if (provider !== 'emby' && !path) {
-    toast('请填写媒体路径', 'err')
-    return
-  }
-  linkBusy.value = true
-  try {
-    const d = await api.libraryLink({
-      number: num,
-      provider,
-      item_id: provider === 'emby' ? itemId : '',
-      path,
-      title: title.value || '',
-    })
-    if (d?.status) setStatus(num, d.status)
-    linkOpen.value = false
-    toast('已关联媒体库', 'ok')
-  } catch (e) {
-    toast(e.message || '关联失败', 'err')
-  } finally {
-    linkBusy.value = false
-  }
-}
-
-async function doUnlink() {
-  const num = number.value
-  if (!num || linkBusy.value) return
-  linkBusy.value = true
-  try {
-    const d = await api.libraryUnlink({ number: num })
-    if (d?.status) setStatus(num, d.status)
-    linkOpen.value = false
-    toast('已取消关联', 'ok')
-  } catch (e) {
-    toast(e.message || '取消关联失败', 'err')
-  } finally {
-    linkBusy.value = false
-  }
-}
 const previews = computed(() => detail.value?.preview_images || [])
 const actors = computed(() => detail.value?.actors || [])
 const magnets = computed(() => detail.value?.magnets || [])
@@ -541,87 +517,129 @@ function openCover() {
   lbOpen.value = true
 }
 
+/** 预热刚拉回的完整详情在这个窗口内直接复用，避免点开时立刻重复请求。 */
+const FULL_REFRESH_MIN_AGE = 30 * 1000
+let loadSeq = 0
+let ptReqSeq = 0
+let btReqSeq = 0
+
+function applyDetail(data) {
+  if (!data || typeof data !== 'object') return
+  detail.value = data
+  error.value = ''
+  loading.value = false
+  scheduleAutoTranslate()
+}
+
 async function load() {
   if (!props.number && !props.mid) return
 
+  const seq = ++loadSeq
   const num = props.number || ''
-  const mid = num ? '' : props.mid || ''
+  const mid = String(props.mid || '').trim()
 
   // 先读本地缓存，命中就立刻画（详情冷查询要 5~6 秒），后台静默刷新
   const cached = getDetail(num, mid)
-  let hadCache = !!cached
+  let haveDetail = false
+  let fullPromise = null
 
-  if (hadCache) {
-    detail.value = cached
-    loading.value = false
-    error.value = ''
-    maybeAutoTranslate()
+  if (cached) {
+    haveDetail = true
+    applyDetail(cached)
+    if (!isDetailFresh(num, mid, FULL_REFRESH_MIN_AGE)) {
+      fullPromise = requestDetail(num, mid, true)
+    }
   } else {
     loading.value = true
     error.value = ''
     detail.value = null
-    // 分段读取第一段：只读后端内存缓存（含过期旧值），不走 javdb 网络。
-    // 命中就先把首屏画出来，完整详情随后再补，冷启动也不会比原来更慢。
+    // 完整详情立即发起，不等 quick 返回
+    fullPromise = requestDetail(num, mid, true)
+  }
+
+  // 分段读取第一段：只读后端内存缓存（含过期旧值），不触发 javdb 网络。
+  // 与完整详情并发启动：谁先回来先画谁，quick 未命中也不额外拖慢完整请求。
+  let quickPromise = null
+  if (!cached) {
+    quickPromise = requestDetailQuick(num, mid, true)
+      .then((quick) => {
+        if (seq !== loadSeq || haveDetail) return
+        if (quick?.hit && quick?.data) {
+          haveDetail = true
+          applyDetail(quick.data)
+        }
+      })
+      .catch(() => {
+        // 第一段失败就继续等完整请求，不加任何用户可见错误
+      })
+  }
+
+  // PT 实时搜索 / BT 源 / 长缩略图各自独立请求，绝不等完整详情返回才发
+  if (props.number) {
+    const wantNum = props.number
+    window.setTimeout(() => {
+      if (seq !== loadSeq || !props.modelValue) return
+      loadPt(wantNum)
+      loadBt(wantNum)
+      loadLong(wantNum)
+    }, 0)
+  }
+
+  if (fullPromise) {
     try {
-      const quick = await api.detailQuick(num, mid, true)
-      if (quick?.hit && quick?.data) {
-        detail.value = quick.data
-        loading.value = false
-        putDetail(num, mid, quick.data)
-        hadCache = true
-        maybeAutoTranslate()
+      const fresh = await fullPromise
+      if (seq !== loadSeq) return
+      if (fresh && typeof fresh === 'object') {
+        haveDetail = true
+        applyDetail(fresh)
+      } else if (!haveDetail) {
+        error.value = '详情数据异常'
       }
     } catch (e) {
-      // 第一段失败就继续等完整请求，不加任何用户可见错误
+      if (seq !== loadSeq) return
+      // 完整请求失败时再看 quick 有没有命中，命中就继续显示缓存内容
+      if (quickPromise) await quickPromise
+      if (seq !== loadSeq) return
+      // 有缓存时刷新失败不要弹错 —— 用户看到的是缓存内容
+      if (!haveDetail) error.value = e.message || '详情加载失败'
+    } finally {
+      if (seq === loadSeq) loading.value = false
     }
-  }
-
-  try {
-    const fresh = await api.detail(num, mid, true)
-    detail.value = fresh
-    putDetail(num, mid, fresh)
-    maybeAutoTranslate()
-  } catch (e) {
-    // 有缓存时刷新失败不要弹错 —— 用户看到的是缓存内容
-    if (!hadCache) error.value = e.message
-  } finally {
-    loading.value = false
-  }
-
-  // 详情已渲染，再异步补 PT 实时搜索 + BT 源 + 长缩略图（都不 await）
-  if (props.number) {
-    loadPt(props.number)
-    loadBt(props.number)
-    loadLong(props.number)
   }
 }
 
 /** 异步补「按番号实时搜到的 PT 种子」。失败静默。 */
 async function loadPt(num) {
+  const seq = ++ptReqSeq
   ptSearched.value = []
   ptLoading.value = true
   try {
     const d = await api.detailPt(num)
+    if (seq !== ptReqSeq) return
     ptSearched.value = (d && d.items) || []
   } catch (e) {
+    if (seq !== ptReqSeq) return
     ptSearched.value = []
   } finally {
-    ptLoading.value = false
+    if (seq === ptReqSeq) ptLoading.value = false
   }
 }
 
 /** 异步补外部 BT 源。失败静默。 */
 async function loadBt(num) {
+  const seq = ++btReqSeq
   btTorrents.value = []
   btError.value = ''
   btLoading.value = true
   try {
     const d = await api.detailBt(num)
+    if (seq !== btReqSeq) return
     btTorrents.value = (d && d.items) || []
   } catch (e) {
+    if (seq !== btReqSeq) return
     btError.value = 'BT 源暂时搜不到，稍后再试'
   } finally {
-    btLoading.value = false
+    if (seq === btReqSeq) btLoading.value = false
   }
 }
 
@@ -758,10 +776,6 @@ watch(
   () => [props.modelValue, props.number, props.mid],
   ([v]) => {
     if (v) {
-      if (props.number) {
-        ensureNumbers([props.number])
-        loadLibraryConfig()
-      }
       showAllPreviews.value = false
       // 换片要清掉上一部的数据，否则会短暂显示上一部的内容。
       // 有缓存时 load() 会立刻填回来。
@@ -769,10 +783,15 @@ watch(
       btTorrents.value = []
       btError.value = ''
       btLoading.value = false
+      ptReqSeq++
       ptSearched.value = []
       ptLoading.value = false
+      btReqSeq++
       translateSeq++
+      clearTimeout(translateTimer)
+      translateTimer = 0
       autoKey = ''
+      autoPendingKey = ''
       zhText.value = ''
       zhErr.value = ''
       zhBusy.value = false
@@ -916,7 +935,12 @@ function actorAvatar(a) {
     @update:model-value="close"
   >
     <template #head>
-      <span class="d-num">{{ number }}</span>
+      <div class="d-head">
+        <span class="d-num">{{ number }}</span>
+        <span class="d-lib-state" :class="{ 'is-in': libStatus?.in_library }">
+          {{ libStatus?.in_library ? `已入库 · ${libProviderLabel}` : '未入库' }}
+        </span>
+      </div>
     </template>
 
     <!-- 纯 loading（没有种子） -->
@@ -1027,68 +1051,7 @@ function actorAvatar(a) {
             <li v-if="detail.duration" class="badge badge-site">{{ detail.duration }} 分钟</li>
           </ul>
 
-          <!-- 媒体库入库状态 + 手动关联 / 取消关联 -->
-          <div class="d-lib">
-            <div class="d-lib-row">
-              <span class="d-lib-state" :class="{ 'is-in': libStatus?.in_library }">
-                {{ libStatus?.in_library ? `已在 ${libProviderLabel}` : '未入库' }}
-              </span>
-              <span
-                v-if="libStatus?.in_library && libStatus.path"
-                class="d-lib-path"
-                :title="libStatus.path"
-              >{{ libStatus.path }}</span>
-              <span class="d-lib-actions">
-                <button
-                  class="d-lib-btn"
-                  type="button"
-                  :disabled="linkBusy"
-                  @click="linkOpen ? closeLinkForm() : openLinkForm()"
-                >{{ linkOpen ? '收起' : '关联媒体库' }}</button>
-                <button
-                  v-if="libStatus?.in_library"
-                  class="d-lib-btn is-quiet"
-                  type="button"
-                  :disabled="linkBusy"
-                  @click="doUnlink"
-                >取消关联</button>
-              </span>
-            </div>
-
-            <form v-if="linkOpen" class="d-lib-form" @submit.prevent="saveLink">
-              <select v-model="linkProvider" class="d-lib-inp" aria-label="媒体库来源">
-                <option value="emby">Emby</option>
-                <option value="folder">网盘媒体库</option>
-                <option value="fnos">飞牛影视</option>
-              </select>
-              <input
-                v-if="linkProvider === 'emby'"
-                v-model="linkItemId"
-                class="d-lib-inp"
-                type="text"
-                placeholder="Emby 条目 ID"
-                autocapitalize="off"
-                spellcheck="false"
-              />
-              <input
-                v-else
-                v-model="linkPath"
-                class="d-lib-inp d-lib-inp-wide"
-                type="text"
-                placeholder="媒体目录路径，如 /媒体库/小电影归档/SSIS-334"
-                autocapitalize="off"
-                spellcheck="false"
-              />
-              <button class="d-lib-btn is-primary" type="submit" :disabled="linkBusy">
-                {{ linkBusy ? '保存中…' : '保存' }}
-              </button>
-              <button class="d-lib-btn is-quiet" type="button" :disabled="linkBusy" @click="closeLinkForm">
-                取消
-              </button>
-            </form>
-          </div>
-
-          <!-- 题材标签：JavDB 详情页「類別」，没有就整行不显示 -->
+          <!-- 题材标签：小圆点浅色药丸，单行横滑不堆高 -->
           <ul v-if="detailTags.length" class="d-tags" aria-label="影片题材">
             <li v-for="(t, i) in detailTags" :key="t.id || t.name || i">
               <button
@@ -1107,7 +1070,7 @@ function actorAvatar(a) {
             演员芯片：头像 + 中文名。头像加载失败（演员本身没有头像）时
             退回纯名字，不显示裂图。
           -->
-          <ul v-if="actors.length" class="d-actors">
+          <ul v-if="actors.length" class="d-actors" aria-label="演员">
             <li v-for="(a, i) in actors.slice(0, 6)" :key="a.id || a.name || i">
               <button class="d-actor" type="button" @click="emit('openActor', a)">
                 <img
@@ -1414,6 +1377,12 @@ function actorAvatar(a) {
 </template>
 
 <style scoped>
+.d-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
 .d-num {
   font-family: var(--font-code);
   font-size: var(--fs-subhead);
@@ -1421,13 +1390,14 @@ function actorAvatar(a) {
   color: var(--verd);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 
 /* ---------- 放映厅 Hero（2026-12-17 全新设计）---------- */
 .d-wrap {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
 }
 @media (prefers-reduced-motion: no-preference) {
   .d-wrap {
@@ -1452,9 +1422,9 @@ function actorAvatar(a) {
 .d-top {
   position: relative;
   display: flex;
-  gap: 22px;
-  align-items: flex-end;
-  padding: 26px 26px 22px;
+  gap: 18px;
+  align-items: flex-start;
+  padding: 20px 22px 18px;
   border-radius: var(--r-l);
   overflow: hidden;
   isolation: isolate;
@@ -1485,7 +1455,7 @@ function actorAvatar(a) {
 }
 /* 前景大海报：悬浮卡，阴影托起 */
 .d-cover {
-  width: min(300px, 38vw);
+  width: min(250px, 34vw);
   flex-shrink: 0;
   align-self: flex-start;
   padding: 0;
@@ -1494,7 +1464,7 @@ function actorAvatar(a) {
   border-radius: var(--r-m);
   overflow: hidden;
   background: var(--bg-2);
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.42);
   cursor: zoom-in;
   transition: transform var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
@@ -1521,7 +1491,7 @@ function actorAvatar(a) {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .d-title {
@@ -1607,123 +1577,58 @@ function actorAvatar(a) {
   margin: 0;
 }
 
-/* ---------- 媒体库入库状态 ---------- */
-.d-lib {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.d-lib-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-}
+/* ---------- 媒体库入库状态（面板右上角，只展示状态） ---------- */
 .d-lib-state {
   display: inline-flex;
   align-items: center;
-  height: 20px;
-  padding: 0 8px;
+  gap: 5px;
+  flex: none;
+  height: 22px;
+  padding: 0 9px;
   border-radius: var(--r-full);
-  background: var(--bg-3);
+  background: color-mix(in srgb, var(--tx-1) 8%, transparent);
   color: var(--tx-3);
   font-size: var(--fs-caption2);
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
 }
+.d-lib-state::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--tx-4);
+  flex: none;
+}
 .d-lib-state.is-in {
   background: var(--ok-dim);
   color: var(--ok);
 }
-.d-lib-path {
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--fs-caption2);
-  color: var(--tx-4);
-}
-.d-lib-actions {
-  display: inline-flex;
-  gap: 6px;
-  margin-left: auto;
-}
-.d-lib-btn {
-  min-height: 26px;
-  padding: 0 10px;
-  border: 1px solid var(--bd-2);
-  border-radius: var(--r-s);
-  background: transparent;
-  color: var(--tx-2);
-  font-size: var(--fs-caption2);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: border-color var(--t-fast), color var(--t-fast), background var(--t-fast);
-}
-.d-lib-btn:hover:not(:disabled),
-.d-lib-btn:focus-visible {
-  border-color: var(--ac-line);
-  color: var(--verd);
-}
-.d-lib-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-.d-lib-btn.is-quiet {
-  color: var(--tx-3);
-}
-.d-lib-btn.is-primary {
-  border-color: var(--ac-line);
-  color: var(--verd);
-  background: var(--ac-dim);
-}
-.d-lib-form {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 8px;
-  border: 1px solid var(--bd);
-  border-radius: var(--r-s);
-  background: var(--bg-2);
-}
-.d-lib-inp {
-  min-width: 0;
-  min-height: 30px;
-  padding: 0 8px;
-  border: 1px solid var(--bd-2);
-  border-radius: var(--r-s);
-  background: var(--bg-1);
-  color: var(--tx-1);
-  font-size: var(--fs-caption1);
-}
-.d-lib-inp-wide {
-  flex: 1 1 180px;
-}
-@media (pointer: coarse) {
-  .d-lib-btn {
-    min-height: var(--touch-min);
-  }
-  .d-lib-inp {
-    min-height: var(--touch-min);
-  }
+.d-lib-state.is-in::before {
+  background: var(--ok);
 }
 
-/* 题材标签可点：沿用标签外观，仅补按钮基线与按下反馈 */
+/* 题材标签可点：沿用标签外观，悬停/键盘聚焦反馈，按下轻微回弹 */
 .d-tag-link {
   font: inherit;
   cursor: pointer;
-  transition: border-color var(--t-fast), color var(--t-fast), background var(--t-fast);
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
-.d-tag-link:hover {
+.d-tag-link:hover,
+.d-tag-link:focus-visible {
   background: var(--ac-dim);
   color: var(--verd);
 }
-.d-tag-link:hover::before {
+.d-tag-link:hover::before,
+.d-tag-link:focus-visible::before {
   background: var(--verd);
 }
 @media (prefers-reduced-motion: no-preference) {
+  .d-tag-link {
+    transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+      transform var(--t-fast) var(--ease);
+  }
   .d-tag-link:active {
     transform: scale(0.95);
   }
@@ -1736,11 +1641,12 @@ function actorAvatar(a) {
   }
 }
 
-/* ---------- 演员芯片 ---------- */
+/* ---------- 演员芯片：等高、居中对齐、反馈克制 ---------- */
 .d-actors {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
   list-style: none;
   padding: 0;
   margin: 0;
@@ -1749,36 +1655,52 @@ function actorAvatar(a) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 32px;
-  padding: 2px 11px 2px 3px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 10px 0 5px;
   border: 1px solid var(--bd);
   border-radius: var(--r-full);
-  background: var(--bg-2);
+  background: color-mix(in srgb, var(--tx-1) 4%, transparent);
   font-size: var(--fs-caption1);
+  font-weight: 500;
+  line-height: 1;
   color: var(--tx-1);
   cursor: pointer;
   max-width: 100%;
-  transition: background var(--t-fast) var(--ease);
-}
-.d-actor:active {
-  background: var(--bg-3);
+  box-sizing: border-box;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
 /* 没有头像时左侧不留空 */
 .d-actor:not(:has(.d-actor-av)) {
-  padding-left: 11px;
+  padding-left: 10px;
+}
+.d-actor:hover,
+.d-actor:focus-visible {
+  background: var(--bg-3);
+  border-color: var(--bd-2);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .d-actor:active {
+    background: var(--bg-3);
+    border-color: var(--bd-2);
+    transform: scale(0.97);
+  }
 }
 .d-actor-av {
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   object-fit: cover;
   flex: none;
+  display: block;
   background: var(--bg-3);
 }
 .d-actor-nm {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  line-height: 1;
 }
 
 /* ---------- 事实行 ---------- */
@@ -1863,27 +1785,46 @@ function actorAvatar(a) {
   object-fit: contain;
 }
 
-/* ---------- 标签 ---------- */
+/* ---------- 标签：小圆点浅色药丸，单行横滑不堆高 ---------- */
 .d-tags {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-wrap: nowrap;
+  gap: 5px;
   list-style: none;
-  padding: 0;
-  margin: 0;
+  padding: 2px 0;
+  margin: -2px 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.d-tags::-webkit-scrollbar {
+  display: none;
+}
+.d-tags > li {
+  flex: none;
 }
 .d-tag {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 9px;
+  flex: none;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 8px;
   font-size: var(--fs-caption2);
-  line-height: 1.5;
+  line-height: 1;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--r-full);
   color: var(--tx-2);
-  background: var(--bg-3);
+  background: color-mix(in srgb, var(--tx-1) 8%, transparent);
   white-space: nowrap;
+}
+@media (pointer: coarse) {
+  .d-tag {
+    height: 28px;
+    min-height: 28px;
+  }
 }
 .d-tag::before {
   content: '';
@@ -1891,6 +1832,7 @@ function actorAvatar(a) {
   height: 4px;
   border-radius: 50%;
   background: var(--tx-4);
+  flex: none;
 }
 .d-tag--on {
   color: var(--verd);
@@ -2092,7 +2034,7 @@ function actorAvatar(a) {
 .d-actions {
   display: flex;
   gap: 8px;
-  margin-top: 6px;
+  margin-top: 4px;
 }
 .d-sub {
   flex: 0 0 auto;
@@ -2188,14 +2130,17 @@ function actorAvatar(a) {
 
 /* ---------- 手机：Hero 纵排，背景仍融进页面 ---------- */
 @media (max-width: 559px) {
+  .d-wrap {
+    gap: 14px;
+  }
   .d-top {
     flex-direction: column;
     align-items: stretch;
-    gap: 14px;
-    padding: 18px 14px;
+    gap: 12px;
+    padding: 14px 12px;
   }
   .d-cover {
-    width: min(64vw, 280px);
+    width: min(52vw, 230px);
     align-self: center;
   }
   .d-info {

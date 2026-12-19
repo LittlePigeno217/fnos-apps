@@ -37,8 +37,9 @@ const focusActor = ref('')
  */
 function onOpenActor(actor) {
   const name = String(actor?.name || '').trim()
-  // 详情页的演员对象自带 avatar_url：记下来，演员页首帧就能画头像
-  if (name) lastActor.value = { name, avatar: String(actor?.avatar_url || '') }
+  const jid = String(actor?.id || actor?.jid || '').trim()
+  // 详情页的演员对象自带 avatar_url / id：记下来，演员页首帧就能画头像并按源站 ID 取作品
+  if (name) lastActor.value = { name, avatar: String(actor?.avatar_url || ''), jid }
   detailOpen.value = false
   switchTab('actors')
   if (name) focusActor.value = name
@@ -196,6 +197,7 @@ function openDetail(movie) {
     if (m.title_zh) seed.title_zh = m.title_zh
     if (m.cover) seed.cover = m.cover
     else if (m.cover_url) seed.cover = m.cover_url
+    else if (m.thumb) seed.cover = m.thumb
     if (m.thumb) seed.thumb = m.thumb
     if (m.date) seed.date = m.date
     if (m.actor) seed.actor = m.actor
@@ -469,6 +471,7 @@ onUnmounted(() => {
               :is="currentView"
               :focus="focusActor"
               :focus-avatar="lastActor?.name === focusActor ? lastActor?.avatar || '' : ''"
+              :focus-jid="lastActor?.name === focusActor ? lastActor?.jid || '' : ''"
               @open="openDetail"
               @open-actor="onOpenActor"
               @open-tag="onOpenTag"

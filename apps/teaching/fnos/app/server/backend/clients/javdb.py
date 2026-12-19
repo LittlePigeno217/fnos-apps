@@ -222,6 +222,9 @@ class JavDBClient:
         self.config_dir = config_dir or os.environ.get("JAVDB_CONFIG_DIR", "")
         self.timeout = timeout
         self.cache = _Cache()
+        #: 详情页分段读取用的「加工后首屏结果」缓存（与原始 cache 分开，
+        #: 避免原始 javdb 字段未映射就返回给前端，也避免重新包一层缓存）。
+        self.detail_quick_cache = _Cache()
         self._last_error = ""
         #: cli 报 UpgradeRequired 的时间戳（0 表示没遇到过）。
         #: 用于「cli 暂时失效 → 顶网页通道」的自动降级，见 _upgrade_active()。
@@ -625,25 +628,41 @@ class JavDBClient:
 
     # ---------------------------------------------------------------- 演员 / 搜索 / 详情
 
-    def actor(self, name: str, page: int = 1, limit: int = 30, tag: str = "") -> Optional[Dict]:
-        """演员档案 + 作品史。tag 为演员页题材筛选码。"""
+    def actor(
+        self, name: str, page: int = 1, limit: int = 30, tag: str = "", jid: str = ""
+    ) -> Optional[Dict]:
+        """演员档案 + 作品史。tag 为题材筛选码，jid 为源站演员 id。"""
         tag = str(tag or "").strip()
-        key = f"actor:{name}:p{page}:l{limit}:t{tag}"
+        jid = str(jid or "").strip()
+        key = f"actor:{name}:p{page}:l{limit}:t{tag}:j{jid}"
         hit = self.cache.get(key)
         if hit is not None:
             return hit
+        self._last_error = ""
 
-        if self._try_web():
+        # 有源站 ID 时只能走网页通道按 ID 取；命令行只认名字，回落会串人。
+        web_try = self._try_web() or (
+            jid and self.web_available() and not self._ban_blocked()
+        )
+        if web_try:
             try:
                 from . import javdb_web
 
-                data = javdb_web.actor(name, page, limit, tag)
-                if data and data.get("movies"):
+                data = javdb_web.actor(name, page, limit, tag, jid)
+                if data and data.get("error"):
+                    self._last_error = str(data.get("error"))
+                    return None
+                if data:
                     self.cache.set(key, data, TTL_ACTOR)
                     return data
             except Exception:
                 logger.debug("网页演员作品失败", exc_info=True)
+                self._last_error = "演员网页数据抓取失败，请检查网页登录状态后重试"
             if self._web_mode_failed("演员作品"):
+                return None
+            if jid:
+                if not self._last_error:
+                    self._last_error = "演员网页数据抓取失败，请检查网页登录状态后重试"
                 return None
 
         data = self._run(
@@ -708,6 +727,12 @@ class JavDBClient:
 
                 if by_id:
                     w = javdb_web.detail_by_id(target, with_magnets=with_magnets)
+                    # id 失效/传错时回落到按番号查，避免整页只剩降级提示
+                    if not (w and w.get("number")) and number and number != target:
+                        try:
+                            w = javdb_web.detail_by_number(number, with_magnets=with_magnets)
+                        except Exception:
+                            logger.debug("网页详情按 id 失败后回落番号也失败", exc_info=True)
                 else:
                     w = javdb_web.detail_by_number(target, with_magnets=with_magnets)
                 if w and w.get("number"):
@@ -916,6 +941,7 @@ class JavDBClient:
             clear_ban()
             # 清缓存：旧缓存可能来自失效会话
             self.cache = _Cache()
+            self.detail_quick_cache = _Cache()
             logger.info("JavDB 网页登录成功，已清除封禁熔断与缓存")
         else:
             logger.warning("JavDB 网页登录失败：%s", res.get("message") or res.get("reason"))
@@ -1063,6 +1089,7 @@ class JavDBClient:
         # 登录成功：清封禁熔断 + 清缓存（旧缓存可能来自失效会话）
         clear_ban()
         self.cache = _Cache()
+        self.detail_quick_cache = _Cache()
         self._last_error = ""
         logger.info("JavDB 登录成功（cli 验证码流程）")
         return {"ok": True, "logged_in": True, "source": "cli",
@@ -1101,6 +1128,7 @@ class JavDBClient:
                                        or data.get("logged_in")):
             clear_ban()
             self.cache = _Cache()
+            self.detail_quick_cache = _Cache()
             return {"ok": True, "logged_in": True, "source": "cli",
                     "message": f"登录成功（{data.get('account') or user}）"}
 

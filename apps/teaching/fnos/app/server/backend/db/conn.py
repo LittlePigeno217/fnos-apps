@@ -184,6 +184,7 @@ CREATE TABLE IF NOT EXISTS actor_fav (
     name            TEXT PRIMARY KEY,
     zh              TEXT,
     avatar          TEXT,
+    jid             TEXT DEFAULT '',
     created_at      TEXT
 );
 
@@ -519,6 +520,8 @@ class Database:
                 # 老库只有 name/created_at，补上中文名和头像
                 "zh": "TEXT",
                 "avatar": "TEXT",
+                # 源站演员 id：同名/别名演员必须按 id 定位，不能只靠名字搜
+                "jid": "TEXT DEFAULT ''",
             },
             "media_item": {
                 # 2026-12-19 媒体库关联：补列，兼容旧库（只加列不删表）
@@ -637,17 +640,18 @@ class Database:
 
     def fav_list(self) -> List[Dict[str, Any]]:
         """全部收藏演员，按收藏时间升序。"""
-        rows = self.query("SELECT name, zh, avatar FROM actor_fav ORDER BY created_at") or []
+        rows = self.query("SELECT name, zh, avatar, jid FROM actor_fav ORDER BY created_at") or []
         return [
             {
                 "name": r["name"],
                 "zh": r["zh"] or "",
                 "avatar": r["avatar"] or "",
+                "jid": r["jid"] or "",
             }
             for r in rows
         ]
 
-    def fav_add(self, name: str, zh: str = "", avatar: str = "") -> None:
+    def fav_add(self, name: str, zh: str = "", avatar: str = "", jid: str = "") -> None:
         """
         收藏演员。已存在则更新 zh/avatar。
 
@@ -657,10 +661,19 @@ class Database:
         key = str(name or "").strip()
         if not key:
             return
+        old_jid = ""
+        try:
+            for f in self.fav_list():
+                if f["name"] == key:
+                    old_jid = f.get("jid") or ""
+                    break
+        except Exception:
+            pass
         self.execute(
-            "INSERT INTO actor_fav(name, zh, avatar, created_at) VALUES(?,?,?,?) "
-            "ON CONFLICT(name) DO UPDATE SET zh=excluded.zh, avatar=excluded.avatar",
-            (key, str(zh or ""), str(avatar or ""), now_iso()),
+            "INSERT INTO actor_fav(name, zh, avatar, jid, created_at) VALUES(?,?,?,?,?) "
+            "ON CONFLICT(name) DO UPDATE SET zh=excluded.zh, avatar=excluded.avatar, "
+            "jid=CASE WHEN excluded.jid='' THEN actor_fav.jid ELSE excluded.jid END",
+            (key, str(zh or ""), str(avatar or ""), str(jid or "") or old_jid, now_iso()),
         )
 
     def fav_del(self, name: str) -> None:
