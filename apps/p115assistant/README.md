@@ -14,8 +14,8 @@
 | 数据与账本 | `store.py`、`records.py`、`record_model.py`、`logs.py`、`upload_incremental.py`、`strm_dir_state.py`、`intent_ledger.py`、`checkin_ledger.py`、`auto_delete_runs.py`、`retransfer_journal.py`、`rebuild_pending.py`、`shadow.py` | JSON/NDJSON 文件格式、Fernet 密文、原子写与损坏保护完全兼容 |
 | 115 客户端 | `client.py`、`crypto.py`、`limiter.py` | 扫码/Cookie/Open 授权、上传秒传与 OSS 分片、取链、改名/删除、签到；RSA/XOR 加密与 Node 版逐字节一致 |
 | 其它模块 | `hotfix.py`、`update.py`、`notify.py`、`qrcode_encoder.py`、`cleanup.py`、`empty_dir_prune.py`、`server_watchers.py`、`server_strmdelete.py`、`log_rotate.py` | 热更（含 Python 清单/版本护栏）、备份回滚与 trim-cli 重启、飞书通知、二维码编码、启动清理、文件监听与 STRM 反向删除（共享单线程目录轮询）、日志 5MB 轮转与统一时间戳 |
-| 前端源码 | `frontend/` | Vue3 + Vite（`base:'./'`、IIFE、`target es2015`、`outDir ../fnos/app/ui`）；页面/交互/文案与原 `index.html` 对齐；二维码用 npm `qrcode`，宿主 SDK 用 `@trimjs/web-app` |
-| 前端产物 | `fnos/app/ui/index.html` | 构建后内联的单个 HTML 文件（`www/index.html`） |
+| 前端源码 | `frontend/` | Vue3 `<script setup>` 组件化 + Vite（`base:'./'`、IIFE、`target es2015`、`outDir ../fnos/app/ui`）；`src/api.js` 集中全部 action 调用，`src/composables/` 按业务域管理状态/轮询/弹窗，`src/views/` + `src/components/` 渲染各页面；页面/交互/文案与原 `index.html` 对齐；二维码用 npm `qrcode`，宿主 SDK 用 `@trimjs/web-app` |
+| 前端产物 | `fnos/app/ui/index.html` | 构建后内联的单个 HTML 文件（`www/index.html`）；重构说明见 `docs/migration/p115-frontend-vue-rewrite.md` |
 | 测试 | `tests/python/` | pytest / unittest 风格用例（加密对照、数据备份兼容、接口契约、业务域回归） |
 | 热更清单策略 | `runtime-files.json` | `server/` 递归收录 `*.py`（排除 `__pycache__`、`runtime/*`）；`ui/` 收录全部非 map 文件 |
 
