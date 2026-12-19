@@ -1,57 +1,60 @@
 <template>
   <section id="tab-records" class="pane" :hidden="!active">
-    <div id="lv2Root">
+    <div class="tab-stack logs-stack">
+      <div class="page-head page-head-logs">
+        <div class="page-ident">
+          <div class="page-ident-text">
+            <span class="page-role">实时日志</span>
+            <p class="page-desc">运行与操作记录</p>
+          </div>
+        </div>
+        <span class="grow"></span>
+        <span class="log-live-chip" :class="{ 'is-off': !logs.live }"><i class="dot" aria-hidden="true"></i>{{ logs.live ? 'LIVE' : '已暂停' }}</span>
+      </div>
+      <div id="lv2Root">
       <div class="lv2-toolbar">
-        <div id="lv2Kind" class="lv2-seg" role="group" aria-label="运行或操作">
-          <button
-            v-for="s in logSegments.kind"
-            :key="s.v"
-            :data-v="s.v"
-            :class="{ on: logs.kind === s.v }"
-            @click="logs.kind = s.v"
-          >{{ s.label }}</button>
+        <div class="log-filters">
+            <div id="lv2Kind" class="lv2-seg" role="group" aria-label="运行或操作">
+              <button
+                v-for="s in logSegments.kind"
+                :key="s.v"
+                :data-v="s.v"
+                :class="{ on: logs.kind === s.v }"
+                @click="logs.kind = s.v"
+              >{{ s.label }}</button>
+            </div>
+            <div id="lv2Level" class="lv2-seg" role="group" aria-label="级别">
+              <button
+                v-for="s in logSegments.level"
+                :key="s.v"
+                :data-v="s.v"
+                :class="{ on: logs.level === s.v }"
+                @click="logs.level = s.v"
+              >{{ s.label }}</button>
+            </div>
+            <div id="lv2Source" class="lv2-seg" role="group" aria-label="来源">
+              <button
+                v-for="s in logSegments.source"
+                :key="s.v"
+                :data-v="s.v"
+                :class="{ on: logs.source === s.v }"
+                @click="logs.source = s.v"
+              >{{ s.label }}</button>
+            </div>
         </div>
-        <div id="lv2Level" class="lv2-seg" role="group" aria-label="级别">
-          <button
-            v-for="s in logSegments.level"
-            :key="s.v"
-            :data-v="s.v"
-            :class="{ on: logs.level === s.v }"
-            @click="logs.level = s.v"
-          >{{ s.label }}</button>
+        <div class="log-actions">
+          <button id="lv2LiveBtn" class="btn btn-sm" @click="toggleLogLive">{{ logs.live ? '暂停' : '继续' }}</button>
+          <button id="lv2ExportBtn" class="btn btn-sm" @click="exportLogs">导出</button>
+          <button id="lv2ClearBtn" class="btn btn-sm btn-danger" @click="clearLogs">清空</button>
         </div>
-        <div id="lv2Source" class="lv2-seg" role="group" aria-label="来源">
-          <button
-            v-for="s in logSegments.source"
-            :key="s.v"
-            :data-v="s.v"
-            :class="{ on: logs.source === s.v }"
-            @click="logs.source = s.v"
-          >{{ s.label }}</button>
-        </div>
-        <span class="search-input" style="width:260px;max-width:100%">
-          <svg class="search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input
-            id="lv2Search"
-            class="lv2-search"
-            type="search"
-            placeholder="搜索消息…"
-            :value="logs.searchInput"
-            @input="setLogSearch($event.target.value)"
-          />
-          <button type="button" class="search-clear" :hidden="!logs.searchInput.trim()" aria-label="清除搜索" @click="clearLogSearch">×</button>
-        </span>
-        <button id="lv2LiveBtn" class="btn btn-sm" @click="toggleLogLive">{{ logs.live ? '暂停' : '继续' }}</button>
-        <button id="lv2ExportBtn" class="btn btn-sm" @click="exportLogs">导出</button>
-        <button id="lv2ClearBtn" class="btn btn-sm btn-danger" @click="clearLogs">清空</button>
       </div>
       <div class="lv2-overview" aria-label="日志概览">
         <div class="lv2-ov" title="日志记录中的真实总条数"><span id="lv2OvTotal" class="lv2-ov-num">{{ logOverview.total }}</span><span class="lv2-ov-label">全部日志</span></div>
-        <div class="lv2-ov is-run" title="按当前已加载的日志统计"><span id="lv2OvRun" class="lv2-ov-num">{{ logOverview.run }}</span><span class="lv2-ov-label">自动运行（已加载）</span></div>
-        <div class="lv2-ov is-op" title="按当前已加载的日志统计"><span id="lv2OvOp" class="lv2-ov-num">{{ logOverview.op }}</span><span class="lv2-ov-label">手动操作（已加载）</span></div>
-        <div class="lv2-ov is-warn" title="按当前已加载的日志统计"><span id="lv2OvWarn" class="lv2-ov-num">{{ logOverview.warn }}</span><span class="lv2-ov-label">警告 / 错误（已加载）</span></div>
+        <div class="lv2-ov is-run" title="按当前已加载的日志统计"><span id="lv2OvRun" class="lv2-ov-num">{{ logOverview.run }}</span><span class="lv2-ov-label">自动运行</span></div>
+        <div class="lv2-ov is-op" title="按当前已加载的日志统计"><span id="lv2OvOp" class="lv2-ov-num">{{ logOverview.op }}</span><span class="lv2-ov-label">手动操作</span></div>
+        <div class="lv2-ov is-warn" title="按当前已加载的日志统计"><span id="lv2OvWarn" class="lv2-ov-num">{{ logOverview.warn }}</span><span class="lv2-ov-label">警告 / 错误</span></div>
       </div>
-      <p id="lv2Degraded" class="seg-note" :hidden="!logs.degraded" style="color:#e5a00d">历史日志迁移未完成，当前仅显示新日志。</p>
+      <p id="lv2Degraded" class="seg-note" :hidden="!logs.degraded">历史日志迁移未完成，当前仅显示新日志。</p>
       <div class="lv2-card ui-card">
         <div class="lv2-head">
           <span>显示 <b id="lv2Shown">{{ filteredLogs.length }}</b> 条 / 缓冲 <b id="lv2Total">{{ logs.items.length }}</b> 条 <span id="lv2Badge" class="lv2-badge">{{ logs.live ? 'LIVE' : '已暂停' }}</span></span>
@@ -83,8 +86,8 @@
           <div v-else-if="!filteredRows.length" class="lv2-empty">
             <span class="ico">{{ logFiltering ? '🔍' : '🧾' }}</span>
             {{ logFiltering ? '没有匹配的日志' : '暂无日志' }}
-            <div class="sub">{{ logFiltering ? '试试放宽级别、来源或关键词' : '运行后产生的日志会显示在这里' }}</div>
-            <button v-if="logFiltering" class="btn btn-sm" style="margin-top:8px" @click="resetLogFilters">清除筛选</button>
+            <div class="sub">{{ logFiltering ? '放宽级别或来源' : '运行后显示在这里' }}</div>
+            <button v-if="logFiltering" class="btn btn-sm" @click="resetLogFilters">清除筛选</button>
           </div>
           <template v-else>
             <div v-for="row in filteredRows" :key="row.id" class="lv2-row" :data-id="row.id">
@@ -97,9 +100,9 @@
         </div>
       </div>
       <div class="lv2-foot">
-        <span>覆盖上传 / STRM / 同步 / 监听 / 签到 / 查重 / 配置等运行与操作 · 「全部日志」为记录总数，缓冲最多 1500 条</span>
-        <span>每 2 秒拉取新内容 · 写入 logs/app.log</span>
+        <span>每 2 秒刷新 · 写入 logs/app.log</span>
       </div>
+    </div>
     </div>
   </section>
 </template>
@@ -117,8 +120,6 @@ import {
   fetchLogs,
   startLogPoll,
   stopLogPoll,
-  setLogSearch,
-  clearLogSearch,
   toggleLogAuto,
   onLogBodyScroll,
   toggleLogLive,
@@ -133,6 +134,7 @@ const props = defineProps({ active: { type: Boolean, default: false } })
 
 const bodyEl = ref(null)
 const filteredRows = computed(() => filteredLogs.value.map(logRowView))
+
 
 watch(
   () => props.active,

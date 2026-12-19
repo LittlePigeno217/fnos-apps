@@ -63,7 +63,32 @@ export const hotfixState = reactive({
   btnDisabled: false,
   btnText: '检查功能更新',
   hideTimer: null,
+  checked: false,
+  currentVersion: '',
+  remoteVersion: '',
+  relation: '',
+  notes: [],
+  versionsBetween: [],
+  notesUrl: '',
 })
+
+/** 更新内容弹层数据（与教材管理同款展示组件）。 */
+export const hotfixNotesState = reactive({
+  open: false,
+  versions: [],
+  fromVersion: '',
+  toVersion: '',
+  mode: 'drawer',
+  versionsBetween: [],
+  notesUrl: '',
+})
+
+const WHATSNEW_KEY = 'p115.notes.whatsnew.v1'
+
+function normalizeNotesList(raw) {
+  if (!Array.isArray(raw)) return []
+  return raw.filter((x) => x && typeof x === 'object' && typeof x.version === 'string' && x.version.trim())
+}
 
 let cfgSnapshot = {}
 
@@ -364,32 +389,99 @@ export async function hotfixMiniClick() {
   return hotfixMiniCheck()
 }
 
-export async function hotfixMiniCheck() {
+export async function hotfixMiniCheck(opts = {}) {
+  const quiet = !!(opts && opts.quiet)
   hotfixState.btnDisabled = true
-  hotfixState.statusVisible = true
-  hotfixState.statusText = '检查中…'
-  const r = await api.checkHotfix()
-  const d = r.data || {}
-  hotfixState.hasUpdate = !!d.has_update
-  hotfixState.version = d.version || ''
-  hotfixState.changed = Array.isArray(d.changed) ? d.changed.length : 0
-  if (!r.success) {
-    hotfixState.statusText = (r.message || '检查失败') + '（可稍后重试）'
-    hotfixState.btnDisabled = false
-    return
+  if (!quiet) {
+    hotfixState.statusVisible = true
+    hotfixState.statusText = '检查中…'
   }
-  if (!d.has_update) {
-    hotfixState.statusText = '功能已是最新（v' + (d.version || '?') + '）'
+  const r = await api.checkHotfix()
+  const d = (r && r.data) || {}
+  if (!r.success) {
+    if (!quiet) hotfixState.statusText = (r.message || '检查失败') + '（可稍后重试）'
     hotfixState.btnDisabled = false
+    return false
+  }
+  hotfixState.hasUpdate = !!d.has_update
+  hotfixState.version = String(d.remote_version || d.version || '')
+  hotfixState.changed = Array.isArray(d.changed) ? d.changed.length : 0
+  hotfixState.notes = normalizeNotesList(d.notes)
+  hotfixState.notesUrl = String(d.notes_url || '')
+  hotfixState.versionsBetween = Array.isArray(d.versions_between) ? d.versions_between.map(String) : []
+  hotfixState.currentVersion = String(d.current_version || '')
+  hotfixState.remoteVersion = String(d.remote_version || d.version || '')
+  hotfixState.relation = String(d.relation || '')
+  hotfixState.checked = true
+  hotfixState.btnDisabled = false
+  if (quiet) return true
+  if (!hotfixState.hasUpdate) {
+    const older = d.relation === 'older'
+    hotfixState.statusText = (older ? '清单版本低于当前版本（v' : '功能已是最新（v') + (hotfixState.version || '?') + '）'
+    hotfixState.btnText = '检查功能更新'
     clearTimeout(hotfixState.hideTimer)
     hotfixState.hideTimer = setTimeout(() => {
       if (!hotfixState.hasUpdate) hotfixState.statusVisible = false
     }, 4000)
-    return
+    return true
   }
-  hotfixState.statusText = '发现功能更新 v' + d.version + '（' + (Array.isArray(d.changed) ? d.changed.length : 0) + ' 个文件）'
+  hotfixState.statusText = '发现新版本 v' + hotfixState.version + '（' + hotfixState.changed + ' 个文件）· 可查看更新内容'
   hotfixState.btnText = '应用功能更新'
-  hotfixState.btnDisabled = false
+  return true
+}
+
+/** 查看更新内容：没检查过先静默检查一次；有新版本看跨版本说明，已是最新看当前版本说明。 */
+export async function openHotfixNotes() {
+  if (!hotfixState.checked) {
+    const okCheck = await hotfixMiniCheck({ quiet: true })
+    if (!okCheck) {
+      hotfixState.statusVisible = true
+      hotfixState.statusText = '检查更新失败，暂时无法查看更新内容'
+      return
+    }
+  }
+  const hasUpdate = hotfixState.hasUpdate
+  hotfixNotesState.mode = hasUpdate ? 'drawer' : 'current'
+  hotfixNotesState.versions = hotfixState.notes.slice()
+  hotfixNotesState.fromVersion = hasUpdate ? hotfixState.currentVersion : ''
+  hotfixNotesState.toVersion = hasUpdate
+    ? hotfixState.remoteVersion
+    : (hotfixState.currentVersion || String(settingsForm.appVersion || '').replace(/^v/, '').split(' ')[0])
+  hotfixNotesState.versionsBetween = hotfixState.versionsBetween.slice()
+  hotfixNotesState.notesUrl = hotfixState.notesUrl || ''
+  hotfixNotesState.open = true
+}
+
+/** 更新并重启后，用本地标记在下一次打开应用时展示「本次更新内容」。 */
+export async function showPendingWhatsNew() {
+  try {
+    const raw = localStorage.getItem(WHATSNEW_KEY)
+    if (!raw) return
+    const data = JSON.parse(raw)
+    if (!data || !data.version) {
+      localStorage.removeItem(WHATSNEW_KEY)
+      return
+    }
+    const notes = normalizeNotesList(data.notes)
+    if (!notes.length) {
+      localStorage.removeItem(WHATSNEW_KEY)
+      return
+    }
+    const r = await api.getConfig()
+    const d = (r && r.data) || {}
+    const cur = String(d.function_version || d.version || '')
+    if (cur && String(data.version) !== cur) return
+    localStorage.removeItem(WHATSNEW_KEY)
+    hotfixNotesState.mode = 'whatsnew'
+    hotfixNotesState.versions = notes
+    hotfixNotesState.fromVersion = String(data.fromVersion || '')
+    hotfixNotesState.toVersion = String(data.version || '')
+    hotfixNotesState.versionsBetween = Array.isArray(data.versionsBetween) ? data.versionsBetween.map(String) : []
+    hotfixNotesState.notesUrl = String(data.notesUrl || '')
+    hotfixNotesState.open = true
+  } catch {
+    /* 本地标记损坏时忽略 */
+  }
 }
 
 export async function hotfixMiniApply() {
@@ -409,9 +501,26 @@ export async function hotfixMiniApply() {
   hotfixState.btnDisabled = true
   hotfixState.statusText = '正在下载并应用，完成后自动重启…'
   const r = await api.applyHotfix()
-  const msg = (r.data && r.data.message) || r.message || '完成'
+  const dres = (r && r.data) || {}
+  const msg = dres.message || r.message || '完成'
   hotfixState.statusText = msg
-  if (r.success && r.data && r.data.restarting) {
+  if (r.success) {
+    const nlist = normalizeNotesList(dres.notes).length ? normalizeNotesList(dres.notes) : hotfixState.notes
+    if (nlist.length) {
+      try {
+        localStorage.setItem(WHATSNEW_KEY, JSON.stringify({
+          version: String(dres.version || ver || ''),
+          fromVersion: String(dres.current_version || hotfixState.currentVersion || ''),
+          notes: nlist,
+          versionsBetween: Array.isArray(dres.versions_between) ? dres.versions_between : hotfixState.versionsBetween,
+          notesUrl: String(dres.notes_url || hotfixState.notesUrl || ''),
+        }))
+      } catch {
+        /* localStorage 不可用时忽略 */
+      }
+    }
+  }
+  if (r.success && dres.restarting) {
     setTimeout(() => location.reload(), 12000)
     return
   }

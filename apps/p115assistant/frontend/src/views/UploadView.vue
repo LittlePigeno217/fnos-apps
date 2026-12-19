@@ -1,28 +1,34 @@
 <template>
   <section id="tab-upload" class="pane" :hidden="!active">
     <div class="tab-stack">
-      <div class="page-head">
-        <p class="page-desc">把本地文件按配对上传到网盘，并生成 STRM。</p>
+      <div class="page-head page-head-upload">
+        <div class="page-ident">
+          <div class="page-ident-text">
+            <span class="page-role">上传与配对</span>
+            <p class="page-desc">本地文件按配对上传到网盘</p>
+          </div>
+        </div>
         <span class="grow"></span>
         <button id="uploadFailBadge" class="btn btn-sm btn-danger" :hidden="upload.failCount <= 0" @click="jumpToUploadFailures">
           失败 <b id="uploadFailCount">{{ upload.failCount }}</b> 条
         </button>
       </div>
+
       <div class="seg ui-card upload-head">
         <div class="upload-top">
           <div id="uploadStats" class="stat-grid upload-statbar" :class="{ uploading: upload.active > 0, 'up-flash': upload.flash }" role="status" aria-live="polite">
             <span id="upDot" class="up-dot" :class="{ on: upload.active > 0 }" aria-hidden="true"></span>
-            <span class="up-metric">进行中 <b id="upStatActive" :class="{ 'up-num-tick': uploadTicks.active }">{{ upload.active }}</b></span>
+            <span class="up-metric" :class="{ 'is-on': upload.active > 0 }"><span class="up-metric-label">进行中</span><b id="upStatActive" :class="{ 'up-num-tick': uploadTicks.active }">{{ upload.active }}</b></span>
             <span class="up-sep" aria-hidden="true">·</span>
-            <span id="upMetricPending" class="up-metric">待处理 <b id="upStatPending" :class="{ 'up-num-tick': uploadTicks.pending }">{{ upload.pending }}</b></span>
+            <span id="upMetricPending" class="up-metric"><span class="up-metric-label">待处理</span><b id="upStatPending" :class="{ 'up-num-tick': uploadTicks.pending }">{{ upload.pending }}</b></span>
             <span id="upSepPending" class="up-sep" aria-hidden="true">·</span>
-            <span id="upMetricRisk" class="up-metric" title="失败清单条数；下方「失败 N 项」可逐条重试">风险 <b id="upStatFail">{{ upload.failCount }}</b></span>
+            <span id="upMetricRisk" class="up-metric" :class="{ 'is-bad': upload.failCount > 0 }" title="失败清单条数"><span class="up-metric-label">风险</span><b id="upStatFail">{{ upload.failCount }}</b></span>
             <span class="grow"></span>
             <span id="upStatWatch" class="up-watch muted" :class="{ on: watchState.running }">{{ uploadWatchText }}</span>
           </div>
           <button
             id="uploadMainBtn"
-            class="btn btn-sm upload-main-btn"
+            class="btn upload-main-btn"
             :class="uploadMainBusy ? 'btn-danger' : 'primary'"
             :data-state="uploadMainBusy ? 'busy' : 'idle'"
             :title="uploadMainBusy ? '取消当前上传任务（二次确认）' : '立即扫描并上传全部待处理文件'"
@@ -41,6 +47,7 @@
             <span class="um-label">{{ upload.mainCanceling ? '取消中…' : uploadMainBusy ? '取消任务' : '立即上传全部' }}</span>
           </button>
         </div>
+
         <div id="uploadFailuresBox" class="card card-flush ui-card upload-fails" :hidden="!upload.failVisible">
           <div class="upload-fails-summary">
             <span class="up-fails-title">失败 <span id="upFailCount" class="pill" :class="upload.failCount > 0 ? 'danger' : 'neutral'">{{ upload.failCount }}</span> 项</span>
@@ -76,53 +83,134 @@
             </div>
             <div id="upFailEmpty" class="empty-state empty-no-match" :hidden="upload.failItems.length > 0">
               <div class="empty-title">还没有失败记录</div>
-              <div class="empty-desc">当前上传列表没有失败的条目。</div>
             </div>
           </div>
         </div>
-        <div id="riskBar" class="risk-bar" :hidden="!upload.riskBarVisible" :style="{ color: upload.riskBarColor }">{{ upload.riskBarText }}</div>
+
+        <div id="riskBar" class="risk-bar" :class="{ 'is-danger': upload.riskBarColor === 'var(--danger)' }" :hidden="!upload.riskBarVisible" :style="{ color: upload.riskBarColor }">{{ upload.riskBarText }}</div>
         <ErrorBar host="upload" />
       </div>
-      <div class="seg ui-card upload-tasks">
-        <div id="taskWrap" class="table-wrap" :hidden="!mappingCards.length">
-          <table id="taskTable" class="table upload-task-table">
-            <thead>
-              <tr>
-                <th class="col-name">名称</th>
-                <th class="col-target task-col-target">目标</th>
-                <th class="col-status">状态</th>
-              </tr>
-            </thead>
-            <tbody id="taskList">
-              <tr v-for="m in mappingCards" :key="m._key" class="upload-task-row" :data-lead="mappingStatus(m).lead">
-                <td class="col-name cell-ellipsis" :title="m.name || '未命名配对'">{{ m.name || '未命名配对' }}</td>
-                <td class="col-target task-col-target cell-ellipsis" :title="mappingTargetTitle(m)">{{ (m.source || '未选择') + ' → ' + (m.target_path || '115 根目录') }}</td>
-                <td class="col-status">
-                  <span class="row-badge" :class="mappingStatus(m).cls" :title="mappingStatus(m).title">{{ mappingStatus(m).text }}</span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+
+      <div id="uploadPairs" class="seg ui-card upload-pairs">
+        <div class="section-head">
+          <span class="section-title">上传配对</span>
+          <span class="section-hint">{{ mappingCards.length }} 个</span>
         </div>
-        <div id="taskEmpty" class="empty-state empty-no-data" :hidden="mappingCards.length > 0">
-          <div class="empty-title">还没有配对</div>
-          <div class="empty-desc">有配对后，上传任务会显示在这里。</div>
-        </div>
+        <MappingManager />
       </div>
-      <div id="mappingBrief" class="seg ui-card mapping-brief">
-        <div class="mapping-brief-main">
-          <div class="mapping-brief-title">配对管理</div>
-          <div id="mappingBriefText" class="muted">{{ mappingBriefText }}</div>
+
+      <div id="advUploadExt" class="settings-group ui-card upload-cfg">
+        <header>上传设置</header>
+        <div class="setting-row">
+          <div class="setting-main">
+            <div class="setting-label">附属文件</div>
+            <div class="setting-desc">一起上传字幕、海报等附属文件</div>
+          </div>
+          <div class="setting-control">
+            <label class="switch" title="附属文件">
+              <input id="uploadIncludeSidecars" type="checkbox" :checked="settingsForm.uploadIncludeSidecars" @change="onUploadChange" />
+              <span class="track"></span>
+            </label>
+          </div>
         </div>
-        <button id="mappingJump" class="btn btn-sm" @click="gotoSettingsUpload">去设置页管理配对</button>
+        <div class="setting-row">
+          <div class="setting-main">
+            <div class="setting-label">上传节奏</div>
+            <div class="setting-desc">每传一个文件停多久、每批传几个</div>
+          </div>
+          <div class="setting-control">
+            <select id="upRisk" v-model="settingsForm.upRisk" @change="markDirty('upload')">
+              <option value="conservative">保守（6 秒/个 · 5 个/批）</option>
+              <option value="balanced">平衡（3 秒/个 · 10 个/批）</option>
+              <option value="aggressive">激进（1.5 秒/个 · 20 个/批）</option>
+            </select>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-main">
+            <div class="setting-label">115 访问频率</div>
+            <div class="setting-desc">独立于上传节奏</div>
+          </div>
+          <div class="setting-control">
+            <select id="rateLimit" v-model="settingsForm.rateLimit" @change="markDirty('upload')">
+              <option value="conservative">保守（最慢）</option>
+              <option value="balanced">均衡（推荐）</option>
+              <option value="fast">激进（最快）</option>
+            </select>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-main">
+            <div class="setting-label">身份冲突</div>
+            <div class="setting-desc">重传覆盖可与联动删网盘同开；重传中的文件会等待完成</div>
+          </div>
+          <div class="setting-control">
+            <select id="upConflict" v-model="settingsForm.upConflict" @change="markDirty('upload')">
+              <option value="ask">先询问（挂清单）</option>
+              <option value="adopt">采用远端</option>
+              <option value="reupload">重传覆盖</option>
+            </select>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-main">
+            <div class="setting-label">媒体扩展名</div>
+            <div class="setting-desc">会上传并生成 STRM 的后缀，英文逗号分隔</div>
+          </div>
+          <div class="setting-control setting-control-wide">
+            <input
+              id="mediaExtensions"
+              class="input mono"
+              type="text"
+              placeholder=".mp4,.mkv,.ts,.iso,…"
+              :value="settingsForm.mediaExtensions"
+              :aria-invalid="fieldHints.mediaExtensions ? 'true' : 'false'"
+              @input="settingsForm.mediaExtensions = $event.target.value"
+              @change="markDirty('upload')"
+              @blur="validateField('mediaExtensions', settingsForm.mediaExtensions)"
+              @keydown.enter.prevent="onSaveUpload"
+            />
+            <p class="field-hint" :hidden="!fieldHints.mediaExtensions">{{ fieldHints.mediaExtensions }}</p>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-main">
+            <div class="setting-label">附属文件扩展名</div>
+            <div class="setting-desc">配合「附属文件」开关生效</div>
+          </div>
+          <div class="setting-control setting-control-wide">
+            <input
+              id="sidecarExtensions"
+              class="input mono"
+              type="text"
+              placeholder=".nfo,.jpg,.jpeg,.png,.srt,.ass,…"
+              :value="settingsForm.sidecarExtensions"
+              :aria-invalid="fieldHints.sidecarExtensions ? 'true' : 'false'"
+              @input="settingsForm.sidecarExtensions = $event.target.value"
+              @change="markDirty('upload')"
+              @blur="validateField('sidecarExtensions', settingsForm.sidecarExtensions)"
+              @keydown.enter.prevent="onSaveUpload"
+            />
+            <p class="field-hint" :hidden="!fieldHints.sidecarExtensions">{{ fieldHints.sidecarExtensions }}</p>
+          </div>
+        </div>
+        <div class="setting-row save-row">
+          <span class="grow"></span>
+          <span id="advExtResult" class="muted" :style="{ color: settingsForm.advExtColor }">{{ settingsForm.advExtResult }}</span>
+          <button class="btn" @click="restoreDefaultExtensions">恢复默认</button>
+          <span id="uploadCfgStatus" class="muted" :style="{ color: fieldStatusColor.upload }">{{ areaStatusText('upload') }}</span>
+          <button v-if="hasMappingDraft" id="mappingDiscardBtn" class="btn btn-sm" @click="discardMappingChanges">放弃配对改动</button>
+          <button id="uploadSaveBtn" class="btn" :class="{ primary: isDirty('upload') }" :disabled="saving" :aria-busy="saving ? 'true' : undefined" @click="onSaveUpload">保存上传</button>
+        </div>
       </div>
     </div>
   </section>
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref } from 'vue'
 import ErrorBar from '../components/ErrorBar.vue'
+import MappingManager from '../components/MappingManager.vue'
 import {
   upload,
   uploadTicks,
@@ -136,12 +224,15 @@ import {
   dismissUploadFailure,
   onUploadMainAction,
 } from '../composables/useUpload'
-import { mappingCards, mappingBriefText, mappingTargetTitle, mappingStatus } from '../composables/useMappings'
-import { gotoSettingsUpload } from '../composables/useAppState'
+import { mappingCards, hasMappingDraft, discardMappingChanges } from '../composables/useMappings'
+import { settingsForm, saveUploadCfg, restoreDefaultExtensions } from '../composables/useSettings'
+import { markDirty, isDirty, fieldStatusColor, areaStatusText } from '../composables/useDirty'
+import { fieldHints, validateField } from '../composables/useValidation'
 
 defineProps({ active: { type: Boolean, default: false } })
 
 const acting = ref(false)
+const saving = ref(false)
 
 async function onMainAction() {
   if (acting.value) return
@@ -151,6 +242,21 @@ async function onMainAction() {
   } finally {
     acting.value = false
   }
+}
+
+async function onSaveUpload() {
+  if (saving.value) return
+  saving.value = true
+  try {
+    await saveUploadCfg()
+  } finally {
+    saving.value = false
+  }
+}
+
+function onUploadChange(ev) {
+  settingsForm.uploadIncludeSidecars = ev.target.checked
+  markDirty('upload')
 }
 
 function fmtTime(ts) {

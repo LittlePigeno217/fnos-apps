@@ -1,10 +1,22 @@
 <template>
   <section id="tab-drive" class="pane" :hidden="!active">
     <div class="tab-stack">
-      <div class="page-head"><p class="page-desc">浏览网盘里的文件与目录；删除会进 115 回收站，可找回。</p></div>
+      <div class="page-head page-head-drive">
+        <div class="page-ident">
+          <div class="page-ident-text">
+            <span class="page-role">文件浏览</span>
+            <p class="page-desc">删除进 115 回收站，可找回</p>
+          </div>
+        </div>
+        <span class="grow"></span>
+        <span v-if="drive.tableVisible" class="page-meta">共 <b>{{ drive.items.length }}</b> 项</span>
+      </div>
       <div class="seg seg-nav">
-        <button id="upBtn" class="btn" :disabled="!drive.stack.length" @click="goUp">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9 12 4l8 5"/><path d="M6 8v9a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8"/></svg>
+        <span class="path-ico" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M4 12h6M4 17h9"/><path d="m17 9 3 3-3 3"/></svg>
+        </span>
+        <button id="upBtn" class="btn" aria-label="返回上级" title="返回上级" :disabled="!drive.stack.length" @click="goUp">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9 12 4l8 5"/><path d="M6 8v9a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8"/></svg>
           上级
         </button>
         <div id="crumb" class="drive-path" :class="{ 'is-expanded': drive.crumbExpanded }" :title="crumbTitle" aria-label="当前目录" @click="onCrumbClick">
@@ -38,7 +50,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3h-3zM20 14v.01M20 20h.01M14 20v.01M17 17h3"/></svg>
             扫码登录
           </button>
-          <button class="btn" @click="refreshDrive">
+          <button class="btn" aria-label="刷新目录" title="刷新目录" @click="refreshDrive">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 3v6h-6"/></svg>
             刷新
           </button>

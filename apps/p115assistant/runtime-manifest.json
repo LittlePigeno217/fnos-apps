@@ -1,7 +1,7 @@
 {
   "version": "2.1.0",
-  "commit": "7afc36f",
-  "generated_at": "2026-12-19T05:14:48Z",
+  "commit": "f711928",
+  "generated_at": "2026-12-19T12:06:44Z",
   "files": {
     "server/auto_delete_runs.py": {
       "sha256": "be602ea1fc703ad083cd79291b75bc02ba8fec98c22315e0a71d3f23cd007ccd",
@@ -28,8 +28,8 @@
       "size": 6745
     },
     "server/hotfix.py": {
-      "sha256": "426ebbd708c232ea2df6c6065e6d9292a5a863ffb2cbc3cbe63a5429fc96957a",
-      "size": 23801
+      "sha256": "436780609599000570fe28e7aac886712aba985dbee90d56fb0dc0c672637878",
+      "size": 31010
     },
     "server/intent_ledger.py": {
       "sha256": "13832d4b9a4561ca53b176ad8c46fb02f5c240c8770fe2e49100e921916c6cbb",
@@ -80,12 +80,12 @@
       "size": 5065
     },
     "server/server_common.py": {
-      "sha256": "3a5891700fda34826175bda96bcc0c411774b8a55a5b0e947e219700c17f93ed",
+      "sha256": "888786ac92c40facac799dd411300d3a9152128d4e690fac72ba36955b0804f3",
       "size": 23523
     },
     "server/server_core.py": {
-      "sha256": "9c96e48af4b7406c0d577f628a172a2c4ea9c242d853f4636c4fa9b90aa1800e",
-      "size": 87243
+      "sha256": "e1133f9c8269d177d21381d7e87464f3eb64f074f9e286e0a2613711f26ebc44",
+      "size": 87298
     },
     "server/server_dup.py": {
       "sha256": "d841e18a0d5c09db7d63ab6ecb274213228770e0904f3797cb15837df003beca",
@@ -96,31 +96,31 @@
       "size": 61105
     },
     "server/server_manage.py": {
-      "sha256": "8ea3d1bbd3b58abadf9770a3f46ba5335f689144821e63683ee21c1700abdf12",
-      "size": 91091
+      "sha256": "5208c14599bb47e81fe212cde4c8cc9dde60c3928cbb957d60c74fcdc0ea156d",
+      "size": 91595
     },
     "server/server_misc.py": {
-      "sha256": "d5698ef493adf6b2af4e8e7c2e83961abeaf15cb94e4f5b1e809aea9d0ac8b05",
-      "size": 99442
+      "sha256": "7c2bfca2328923851c2a489e8f5603b5fdec253114d0dc648b80e037bb89a298",
+      "size": 99563
     },
     "server/server_strm_run.py": {
       "sha256": "bd500430f3201c5c3f869eadd1dfaade924266e84f956d70b1d18ae7d20abcd9",
       "size": 134668
     },
     "server/server_strmdelete.py": {
-      "sha256": "6446ec956301c9c6df8a9ca5250037c609bac42e46a6e9ed7248ed5fe58a8681",
-      "size": 106628
+      "sha256": "e68e6ad8671dee16626e649f3611449a868401e69dbc758270fd44af276179ca",
+      "size": 110413
     },
     "server/server_watchers.py": {
-      "sha256": "39fa4aa0b0962cc76e74b888f37335f32c0f24f8ddb373b2331ad97744e5a104",
-      "size": 24125
+      "sha256": "4d022c868ce16ddcdbc15521cc50389097bcc3cdefea3ce17f3058ab0106dfb4",
+      "size": 24379
     },
     "server/shadow.py": {
       "sha256": "f1eeaa5add9fec374e0f10bbe5750edf4f13591904ac56da5a0877aeac3ef3ab",
       "size": 38829
     },
     "server/store.py": {
-      "sha256": "b9e1db71719889fea4ba10e18a81face05a95267597cbe6d15441f46dbc9e742",
+      "sha256": "e10d34e17f48797ea5c904eb461c63547ad1fd513f961b77a6bc0b170a5be27d",
       "size": 20513
     },
     "server/strm_dir_state.py": {
@@ -140,8 +140,68 @@
       "size": 18
     },
     "www/index.html": {
-      "sha256": "315fe4c36a9df13b524fe0e5d2c9f19789af1f12a1b35c76d8d9a5ce343ad434",
-      "size": 427485
+      "sha256": "ad8c7b22087522a53adbbcd852c3c77bdfc783ed40b070ef43084c377759ee9e",
+      "size": 491693
     }
-  }
+  },
+  "notes_schema": 1,
+  "notes_url": "https://github.com/LittlePigeno217/fnos-apps/blob/main/apps/p115assistant/release-notes.json",
+  "notes": [
+    {
+      "version": "2.1.0",
+      "date": "2026-12-19",
+      "title": "全新界面与体验优化",
+      "summary": "界面全新、手机端更顺手，更新前能先看内容。",
+      "items": [
+        {
+          "kind": "new",
+          "text": "应用内更新可先查看更新内容。"
+        },
+        {
+          "kind": "new",
+          "text": "手机端改用底部导航。"
+        },
+        {
+          "kind": "improve",
+          "text": "界面更紧凑，一屏能看更多。"
+        },
+        {
+          "kind": "improve",
+          "text": "手机日志筛选可收起。"
+        },
+        {
+          "kind": "improve",
+          "text": "手机日志搜索与按钮同行。"
+        },
+        {
+          "kind": "fix",
+          "text": "修复监听线程过多导致卡顿。"
+        },
+        {
+          "kind": "fix",
+          "text": "后台扫描更省资源。"
+        },
+        {
+          "kind": "fix",
+          "text": "目录变化才检查，不再持续扫盘。"
+        }
+      ]
+    },
+    {
+      "version": "2.0.7",
+      "date": "2026-12-11",
+      "title": "日志显示修复",
+      "summary": "日志显示更准确了。",
+      "items": [
+        {
+          "kind": "fix",
+          "text": "修复日志偶尔显示为空。"
+        },
+        {
+          "kind": "fix",
+          "text": "升级前的历史记录也能看到。"
+        }
+      ]
+    }
+  ]
 }

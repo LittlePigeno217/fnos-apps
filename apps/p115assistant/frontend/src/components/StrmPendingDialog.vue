@@ -9,7 +9,7 @@
     <div class="dialog dialog-lg" role="dialog" aria-modal="true" aria-labelledby="strmPendingTitle">
       <div class="dialog-head">
         <span id="strmPendingTitle">待处理</span>
-        <span class="grow" style="flex:1"></span>
+        <span class="grow"></span>
         <button class="btn btn-sm" @click="closeStrmPending">关闭</button>
       </div>
       <div id="strmPendingBody" class="dialog-body">
@@ -42,7 +42,7 @@
       </div>
       <div class="dialog-foot">
         <button class="btn btn-sm" :disabled="strmDelete.pendingBusy" @click="strmPendingRetryQueued">重试没删成的</button>
-        <span class="grow" style="flex:1"></span>
+        <span class="grow"></span>
         <button class="btn btn-sm" :disabled="strmDelete.forceBusy" @click="strmPendingForceCleanup">清理多余 STRM</button>
       </div>
     </div>

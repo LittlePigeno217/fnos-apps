@@ -8,7 +8,7 @@
 #   3. 权限修复：覆盖安装后文件属主可能变为 root，统一 chown 到
 #      TRIM_USERNAME，保证应用写权限与访问权限保留（用户 2026-09-17 要求）。
 #   4. 版本记录：写入 VAR_DIR/p115assistant_version + info.log，供
-#      update.js 自更新检测使用；同时清理旧版本缓存文件。
+#      功能版本记录与升级排查使用；同时清理旧版本缓存文件。
 #   5. 全程 info.log 记录，升级失败可追溯。
 set -u
 

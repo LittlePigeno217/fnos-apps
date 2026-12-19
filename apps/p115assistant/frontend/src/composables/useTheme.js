@@ -8,9 +8,9 @@ export const themePref = ref(readThemePref())
 function readThemePref() {
   try {
     const v = localStorage.getItem(THEME_KEY)
-    return THEME_PREFS.indexOf(v) >= 0 ? v : 'system'
+    return THEME_PREFS.indexOf(v) >= 0 ? v : 'light'
   } catch (e) {
-    return 'system'
+    return 'light'
   }
 }
 

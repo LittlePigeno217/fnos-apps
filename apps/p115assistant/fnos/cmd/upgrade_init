@@ -2,8 +2,8 @@
 # 115网盘助手 升级初始化：新版本应用文件写入前执行。
 #
 # 策略参考 hermes-agent v0.21.96 升级脚本（2026-09-17 对齐）：
-#   1. 强杀残留 node 进程并等待完全退出——fnOS 升级前会停服务，但子进程
-#      可能残留，导致新文件解压/权限设置失败（文件句柄占用）。
+#   1. 停止残留的 Python/Node 后端进程并等待完全退出——fnOS 升级前会停服务，但
+#      子进程可能残留，导致新文件解压/权限设置失败（文件句柄占用）。
 #   2. 兜底删除 socket/pid，避免新版本启动时误判旧实例仍在运行。
 #   3. 记录升级前目录状态到 info.log，便于排查升级失败。
 #   4. 数据（TRIM_PKGVAR 下 config/records/secrets）永不删除，由系统保留。
@@ -30,20 +30,31 @@ log_msg "TRIM_USERNAME=${TRIM_USERNAME:-<empty>}"
 log_msg "--- 目录状态 (升级前) ---"
 ls -la "${APP_DIR}" 2>&1 | while IFS= read -r line; do log_msg "  $line"; done
 
-# 强杀残留 node 后端进程（cmd/main 以 node server/main.js 启动）
-pkill -9 -f "node.*p115assistant.*main\.js" 2>/dev/null || true
-pkill -9 -f "node.*/server/main\.js" 2>/dev/null || true
+# 停止残留的 Python 后端进程（cmd/main 以内置 Python 启动 uvicorn）
+# 按本应用 socket 路径匹配，不误伤其他 uvicorn 应用
+pkill -TERM -f "uvicorn main:app.*p115assistant/app.sock" 2>/dev/null || true
+
+# 旧版 Node FPK 的残留进程也要清掉：从 Node 版覆盖升级时，若 PID 文件失效，
+# 旧 node server/main.js 可能仍占着 app.sock，导致新版 Python 后端启动失败。
+# 模式锚定在命令行开头的可执行文件（必须是 node），不会误杀升级脚本自身。
+pkill -TERM -f "^[^ ]*node[^ ]* .*${APP_DIR}/server/main\\.js" 2>/dev/null || true
+pkill -TERM -f "^[^ ]*node[^ ]* .*p115assistant.*main\\.js" 2>/dev/null || true
 
 # 等待进程完全退出（最多 10 秒），避免文件句柄残留导致 fnOS 解压/权限失败
 _wait=0
 while [ "${_wait}" -lt 10 ]; do
-    if ! pgrep -f "node.*p115assistant.*main\.js" >/dev/null 2>&1 \
-       && ! pgrep -f "node.*/server/main\.js" >/dev/null 2>&1; then
+    if ! pgrep -f "uvicorn main:app.*p115assistant/app.sock" >/dev/null 2>&1 \
+       && ! pgrep -f "^[^ ]*node[^ ]* .*${APP_DIR}/server/main\\.js" >/dev/null 2>&1 \
+       && ! pgrep -f "^[^ ]*node[^ ]* .*p115assistant.*main\\.js" >/dev/null 2>&1; then
         break
     fi
     sleep 1
     _wait=$((_wait + 1))
 done
+# 兜底强杀仍存活的旧 Node 进程
+if pgrep -f "^[^ ]*node[^ ]* .*p115assistant.*main\\.js" >/dev/null 2>&1; then
+    pkill -KILL -f "^[^ ]*node[^ ]* .*p115assistant.*main\\.js" 2>/dev/null || true
+fi
 log_msg "进程清理完成 (等待 ${_wait}s)"
 
 # 兜底删除残留 socket/pid

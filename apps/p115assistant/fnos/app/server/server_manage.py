@@ -244,6 +244,17 @@ class ManageMixin:
     上传扫描执行、上传冲突处理、热更新 / 签到入口、STRM 配对与状态管理。
     """
 
+    def _setUploadProgress(self, index, total, name):
+        """记录当前上传进度（供顶栏任务胶囊展示），异常一律忽略不影响上传。"""
+        try:
+            self._uploadWorker.setProgress({
+                "index": int(index),
+                "total": int(total),
+                "name": str(name or ""),
+            })
+        except Exception:
+            pass
+
     async def _runUploadMapping(self, mapping, config=None, requestedPath=""):
         config = config or self.store.getConfig()
         source, sourceErr = self._authorizedLocalPath(_jget(mapping, "source"))
@@ -340,7 +351,7 @@ class ManageMixin:
             profile = self._riskProfileConfig()
             batchCount = 0
             abortedByRisk = False  # P0-1：本轮是否被「风控冷却」中止（区别于正常扫完）
-            for filePath in filesToUpload:
+            for fileIdx, filePath in enumerate(filesToUpload, 1):
                 if self._uploadWorker.cancelled():
                     break
                 if self._riskLimited():
@@ -606,6 +617,7 @@ class ManageMixin:
                                 if _truthy(parked_slot) else ""
                             ),
                         })
+                    self._setUploadProgress(fileIdx, len(filesToUpload), localName)
                     try:
                         result = await client.uploadFile(parentDir, filePath)
                     except Exception as uploadErr:

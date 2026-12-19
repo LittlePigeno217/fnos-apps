@@ -1,26 +1,45 @@
 <template>
   <section id="tab-signin" class="pane" :hidden="!active">
     <div class="tab-stack">
-      <div class="page-head"><p class="page-desc">每天自动签到，也可以手动补一次。</p></div>
-      <div class="seg ui-card signin-status">
+      <div class="page-head page-head-signin">
+        <div class="page-ident">
+          <div class="page-ident-text">
+            <span class="page-role">每日签到</span>
+            <p class="page-desc">自动签到，也可手动补签</p>
+          </div>
+        </div>
+      </div>
+      <div class="seg ui-card signin-status" :class="signin.todayCls === 'ok' ? 'is-done' : 'is-todo'">
         <div class="signin-status-head">
-          <div class="signin-status-title">今日签到</div>
-          <span id="signinTodayState" class="pill" :class="signin.todayCls">{{ signin.todayText }}</span>
-          <span id="signinRange" class="pill info">{{ signin.range }}</span>
+          <div class="signin-today">
+            <div class="signin-status-title">今日签到</div>
+            <div class="signin-today-main">
+              <span class="signin-state-mark" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></svg>
+              </span>
+              <span id="signinTodayState" class="signin-state-text" :class="'st-' + signin.todayCls">{{ signin.todayText }}</span>
+            </div>
+            <div class="signin-date-line">
+              <span class="signin-date">{{ todayDate }}</span>
+              <span id="signinRange" class="pill info">{{ signin.range }}</span>
+            </div>
+          </div>
           <span class="grow"></span>
-          <button
-            id="signinCfgToggle"
-            class="btn signin-cfg-toggle"
-            type="button"
-            :aria-expanded="String(signin.cfgOpen)"
-            @click="toggleSigninCfg"
-          >
-            <span class="signin-cfg-label-full">自动签到设置</span><span class="signin-cfg-label-short">设置</span>
-          </button>
-          <button id="signinNowBtn" class="btn primary" :disabled="signin.checking" :aria-busy="signin.checking ? 'true' : undefined" @click="checkinNow">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></svg>
-            立即签到
-          </button>
+          <div class="signin-actions">
+            <button
+              id="signinCfgToggle"
+              class="btn signin-cfg-toggle"
+              type="button"
+              :aria-expanded="String(signin.cfgOpen)"
+              @click="toggleSigninCfg"
+            >
+              <span class="signin-cfg-label-full">签到设置</span><span class="signin-cfg-label-short">设置</span>
+            </button>
+            <button id="signinNowBtn" class="btn primary" :disabled="signin.checking" :aria-busy="signin.checking ? 'true' : undefined" @click="checkinNow">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg>
+              立即签到
+            </button>
+          </div>
         </div>
         <div id="signinStats" class="toolbar signin-meta">
           <span>最近签到 <b id="signinLastAt">{{ signin.lastAt }}</b></span>
@@ -29,7 +48,10 @@
         </div>
         <div id="signinCfg" class="signin-cfg" :hidden="!signin.cfgOpen">
           <label class="signin-enable">
-            <input id="checkinEnabled" type="checkbox" :checked="signinEnabled" @change="onCfgChange" />
+            <span class="switch">
+              <input id="checkinEnabled" type="checkbox" :checked="signinEnabled" @change="onCfgChange" />
+              <span class="track"></span>
+            </span>
             <span class="muted">每日自动签到</span>
           </label>
           <input
@@ -72,7 +94,7 @@
         </div>
         <div id="signinHistEmpty" class="empty-state empty-no-data" :hidden="signin.historyVisible">
           <div class="empty-title">还没有签到记录</div>
-          <div class="empty-desc">完成一次签到后，这里会显示最近记录。</div>
+          <div class="empty-desc">签到后显示最近记录</div>
         </div>
       </div>
     </div>
@@ -94,6 +116,10 @@ import { fieldHints, validateField } from '../composables/useValidation'
 import { markDirty, isDirty, fieldStatusColor, areaStatusText } from '../composables/useDirty'
 
 defineProps({ active: { type: Boolean, default: false } })
+
+const now = new Date()
+const WEEK = ['日', '一', '二', '三', '四', '五', '六']
+const todayDate = `${now.getFullYear()} 年 ${now.getMonth() + 1} 月 ${now.getDate()} 日 · 周${WEEK[now.getDay()]}`
 
 const saving = ref(false)
 

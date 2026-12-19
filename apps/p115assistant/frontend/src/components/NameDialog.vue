@@ -9,18 +9,17 @@
     >
       <h3 id="nameDialogTitle">{{ nameDialog.title }}</h3>
       <p id="nameDialogDesc" class="ui-dialog-desc">{{ nameDialog.desc }}</p>
-      <label id="nameDialogLabel" class="muted" for="nameDialogInput" style="font-size:12px">{{ nameDialog.label }}</label>
+      <label id="nameDialogLabel" class="muted dialog-field-label" for="nameDialogInput">{{ nameDialog.label }}</label>
       <input
         id="nameDialogInput"
         :value="nameDialog.value"
-        class="input"
-        style="width:100%;margin-top:var(--sp-2)"
+        class="input dialog-input"
         autocomplete="off"
         maxlength="200"
         @input="nameDialog.value = $event.target.value"
         @keydown.enter.prevent="submit"
       />
-      <p id="nameDialogHint" class="err" :hidden="!nameDialog.hint">{{ nameDialog.hint }}</p>
+      <p id="nameDialogHint" class="err dialog-hint" :hidden="!nameDialog.hint">{{ nameDialog.hint }}</p>
       <div class="ui-dialog-actions">
         <button id="nameDialogCancel" class="btn" @click="closeNameDialog(null)">取消</button>
         <button id="nameDialogOk" class="btn primary" @click="submit">{{ nameDialog.okText }}</button>

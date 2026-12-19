@@ -51,7 +51,7 @@ STRM 同目录（开关「复制字幕和海报」，配置项 `strm_copy_sideca
 | 版本 | 位置 | 含义 |
 |---|---|---|
 | **功能版本** | `apps/p115assistant/VERSION`（单一事实源）→ 同步到 `runtime-manifest.json` 与 `server/version.py` | 应用内功能热更新版本；设置页「关于」组的版本徽标与「检查功能更新」按钮使用 |
-| **FPK 版本** | `fnos/manifest` `version` → 构建注入 `config/bootstrap/p115assistant-version.env` | 安装包版本；当前 `1.0.1`。发布模型=纯热更，不走 fpk 升级（FPK 版本不随功能热更递增） |
+| **FPK 版本** | `fnos/manifest` `version` → 构建注入 `config/bootstrap/p115assistant-version.env` | 安装包版本；固定 `1.0.0`（Python 版新基线，旧版需卸载保留数据后重装）。发布模型=纯热更，不走 fpk 升级（FPK 版本不随功能热更递增） |
 
 **规则**：日常功能开发只升功能版本（改代码 → 生成清单 → 推送 → NAS `apply_hotfix`），无需频繁发 fpk；FPK 版本在纯热更模型下保持 `1.0.1`，若未来启用 fpk 升级通道按官方语义随发布递增。
 

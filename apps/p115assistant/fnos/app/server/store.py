@@ -47,7 +47,7 @@ DEFAULT_CONFIG = {
     "cleanup_after_hotfix": True,
     "redirect_allow_v1": False,
     "strm_reverse_delete": False,
-    "strm_delete_poll_seconds": 10,
+    "strm_delete_poll_seconds": 60,
     "strm_intent_retention_days": 90,
     "strm_shadow_ledger": True,
     "strm_shadow_interval_seconds": 3600,

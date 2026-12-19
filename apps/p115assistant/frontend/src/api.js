@@ -120,7 +120,7 @@ export const errorBars = reactive({})
 const HOST_TAB = {
   upload: 'upload',
   signin: 'signin',
-  strm: 'settings',
+  strm: 'link',
   settings: 'settings',
   dup: 'dup',
 }

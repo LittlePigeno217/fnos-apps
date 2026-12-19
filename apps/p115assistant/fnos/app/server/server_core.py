@@ -380,13 +380,13 @@ class CoreMixin:
         # 用户要自动删必须自己再开一次（迁移只做一次，写标记后不再改配置）。
         # 原 JS 为 setImmediate，这里按约定构造期同步执行；每段独立 try/except。
         try:
-            # 三个值固定不再暴露：轮询 10 秒、记录留 90 天、重传记录恒开
+            # 三个值固定不再暴露：轮询 60 秒、记录留 90 天、重传记录恒开
             cfgFixed = store.getConfig() or {}
             poll_sec = _number_js(cfgFixed.get("strm_delete_poll_seconds"))
             retention_days = _number_js(cfgFixed.get("strm_intent_retention_days"))
-            if poll_sec != 10 or retention_days != 90:
+            if poll_sec != 60 or retention_days != 90:
                 store.updateConfig({
-                    "strm_delete_poll_seconds": 10,
+                    "strm_delete_poll_seconds": 60,
                     "strm_intent_retention_days": 90,
                 })
         except Exception:
@@ -779,7 +779,7 @@ class CoreMixin:
             # 固定值仍要纠正落库（它们不该停在历史值），但不认识的键一律不认。
             try:
                 self.store.updateConfig({
-                    "strm_delete_poll_seconds": 10,
+                    "strm_delete_poll_seconds": 60,
                     "strm_intent_retention_days": 90,
                 })
             except Exception:
@@ -807,7 +807,7 @@ class CoreMixin:
                 if port < 1 or port > 65535:
                     return error("播放代理端口必须为 1-65535 的整数")
             updates["relay_port"] = port
-        # STRM 反向删除检查间隔：留空恢复默认 10 秒；只接受 5-300 的整数。
+        # STRM 反向删除检查间隔：留空恢复默认 60 秒；只接受 5-300 的整数。
         if "strm_delete_poll_seconds" in updates:
             raw = _js_str(updates.get("strm_delete_poll_seconds")).strip()
             seconds = STRM_DELETE_DEFAULT_SECONDS
@@ -1781,6 +1781,7 @@ class CoreMixin:
         return ok({
             "active": self._uploadWorker.active(),
             "pending": self._uploadWorker.pending(),
+            "progress": self._uploadWorker.progress(),
             "risk": self._riskStatus(),
             # P1：脏集合与目录状态（只读，界面可显示「待续传」条数）
             "dirty": self._uploadDirty.stats(),

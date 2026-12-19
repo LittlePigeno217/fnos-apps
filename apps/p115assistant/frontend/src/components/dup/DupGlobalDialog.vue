@@ -4,12 +4,12 @@
       <div class="dup-global-top">
         <h3 id="dupGlobalTitle">批量处理（全局）</h3>
         <p id="dupGlobalSummary" class="ui-dialog-desc">{{ dupGlobalSummary }}</p>
-        <p id="dupGlobalDanger" class="err" :hidden="!dupGlobalDanger" style="font-size:12px;margin:0">{{ dupGlobalDanger }}</p>
+        <p id="dupGlobalDanger" class="err dup-global-danger" :hidden="!dupGlobalDanger">{{ dupGlobalDanger }}</p>
         <div class="dup-global-tools">
           <button class="btn btn-sm" type="button" @click="dupGlobalSelectAll(true)">全选</button>
           <button class="btn btn-sm" type="button" @click="dupGlobalSelectAll(false)">全不选</button>
           <button class="btn btn-sm" type="button" @click="dupGlobalSelectClear">只选建议明确的组</button>
-          <span class="muted" style="font-size:12px">筛选</span>
+          <span class="muted dup-global-filter-label">筛选</span>
           <button class="btn btn-sm" :class="{ primary: dupGlobal.filter === 'all' }" type="button" @click="dupGlobalSetFilter('all')">全部</button>
           <button class="btn btn-sm" :class="{ primary: dupGlobal.filter === 'manual' }" type="button" @click="dupGlobalSetFilter('manual')">只看需人工判断</button>
           <button class="btn btn-sm" :class="{ primary: dupGlobal.filter === 'clear' }" type="button" @click="dupGlobalSetFilter('clear')">只看建议明确</button>
@@ -23,7 +23,7 @@
         </div>
       </div>
       <div id="dupGlobalRows" class="dup-dialog-list dup-body">
-        <p v-if="dupGlobal.resultLines" class="muted" style="padding:var(--sp-2) 0">{{ dupGlobal.resultLines.join('\n') }}</p>
+        <p v-if="dupGlobal.resultLines" class="muted dup-result-lines">{{ dupGlobal.resultLines.join('\n') }}</p>
         <p v-else-if="!dupGlobalRows.length" class="empty-state">没有匹配的组（当前筛选条件）</p>
         <template v-else>
           <div
@@ -51,16 +51,15 @@
               <span v-if="row.cloud" class="muted">网盘 {{ row.cloud }}</span>
               <span v-if="row.over" class="err">超出上限</span>
             </div>
-            <div v-if="row.open" class="dup-dialog-list" style="max-height:40vh">
+            <div v-if="row.open" class="dup-dialog-list dup-global-items">
               <div
                 v-for="item in row.items"
                 :key="item.path"
-                class="dup-member dup-file-row"
-                style="padding-left:18px;flex-wrap:wrap"
+                class="dup-member dup-file-row dup-global-item"
               >
                 <span class="dup-path" :title="item.path">{{ (item.isKeep ? '✓ ' : '✕ ') + item.path }}</span>
                 <span class="muted dup-file-size">{{ item.size + (item.tag ? ' · ' + item.tag : '') }}</span>
-                <span class="muted" style="font-size:12px">{{ item.reason }}</span>
+                <span class="muted dup-global-reason">{{ item.reason }}</span>
                 <button
                   v-if="!item.isKeep"
                   class="btn btn-sm"
@@ -96,18 +95,17 @@
             />
             本地和网盘都删（联动删网盘）
           </label>
-          <p id="dupGlobalCloudNote" class="muted" :hidden="dupGlobal.reverseOn" style="font-size:12px">当前未开启联动删网盘，无法连带删除网盘</p>
+          <p id="dupGlobalCloudNote" class="muted" :hidden="dupGlobal.reverseOn">当前未开启联动删网盘，无法连带删除网盘</p>
         </div>
-        <label class="muted" for="dupGlobalPhrase" style="font-size:12px">请输入「确认删除」以继续</label>
+        <label class="muted dialog-field-label" for="dupGlobalPhrase">请输入「确认删除」以继续</label>
         <input
           id="dupGlobalPhrase"
-          class="input"
-          style="width:100%;margin-top:var(--sp-2)"
+          class="input dialog-input"
           autocomplete="off"
           :value="dupGlobal.phrase"
           @input="onPhraseInput"
         />
-        <p id="dupGlobalHint" class="err" :hidden="!globalHint">{{ globalHint }}</p>
+        <p id="dupGlobalHint" class="err dialog-hint" :hidden="!globalHint">{{ globalHint }}</p>
         <div class="ui-dialog-actions">
           <button id="dupGlobalCancel" class="btn" @click="closeDupGlobalDialog">取消</button>
           <button id="dupGlobalOk" class="btn btn-danger" :disabled="dupGlobal.busy || (!dupGlobal.resultLines && !!dupGlobalValidateMsg)" @click="dupGlobalExecute">删除</button>

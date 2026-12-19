@@ -502,6 +502,13 @@ class UploadWorker:
         self._queue = []
         self._running = False
         self._cancelRequested = False
+        self._progress = None
+
+    def setProgress(self, progress=None):
+        self._progress = progress if isinstance(progress, dict) else None
+
+    def progress(self):
+        return dict(self._progress) if isinstance(self._progress, dict) else None
 
     def _schedule_drain(self):
         """在可用事件循环上调度 _drain（无循环时退回后台线程）。"""

@@ -227,10 +227,6 @@ export async function refreshWatchStatus() {
     upload.riskBarVisible = true
     upload.riskBarColor = 'var(--danger)'
     upload.riskBarText = `🛡️ 风控暂停：${rk.message || '115 访问上限'}，剩余约 ${min} 分钟恢复（${rk.profile_name} 档）`
-  } else if (rk.profile_name && rk.profile_name !== 'conservative') {
-    upload.riskBarVisible = true
-    upload.riskBarColor = 'var(--muted,#8a919c)'
-    upload.riskBarText = `风控策略：${rk.profile_name}（${Math.round(((rk.profile && rk.profile.fileIntervalMs) || 6000) / 1000)}s/个 · ${(rk.profile && rk.profile.batchSize) || 5} 个/批）`
   } else {
     upload.riskBarVisible = false
     upload.riskBarText = ''

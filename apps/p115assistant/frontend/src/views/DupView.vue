@@ -2,22 +2,24 @@
   <section id="tab-dup" class="pane" :hidden="!active">
     <div class="tab-stack dup-list-stack">
       <div class="page-head dup-head">
-        <p class="page-desc">找出重复的 STRM，按组处理。</p>
-        <span class="grow"></span>
-        <button
-          id="dupScanBtn"
-          class="btn primary"
-          :disabled="dup.scanBusy"
-          :aria-busy="dup.scanBusy ? 'true' : undefined"
-          @click="runDupScan"
-        >开始扫描</button>
-        <button id="dupGlobalBtn" class="btn" :disabled="dupGlobalDisabled" @click="openDupGlobalDialog">批量处理</button>
-        <details id="dupMore" class="fold">
-          <summary>维护</summary>
-          <div class="page-more-items">
-            <button id="dupClearHistoryBtn" class="btn btn-sm" :disabled="dup.clearHistoryBusy" @click="clearDupHistory">清空查重历史</button>
+        <div class="page-ident">
+          <div class="page-ident-text">
+            <span class="page-role">重复扫描</span>
+            <p class="page-desc">查找重复 STRM 并按组清理</p>
           </div>
-        </details>
+        </div>
+        <span class="grow"></span>
+        <div class="page-actions dup-head-actions">
+          <button
+            id="dupScanBtn"
+            class="btn primary"
+            :disabled="dup.scanBusy"
+            :aria-busy="dup.scanBusy ? 'true' : undefined"
+            @click="runDupScan"
+          >开始扫描</button>
+          <button id="dupClearHistoryBtn" class="btn" :disabled="dup.clearHistoryBusy" @click="clearDupHistory">清空查重历史</button>
+          <button id="dupGlobalBtn" class="btn" :disabled="dupGlobalDisabled" @click="openDupGlobalDialog">批量处理</button>
+        </div>
         <ErrorBar host="dup" />
       </div>
       <details
@@ -44,9 +46,9 @@
         @toggle="onSuppressToggle"
       >
         <summary><span id="dupSuppressNote">{{ dupSuppressNote }}</span> <span class="dup-orphans-toggle">查看</span></summary>
-        <p id="dupSuppressIntro" class="muted" style="margin:var(--sp-2) 0 0 0;font-size:12px">这里是被删除过的 STRM 记录：有它在，同步时不会再把这些文件生成回来，也不会再出现在查重提示里。移除记录不会删除网盘文件。</p>
-        <div id="dupSuppressTools" class="field-row" style="margin-top:var(--sp-2);gap:var(--sp-2);align-items:center">
-          <span class="search-input" style="flex:1 1 220px;min-width:0">
+        <p id="dupSuppressIntro" class="muted dup-suppress-intro">已删除的 STRM 记录：同步时不会重新生成；移除不会删除网盘文件。</p>
+        <div id="dupSuppressTools" class="field-row dup-suppress-tools">
+          <span class="search-input dup-suppress-search">
             <svg class="search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
             <input
               id="dupSuppressSearch"
@@ -57,7 +59,7 @@
             />
             <button type="button" class="search-clear" :hidden="!dup.suppressQuery.trim()" aria-label="清除搜索" @click="dup.suppressQuery = ''">×</button>
           </span>
-          <span id="dupSuppressCount" class="muted" style="font-size:12px">{{ dupSuppressFiltered.countText }}</span>
+          <span id="dupSuppressCount" class="muted dup-suppress-count">{{ dupSuppressFiltered.countText }}</span>
           <span class="grow"></span>
           <button
             id="dupSuppressClearBtn"
@@ -67,15 +69,15 @@
             @click="clearDupSuppress"
           >清空</button>
         </div>
-        <ul id="dupSuppressList" style="margin:var(--sp-2) 0 0 0;padding:0;list-style:none">
-          <li v-if="dup.suppressError" class="err" style="padding:var(--sp-1) 0">{{ dup.suppressError }}</li>
-          <li v-else-if="!dupSuppressFiltered.all.length" class="muted" style="padding:var(--sp-1) 0">暂无排除记录</li>
-          <li v-else-if="!dupSuppressFiltered.shown.length" class="muted" style="padding:var(--sp-1) 0">没有符合条件的记录</li>
+        <ul id="dupSuppressList" class="dup-suppress-list">
+          <li v-if="dup.suppressError" class="err dup-suppress-item">{{ dup.suppressError }}</li>
+          <li v-else-if="!dupSuppressFiltered.all.length" class="muted dup-suppress-item">暂无排除记录</li>
+          <li v-else-if="!dupSuppressFiltered.shown.length" class="muted dup-suppress-item">没有符合条件的记录</li>
           <template v-else>
             <li
               v-for="it in dupSuppressFiltered.shown"
               :key="it.path"
-              class="dup-member dup-file-row"
+              class="dup-member dup-file-row dup-suppress-row"
               :data-suppress-path="it.path"
             >
               <span class="dup-path" :title="it.path">{{ dupSuppressShortPath(it.path) }}</span>
@@ -88,7 +90,25 @@
           </template>
         </ul>
       </details>
+      <div v-if="dup.report && dup.report.schemaVersion === 2" class="dup-summary">
+        <div class="dup-sum-item">
+          <span class="dup-sum-num">{{ Number(dup.report.scannedFiles) || 0 }}</span>
+          <span class="dup-sum-label">已扫描文件</span>
+        </div>
+        <div class="dup-sum-item">
+          <span class="dup-sum-num">{{ dupGroups.length }}</span>
+          <span class="dup-sum-label">重复组</span>
+        </div>
+        <div class="dup-sum-item">
+          <span class="dup-sum-num">{{ dupRecentRows.length }}</span>
+          <span class="dup-sum-label">已处理文件</span>
+        </div>
+      </div>
       <div class="seg ui-card seg-flat dup-list">
+        <div class="section-head dup-list-head">
+          <span class="section-title">扫描结果</span>
+          <span v-if="dup.report && dup.report.schemaVersion === 2" class="section-hint">{{ dupGroups.length }} 组重复</span>
+        </div>
         <div id="dupGroups" class="dup-body">
           <template v-if="dup.scanning && !dup.report">
             <div v-for="n in 6" :key="n" class="skeleton skeleton-line"></div>
@@ -110,9 +130,9 @@
                 <span class="dup-metric">{{ dupGroupMetric(g) }}<small v-if="removedCount(g) > 0" class="dup-deleted-count">已删 {{ removedCount(g) }}</small></span>
               </button>
             </template>
-            <p v-else class="empty-state">没有发现重复的 STRM（共检查 {{ Number(dup.report.scannedFiles) || 0 }} 个）</p>
+            <p v-else class="empty-state">没有发现重复 STRM（共检查 {{ Number(dup.report.scannedFiles) || 0 }} 个）</p>
           </template>
-          <p v-else class="empty-state">还没有查重结果。点「开始扫描」查找重复的 STRM。</p>
+          <p v-else class="empty-state">点「开始扫描」查找重复 STRM</p>
         </div>
       </div>
       <div id="dupRecent" class="dup-recent" aria-live="polite">
@@ -138,7 +158,7 @@
               <span class="muted">{{ it.when }}</span>
             </div>
           </template>
-          <p v-else class="empty-state">当前没有正在处理的文件。</p>
+          <p v-else class="empty-state">当前没有正在处理的文件</p>
         </div>
         <div id="dupQueueNote" class="dup-queue-note" :hidden="!dupQueueView.noteVisible">{{ dupQueueView.note }}</div>
         <div id="dupAuditList" class="dup-queue-history">

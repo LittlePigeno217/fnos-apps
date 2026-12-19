@@ -3,12 +3,12 @@
     <div class="qr-card ui-dialog dup-batch-dialog" role="dialog" aria-modal="true" aria-labelledby="dupBatchTitle">
       <h3 id="dupBatchTitle">批量整理</h3>
       <p id="dupBatchMetric" class="ui-dialog-desc">{{ dupBatchMetric }}</p>
-      <label class="muted" for="dupBatchStrategy" style="font-size:12px">保留策略</label>
+      <label class="muted dialog-field-label" for="dupBatchStrategy">保留策略</label>
       <select id="dupBatchStrategy" class="input" :value="dupBatch.strategy" @change="onStrategyChange">
         <option v-for="it in dupBatchStrategies" :key="it[0]" :value="it[0]">{{ it[1] }}</option>
       </select>
       <div id="dupBatchRows" class="dup-dialog-list">
-        <p v-if="dupBatch.resultLines" class="muted" style="padding:var(--sp-2) 0">{{ dupBatch.resultLines.join('\n') }}</p>
+        <p v-if="dupBatch.resultLines" class="muted dup-result-lines">{{ dupBatch.resultLines.join('\n') }}</p>
         <template v-else>
           <label v-for="row in dupBatchRows" :key="row.path" class="dup-member dup-file-row">
             <input
@@ -20,7 +20,7 @@
             <span class="dup-path" :title="row.path">{{ row.path }}</span>
             <span class="muted dup-file-size">{{ row.size }}</span>
             <span class="muted">{{ row.variant }}</span>
-            <span class="muted" style="font-size:12px">{{ row.reason }}</span>
+            <span class="muted dup-batch-reason">{{ row.reason }}</span>
           </label>
         </template>
       </div>
@@ -46,18 +46,17 @@
           />
           本地和网盘都删（联动删网盘）
         </label>
-        <p id="dupBatchCloudNote" class="muted" :hidden="dupBatch.reverseOn" style="font-size:12px">当前未开启联动删网盘，无法连带删除网盘</p>
+        <p id="dupBatchCloudNote" class="muted" :hidden="dupBatch.reverseOn">当前未开启联动删网盘，无法连带删除网盘</p>
       </div>
-      <label class="muted" for="dupBatchPhrase" style="font-size:12px">请输入「确认删除」以继续</label>
+      <label class="muted dialog-field-label" for="dupBatchPhrase">请输入「确认删除」以继续</label>
       <input
         id="dupBatchPhrase"
-        class="input"
-        style="width:100%;margin-top:var(--sp-2)"
+        class="input dialog-input"
         autocomplete="off"
         :value="dupBatch.phrase"
         @input="onPhraseInput"
       />
-      <p id="dupBatchHint" class="err" :hidden="!batchHint">{{ batchHint }}</p>
+      <p id="dupBatchHint" class="err dialog-hint" :hidden="!batchHint">{{ batchHint }}</p>
       <div class="ui-dialog-actions">
         <button id="dupBatchCancel" class="btn" @click="closeDupBatchDialog">取消</button>
         <button id="dupBatchOk" class="btn btn-danger" :disabled="dupBatch.busy || !!dupBatchValidateMsg" @click="onExecute">删除</button>

@@ -32,7 +32,7 @@ fnos-apps/
 │   ├── VERSION             # 功能版本单一事实源（--bump 递增）
 │   ├── runtime-manifest.json # 热更清单（gen_runtime_manifest.py 生成，不手工改）
 │   └── fnos/
-│       ├── manifest        # appname/display_name/version(=FPK 版本，取 manifest 实值：p115assistant/checkin 1.0.1、teaching 1.0.0；纯热更模型稳定不递增，见下)/...
+│       ├── manifest        # appname/display_name/version(=FPK 版本，取 manifest 实值：p115assistant 1.0.0、checkin 1.0.1、teaching 1.0.0；纯热更模型稳定不递增，见下)/...
 │       ├── app/server/     # 后端运行时（打包进 app.tgz → server/）
 │       ├── app/ui/         # 前端运行时（打包进 app.tgz → www/）
 │       ├── ui/             # 桌面入口配置（config + images）
@@ -64,7 +64,7 @@ fnos-apps/
 
 | 版本 | 位置 | 语义 | 变化时机 |
 |---|---|---|---|
-| FPK 版本 | `fnos/manifest` `version` | fnOS 安装/升级包版本 | `p115assistant`/`checkin` 为 1.0.1；`teaching` 固定 1.0.0；发布模型=纯热更（不走 fpk 升级）。若未来启用 fpk 升级通道，按官方语义随发布递增（勿降级） |
+| FPK 版本 | `fnos/manifest` `version` | fnOS 安装/升级包版本 | `p115assistant` 固定 1.0.0（Python 版新基线，旧版需卸载保留数据后重装）；`checkin` 为 1.0.1；`teaching` 固定 1.0.0；发布模型=纯热更（不走 fpk 升级）。若未来启用 fpk 升级通道，按官方语义随发布递增（勿降级） |
 | 功能版本 | `apps/<app>/VERSION` + 热更清单 `version` | 应用「关于」页显示的功能版本 | **每次功能热更发布递增** |
 
 - 版本号不接受 `.10+` 段：`gen_runtime_manifest.py` 直接拒绝 patch ≥10；超标时应进位到

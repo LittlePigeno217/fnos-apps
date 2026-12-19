@@ -1,22 +1,21 @@
 <template>
   <div id="targetOverlay" class="qr-overlay" :hidden="!targetPicker.visible" @keydown="onKeydown">
-    <div class="qr-card" role="dialog" aria-modal="true" aria-label="选择 115 目录" style="text-align:left">
+    <div class="qr-card picker-dialog" role="dialog" aria-modal="true" aria-label="选择 115 目录">
       <button class="qr-close" aria-label="关闭" @click="closeTargetPicker">✕</button>
-      <h3 style="text-align:center">选择 115 目录</h3>
-      <div class="termline" style="margin:0 0 10px">
+      <h3 class="picker-title">选择 115 目录</h3>
+      <div class="termline picker-crumb">
         <span class="term-prompt">❯</span>
         <span id="targetCrumb" class="term-path">{{ targetPicker.crumb }}</span>
-        <span class="grow" style="flex:1"></span>
+        <span class="grow"></span>
         <button id="targetUpBtn" class="btn btn-sm" :disabled="targetPicker.upDisabled" @click="targetGoUp">上级</button>
       </div>
-      <div class="table-wrap" style="max-height:280px;overflow-y:auto">
+      <div class="picker-list">
         <table id="targetTable" :hidden="!targetPicker.tableVisible">
           <thead><tr><th>目录</th></tr></thead>
           <tbody>
             <tr
               v-for="it in targetPicker.items"
               :key="String(it.cid)"
-              style="cursor:pointer"
               tabindex="0"
               role="button"
               @click="targetDirClick(it)"
@@ -32,9 +31,9 @@
         </table>
       </div>
       <p id="targetEmpty" class="empty-state" :hidden="!targetPicker.emptyVisible">{{ targetPicker.emptyText }}</p>
-      <div class="qr-foot" style="justify-content:space-between">
+      <div class="picker-foot">
         <span id="targetSel" class="muted">{{ targetPicker.selText }}</span>
-        <span style="display:flex;gap:var(--sp-2)">
+        <span class="picker-foot-actions">
           <button class="btn" @click="closeTargetPicker">取消</button>
           <button id="targetConfirmBtn" class="btn primary" :disabled="targetPicker.confirmDisabled" @click="targetConfirm">确定选择</button>
         </span>

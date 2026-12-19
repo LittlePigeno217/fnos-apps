@@ -35,11 +35,11 @@ def _mk_server(patch=None):
     return d, s, srv
 
 
-class SharedDirPollerTests(unittest.TestCase):
-    """P0-1：共享单线程轮询替代每目录一线程。"""
+class RootEventWatcherTests(unittest.TestCase):
+    """单线程递归监听根目录，无变化不扫目录。"""
 
     def _watcher(self, n_dirs=0):
-        d = tempfile.mkdtemp(prefix="p115-poll-")
+        d = tempfile.mkdtemp(prefix="p115-event-")
         out = os.path.join(d, "out")
         os.makedirs(out)
         for i in range(n_dirs):
@@ -55,39 +55,38 @@ class SharedDirPollerTests(unittest.TestCase):
         srv._appendHistory = lambda *a, **k: None
         return d, out, srv, srv._strmDeleteWatcher
 
-    def test_single_poller_thread_for_many_dirs(self):
+    def test_single_watcher_thread_for_many_dirs(self):
         d, out, srv, w = self._watcher(n_dirs=60)
         before = len(threading.enumerate())
         w._running = True
         w.syncWatchTargets()
-        # 61 个目录（out + 60 子目录）只应新增一个 strm-watch-poller 线程
-        pollers = [t for t in threading.enumerate() if t.name == "strm-watch-poller"]
-        self.assertEqual(len(pollers), 1)
+        threads = [t for t in threading.enumerate() if t.name == "strm-event-watch"]
+        self.assertEqual(len(threads), 1)
         self.assertLessEqual(len(threading.enumerate()) - before, 2)
-        self.assertEqual(len(w._watchTargets), 61)
-        self.assertTrue(all(v.get("ok") is True and v.get("watcher") is not None
-                            for v in w._watchTargets.values()))
+        # 只监听最小根目录集合，不再给 60 个子目录各开一个 watcher
+        self.assertEqual(list(w._watchTargets), [out])
+        self.assertEqual(w._poller.active_count(), 1)
         try:
             w.stop()
         finally:
-            self.assertFalse(any(t.name == "strm-watch-poller" for t in threading.enumerate()))
+            self.assertFalse(any(t.name == "strm-event-watch" for t in threading.enumerate()))
 
-    def test_shared_poller_dispatches_change(self):
+    def test_shared_watcher_dispatches_change(self):
         d, out, srv, w = self._watcher()
         sub = os.path.join(out, "sub")
         os.makedirs(sub)
+        seen = []
+        w._dispatch_watch_event = lambda root, info, kind, path: seen.append((root, path))
+        w._running = True
+        w.syncWatchTargets()
+        time.sleep(0.3)
         target = os.path.join(sub, "a.strm")
         with open(target, "w") as fh:
             fh.write("x")
-        seen = []
-        w._dispatch_watch_event = lambda dir_path, info, name: seen.append((dir_path, name))
-        w._openWatcher(sub)
-        w._poller.POLL_INTERVAL = 0.05
-        os.unlink(target)
         deadline = time.time() + 3.0
         while time.time() < deadline and not seen:
             time.sleep(0.02)
-        self.assertIn((sub, "a.strm"), seen)
+        self.assertIn((out, target), seen)
         w.stop()
 
 
@@ -346,7 +345,7 @@ class FileWatcherGuardTests(unittest.IsolatedAsyncioTestCase):
 
 
 class WatcherReopenAndShutdownTests(unittest.IsolatedAsyncioTestCase):
-    """P2-4：单目录监听失败自动重开 + 停机清理。"""
+    """P2-4：根目录重建后重新监听 + 停机清理。"""
 
     def _setup(self):
         d = tempfile.mkdtemp(prefix="p115-reopen-")
@@ -364,27 +363,23 @@ class WatcherReopenAndShutdownTests(unittest.IsolatedAsyncioTestCase):
         w = srv._strmDeleteWatcher
         return d, out, srv, w
 
-    async def test_failed_dir_reopened_by_sync(self):
+    async def test_recreated_root_reopened_by_sync(self):
         d, out, srv, w = self._setup()
         w._running = True
         w.syncWatchTargets()
         info = w._watchTargets.get(out)
         self.assertTrue(info and info.get("ok") is True)
-        # 模拟目录不可读导致监听失败（轮询线程标记 ok=False/watcher=None）
-        w._poller.POLL_INTERVAL = 0.05
+        oldIno = info.get("ino")
+        # 根目录被删后重建：inode 变了，sync 必须重新绑定监听信息
         os.rename(out, out + ".gone")
-        deadline = time.time() + 3.0
-        while time.time() < deadline and info.get("ok") is True:
-            await asyncio.sleep(0.02)
-        self.assertFalse(info.get("ok"))
-        self.assertIsNone(info.get("watcher"))
-        # 目录恢复后，syncWatchTargets 自动重开
         os.makedirs(out)
         w.syncWatchTargets()
         info2 = w._watchTargets.get(out)
         self.assertIsNotNone(info2)
         self.assertTrue(info2.get("ok"))
-        self.assertIsNotNone(info2.get("watcher"))
+        self.assertIsNotNone(w._poller)
+        self.assertEqual(w._poller.active_count(), 1)
+        self.assertNotEqual(info2.get("ino"), oldIno)
         w.stop()
 
     async def test_shutdown_cleanup_stops_watchers_and_timer(self):

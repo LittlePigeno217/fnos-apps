@@ -18,7 +18,7 @@
       </div>
       <div id="uploadEmpty" class="empty-state empty-no-data" :hidden="mappingCards.length > 0">
         <div class="empty-title">还没有配对</div>
-        <div class="empty-desc">点下方「添加配对」，选好「本地目录 → 115 目录」，放进来的文件会自动上传。</div>
+        <div class="empty-desc">添加「本地 → 115」配对后自动上传。</div>
       </div>
       <div class="toolbar mapping-toolbar">
         <span class="grow"></span>

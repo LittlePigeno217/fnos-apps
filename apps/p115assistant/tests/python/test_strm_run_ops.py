@@ -14,6 +14,7 @@ from server import Server
 from store import Store
 from records import IncrementalRecordStore
 import shadow
+import server_strmdelete
 
 
 def _tree_client(tree):
@@ -164,6 +165,17 @@ class WatcherTests(unittest.IsolatedAsyncioTestCase):
         srv._getClient = lambda: F()
         return d, out, s, srv, srv._strmDeleteWatcher
 
+    def _watchRoot(self, w, out):
+        """直接绑定一个根监听（与反向删除开关无关），用于单测事件归属。"""
+        w._running = True
+        st = os.stat(out)
+        info = {"watcher": None, "ok": True, "dev": st.st_dev, "ino": st.st_ino}
+        w._watchTargets = {out: info}
+        if w._poller is None:
+            w._poller = server_strmdelete._RootEventWatcher(w)
+        w._poller.sync({out: info})
+        return info
+
     def _seed(self, srv, path, pc="pc1"):
         recs = srv._getStrmRecords()
         srv._upsertStrmRecord(recs, {
@@ -176,26 +188,15 @@ class WatcherTests(unittest.IsolatedAsyncioTestCase):
 
     def test_stale_watcher_events_dropped(self):
         d, out, s, srv, w = self._make()
-        sub = os.path.join(out, "deepA")
-        os.makedirs(sub)
-        w._openWatcher(sub)
-        info = w._watchTargets.get(sub)
-        os.rename(sub, sub + ".old")
-        w._onWatchEvent(sub, info, "rename", "a.strm")
+        info = self._watchRoot(w, out)
+        target = os.path.join(out, "deepA", "a.strm")
+        os.rename(out, out + ".old")
+        w._onWatchEvent(out, info, "deleted", target)
         self.assertEqual(len(w._watchTimers), 0)
-        # inode 重建
-        sub2 = os.path.join(out, "deepB")
-        os.makedirs(sub2)
-        w._openWatcher(sub2)
-        info2 = w._watchTargets.get(sub2)
-        os.rename(sub2, sub2 + ".old")
-        os.makedirs(sub2)
-        w._onWatchEvent(sub2, info2, "rename", "b.strm")
-        self.assertEqual(len(w._watchTimers), 0)
-        w._closeWatcher(sub2, info2)
-        w._openWatcher(sub2)
-        info3 = w._watchTargets.get(sub2)
-        w._onWatchEvent(sub2, info3, "rename", "b.strm")
+        # 根目录重建后重新拿到监听信息，事件才被接受
+        os.makedirs(out)
+        info2 = self._watchRoot(w, out)
+        w._onWatchEvent(out, info2, "deleted", target)
         self.assertEqual(len(w._watchTimers), 1)
         w.stop()
 
@@ -203,12 +204,10 @@ class WatcherTests(unittest.IsolatedAsyncioTestCase):
         d, out, s, srv, w = self._make(reverse=False)
         target = os.path.join(out, "a.strm")
         self._seed(srv, target)
-        w._openWatcher(out)
-        info = w._watchTargets.get(out)
-        w._onWatchEvent(out, info, "rename", "a.strm")
+        info = self._watchRoot(w, out)
+        w._onWatchEvent(out, info, "deleted", target)
         self.assertEqual(len(w._watchTimers), 1)
-        key = os.path.realpath(target) if os.path.exists(out) else target
-        w._handleSettledPath(key)
+        w._handleSettledPath(target)
         led = srv._intents()
         entries = led._load().get("entries", {})
         self.assertEqual(len(entries), 1)

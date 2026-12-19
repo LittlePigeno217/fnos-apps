@@ -647,6 +647,10 @@ class MiscMixin:
             return f"未知任务: {json.dumps(job, ensure_ascii=False, separators=(',', ':'))}"
         finally:
             self._currentTaskId = None
+            try:
+                self._uploadWorker.setProgress(None)
+            except Exception:
+                pass
 
     def _noteAutoStrmSkip(self, reason, hint):
         try:
