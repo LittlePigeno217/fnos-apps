@@ -1,5 +1,10 @@
 /* 统一海报卡标准样式（唯一来源） */
 .poster-card {
+  /* 海报角标压在封面图上，不随浅色主题反转；只保留 4 个固定色值（墨字 / 纸白 / 半透明深底 / 细边）。 */
+  --pb-ink: #120f0b;
+  --pb-paper: #f5f3f0;
+  --pb-bg: rgba(12, 10, 9, 0.76);
+  --pb-line: rgba(245, 243, 240, 0.18);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -55,9 +60,26 @@
   color: var(--tx-4);
   word-break: break-all;
 }
+.poster-ph-num {
+  font-family: var(--font-code);
+  font-size: var(--fs-caption1);
+  font-weight: 700;
+  color: var(--tx-2);
+}
+.poster-ph-sub {
+  font-size: var(--fs-caption2);
+  color: var(--tx-4);
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 .poster-overlay {
   position: absolute;
-  inset: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
   z-index: 2;
   display: flex;
   flex-direction: column;
@@ -65,19 +87,65 @@
   gap: 2px;
   min-width: 0;
   max-width: 100%;
-  padding: 20px 6px 6px;
+  padding: 24px 6px 6px;
   overflow: hidden;
   pointer-events: none;
+  background: linear-gradient(
+    to top,
+    rgba(4, 5, 7, 0.93) 0%,
+    rgba(4, 5, 7, 0.8) 40%,
+    rgba(4, 5, 7, 0.38) 72%,
+    transparent 100%
+  );
 }
-.poster-overlay::before {
+
+/* 状态角标行（已入库 / 已订阅未入库）：底部浮层首行独立成块，比标题更醒目。
+   只显示一个签，前置小圆点 + 实色底 + 细投影，和下方标题拉开间距。 */
+.poster-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 5px;
+  margin-bottom: 4px;
+}
+.ps-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 19px;
+  padding: 0 8px;
+  border-radius: var(--r-s);
+  font-size: var(--fs-caption2);
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+.ps-chip::before {
   content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 96px;
-  background: linear-gradient(to top, rgba(4, 5, 7, 0.94) 0%, rgba(4, 5, 7, 0.78) 42%, transparent 100%);
-  pointer-events: none;
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.75;
+}
+.ps-chip.ps-sub {
+  background: #e3b341;
+  color: var(--pb-ink);
+}
+.ps-chip.ps-lib {
+  background: #e9e5de;
+  color: var(--pb-ink);
+}
+.ps-chip.ps-notlib {
+  border: 1px solid rgba(245, 243, 240, 0.28);
+  background: rgba(12, 10, 9, 0.72);
+  color: rgba(245, 243, 240, 0.9);
+  box-shadow: none;
+}
+.ps-chip.ps-notlib::before {
+  background: rgba(245, 243, 240, 0.7);
 }
 .poster-num-row {
   position: relative;
@@ -100,9 +168,22 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 浮层整体让点击穿透到整卡按钮，但带 title 的文本要能命中，否则原生悬停提示（看完整标题）永远不出现。
+   这些 span 都在按钮内部，pointer-events:auto 后点击仍冒泡触发 tap，不影响整卡点击。 */
+.poster-overlay .poster-title,
+.poster-overlay .poster-sub,
+.poster-overlay .poster-spec,
+.poster-overlay .ps-chip {
+  pointer-events: auto;
+}
+
 .poster-title {
   position: relative;
   min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   font-size: var(--fs-caption1);
   line-height: 1.35;
   color: #fff;
@@ -112,13 +193,20 @@
 }
 .poster-sub {
   position: relative;
-  display: block;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   font-size: var(--fs-caption2);
   line-height: 1.4;
   color: rgba(255, 255, 255, 0.82);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.poster-date {
+  flex: none;
+  font-family: var(--font-code);
+  font-variant-numeric: tabular-nums;
 }
 .poster-foot {
   position: relative;
@@ -138,39 +226,119 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* ---------- 左上角标：统一小方签（半透明深底 + 浅色字，单行不折） ---------- */
 .poster-badges {
   position: absolute;
-  top: 5px;
-  left: 5px;
-  right: 5px;
+  top: 6px;
+  left: 6px;
+  right: 6px;
   z-index: 3;
   display: flex;
-  align-items: flex-start;
-  flex-wrap: wrap;
+  align-items: center;
+  flex-wrap: nowrap;
   gap: 3px;
+  overflow: hidden;
+  white-space: nowrap;
   pointer-events: none;
 }
-.poster-new {
+.poster-badges .badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--pb-line);
+  border-radius: var(--r-s);
+  background: var(--pb-bg);
+  color: rgba(245, 243, 240, 0.88);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption2);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+/* 清晰度：同一底同一形状，只靠字重与对比拉开层级 */
+.poster-badges .badge-res {
+  font-family: var(--font-code);
+  font-variant-numeric: tabular-nums;
+}
+.poster-badges .badge-res-4k {
+  border-color: rgba(245, 243, 240, 0.34);
+  background: rgba(12, 10, 9, 0.88);
+  color: var(--pb-paper);
+  font-weight: 800;
+}
+.poster-badges .badge-res-1080 {
+  color: var(--pb-paper);
+  font-weight: 700;
+}
+.poster-badges .badge-res-720 {
+  color: rgba(245, 243, 240, 0.8);
+  font-weight: 600;
+}
+
+/* 内容属性：同一深底，只用低饱和平色字区分 */
+.poster-badges .badge-cnsub {
+  color: #8db4cf;
+}
+.poster-badges .badge-uncensored,
+.poster-badges .badge-crack {
+  color: #d0a56c;
+}
+
+/* 版本数：中性退后 */
+.poster-badges .badge-count {
+  color: rgba(245, 243, 240, 0.68);
+  font-family: var(--font-code);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+/* 有右上角标时收缩容器右边界，让 overflow:hidden 真正裁掉放不下的角标。
+   不能用 padding-right：flex 项 flex:none 会无视 padding 溢出到促销标下面。 */
+.poster-badges.has-promo {
+  right: 62px;
+  padding-right: 0;
+}
+
+/* 下载页状态徽标：同款小方签，只靠状态色区分 */
+.poster-badges .card-state.st-ok { color: #8fcfa2; }
+.poster-badges .card-state.st-err { color: #e89298; }
+.poster-badges .card-state.st-run,
+.poster-badges .card-state.st-paused { color: #d8b07a; }
+.poster-badges .card-state.st-gone,
+.poster-badges .card-state.st-idle { color: rgba(245, 243, 240, 0.7); }
+
+/* 右上角促销：同款小方签，纯色底、无渐变无投影 */
+.poster-promo {
   position: absolute;
-  top: 5px;
-  right: 5px;
-  z-index: 3;
+  top: 6px;
+  right: 6px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--r-s);
+  font-family: var(--font-code);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-caption2);
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
 }
-/* 订阅页封面必须保留 <span class="pt-cover">（测试断言），用组合选择器套标准 */
-.poster-card .pt-cover {
-  position: relative;
-  display: block;
-  width: 100%;
-  aspect-ratio: 377 / 538;
-  overflow: hidden;
-  background: var(--bg-3);
+.poster-promo.is-free {
+  background: #7cbf8e;
+  color: var(--pb-ink);
 }
-.poster-card .pt-cover img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: 100% 50%;
-  display: block;
+.poster-promo.is-cut {
+  background: #d98a3d;
+  color: var(--pb-ink);
+}
+.poster-promo.is-new {
+  background: #e3b341;
+  color: var(--pb-ink);
 }
 
 /* ---------- 标题固定占两行高度 ----------
@@ -245,6 +413,7 @@
 /* 有下载按钮 / 操作按钮时，底部浮层右侧给按钮让位，避免压住番号或规格 */
 .poster-card.has-dl .poster-overlay { padding-right: 36px; }
 .poster-card.has-acts .poster-foot { padding-right: 62px; }
+.poster-card.has-acts:not(.has-foot) .poster-overlay { padding-right: 62px; }
 
 /* 鼠标悬停才浮现（触屏设备无 hover，始终显示） */
 @media (hover: hover) and (pointer: fine) {

@@ -193,6 +193,93 @@ class TitleTranslateProviderTests(unittest.TestCase):
         self.m.save_config({"enabled": True, "provider": "mymemory", "mymemory_email": "u@example.com"})
         info = self.m.usage_info()
         self.assertEqual(info["limit"], 50000)
+        self.assertEqual(info["items"][0]["email"], "u@example.com")
+
+    def test_mymemory_multiple_emails_used_in_order(self):
+        """多邮箱：按填写顺序用，前一个记满就换下一个；用量按邮箱分开记。"""
+        cap = []
+
+        def fake(req, timeout, proxy=""):
+            cap.append(req.full_url)
+            return _Resp(
+                json.dumps({"responseStatus": 200, "responseData": {"translatedText": "译"}}).encode("utf-8")
+            )
+
+        self.m.save_config(
+            {
+                "enabled": True,
+                "provider": "mymemory",
+                "mymemory_emails": ["first@example.com", "second@example.com", "FIRST@example.com"],
+            }
+        )
+        cfg = self.m.get_config()
+        self.assertEqual(cfg["mymemory_emails"], ["first@example.com", "second@example.com"])
+        self.assertEqual(cfg["mymemory_email"], "first@example.com")
+        self.assertEqual(self.m.usage_info(cfg)["limit"], 100000)
+        today = time.strftime("%Y-%m-%d")
+        self.db.settings["translate_usage"] = {
+            "day": today,
+            "chars": 49999,
+            "buckets": {"first@example.com": 49999},
+        }
+        with mock.patch.object(self.m, "_open_url", side_effect=fake):
+            r = self.m.translate_title("テスト題名", use_cache=False)
+        self.assertTrue(r["ok"])
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(cap[0]).query)
+        self.assertEqual(q["de"], ["first@example.com"])
+        # 第一个邮箱满了 → 自动换第二个
+        self.m._record_usage(5, "first@example.com")
+        with mock.patch.object(self.m, "_open_url", side_effect=fake):
+            r2 = self.m.translate_title("別の題名", use_cache=False)
+        self.assertTrue(r2["ok"])
+        q2 = urllib.parse.parse_qs(urllib.parse.urlparse(cap[1]).query)
+        self.assertEqual(q2["de"], ["second@example.com"])
+        info = self.m.usage_info()
+        self.assertEqual([it["chars"] for it in info["items"]], [50009, len("別の題名")])
+
+    def test_mymemory_quota_error_switches_to_next_email(self):
+        """站点说第一个邮箱额度用完了 → 本地记满并换下一个邮箱重试。"""
+        cap = []
+
+        def fake(req, timeout, proxy=""):
+            cap.append(req.full_url)
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(req.full_url).query)
+            if q.get("de") == ["first@example.com"]:
+                return _Resp(
+                    json.dumps(
+                        {"responseStatus": 200, "responseData": {"translatedText": "MYMEMORY WARNING: YOU USED ALL"}}
+                    ).encode("utf-8")
+                )
+            return _Resp(json.dumps({"responseStatus": 200, "responseData": {"translatedText": "译"}}).encode("utf-8"))
+
+        self.m.save_config(
+            {"enabled": True, "provider": "mymemory", "mymemory_emails": ["first@example.com", "second@example.com"]}
+        )
+        with mock.patch.object(self.m, "_open_url", side_effect=fake):
+            r = self.m.translate_title("テスト題名", use_cache=False)
+        self.assertTrue(r["ok"])
+        self.assertEqual(len(cap), 2)
+        self.assertIn("de=first%40example.com", cap[0])
+        self.assertIn("de=second%40example.com", cap[1])
+        info = self.m.usage_info()
+        self.assertEqual(info["items"][0]["chars"], 50000)
+
+    def test_mymemory_all_emails_exhausted_reports_clearly(self):
+        self.m.save_config(
+            {"enabled": True, "provider": "mymemory", "mymemory_emails": ["a@example.com", "b@example.com"]}
+        )
+        today = time.strftime("%Y-%m-%d")
+        self.db.settings["translate_usage"] = {
+            "day": today,
+            "chars": 100000,
+            "buckets": {"a@example.com": 50000, "b@example.com": 50000},
+        }
+        called = []
+        with mock.patch.object(self.m, "_open_url", side_effect=lambda *a, **k: called.append(1)):
+            r = self.m.translate_title("テスト題名", use_cache=False)
+        self.assertFalse(r["ok"])
+        self.assertIn("额度", r["error"])
+        self.assertEqual(called, [])
 
     # --- 百度 ---
     def test_baidu_sign_and_result(self):

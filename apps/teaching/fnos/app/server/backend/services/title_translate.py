@@ -8,7 +8,8 @@ javdb 没有中文译名 —— 实测它的 `title` 和 `origin_title` 是同�
 
 支持三种翻译来源（设置页可选）：
 - mymemory：MyMemory 翻译记忆库，免费、**不需要注册和 Key**（匿名每天约 5000 字；
-  填一个邮箱可提升到每天 5 万字）。默认选项，开箱即用。
+  填邮箱可提升到每个邮箱每天 5 万字，可填多个邮箱，按填写顺序依次用，用完自动换下一个）。
+  默认选项，开箱即用。
 - baidu：百度翻译开放平台「通用文本翻译」，免费额度足够个人使用，
   需要注册后手动填 APP ID 与密钥（设置页提供快捷打开官网的链接）。
 - llm：任意 OpenAI 兼容接口（本机网关 / 其它大模型），沿用原有配置。
@@ -74,6 +75,7 @@ DEFAULT_CFG: Dict[str, Any] = {
     "api_key": "",
     "timeout": 40,
     "mymemory_email": "",
+    "mymemory_emails": [],
     "baidu_appid": "",
     "baidu_secret": "",
 }
@@ -92,6 +94,34 @@ def _db():
 def _norm_provider(raw: Any) -> str:
     p = str(raw or "").strip().lower()
     return p if p in PROVIDERS else "mymemory"
+
+
+#: MyMemory 每天可填的邮箱上限（每个邮箱每天 5 万字，按填写顺序依次使用）
+MAX_EMAILS = 20
+
+
+def _norm_emails(raw: Any) -> List[str]:
+    """邮箱列表归一化：去空白、去重（不区分大小写）、保持填写顺序。"""
+    if isinstance(raw, str):
+        items = [raw]
+    elif isinstance(raw, (list, tuple)):
+        items = list(raw)
+    else:
+        items = []
+    out: List[str] = []
+    seen = set()
+    for it in items:
+        e = str(it or "").strip()
+        if not e:
+            continue
+        key = e.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(e)
+        if len(out) >= MAX_EMAILS:
+            break
+    return out
 
 
 def get_config() -> Dict[str, Any]:
@@ -119,7 +149,11 @@ def get_config() -> Dict[str, Any]:
     cfg["base_url"] = str(cfg.get("base_url") or "").rstrip("/")
     cfg["model"] = str(cfg.get("model") or "")
     cfg["timeout"] = max(5, min(120, int(cfg.get("timeout") or 40)))
-    cfg["mymemory_email"] = str(cfg.get("mymemory_email") or "").strip()
+    emails = _norm_emails(cfg.get("mymemory_emails"))
+    if not emails:
+        emails = _norm_emails([cfg.get("mymemory_email")])
+    cfg["mymemory_emails"] = emails
+    cfg["mymemory_email"] = emails[0] if emails else ""
     cfg["baidu_appid"] = str(cfg.get("baidu_appid") or "").strip()
     cfg["api_key"] = secretbox.decrypt(str(cfg.get("api_key") or ""))
     cfg["baidu_secret"] = secretbox.decrypt(str(cfg.get("baidu_secret") or ""))
@@ -157,9 +191,14 @@ def save_config(payload: Dict[str, Any]) -> Dict[str, Any]:
         "base_url": str(payload.get("base_url") or "").strip().rstrip("/"),
         "model": str(payload.get("model") or "").strip(),
         "timeout": max(5, min(120, int(payload.get("timeout") or 40))),
-        "mymemory_email": str(payload.get("mymemory_email") or "").strip(),
         "baidu_appid": str(payload.get("baidu_appid") or "").strip(),
     }
+    # 多邮箱：优先读新字段，旧版本只传 mymemory_email（单个）照旧兼容
+    emails = _norm_emails(payload.get("mymemory_emails"))
+    if not emails:
+        emails = _norm_emails([payload.get("mymemory_email")])
+    out["mymemory_emails"] = emails
+    out["mymemory_email"] = emails[0] if emails else ""
 
     def _secret(incoming: Any, current: Any) -> str:
         if incoming is None or incoming == "":
@@ -231,45 +270,134 @@ def cache_put(source: str, translated: str, model: str) -> None:
 # ---------------------------------------------------------------------------
 # MyMemory 免费额度统计
 # ---------------------------------------------------------------------------
-# MyMemory 官方按「每天可用字符数」计免费额度（匿名 5000、带 de 邮箱 50000），
-# 不是按请求次数、也不是按分词。这里按实际提交给接口的原文字符数累加，
-# 每天自动清零，口径和站点一致。
+# MyMemory 官方按「每天可用字符数」计免费额度（匿名 5000、带 de 邮箱每个 50000），
+# 不是按请求次数、也不是按分词。这里按实际提交给接口的原文字符数、按邮箱分桶累加，
+# 每天自动清零，口径和站点一致；多个邮箱按填写顺序依次使用。
 USAGE_SETTING = "translate_usage"
+
+#: 单个邮箱每天 5 万字；不填邮箱匿名按 IP 每天 5000 字
+EMAIL_DAILY_LIMIT = 50000
+ANON_DAILY_LIMIT = 5000
+_QUOTA_ERR = "MyMemory 今日免费额度已用完，请明天再试或到设置页改用百度翻译"
+_ALL_QUOTA_ERR = "MyMemory 今天所有邮箱的免费额度都用完了，明天自动恢复，或到设置页再加一个邮箱 / 改用百度翻译"
 
 
 def _usage_day() -> str:
     return time.strftime("%Y-%m-%d")
 
 
-def _usage_limit(cfg: Optional[Dict[str, Any]] = None) -> int:
-    cfg = cfg or get_config()
-    return 50000 if str(cfg.get("mymemory_email") or "").strip() else 5000
+def _bucket_key(email: Any) -> str:
+    return str(email or "").strip().lower()
 
 
-def usage_info(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """今日 MyMemory 用量（按原文字符数，与站点每日额度口径一致）。"""
+def _usage_state(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """今天的 MyMemory 用量：{"day", "buckets": {邮箱小写或 "" : 已用字符数}}。
+
+    旧格式 {"day", "chars"}（只有单个总计数）读到时归到当前第一个邮箱
+    （没配邮箱归匿名桶），避免老数据丢掉。
+    """
+    cfg = cfg if isinstance(cfg, dict) else get_config()
     day = _usage_day()
     raw = _db().get_setting(USAGE_SETTING) or {}
     if not isinstance(raw, dict) or raw.get("day") != day:
-        return {"day": day, "chars": 0, "limit": _usage_limit(cfg)}
+        return {"day": day, "buckets": {}}
+    buckets_raw = raw.get("buckets")
+    if isinstance(buckets_raw, dict):
+        buckets: Dict[str, int] = {}
+        for k, v in buckets_raw.items():
+            try:
+                buckets[str(k)] = max(0, int(v or 0))
+            except (TypeError, ValueError):
+                continue
+        return {"day": day, "buckets": buckets}
     try:
         chars = max(0, int(raw.get("chars") or 0))
     except (TypeError, ValueError):
         chars = 0
-    return {"day": day, "chars": chars, "limit": _usage_limit(cfg)}
+    if not chars:
+        return {"day": day, "buckets": {}}
+    emails = _norm_emails(cfg.get("mymemory_emails")) or _norm_emails([cfg.get("mymemory_email")])
+    key = _bucket_key(emails[0]) if emails else ""
+    return {"day": day, "buckets": {key: chars}}
 
 
-def _record_usage(chars: int) -> None:
-    """记一次成功提交给 MyMemory 的字符数。失败不写库，不影响翻译主流程。"""
+def _save_usage(state: Dict[str, Any]) -> None:
+    buckets = state.get("buckets") or {}
+    _db().set_setting(
+        USAGE_SETTING,
+        {
+            "day": state.get("day") or _usage_day(),
+            "chars": sum(buckets.values()),
+            "buckets": buckets,
+        },
+    )
+
+
+def _usage_limit(cfg: Optional[Dict[str, Any]] = None) -> int:
+    cfg = cfg if isinstance(cfg, dict) else get_config()
+    emails = _norm_emails(cfg.get("mymemory_emails")) or _norm_emails([cfg.get("mymemory_email")])
+    return EMAIL_DAILY_LIMIT * len(emails) if emails else ANON_DAILY_LIMIT
+
+
+def usage_info(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """今日 MyMemory 用量（按邮箱分开计，按原文字符数，与站点每日额度口径一致）。"""
+    cfg = cfg if isinstance(cfg, dict) else get_config()
+    state = _usage_state(cfg)
+    buckets = state["buckets"]
+    emails = _norm_emails(cfg.get("mymemory_emails")) or _norm_emails([cfg.get("mymemory_email")])
+    items: List[Dict[str, Any]] = []
+    if emails:
+        for e in emails:
+            items.append(
+                {"email": e, "chars": buckets.get(_bucket_key(e), 0), "limit": EMAIL_DAILY_LIMIT}
+            )
+    else:
+        items.append({"email": "", "chars": buckets.get("", 0), "limit": ANON_DAILY_LIMIT})
+    return {
+        "day": state["day"],
+        "chars": sum(it["chars"] for it in items),
+        "limit": sum(it["limit"] for it in items),
+        "items": items,
+    }
+
+
+def _pick_email(cfg: Dict[str, Any]) -> Optional[str]:
+    """按填写顺序挑第一个今天还没用满的邮箱；没配邮箱返回 ""；全用满返回 None。"""
+    emails = _norm_emails(cfg.get("mymemory_emails")) or _norm_emails([cfg.get("mymemory_email")])
+    if not emails:
+        return ""
+    buckets = _usage_state(cfg)["buckets"]
+    for e in emails:
+        if buckets.get(_bucket_key(e), 0) < EMAIL_DAILY_LIMIT:
+            return e
+    return None
+
+
+def _record_usage(chars: int, email: str = "") -> None:
+    """记一次成功提交给 MyMemory 的字符数（按实际用的邮箱分桶）。失败不写库，不影响翻译主流程。"""
     try:
         n = max(0, int(chars or 0))
         if not n:
             return
-        info = usage_info()
-        raw = {"day": info["day"], "chars": info["chars"] + n}
-        _db().set_setting(USAGE_SETTING, raw)
+        cfg = get_config()
+        state = _usage_state(cfg)
+        key = _bucket_key(email)
+        state["buckets"][key] = state["buckets"].get(key, 0) + n
+        _save_usage(state)
     except Exception:
         logger.debug("记录 MyMemory 用量失败", exc_info=True)
+
+
+def _mark_exhausted(cfg: Dict[str, Any], email: str) -> None:
+    """站点说这个邮箱额度用完了：本地直接记满，后面自动换下一个邮箱。"""
+    try:
+        key = _bucket_key(email)
+        state = _usage_state(cfg)
+        limit = EMAIL_DAILY_LIMIT if key else ANON_DAILY_LIMIT
+        state["buckets"][key] = max(state["buckets"].get(key, 0), limit)
+        _save_usage(state)
+    except Exception:
+        logger.debug("标记 MyMemory 邮箱额度用完失败", exc_info=True)
 
 
 # ---------------------------------------------------------------------------
@@ -381,9 +509,8 @@ def _post_chat(cfg: Dict[str, Any], text: str) -> Tuple[str, str]:
     return out, ""
 
 
-def _mymemory_chunk(cfg: Dict[str, Any], chunk: str) -> Tuple[str, str]:
+def _mymemory_chunk(cfg: Dict[str, Any], chunk: str, email: str = "") -> Tuple[str, str]:
     params = {"q": chunk, "langpair": "ja|zh-CN"}
-    email = str(cfg.get("mymemory_email") or "").strip()
     if email:
         params["de"] = email
     url = MYMEMORY_URL + "?" + urllib.parse.urlencode(params)
@@ -393,7 +520,7 @@ def _mymemory_chunk(cfg: Dict[str, Any], chunk: str) -> Tuple[str, str]:
             raw = r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
         if e.code == 429:
-            return "", "MyMemory 今日免费额度已用完，请明天再试或到设置页改用百度翻译"
+            return "", _QUOTA_ERR
         return "", f"MyMemory 返回 HTTP {e.code}"
     except Exception as e:
         return "", f"MyMemory 请求失败：{type(e).__name__}: {e}"
@@ -409,22 +536,39 @@ def _mymemory_chunk(cfg: Dict[str, Any], chunk: str) -> Tuple[str, str]:
     if status != "200":
         detail = str(d.get("responseDetails") or "").strip()[:120]
         if "quota" in detail.lower() or "limit" in detail.lower():
-            return "", "MyMemory 今日免费额度已用完，请明天再试或到设置页改用百度翻译"
+            return "", _QUOTA_ERR
         return "", f"MyMemory 返回错误：{detail or status}"
     if "MYMEMORY WARNING" in out.upper():
-        return "", "MyMemory 今日免费额度已用完，请明天再试或到设置页改用百度翻译"
+        return "", _QUOTA_ERR
     if not out:
         return "", "MyMemory 返回空译文"
-    # 站点按提交的原文字符数计每日额度；只在成功拿到译文时记账。
-    _record_usage(len(chunk))
+    # 站点按提交的原文字符数计每日额度；只在成功拿到译文时记账（记到实际用的邮箱）。
+    _record_usage(len(chunk), email)
     return out, ""
+
+
+def _mymemory_chunk_any(cfg: Dict[str, Any], chunk: str) -> Tuple[str, str]:
+    """按填写顺序用邮箱：当前邮箱被站点判额度用完时记满并自动换下一个。"""
+    emails = _norm_emails(cfg.get("mymemory_emails")) or _norm_emails([cfg.get("mymemory_email")])
+    for _ in range(len(emails) + 1):
+        email = _pick_email(cfg)
+        if email is None:
+            return "", _ALL_QUOTA_ERR
+        out, err = _mymemory_chunk(cfg, chunk, email)
+        if not err:
+            return out, ""
+        if err == _QUOTA_ERR and email:
+            _mark_exhausted(cfg, email)
+            continue
+        return "", err
+    return "", _ALL_QUOTA_ERR
 
 
 def _mymemory(cfg: Dict[str, Any], text: str) -> Tuple[str, str]:
     # MyMemory 单次请求上限约 500 字，按 450 字分段
     parts: List[str] = []
     for chunk in _chunks(text, 450):
-        out, err = _mymemory_chunk(cfg, chunk)
+        out, err = _mymemory_chunk_any(cfg, chunk)
         if err:
             return "", err
         parts.append(out)
@@ -602,9 +746,16 @@ def test_config(cfg_override: Optional[Dict[str, Any]] = None) -> Dict[str, Any]
     """设置页「测试」按钮：拿一条固定日文片名试翻，不走缓存。"""
     cfg = get_config()
     if cfg_override:
-        for k in ("provider", "base_url", "model", "timeout", "mymemory_email", "baidu_appid"):
-            if cfg_override.get(k) not in (None, ""):
+        for k in ("provider", "base_url", "model", "timeout", "mymemory_email", "mymemory_emails", "baidu_appid"):
+            if cfg_override.get(k) not in (None, "", []):
                 cfg[k] = cfg_override[k]
+        # 只看 override 里给的邮箱，别和已保存的混在一起
+        if cfg_override.get("mymemory_emails") not in (None, "", []):
+            cfg["mymemory_emails"] = _norm_emails(cfg_override.get("mymemory_emails"))
+            cfg["mymemory_email"] = cfg["mymemory_emails"][0] if cfg["mymemory_emails"] else ""
+        elif cfg_override.get("mymemory_email") not in (None, ""):
+            cfg["mymemory_emails"] = _norm_emails([cfg_override.get("mymemory_email")])
+            cfg["mymemory_email"] = cfg["mymemory_emails"][0] if cfg["mymemory_emails"] else ""
         cfg["provider"] = _norm_provider(cfg.get("provider"))
         # 测试时允许用界面上刚填但还没保存的密钥
         for k in ("api_key", "baidu_secret"):

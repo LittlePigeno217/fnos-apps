@@ -10,9 +10,10 @@ import { ref, computed, watch, nextTick, onMounted, onUnmounted, onActivated, on
 import { api } from '../api'
 import { pushBackLayer, popBackLayer } from '../composables/mobileBack'
 import { tagIntent } from '../composables/tagIntent'
+import { posterBadgeItems, posterPromo } from '../composables/posterBadges'
 import { toast } from '../store'
 import PosterCard from '../components/PosterCard.vue'
-import LibraryBadge from '../components/LibraryBadge.vue'
+import TagCloud from '../components/TagCloud.vue'
 import PickDialog from '../components/PickDialog.vue'
 import { dlDisabled } from '../dlState'
 
@@ -46,6 +47,8 @@ const tagPage = ref(1)
 const tagLoading = ref(false)
 const tagError = ref('')
 const tagResults = ref([])
+
+
 const tagHasMore = ref(true)
 
 async function loadTags(force = false) {
@@ -672,6 +675,9 @@ onMounted(() => ensure())
           v-for="(m, i) in tagResults"
           :key="m.id || m.number"
           :movie="m"
+          :show-badges="false"
+          :badge-items="posterBadgeItems(m)"
+          :promo="posterPromo(m)"
           show-download
           :eager="i < 6"
           :priority="i === 0"
@@ -679,9 +685,6 @@ onMounted(() => ensure())
           @tap="emit('open', m)"
           @download="onDownload"
         >
-          <template #poster-badge>
-            <LibraryBadge :number="m.number || ''" />
-          </template>
         </PosterCard>
       </div>
       <div v-if="tagResults.length" class="tag-more">
@@ -710,17 +713,13 @@ onMounted(() => ensure())
         <p class="empty-title">暂无题材标签</p>
         <p class="empty-desc">标签列表为空，可以稍后重试。</p>
       </div>
-      <div v-else class="tag-cloud" :key="'cloud-' + tags.length">
-        <button
-          v-for="t in tags"
-          :key="t.id"
-          class="chip tag-cloud-chip"
-          type="button"
-          @click="doTagSearch(t.id)"
-        >
-          {{ t.name }}
-        </button>
-      </div>
+      <TagCloud
+        v-else
+        :key="'cloud-' + tags.length"
+        :tags="tags"
+        :active="activeTag"
+        @pick="(t) => doTagSearch(t.id)"
+      />
     </template>
 
     <!-- 分类列表现态 -->
@@ -749,6 +748,9 @@ onMounted(() => ensure())
           v-for="(m, i) in movies"
           :key="m.id || m.number"
           :movie="m"
+          :show-badges="false"
+          :badge-items="posterBadgeItems(m)"
+          :promo="posterPromo(m)"
           show-download
           :eager="i < 6"
           :priority="i === 0"
@@ -756,9 +758,6 @@ onMounted(() => ensure())
           @tap="emit('open', m)"
           @download="onDownload"
         >
-          <template #poster-badge>
-            <LibraryBadge :number="m.number || ''" />
-          </template>
         </PosterCard>
       </div>
 

@@ -5,8 +5,10 @@
  * 卡片 = 封面帧（377/538）+ 状态徽标 + 进度条 + 番号/标题 + 操作行。
  * 封面字段 it.thumb 经 imgUrl() 统一走本地 /api/img 代理。
  */
-import { ref, computed, nextTick, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
-import { api, imgUrl } from '../api'
+import { ref, computed, nextTick, onMounted, onUnmounted, onActivated, onDeactivated, watch } from 'vue'
+import { api } from '../api'
+import { ensurePosterTitles } from '../composables/posterTitle'
+import { posterBadgeItems, posterPromo } from '../composables/posterBadges'
 import { toast } from '../store'
 import { openFolder } from '../settings/useDirPicker'
 import {
@@ -15,7 +17,7 @@ import {
   prefetchDetailQuick,
 } from '../composables/detailCache'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
-import LibraryBadge from '../components/LibraryBadge.vue'
+import PosterCard from '../components/PosterCard.vue'
 
 const emit = defineEmits(['open'])
 
@@ -64,6 +66,8 @@ const filtered = computed(() => {
   }
   return list.filter((x) => normalizeState(x) === tab.value)
 })
+
+watch(filtered, (list) => { void ensurePosterTitles(list || []) }, { immediate: true })
 
 const counts = computed(() => {
   const c = { all: 0, downloading: 0, completed: 0, failed: 0, deleted: 0 }
@@ -171,9 +175,12 @@ async function doClearDeleted() {
   }
 }
 
-const imgFailed = ref({})
-function onImgError(key) {
-  imgFailed.value = { ...imgFailed.value, [key]: true }
+/** 左上角标：下载状态放在最前，其余内容角标由共用口径补齐 */
+function badgeItemsOf(it) {
+  const ns = normalizeState(it)
+  return posterBadgeItems(it, {
+    status: { text: stateLabel(ns), tone: stateClass(ns) },
+  })
 }
 
 const prefetched = new Set()
@@ -459,155 +466,129 @@ function showSpeed(it) {
     </div>
 
     <ul v-else :key="tab" class="dl-grid archive-grid">
-      <li
+      <PosterCard
         v-for="(it, i) in filtered"
         :key="it.key || it.hash"
-        class="dl-card poster-card"
+        tag="li"
+        class="dl-card"
         :data-num="it.number || ''"
+        :movie="it"
+        :cover="it.thumb"
+        :prefetch="false"
+        :eager="i < 6"
+        :priority="i === 0"
+        :show-badges="false"
+        :badge-items="badgeItemsOf(it)"
+        :promo="posterPromo(it)"
+        :use-library-title="true"
+        :show-duration="false"
+        :aria-label="`打开 ${it.number || '详情'} 的媒体详情`"
+        @tap="openDetail(it)"
+        @hover="prefetchDetail(it)"
+        @leave="cancelPrefetch"
       >
-        <div
-          class="card-poster poster-cover"
-          role="button"
-          tabindex="0"
-          :aria-label="`打开 ${it.number || '详情'} 的媒体详情`"
-          @click="openDetail(it)"
-          @mouseenter="prefetchDetail(it)"
-          @mouseleave="cancelPrefetch"
-          @focus="prefetchDetail(it)"
-          @blur="cancelPrefetch"
-          @keydown.enter.prevent="openDetail(it)"
-          @keydown.space.prevent="openDetail(it)"
-        >
-          <img
-            v-if="it.thumb && !imgFailed[it.key || it.hash]"
-            :src="imgUrl(it.thumb)"
-            :alt="it.number || ''"
-            :loading="i < 6 ? 'eager' : 'lazy'"
-            :fetchpriority="i === 0 ? 'high' : null"
-            decoding="async"
-            referrerpolicy="no-referrer"
-            @error="onImgError(it.key || it.hash)"
-          />
-          <div v-else class="poster-ph">
-            <span>{{ (it.number || '?').slice(0, 2) }}</span>
-          </div>
-
-          <!-- 状态徽标：左上角，与广场角标同语言 -->
-          <span class="badge card-state" :class="stateClass(normalizeState(it))">
-            {{ stateLabel(normalizeState(it)) }}
+        <template #foot>
+          <span class="card-meta">
+            <span class="mono">{{ fmtSize(it.size) }}</span>
+            <span
+              v-if="showSpeed(it)"
+              class="card-speed"
+              :title="`下载 ${fmtSpeed(it.dl_speed)}，上传 ${fmtSpeed(it.up_speed)}`"
+              :aria-label="`下载速度 ${fmtSpeed(it.dl_speed)}，上传速度 ${fmtSpeed(it.up_speed)}`"
+            >
+              <span class="sp-dl" :title="`下载速度 ${fmtSpeed(it.dl_speed)}`">↓ {{ fmtSpeedShort(it.dl_speed) }}</span>
+              <span class="sp-up" :title="`上传速度 ${fmtSpeed(it.up_speed)}`">↑ {{ fmtSpeedShort(it.up_speed) }}</span>
+            </span>
+            <span v-if="it.downloader" class="card-src">{{ it.downloader }}</span>
+            <span v-if="showProgress(it)" class="prog-text">{{ pct(it) }}%</span>
           </span>
 
-          <!-- 已入库徽标：左下角，仅有入库状态时出现 -->
-          <LibraryBadge :number="it.number || ''" />
+          <!-- 进度条横贯整行，文字浮在它上面 -->
+          <span v-if="showProgress(it) || showSpeed(it)" class="card-prog">
+            <span class="prog-track">
+              <span
+                class="prog-fill"
+                :class="{ 'is-paused': normalizeState(it) === 'paused' }"
+                :style="{ width: pct(it) + '%' }"
+              ></span>
+            </span>
+          </span>
+        </template>
 
-          <!-- 底部信息浮层：与广场海报同款（渐变底 + 白字），信息全叠在海报上 -->
-          <div class="poster-overlay">
-            <p class="poster-num">{{ it.number || '—' }}</p>
-            <p class="poster-title clamp-2">{{ it.title }}</p>
-
-            <div class="poster-foot">
-              <span class="poster-spec card-meta">
-                <span class="mono">{{ fmtSize(it.size) }}</span>
-                <span
-                  v-if="showSpeed(it)"
-                  class="card-speed"
-                  :title="`下载 ${fmtSpeed(it.dl_speed)}，上传 ${fmtSpeed(it.up_speed)}`"
-                  :aria-label="`下载速度 ${fmtSpeed(it.dl_speed)}，上传速度 ${fmtSpeed(it.up_speed)}`"
-                >
-                  <span class="sp-dl" :title="`下载速度 ${fmtSpeed(it.dl_speed)}`">↓ {{ fmtSpeedShort(it.dl_speed) }}</span>
-                  <span class="sp-up" :title="`上传速度 ${fmtSpeed(it.up_speed)}`">↑ {{ fmtSpeedShort(it.up_speed) }}</span>
-                </span>
-                <span v-if="it.downloader" class="card-src">{{ it.downloader }}</span>
-                <span v-if="showProgress(it)" class="prog-text">{{ pct(it) }}%</span>
-              </span>
-
-              <!-- 进度条横贯整行，文字浮在它上面 -->
-              <span v-if="showProgress(it) || showSpeed(it)" class="card-prog">
-                <span class="prog-track">
-                  <span
-                    class="prog-fill"
-                    :class="{ 'is-paused': normalizeState(it) === 'paused' }"
-                    :style="{ width: pct(it) + '%' }"
-                  ></span>
-                </span>
-              </span>
-
-            </div>
-          </div>
-        </div>
-
-        <span class="card-acts">
-          <button
-            class="act is-folder"
-            type="button"
-            aria-label="打开资源目录"
-            title="打开资源目录"
-            data-tip="打开资源目录"
-            @click="doOpenFolder(it)"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
-              <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4.2l1.6 2h9.2A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" stroke-linejoin="round" />
-            </svg>
-          </button>
-          <button
-            v-if="canPause(it)"
-            class="act"
-            type="button"
-            :disabled="busy === it.key"
-            aria-label="暂停"
-            title="暂停"
-            data-tip="暂停"
-            @click="doPause(it)"
-          >
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <rect x="7" y="5" width="3.5" height="14" rx="1" />
-              <rect x="13.5" y="5" width="3.5" height="14" rx="1" />
-            </svg>
-          </button>
-          <button
-            v-if="canResume(it)"
-            class="act is-primary"
-            type="button"
-            :disabled="busy === it.key"
-            aria-label="开始下载"
-            title="开始"
-            data-tip="开始下载"
-            @click="doResume(it)"
-          >
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M8 5.5l10 6.5-10 6.5z" />
-            </svg>
-          </button>
-          <button
-            v-if="canRemove(it)"
-            class="act is-danger"
-            type="button"
-            :disabled="busy === it.key"
-            aria-label="删除任务"
-            title="删除"
-            data-tip="删除任务"
-            @click="askRemove(it)"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
-              <path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-          </button>
-          <button
-            v-if="normalizeState(it) === 'deleted'"
-            class="act is-danger"
-            type="button"
-            :disabled="busy === it.key"
-            aria-label="清除这条记录"
-            title="清除记录"
-            data-tip="清除记录"
-            @click="askPurge(it)"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
-              <path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-          </button>
-        </span>
-      </li>
+        <template #acts>
+          <span class="card-acts">
+            <button
+              class="act is-folder"
+              type="button"
+              aria-label="打开资源目录"
+              title="打开资源目录"
+              data-tip="打开资源目录"
+              @click="doOpenFolder(it)"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4.2l1.6 2h9.2A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" stroke-linejoin="round" />
+              </svg>
+            </button>
+            <button
+              v-if="canPause(it)"
+              class="act"
+              type="button"
+              :disabled="busy === it.key"
+              aria-label="暂停"
+              title="暂停"
+              data-tip="暂停"
+              @click="doPause(it)"
+            >
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <rect x="7" y="5" width="3.5" height="14" rx="1" />
+                <rect x="13.5" y="5" width="3.5" height="14" rx="1" />
+              </svg>
+            </button>
+            <button
+              v-if="canResume(it)"
+              class="act is-primary"
+              type="button"
+              :disabled="busy === it.key"
+              aria-label="开始下载"
+              title="开始"
+              data-tip="开始下载"
+              @click="doResume(it)"
+            >
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M8 5.5l10 6.5-10 6.5z" />
+              </svg>
+            </button>
+            <button
+              v-if="canRemove(it)"
+              class="act is-danger"
+              type="button"
+              :disabled="busy === it.key"
+              aria-label="删除任务"
+              title="删除"
+              data-tip="删除任务"
+              @click="askRemove(it)"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                <path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+            <button
+              v-if="normalizeState(it) === 'deleted'"
+              class="act is-danger"
+              type="button"
+              :disabled="busy === it.key"
+              aria-label="清除这条记录"
+              title="清除记录"
+              data-tip="清除记录"
+              @click="askPurge(it)"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                <path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+          </span>
+        </template>
+      </PosterCard>
     </ul>
 
     <ConfirmDialog
@@ -723,33 +704,15 @@ function showSpeed(it) {
 
 /* 卡片/封面标准外观由 poster.css 的 poster-card / poster-cover 提供 */
 
-/* 封面整块可点：打开媒体详情；保留键盘可达性 */
-.card-poster[role='button'] {
-  cursor: pointer;
-}
-.card-poster[role='button']:focus-visible {
-  outline: 2px solid var(--ac);
-  outline-offset: 2px;
-}
-
-/* 状态徽标：几何与字号走全局 .badge，这里只保留定位与深色玻璃底 */
-.card-state {
-  position: absolute;
-  top: 5px;
-  left: 5px;
-  z-index: 2;
-  background: rgba(6, 8, 10, 0.72);
-  color: #fff;
-}
-/* 徽标永远压在深色玻璃底上，用浅色字（不跟主题 token 变暗） */
-.st-ok { color: #7fdca2; }
-.st-err { color: #ff9298; }
-.st-run { color: var(--verd); }
-.st-paused { color: #f0b072; }
-.st-gone,
-.st-idle { color: rgba(255, 255, 255, 0.82); }
-
 /* 底部浮层标准外观走 .poster-overlay，这里只保留进度条与操作区排版 */
+/* 浮层末行随进度条横向铺开（外层 .poster-foot 由 PosterCard 渲染） */
+.dl-card :deep(.poster-foot) {
+  margin-top: 3px;
+}
+/* 有进度时不需要额外留白：进度条本身就是整行背景 */
+.dl-card :deep(.poster-foot:has(.card-prog)) {
+  padding-bottom: 0;
+}
 /* 进度条作为整行背景：未完成部分深色半透明，已完成部分绿色半透明 */
 .card-prog {
   position: absolute;
@@ -806,14 +769,6 @@ function showSpeed(it) {
 }
 
 /* 浮层末行：规格 + 操作键（几何走标准 .poster-foot） */
-.poster-foot {
-  position: relative;
-  margin-top: 3px;
-}
-/* 有进度时不需要额外留白：进度条本身就是整行背景 */
-.poster-foot:has(.card-prog) {
-  padding-bottom: 0;
-}
 .card-meta {
   position: relative;
   z-index: 1;
@@ -822,6 +777,13 @@ function showSpeed(it) {
   flex: 1 1 auto;
   gap: 4px;
   min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-code);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-caption2);
+  color: rgba(255, 255, 255, 0.9);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .card-src {
   flex: none;

@@ -19,9 +19,12 @@
 """
 
 import asyncio
+import hashlib
+import json
 import logging
 import re
 import time
+import uuid
 from pathlib import Path
 from urllib.parse import quote
 from typing import Any, Dict, List, Optional
@@ -1085,6 +1088,68 @@ def _detail_pt_only(
 
 _DETAIL_QUICK_TTL = getattr(javdb, "TTL_DETAIL", 3600)
 
+# ---------------------------------------------------------------------------
+# 详情 quick 缓存落盘（2026-12-20）
+#   内存 quick 缓存进程重启即清空，冷启动后第一次点开详情要等 javdb 回源 4-8 秒。
+#   把「已加工成前端契约」的详情落盘，重启后 /detail/quick 仍能命中，首屏秒开；
+#   完整 /detail 照常在后台并发回源刷新，动态状态（下载/订阅）以它为准。
+#   放在缓存根 detailcache/quick 分区：随缓存目录迁移、随「清理缓存」一起清。
+# ---------------------------------------------------------------------------
+_DETAIL_DISK_DIR = "detailcache/quick"
+
+
+def _detail_disk_dir() -> Path:
+    return cache_service.configured_root() / _DETAIL_DISK_DIR
+
+
+def _detail_disk_path(key: str) -> Path:
+    return _detail_disk_dir() / (hashlib.sha256(key.encode("utf-8")).hexdigest() + ".json")
+
+
+def _detail_disk_put(keys: List[str], data: Dict[str, Any]) -> None:
+    """把加工后的详情写盘（同名 key 的多个别名都写，命中任一个即可秒开）。"""
+    if not isinstance(data, dict) or not keys:
+        return
+    try:
+        d = _detail_disk_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(
+            {"t": time.time(), "data": data}, ensure_ascii=False
+        )
+        for key in keys:
+            tmp: Optional[Path] = None
+            try:
+                p = _detail_disk_path(key)
+                # 并发写同一 key 时不能共用固定 .tmp 名，否则会互相覆盖出半截文件
+                tmp = p.with_name(f"{p.name}.{uuid.uuid4().hex}.tmp")
+                tmp.write_text(payload, encoding="utf-8")
+                tmp.replace(p)
+            except Exception:
+                logger.debug("详情落盘写别名失败", exc_info=True)
+                if tmp is not None:
+                    try:
+                        tmp.unlink()
+                    except OSError:
+                        pass
+    except Exception:
+        logger.debug("详情落盘缓存写入失败", exc_info=True)
+
+
+def _detail_disk_get(keys: List[str]) -> Optional[Dict[str, Any]]:
+    """读落盘详情：只要文件存在就返回（stale 由调用方标记），让首屏先画。"""
+    for key in keys:
+        try:
+            p = _detail_disk_path(key)
+            if not p.is_file():
+                continue
+            payload = json.loads(p.read_text(encoding="utf-8"))
+            data = payload.get("data") if isinstance(payload, dict) else None
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            logger.debug("详情落盘缓存读取失败", exc_info=True)
+    return None
+
 
 def _detail_cache_keys(number: str, mid: str, with_magnets: bool) -> List[str]:
     """
@@ -1105,7 +1170,7 @@ def _detail_cache_keys(number: str, mid: str, with_magnets: bool) -> List[str]:
     return keys
 
 
-def _remember_quick_detail(
+async def _remember_quick_detail(
     jc: Any, number: str, mid: str, with_magnets: bool, data: Any
 ) -> None:
     """把已经过 _proxy_images / 状态补全的详情结果放进 quick 缓存。"""
@@ -1114,11 +1179,14 @@ def _remember_quick_detail(
     qc = getattr(jc, "detail_quick_cache", None)
     if qc is None:
         return
-    for key in _detail_cache_keys(number, mid, with_magnets):
+    keys = _detail_cache_keys(number, mid, with_magnets)
+    for key in keys:
         try:
             qc.set(key, data, _DETAIL_QUICK_TTL)
         except Exception:
             logger.debug("写详情 quick 缓存失败", exc_info=True)
+    # 同时落盘：进程重启后内存清空，首屏仍能命中；写盘丢线程池，不占事件循环
+    await asyncio.to_thread(_detail_disk_put, keys, data)
 
 
 def _quick_detail_from_raw(raw: Dict[str, Any], number: str) -> Dict[str, Any]:
@@ -1145,12 +1213,13 @@ async def api_detail_quick(
     with_magnets: bool = False,
 ) -> Dict[str, Any]:
     """
-    分段读取第一段：只读后端内存缓存（含过期旧值），绝不走 javdb 网络。
+    分段读取第一段：只读后端本地缓存（内存 → 落盘，含过期旧值），绝不走 javdb 网络。
 
     1. 优先返回 `/api/detail` 加工后的结果缓存（字段与完整详情一致，
        含封面代理、演员头像、下载/订阅状态等），前端可直接渲染首屏；
     2. 如果只有 javdb 原始缓存，做一次本地字段转换后返回；
-    3. 都没有则返回 hit=false，由前端继续等完整 /detail。
+    3. 内存都没有时回退到落盘缓存（stale=true，完整详情并发刷新）；
+    4. 都没有则返回 hit=false，由前端继续等完整 /detail。
     """
     if not number and not mid:
         return fail("缺少番号")
@@ -1198,6 +1267,10 @@ async def api_detail_quick(
                 stale = True
                 break
     if raw is None:
+        # 进程刚重启、内存全空时回退到落盘缓存：首屏先画，完整详情并发刷新。
+        disk = await asyncio.to_thread(_detail_disk_get, keys)
+        if disk is not None:
+            return ok({"hit": True, "data": disk, "stale": True})
         return ok({"hit": False, "data": None, "stale": False})
 
     try:
@@ -1251,7 +1324,7 @@ async def api_detail(
             _detail_pt_only, number, with_magnets, jc.last_error or '未知错误'
         )
         if isinstance(res, dict) and res.get("success") and isinstance(res.get("data"), dict):
-            _remember_quick_detail(jc, number, mid, with_magnets, res["data"])
+            await _remember_quick_detail(jc, number, mid, with_magnets, res["data"])
         return res
 
     # 影片本体走字段映射；actor_movies 只转图片
@@ -1386,7 +1459,7 @@ async def api_detail(
     out.update(await asyncio.to_thread(_dz_states, db, number))
 
     # 加工后的完整结果写入 quick 内存缓存：下一次打开首屏直接拿契约字段
-    _remember_quick_detail(jc, number, mid, with_magnets, out)
+    await _remember_quick_detail(jc, number, mid, with_magnets, out)
 
     return ok(out)
 
@@ -3242,6 +3315,7 @@ def _translate_public(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "model": cfg["model"],
         "timeout": cfg["timeout"],
         "mymemory_email": cfg.get("mymemory_email", ""),
+        "mymemory_emails": cfg.get("mymemory_emails", []),
         "baidu_appid": cfg.get("baidu_appid", ""),
         "api_key_mask": secretbox.mask(cfg["api_key"]),
         "has_api_key": bool(cfg["api_key"]),

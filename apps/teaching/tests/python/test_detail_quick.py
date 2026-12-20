@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import _helpers  # noqa: F401
@@ -164,7 +166,8 @@ class DetailQuickTests(unittest.TestCase):
              mock.patch.object(compat.pt_square, "_thumbs_load", return_value={}), \
              mock.patch.object(compat.pt_square, "_thumbs_save"), \
              mock.patch.object(compat.pt_square, "_thumbs_put"), \
-             mock.patch.object(compat, "_dz_states", return_value=states):
+             mock.patch.object(compat, "_dz_states", return_value=states), \
+             mock.patch.object(compat, "_detail_disk_put"):
             r = asyncio.run(compat.api_detail(number="SNIS-778", mid="", with_magnets=True))
             q = asyncio.run(compat.api_detail_quick(number="SNIS-778", with_magnets=True))
 
@@ -176,6 +179,80 @@ class DetailQuickTests(unittest.TestCase):
         self.assertEqual(q["data"]["data"]["dl_state"], "completed")
         self.assertIn("/api/img?url=", q["data"]["data"]["cover"])
         self.assertEqual(client.detail_calls, 1)
+
+    def test_quick_falls_back_to_disk_after_restart(self):
+        """模拟进程重启：内存全空，只有落盘缓存，quick 仍应命中并标 stale。"""
+        client = _FakeClient()  # 内存 detail_quick_cache / cache 都空
+        disk_data = {
+            "number": "SNIS-778",
+            "title_zh": "落盘的中文标题",
+            "cover": "/api/img?url=https%3A%2F%2Fimg.example%2Fp.jpg",
+            "dl_state": "completed",
+        }
+        with mock.patch.object(compat.javdb, "get_client", return_value=client), \
+             mock.patch.object(compat, "_detail_disk_get", return_value=disk_data) as dg:
+            r = asyncio.run(compat.api_detail_quick(number="SNIS-778", with_magnets=True))
+
+        self.assertTrue(r["data"]["hit"])
+        self.assertTrue(r["data"]["stale"])
+        self.assertEqual(r["data"]["data"]["title_zh"], "落盘的中文标题")
+        self.assertEqual(client.detail_calls, 0)
+        dg.assert_called_once()
+
+    def test_detail_writes_disk_cache(self):
+        """完整详情拉回后应同时落盘，供重启后首屏命中。"""
+        raw = {
+            "number": "SNIS-778", "title": "原标题", "origin_title": "原标题",
+            "cover_url": "https://img.example/poster.jpg", "release_date": "2026-01-01",
+            "actors": [], "preview_images": [], "tags": [], "magnets": [],
+        }
+        client = _FakeClient(detail=raw)
+        with mock.patch.object(compat.javdb, "get_client", return_value=client), \
+             mock.patch.object(compat.pt_square, "_thumbs_load", return_value={}), \
+             mock.patch.object(compat.pt_square, "_thumbs_save"), \
+             mock.patch.object(compat.pt_square, "_thumbs_put"), \
+             mock.patch.object(compat, "_dz_states", return_value={}), \
+             mock.patch.object(compat, "_detail_disk_put") as dp:
+            asyncio.run(compat.api_detail(number="SNIS-778", with_magnets=True))
+
+        dp.assert_called_once()
+        keys, data = dp.call_args[0]
+        self.assertTrue(any("SNIS-778" in k for k in keys))
+        self.assertEqual(data["number"], "SNIS-778")
+
+    def test_disk_cache_real_roundtrip_after_restart(self):
+        """真实落盘往返：完整详情写盘后，新客户端（模拟重启）quick 能按别名键命中。"""
+        raw = {
+            "number": "SNIS-778", "title": "原标题", "origin_title": "原标题",
+            "cover_url": "https://img.example/poster.jpg", "release_date": "2026-01-01",
+            "actors": [], "preview_images": [], "tags": [], "magnets": [],
+        }
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(compat.cache_service, "configured_root", return_value=Path(td)):
+            client = _FakeClient(detail=raw)
+            with mock.patch.object(compat.javdb, "get_client", return_value=client), \
+                 mock.patch.object(compat.pt_square, "_thumbs_load", return_value={}), \
+                 mock.patch.object(compat.pt_square, "_thumbs_save"), \
+                 mock.patch.object(compat.pt_square, "_thumbs_put"), \
+                 mock.patch.object(compat, "_dz_states", return_value={}):
+                r = asyncio.run(compat.api_detail(number="SNIS-778", mid="abc", with_magnets=True))
+
+            fresh = _FakeClient()
+            with mock.patch.object(compat.javdb, "get_client", return_value=fresh):
+                q_no_mid = asyncio.run(compat.api_detail_quick(number="SNIS-778", with_magnets=True))
+                q_mid = asyncio.run(
+                    compat.api_detail_quick(number="SNIS-778", mid="abc", with_magnets=True)
+                )
+            files = list((Path(td) / "detailcache" / "quick").glob("*"))
+
+        self.assertTrue(r["success"])
+        self.assertTrue(q_no_mid["data"]["hit"])
+        self.assertTrue(q_no_mid["data"]["stale"])
+        self.assertEqual(q_no_mid["data"]["data"]["number"], "SNIS-778")
+        self.assertTrue(q_mid["data"]["hit"])
+        self.assertEqual(fresh.detail_calls, 0)
+        self.assertEqual(len(files), 2)
+        self.assertTrue(all(f.suffix == ".json" for f in files))
 
     def test_degraded_detail_is_cached_for_quick(self):
         client = _FakeClient(detail=None)
@@ -191,6 +268,7 @@ class DetailQuickTests(unittest.TestCase):
             }
         )
         with mock.patch.object(compat.javdb, "get_client", return_value=client), \
+             mock.patch.object(compat, "_detail_disk_put"), \
              mock.patch.object(compat, "_detail_pt_only", return_value=shell) as fallback:
             r = asyncio.run(compat.api_detail(number="SNIS-778", with_magnets=True))
             q = asyncio.run(compat.api_detail_quick(number="SNIS-778", with_magnets=True))

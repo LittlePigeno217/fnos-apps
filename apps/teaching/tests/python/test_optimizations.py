@@ -974,17 +974,22 @@ class MobileBackNavigationTests(unittest.TestCase):
         """所有海报/头像的 <img src> 都经本地代理，才能吃到 /api/img 缓存。"""
         root = Path(__file__).resolve().parents[2] / "frontend/src"
         checks = {
-            "components/PosterCard.vue": [r"(?:imgUrl|mediaUrl)\(props\.movie\.cover"],
+            # 海报图片统一在 PosterCard 内用 imgUrl 代理传入的原始 cover
+            "components/PosterCard.vue": [
+                r"(?:imgUrl|mediaUrl)\(props\.cover",
+                r':src="cover"',
+            ],
             "components/DetailSheet.vue": [
                 r"(?:imgUrl|mediaUrl)\(detail\.value\?\.cover",
                 r"list\.push\((?:imgUrl|mediaUrl)\(u\)\)",
             ],
-            "views/PtSquareView.vue": [r"(?:imgUrl|mediaUrl)\(coverOf\(g\)\)"],
-            "views/SubsView.vue": [r"(?:imgUrl|mediaUrl)\(coverOf\(c\)\)"],
-            "views/DownloadsView.vue": [r"(?:imgUrl|mediaUrl)\(it\.thumb\)"],
+            # 各视图仍负责传原始 cover 表达式（组件内统一代理，视图不再直接写 <img>）
+            "views/PtSquareView.vue": [r':cover="coverOf\(g\)"'],
+            "views/SubsView.vue": [r':cover="coverOf\(c\)"'],
+            "views/DownloadsView.vue": [r':cover="it\.thumb"'],
             "views/ActorsView.vue": [
                 r"(?:imgUrl|mediaUrl)\(a\?\.avatar",
-                r"(?:imgUrl|mediaUrl)\(m\.cover",
+                r':cover="m\.cover \|\| m\.cover_url"',
             ],
             "components/TorrentDetail.vue": [r"(?:imgUrl|mediaUrl)\(t\.cover_hint\)"],
         }

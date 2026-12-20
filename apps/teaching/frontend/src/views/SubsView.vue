@@ -10,9 +10,11 @@
  * 卡片/封面/详情复用广场那套：coverQueue 串行补图 + emit('open') → 详情抽屉。
  */
 import { ref, computed, onMounted, onActivated, nextTick, watch } from 'vue'
-import { api, imgUrl } from '../api'
+import { api } from '../api'
+import { ensurePosterTitles } from '../composables/posterTitle'
+import { posterBadgeItems, posterPromo } from '../composables/posterBadges'
 import PickDialog from '../components/PickDialog.vue'
-import LibraryBadge from '../components/LibraryBadge.vue'
+import PosterCard from '../components/PosterCard.vue'
 import { covers as fillCovers } from '../composables/coverQueue'
 import { confirmDialog } from '../components/confirm'
 import { toast } from '../store'
@@ -60,18 +62,14 @@ const manageOpenId = ref('')
 /** 墙面临时来源筛选（从订阅详情「在墙上查看」回来） */
 const wallSource = ref('')
 
-/** 封面加载失败记录：失败退回番号占位，不显示裂图 */
-const brokenCovers = ref({})
-function onCoverError(num) {
-  brokenCovers.value = { ...brokenCovers.value, [String(num || '')]: true }
-}
-
 /** 封面：快照自带 → 补图队列（与广场同口径） */
 function coverOf(c) {
   const own = c?.cover || ''
   if (own) return own
   return fillCovers.value[String(c?.number || '')] || ''
 }
+
+/** 左上角标由 composables/posterBadges.js 统一计算 */
 
 const emptyCopy = computed(() => {
   if (activeTab.value === TAB_ACTIVE) {
@@ -94,6 +92,8 @@ const displayCards = computed(() => {
   if (!src) return cards.value
   return cards.value.filter((c) => Array.isArray(c.sources) && c.sources.includes(src))
 })
+
+watch(displayCards, (list) => { void ensurePosterTitles(list || []) }, { immediate: true })
 
 function clearWallSource() {
   wallSource.value = ''
@@ -403,78 +403,55 @@ onActivated(() => {
     </div>
 
     <ul v-else :key="activeTab + '|' + (wallSource || '')" class="pt-grid archive-grid">
-      <li v-for="(c, i) in displayCards" :key="c.number" class="pt-card poster-card has-acts" :class="{ 'is-empty': c.empty }">
-        <button
-          class="pt-hit"
-          type="button"
-          :aria-label="c.empty ? '查看订阅 ' + c.number : '查看 ' + c.number + ' 详情'"
-          @click="onCardClick(c)"
-        >
-          <span class="pt-cover">
-            <img
-              v-if="coverOf(c) && !brokenCovers[c.number]"
-              :src="imgUrl(coverOf(c))"
-              :alt="c.number"
-              referrerpolicy="no-referrer"
-              :loading="i < 6 ? 'eager' : 'lazy'"
-              :fetchpriority="i === 0 ? 'high' : null"
-              decoding="async"
-              @error="onCoverError(c.number)"
-            />
-            <span v-else class="pt-cover-ph poster-ph">{{ c.number }}</span>
-
-            <span class="poster-badges">
-              <span v-if="c.has_sub" class="badge badge-cnsub">中字</span>
-              <span v-if="c.is_uncensored" class="badge badge-uncensored">无码</span>
-            </span>
-
-            <span class="poster-badges right">
-              <span v-if="c.isNew" class="badge badge-new">NEW</span>
-            </span>
-
-            <!-- 底部信息浮层：标题 / 番号 / 种子数（与广场海报一致） -->
-            <span class="poster-overlay">
-              <span v-if="c.title" class="poster-title clamp-2" :title="c.title">{{ c.title }}</span>
-              <span class="poster-num-row">
-                <span class="poster-num">{{ c.number }}</span>
-              </span>
-              <span class="poster-foot">
-                <span class="poster-spec">{{ specOf(c) }}</span>
-              </span>
-            </span>
-
-            <LibraryBadge :number="c.number || ''" />
-          </span>
-        </button>
-
+      <PosterCard
+        v-for="(c, i) in displayCards"
+        :key="c.number"
+        tag="li"
+        class="pt-card has-acts"
+        :class="{ 'is-empty': c.empty }"
+        :movie="c"
+        :cover="coverOf(c)"
+        eager
+        :priority="i === 0"
+        :show-badges="false"
+        :badge-items="posterBadgeItems(c)"
+        :promo="posterPromo(c)"
+        :spec="specOf(c)"
+        :use-library-title="true"
+        :show-duration="false"
+        :aria-label="c.empty ? '查看订阅 ' + c.number : '查看 ' + c.number + ' 详情'"
+        @tap="onCardClick(c)"
+      >
         <!-- 悬浮操作：鼠标悬停在该作品上才浮现（触屏始终显示） -->
-        <span class="poster-acts">
-          <button
-            class="poster-act"
-            type="button"
-            title="搜索资源"
-            :aria-label="'搜索 ' + c.number + ' 的资源'"
-            @click.stop="onSearchCard(c)"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <circle cx="11" cy="11" r="7" />
-              <path d="M20 20l-4.2-4.2" stroke-linecap="round" />
-            </svg>
-          </button>
-          <button
-            class="poster-act"
-            type="button"
-            title="取消订阅"
-            :aria-label="'取消订阅 ' + c.number"
-            @click.stop="onUnsubCard(c)"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="M7 4h10v16l-5-3.2L7 20V4z" stroke-linejoin="round" />
-              <path d="M10 9.5l4 4m0-4l-4 4" stroke-linecap="round" />
-            </svg>
-          </button>
-        </span>
-      </li>
+        <template #acts>
+          <span class="poster-acts">
+            <button
+              class="poster-act"
+              type="button"
+              title="搜索资源"
+              :aria-label="'搜索 ' + c.number + ' 的资源'"
+              @click.stop="onSearchCard(c)"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" />
+                <path d="M20 20l-4.2-4.2" stroke-linecap="round" />
+              </svg>
+            </button>
+            <button
+              class="poster-act"
+              type="button"
+              title="取消订阅"
+              :aria-label="'取消订阅 ' + c.number"
+              @click.stop="onUnsubCard(c)"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M7 4h10v16l-5-3.2L7 20V4z" stroke-linejoin="round" />
+                <path d="M10 9.5l4 4m0-4l-4 4" stroke-linecap="round" />
+              </svg>
+            </button>
+          </span>
+        </template>
+      </PosterCard>
     </ul>
 
     <!-- 两个弹层：各自接入 useBackLayer，系统返回先关最上层 -->
@@ -648,24 +625,7 @@ onActivated(() => {
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* 卡片外观/封面由 poster.css 的 poster-card + .poster-card .pt-cover 提供 */
 .pt-card.is-empty {
   border-style: dashed;
-}
-/* 整张封面可点开详情 */
-.pt-hit {
-  position: relative;
-  display: block;
-  width: 100%;
-  padding: 0;
-  min-height: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  text-align: left;
-}
-/* 右侧徽标组：贴右对齐 */
-.poster-badges.right {
-  left: auto;
 }
 </style>

@@ -72,6 +72,7 @@ class TagListTests(unittest.TestCase):
 
     def test_tag_list_keeps_only_theme_groups(self):
         """c1~c9 题材保留，c10 功能筛选 / c11 年份排除。"""
+        # 新实现遍历 dt.tag-category > strong(分组名) + a[href^="/tags?"]，
         # 用最小节点桩模拟（不依赖 bs4 真实解析）
         class _A:
             def __init__(self, href, text):
@@ -83,14 +84,23 @@ class TagListTests(unittest.TestCase):
             def get_text(self, *a, **k):
                 return self._text
 
-        soup = types.SimpleNamespace(
-            select=lambda sel: [
-                _A("/tags?c1=107", "戀腿癖"),
-                _A("/tags?c2=158", "女教師"),
-                _A("/tags?c10=1", "含磁鏈"),
-                _A("/tags?c11=2026", "2026"),
-            ]
-        )
+        class _Dt:
+            def __init__(self, group, links):
+                self._group, self._links = group, links
+
+            def find(self, tag):
+                return _A("", self._group)
+
+            def select(self, sel):
+                return self._links
+
+        theme_dt = _Dt("主題", [
+            _A("/tags?c1=107", "戀腿癖"),
+            _A("/tags?c2=158", "女教師"),
+            _A("/tags?c10=1", "含磁鏈"),
+            _A("/tags?c11=2026", "2026"),
+        ])
+        soup = types.SimpleNamespace(select=lambda sel: [theme_dt] if "tag-category" in sel else [])
         with mock.patch.object(javdb_web, "_doc", return_value=soup):
             data = javdb_web.tag_list()
         ids = [t["id"] for t in data["tags"]]

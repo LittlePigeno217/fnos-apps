@@ -30,7 +30,7 @@ const form = ref({
   model: '',
   timeout: 40,
   api_key: '',
-  mymemory_email: '',
+  mymemory_emails: [],
   baidu_appid: '',
   baidu_secret: '',
 })
@@ -48,7 +48,27 @@ const usagePct = computed(() => {
   return Math.min(100, Math.round((Number(u.chars || 0) / Number(u.limit)) * 100))
 })
 
+/** 邮箱列表里每条的占比（用于「今日用量」每行小进度条） */
+function itemPct(it) {
+  if (!it || !it.limit) return 0
+  return Math.min(100, Math.round((Number(it.chars || 0) / Number(it.limit)) * 100))
+}
+
 onMounted(load)
+
+/** 去掉空行，保持填写顺序 */
+function cleanEmails() {
+  return (form.value.mymemory_emails || []).map((e) => String(e || '').trim()).filter(Boolean)
+}
+
+function addEmail() {
+  if (form.value.mymemory_emails.length >= 20) return
+  form.value.mymemory_emails.push('')
+}
+
+function removeEmail(i) {
+  form.value.mymemory_emails.splice(i, 1)
+}
 
 const { dirty, markSaved } = useDirty(() => form.value)
 
@@ -73,7 +93,12 @@ async function load() {
       model: d.model || '',
       timeout: d.timeout || 40,
       api_key: '',
-      mymemory_email: d.mymemory_email || '',
+      mymemory_emails:
+        Array.isArray(d.mymemory_emails) && d.mymemory_emails.length
+          ? [...d.mymemory_emails]
+          : d.mymemory_email
+            ? [d.mymemory_email]
+            : [],
       baidu_appid: d.baidu_appid || '',
       baidu_secret: '',
     }
@@ -101,7 +126,7 @@ async function save() {
       model: form.value.model,
       timeout: form.value.timeout,
       api_key: form.value.api_key,
-      mymemory_email: form.value.mymemory_email,
+      mymemory_emails: cleanEmails(),
       baidu_appid: form.value.baidu_appid,
       baidu_secret: form.value.baidu_secret,
     })
@@ -132,7 +157,7 @@ async function clearKey() {
       model: form.value.model,
       timeout: form.value.timeout,
       api_key: '__CLEAR__',
-      mymemory_email: form.value.mymemory_email,
+      mymemory_emails: cleanEmails(),
       baidu_appid: form.value.baidu_appid,
       baidu_secret: form.value.baidu_secret,
     })
@@ -160,7 +185,7 @@ async function clearBaiduSecret() {
       model: form.value.model,
       timeout: form.value.timeout,
       api_key: form.value.api_key,
-      mymemory_email: form.value.mymemory_email,
+      mymemory_emails: cleanEmails(),
       baidu_appid: form.value.baidu_appid,
       baidu_secret: '__CLEAR__',
     })
@@ -187,7 +212,7 @@ async function test() {
       model: form.value.model,
       timeout: form.value.timeout,
       api_key: form.value.api_key || undefined,
-      mymemory_email: form.value.mymemory_email || undefined,
+      mymemory_emails: cleanEmails(),
       baidu_appid: form.value.baidu_appid || undefined,
       baidu_secret: form.value.baidu_secret || undefined,
     })
@@ -238,7 +263,7 @@ async function test() {
               <input v-model="form.provider" type="radio" value="mymemory" />
               <span class="prov-text">
                 <span class="prov-name">MyMemory 免费翻译 <em class="prov-tag free">无需注册</em></span>
-                <span class="prov-hint">免费使用，不填邮箱每天约 5000 字；填邮箱可提升到每天 5 万字。</span>
+                <span class="prov-hint">免费使用，不填邮箱每天约 5000 字；填邮箱每个每天 5 万字，可加多个邮箱轮流用。</span>
               </span>
             </label>
             <label class="prov-opt" :class="{ on: form.provider === 'baidu' }">
@@ -263,7 +288,18 @@ async function test() {
               <span>免费额度 {{ usage.limit }} 字</span>
             </div>
             <div class="usage-track"><span class="usage-fill" :style="{ width: usagePct + '%' }"></span></div>
-            <span class="usage-hint">按 MyMemory 的口径统计：提交给接口的原文字符数，每天自动清零。</span>
+            <div v-if="usage.items && usage.items.length" class="usage-items">
+              <div v-for="(it, i) in usage.items" :key="i" class="usage-item">
+                <div class="usage-item-head">
+                  <span class="usage-item-name">{{ it.email || '不填邮箱（匿名）' }}</span>
+                  <span class="usage-item-num">{{ it.chars }} / {{ it.limit }}</span>
+                </div>
+                <div class="usage-track is-thin">
+                  <span class="usage-fill" :style="{ width: itemPct(it) + '%' }"></span>
+                </div>
+              </div>
+            </div>
+            <span class="usage-hint">按 MyMemory 的口径统计：提交给接口的原文字符数，每个邮箱单独计，每天自动清零。</span>
           </div>
         </div>
       </section>
@@ -274,18 +310,27 @@ async function test() {
         <div class="card">
           <template v-if="form.provider === 'mymemory'">
             <div class="field">
-              <label class="field-label">邮箱（可选）</label>
-              <input
-                v-model="form.mymemory_email"
-                class="inp"
-                type="email"
-                placeholder="不填也能用；填了每天额度从 5000 提高到 5 万字"
-                autocapitalize="off"
-                autocorrect="off"
-                spellcheck="false"
-              />
+              <label class="field-label">邮箱（可选，可加多个）</label>
+              <div v-for="(e, i) in form.mymemory_emails" :key="i" class="mail-row">
+                <input
+                  v-model="form.mymemory_emails[i]"
+                  class="inp"
+                  type="email"
+                  placeholder="name@example.com"
+                  autocapitalize="off"
+                  autocorrect="off"
+                  spellcheck="false"
+                />
+                <button type="button" class="mail-del" aria-label="删除这个邮箱" @click="removeEmail(i)">删</button>
+              </div>
+              <button
+                v-if="form.mymemory_emails.length < 20"
+                type="button"
+                class="mail-add"
+                @click="addEmail"
+              >＋ 添加邮箱</button>
               <span class="field-hint">
-                邮箱只作为调用参数传给 MyMemory（不注册账号、不发邮件），用于提高每日免费额度。
+                每个邮箱每天 5 万字，按从上到下的顺序用，前一个用完自动换下一个；不填就按匿名每天 5000 字。
               </span>
               <a class="prov-link" href="https://mymemory.translated.net/" target="_blank" rel="noopener noreferrer">
                 打开 MyMemory 官网 ↗
@@ -536,10 +581,69 @@ async function test() {
   border-radius: 999px;
   background: var(--ac);
 }
+.usage-items {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 2px;
+}
+.usage-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.usage-item-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-caption2);
+  color: var(--tx-3);
+}
+.usage-item-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.usage-item-num {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.usage-track.is-thin {
+  height: 4px;
+}
 .usage-hint {
   font-size: var(--fs-caption2);
   color: var(--tx-4);
   line-height: 1.45;
+}
+
+.mail-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mail-row .inp {
+  flex: 1;
+  min-width: 0;
+}
+.mail-del {
+  flex: none;
+  min-height: var(--touch-min, 44px);
+  padding: 0 10px;
+  font-size: var(--fs-footnote);
+  color: var(--tx-3);
+  background: transparent;
+  border-radius: var(--r-m);
+}
+.mail-add {
+  align-self: flex-start;
+  min-height: var(--touch-min, 44px);
+  padding: 0 2px;
+  font-size: var(--fs-footnote);
+  font-weight: 600;
+  color: var(--ac);
+  background: transparent;
 }
 
 .field {

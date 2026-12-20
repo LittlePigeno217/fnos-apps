@@ -10,7 +10,7 @@ import { ref, computed, nextTick, onMounted, watch } from 'vue'
 import { api } from '../api'
 import { toast } from '../store'
 import PosterCard from '../components/PosterCard.vue'
-import LibraryBadge from '../components/LibraryBadge.vue'
+import { posterBadgeItems, posterPromo } from '../composables/posterBadges'
 import { queueMissing, covers as fillCovers } from '../composables/coverQueue'
 
 const emit = defineEmits(['open'])
@@ -461,13 +461,13 @@ watch(results, (r) => {
             v-for="(m, i) in results"
             :key="m.id || m.number"
             :movie="m"
+            :show-badges="false"
+            :badge-items="posterBadgeItems(m)"
+            :promo="posterPromo(m)"
             :eager="i < 6"
             :priority="i === 0"
             @tap="emit('open', m)"
           >
-            <template #poster-badge>
-              <LibraryBadge :number="m.number || ''" />
-            </template>
           </PosterCard>
         </div>
         <div v-else class="empty">
@@ -503,6 +503,9 @@ watch(results, (r) => {
               v-for="(g, i) in ptResults"
               :key="ptKey(g, i)"
               :movie="ptMovieOf(g)"
+              :show-badges="false"
+              :badge-items="posterBadgeItems(g)"
+              :promo="posterPromo(g)"
               show-download
               :spec="ptSpecOf(g)"
               :dl-state="ptDlState(g, i)"

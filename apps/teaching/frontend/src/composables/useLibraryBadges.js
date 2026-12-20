@@ -134,6 +134,12 @@ export function statusFor(number) {
   return statusMap[key] || null
 }
 
+/** 按番号取媒体库里的片名（已入库时有中文名，未入库返回空）。供海报标题优先显示。 */
+export function titleFor(number) {
+  const st = statusFor(number)
+  return st ? String(st.title || '').trim() : ''
+}
+
 /** 强制刷新单个番号状态（详情页 / 手动关联后使用）。 */
 export async function refreshStatus(number, refresh = true) {
   const raw = String(number ?? '').trim()
@@ -180,6 +186,7 @@ export async function loadLibraryConfig(force = false) {
 export function useLibraryBadges() {
   return {
     statusFor,
+    titleFor,
     ensureNumbers,
     refreshStatus,
     setStatus,

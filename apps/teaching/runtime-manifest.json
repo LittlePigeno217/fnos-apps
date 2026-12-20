@@ -1,7 +1,7 @@
 {
-  "version": "1.3.0",
-  "commit": "366c62b",
-  "generated_at": "2026-12-20T06:09:36Z",
+  "version": "1.3.1",
+  "commit": "3452928",
+  "generated_at": "2026-12-20T13:50:44Z",
   "files": {
     "server/config_store.py": {
       "sha256": "b31d1f0c87ecc62d3314add412ed998bcbae9dbc8f96f4bc7e601fb0624027b9",
@@ -32,7 +32,7 @@
       "size": 24901
     },
     "server/version.py": {
-      "sha256": "a953c1cd4f2764ba44c14bb5c41589fa4c2f2dfda961c60efe0cf0894ec2073d",
+      "sha256": "e85ece874d3513978041205468ab935a09eabd983dc5b3f9f2b15b3a15ab2c1e",
       "size": 231
     },
     "server/backend/__init__.py": {
@@ -64,8 +64,8 @@
       "size": 0
     },
     "server/backend/api/compat.py": {
-      "sha256": "01965247e6c343c4c328d324f4c4a79587556c2a66865ac96d4f7d115616bcb7",
-      "size": 155056
+      "sha256": "de9d0a1718636a2507a6f09461eb47611b6f32c50ae9ef1277480323b1006d21",
+      "size": 158452
     },
     "server/backend/clients/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -80,8 +80,8 @@
       "size": 54485
     },
     "server/backend/clients/javdb_web.py": {
-      "sha256": "ebd8314691891f9585149c1c540d2289492d6cd5010875dbd10cda147f24ab48",
-      "size": 55843
+      "sha256": "b5d8c2e402c5e13c839756a90230dc8178f3f23da3107bf764f21c79aa474a66",
+      "size": 57420
     },
     "server/backend/clients/qbittorrent.py": {
       "sha256": "478491929c6ab99a5be8ee6b1986aabe2b21015f3d0c74da3b9cd091d992f055",
@@ -260,17 +260,57 @@
       "size": 30766
     },
     "server/backend/services/title_translate.py": {
-      "sha256": "9b1d8e2398cb739e62fbd6a9782c0dd9244f872405b2dcbf9df8efe227b3e551",
-      "size": 23025
+      "sha256": "8de8f0f8fd3b0b8cb59e8139a6e50d8f421fb6a97975fc6433696efa1bcadad0",
+      "size": 28964
     },
     "www/index.html": {
-      "sha256": "862c995c2ee75741ea14435843551e1b27d95b0a480b848d0305839e2cf5e471",
-      "size": 664249
+      "sha256": "b9dc9f119160e50c26b87bdf2ef2893325fd3a6161d4d3e08ad08d8d4e60a1be",
+      "size": 673874
     }
   },
   "notes_schema": 1,
   "notes_url": "https://github.com/LittlePigeno217/fnos-apps/blob/main/apps/teaching/release-notes.json",
   "notes": [
+    {
+      "version": "1.3.1",
+      "date": "2026-12-20",
+      "title": "海报与详情体验优化",
+      "summary": "六个页面海报统一，题材更好找，详情打开更快。",
+      "items": [
+        {
+          "kind": "improve",
+          "text": "六个页面的海报样式统一了。"
+        },
+        {
+          "kind": "new",
+          "text": "新增题材标签，热门题材一眼看到。"
+        },
+        {
+          "kind": "new",
+          "text": "标题翻译可填多个邮箱轮着用。"
+        },
+        {
+          "kind": "improve",
+          "text": "海报显示已订阅和已入库状态。"
+        },
+        {
+          "kind": "improve",
+          "text": "详情打开更快，重开应用也能秒显示。"
+        },
+        {
+          "kind": "fix",
+          "text": "海报标题悬停能看完整描述。"
+        },
+        {
+          "kind": "fix",
+          "text": "修复搜索页打不开的问题。"
+        },
+        {
+          "kind": "improve",
+          "text": "海报角标改成统一票根样式。"
+        }
+      ]
+    },
     {
       "version": "1.3.0",
       "date": "2026-12-20",

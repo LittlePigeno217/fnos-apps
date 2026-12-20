@@ -18,9 +18,11 @@ import { ref, computed, onMounted, onUnmounted, onActivated, onDeactivated, watc
 import { api, imgUrl } from '../api'
 import { pushBackLayer, popBackLayer, useBackLayer } from '../composables/mobileBack'
 import { toast } from '../store'
+import { ensurePosterTitles } from '../composables/posterTitle'
+import { posterBadgeItems, posterPromo } from '../composables/posterBadges'
 import Sheet from '../components/Sheet.vue'
 import PickDialog from '../components/PickDialog.vue'
-import LibraryBadge from '../components/LibraryBadge.vue'
+import PosterCard from '../components/PosterCard.vue'
 
 // ---------------- 收藏列表 ----------------
 const favs = ref([])
@@ -82,6 +84,8 @@ const worksError = ref('')
 const worksPage = ref(1)
 const worksHasMore = ref(false)
 const worksTotal = ref(0)
+
+watch(works, (list) => { void ensurePosterTitles(list || []) }, { immediate: true })
 const activeTag = ref('')       // 源站题材筛选码
 const actorHotTags = ref([])    // 源站标签云：{name, count, code}
 let worksSeq = 0                // 请求序号：切演员/切筛选时丢弃过期响应
@@ -237,12 +241,7 @@ function onAvatarError(a) {
 // 挑选弹层接入系统返回层：返回键先关弹层，不把底层演员列表/栏目切走
 useBackLayer(pickerOpen)
 
-/** 作品封面加载失败记录：失败退回番号占位，不显示裂图 */
-const brokenWorks = ref({})
-function onWorkError(m) {
-  const k = String(m?.number || m?.id || '')
-  brokenWorks.value = { ...brokenWorks.value, [k]: true }
-}
+/** 作品卡角标由 composables/posterBadges.js 统一计算 */
 
 async function openPicker() {
   pickerOpen.value = true
@@ -756,74 +755,54 @@ async function subscribeWork(m) {
         </p>
       </div>
       <div v-else class="works archive-grid">
-        <div
+        <PosterCard
           v-for="(m, i) in shownWorks"
           :key="m.number || m.id"
-          class="work poster-card has-acts"
+          tag="div"
+          class="work has-acts"
+          :movie="m"
+          :cover="m.cover || m.cover_url"
+          :eager="i < 6"
+          :priority="i === 0"
+          :show-badges="false"
+          :badge-items="posterBadgeItems(m)"
+          :promo="posterPromo(m)"
+          title-fallback
+          :date="m.date || ''"
+          :show-duration="false"
+          :aria-label="'查看 ' + m.number + ' 详情'"
+          @tap="openFilm(m)"
         >
-          <button
-            class="wk-hit"
-            type="button"
-            :aria-label="'查看 ' + m.number + ' 详情'"
-            @click="openFilm(m)"
-          ></button>
-          <div class="wk-cover poster-cover">
-              <img
-                v-if="(m.cover || m.cover_url) && !brokenWorks[m.number || m.id]"
-                :src="imgUrl(m.cover || m.cover_url)"
-                :alt="m.number"
-                :loading="i < 6 ? 'eager' : 'lazy'"
-                :fetchpriority="i === 0 ? 'high' : null"
-                decoding="async"
-                referrerpolicy="no-referrer"
-                @error="onWorkError(m)"
-              />
-              <span v-else class="poster-ph">{{ (m.number || '?').slice(0, 3) }}</span>
-
-              <span v-if="m.cnsub" class="poster-badges">
-                <span class="badge badge-cnsub">中字</span>
-              </span>
-
-              <span class="poster-overlay">
-                <span class="poster-title clamp-2">{{ m.title || m.number }}</span>
-                <span class="poster-num-row">
-                  <span class="poster-num">{{ m.number }}</span>
-                  <span v-if="m.date" class="poster-sub wk-date">{{ m.date }}</span>
-                </span>
-              </span>
-
-          </div>
-
-          <LibraryBadge :number="m.number || ''" />
-
           <!-- 悬浮操作：下载（弹资源选择） / 订阅 -->
-          <span class="poster-acts">
-            <button
-              class="poster-act"
-              type="button"
-              title="下载"
-              :aria-label="'下载 ' + m.number"
-              @click.stop="downloadWork(m)"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke-linecap="round" stroke-linejoin="round" />
-                <path d="M4 17v3h16v-3" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-            </button>
-            <button
-              class="poster-act"
-              type="button"
-              title="订阅"
-              :aria-label="'订阅 ' + m.number"
-              @click.stop="subscribeWork(m)"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <path d="M7 4h10v16l-5-3.2L7 20V4z" stroke-linejoin="round" />
-                <path d="M12 8v6m-3-3h6" stroke-linecap="round" />
-              </svg>
-            </button>
-          </span>
-        </div>
+          <template #acts>
+            <span class="poster-acts">
+              <button
+                class="poster-act"
+                type="button"
+                title="下载"
+                :aria-label="'下载 ' + m.number"
+                @click.stop="downloadWork(m)"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M4 17v3h16v-3" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+              <button
+                class="poster-act"
+                type="button"
+                title="订阅"
+                :aria-label="'订阅 ' + m.number"
+                @click.stop="subscribeWork(m)"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M7 4h10v16l-5-3.2L7 20V4z" stroke-linejoin="round" />
+                  <path d="M12 8v6m-3-3h6" stroke-linecap="round" />
+                </svg>
+              </button>
+            </span>
+          </template>
+        </PosterCard>
       </div>
 
       <PickDialog
@@ -1360,7 +1339,7 @@ async function subscribeWork(m) {
 .works {
   /* 列数断点见 app.css .archive-grid */
 }
-/* 卡片/封面/占位/浮层外观由 poster.css 提供，这里只保留按钮与日期字体 */
+/* 卡片/封面/占位/浮层/操作键外观由 components/PosterCard.vue + poster.css 提供 */
 .work {
   padding: 0;
   min-height: 0;
@@ -1369,43 +1348,6 @@ async function subscribeWork(m) {
 }
 .work:active {
   border-color: var(--verd);
-}
-/* 整卡点击层：卡片改成 div 后，点击层单独做按钮，下载/订阅键才能同级摆放 */
-.wk-hit {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  display: block;
-  width: 100%;
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  border-radius: inherit;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-.wk-hit:focus-visible {
-  outline: 2px solid var(--verd);
-  outline-offset: -2px;
-}
-.wk-hit:active ~ .wk-cover {
-  opacity: 0.86;
-}
-.wk-cover {
-  min-width: 0;
-  transition: opacity var(--t-fast);
-}
-/* 右下角悬浮键给番号/日期让位 */
-.work.has-acts .poster-overlay {
-  padding-right: 62px;
-}
-.wk-date {
-  font-family: var(--font-code);
-  font-variant-numeric: tabular-nums;
 }
 
 .av-more {

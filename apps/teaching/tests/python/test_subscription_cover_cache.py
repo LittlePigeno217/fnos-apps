@@ -49,11 +49,17 @@ class FakeDb:
 class SubscriptionCoverUiTests(unittest.TestCase):
     def test_subscription_cover_img_is_not_lazy(self):
         """订阅卡片只有几张图，别用懒加载：嵌入式 WebView 可能不触发。"""
-        src = (Path(__file__).resolve().parents[2] / "frontend/src/views/SubsView.vue").read_text(encoding="utf-8")
-        i = src.index('<span class="pt-cover">')
-        block = src[i:i + 400]
-        self.assertNotIn('loading="lazy"', block)
-        self.assertIn('imgUrl(coverOf(c))', block)
+        root = Path(__file__).resolve().parents[2] / "frontend/src"
+        subs = (root / "views/SubsView.vue").read_text(encoding="utf-8")
+        card = subs[subs.index("<PosterCard"):]
+        card = card[:card.index(">")]
+        self.assertIn("coverOf(c)", card)
+        self.assertNotIn("lazy", card)
+        # 订阅页固定传 eager（不按序号切换），海报组件的 img 据此用 loading="eager"
+        self.assertRegex(card, r"(?<!:)\beager\b")
+        self.assertNotIn(":eager", card)
+        poster = (root / "components/PosterCard.vue").read_text(encoding="utf-8")
+        self.assertIn(":loading=\"eager ? 'eager' : 'lazy'\"", poster)
 
 
 class SubscriptionCoverCacheTests(unittest.TestCase):

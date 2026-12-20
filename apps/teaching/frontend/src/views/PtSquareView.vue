@@ -12,15 +12,16 @@
  *   · 补封面走串行队列，补到一张更新一张，不重建列表
  */
 import { ref, computed, watch, nextTick, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
-import { api, imgUrl } from '../api'
+import { api } from '../api'
 import { pushBackLayer, popBackLayer } from '../composables/mobileBack'
+import { posterTitle, ensurePosterTitles } from '../composables/posterTitle'
+import { posterBadgeItems, posterPromo } from '../composables/posterBadges'
 import { toast } from '../store'
 import TorrentDetail from '../components/TorrentDetail.vue'
+import TagCloud from '../components/TagCloud.vue'
+import PosterCard from '../components/PosterCard.vue'
 import PickDialog from '../components/PickDialog.vue'
 import { queueMissing, covers as fillCovers, resetCoverQueue } from '../composables/coverQueue'
-// 下载状态语义/文案/配色与发现页共用一套（见 dlState.js）
-// dlDisabled 别名 dlOff —— 本文件已有同名函数 dlDisabled(torrent, group)
-import { dlMeta, dlDisabled as dlOff } from '../dlState'
 
 const emit = defineEmits(['open'])
 
@@ -424,15 +425,12 @@ function coverOf(g) {
   return fillCovers.value[num] || ''
 }
 
-/** 卡片副标题：优选 description，没有则退回完整标题去掉番号部分 */
+/** 卡片副标题：统一海报标题规则（见 composables/posterTitle.js） */
 function subOf(g) {
-  const d = g.best?.description || ''
-  if (d) return d
-  const title = String(g.title || '')
-  const num = String(g.number || '')
-  const rest = num && title.startsWith(num) ? title.slice(num.length).trim() : title
-  return rest || title
+  return posterTitle(g)
 }
+
+/** 左上角标与右上促销标统一由 composables/posterBadges.js 计算 */
 
 function openTorrent(t, g) {
   const num = (g && g.number) || ''
@@ -466,21 +464,6 @@ function dlStateKey(torrent, group) {
   if (submitted.value.has(k)) return 'done'
   if (submitting.value[k]) return 'busy'
   return group?.dl_state || ''
-}
-
-function dlLabel(torrent, group) {
-  return dlMeta(dlStateKey(torrent, group)).label
-}
-
-function dlTone(group) {
-  return dlMeta(group?.dl_state || '').tone
-}
-
-function dlDisabled(torrent, group) {
-  const k = dlKey(torrent)
-  if (submitting.value[k] || submitted.value.has(k)) return true
-  // completed / paused / deleted 都允许再下（洗版/重新下）
-  return dlOff(group?.dl_state || '')
 }
 
 /** 下载入口：总是弹选种框让用户挑资源；只有确实没有种子时才回退直接下单 */
@@ -554,16 +537,14 @@ const filteredItems = computed(() => {
   )
 })
 
+/** 列表变化（换页/换筛选）后补翻日文标题 */
+watch(filteredItems, (list) => { void ensurePosterTitles(list) }, { immediate: true })
+
+
 /** 站点筛选后的总数：未筛站点时优先用后端 total（缓存恢复后仍准），筛站点时按本地命中数 */
 const filteredTotal = computed(() =>
   siteFilter.value === 'all' ? total.value || filteredItems.value.length : filteredItems.value.length,
 )
-
-/** 封面加载失败的卡片：退回 pt-cover-ph 占位，不显示裂图 */
-const brokenCovers = ref({})
-function onCoverError(num) {
-  brokenCovers.value = { ...brokenCovers.value, [String(num || '')]: true }
-}
 
 /** 筛选位变化后：换数据集，页码从 1 起，有缓存先秒切（整套状态一起恢复） */
 function resetListForFilterChange() {
@@ -818,18 +799,7 @@ function clearFilters() {
         <p class="empty-title">暂无题材标签</p>
         <p class="empty-desc">标签列表为空，可以稍后重试。</p>
       </div>
-      <div v-else class="tag-cloud">
-        <button
-          v-for="t in tags"
-          :key="t.id"
-          class="chip tag-cloud-chip"
-          type="button"
-          :class="{ active: tagFilter === t.id }"
-          @click="switchTag(t.id)"
-        >
-          {{ t.name }}
-        </button>
-      </div>
+      <TagCloud v-else :tags="tags" :active="tagFilter" @pick="(t) => switchTag(t.id)" />
     </template>
 
     <!-- 列表（可选已选题材） -->
@@ -863,76 +833,29 @@ function clearFilters() {
 
     <!-- 海报网格：PT 信息叠加在海报图片上 -->
     <ul v-else :key="viewKey" class="pt-grid archive-grid">
-      <li v-for="(g, i) in filteredItems" :key="g.number" class="pt-card poster-card has-dl">
-        <div class="pt-cover poster-cover">
-          <img
-            v-if="coverOf(g) && !brokenCovers[g.number]"
-            :src="imgUrl(coverOf(g))"
-            :alt="g.number"
-            referrerpolicy="no-referrer"
-            :loading="i < 6 ? 'eager' : 'lazy'"
-            :fetchpriority="i === 0 ? 'high' : null"
-            decoding="async"
-            @error="onCoverError(g.number)"
-          />
-          <div v-else class="pt-cover-ph poster-ph">
-            <span class="pt-ph-num">{{ g.number }}</span>
-            <span class="pt-ph-sub">{{ subOf(g) }}</span>
-          </div>
-
-          <!-- 顶部角标 -->
-          <div class="poster-badges">
-            <span v-if="g.best?.has_sub" class="badge badge-cnsub">中字</span>
-            <span v-if="g.best?.is_ai" class="badge badge-crack">AI</span>
-            <span v-if="g.best?.is_uncensored" class="badge badge-uncensored">无码</span>
-            <span v-if="(g.best?.resolution || '').toLowerCase() === '4k'" class="badge badge-site">4K</span>
-            <span v-if="g.torrent_count > 1" class="badge badge-site">{{ g.torrent_count }} 版</span>
-          </div>
-
-          <!-- 底部信息浮层：番号 / 折扣 / 大小·做种 / 下载 -->
-          <div class="poster-overlay">
-            <button
-              class="pt-cover-hit"
-              type="button"
-              :aria-label="'查看 ' + g.number + ' 详情'"
-              @click="openTorrent(g.best || (g.torrents || [])[0], g)"
-            >
-              <span class="poster-num-row">
-                <span class="poster-num">{{ g.number }}</span>
-                <span
-                  v-if="g.discount_label"
-                  class="pt-discount"
-                  :class="g.discount_label === 'FREE' ? 'is-free' : 'is-cut'"
-                >{{ g.discount_label }}</span>
-              </span>
-              <span class="poster-sub" :title="g.title">{{ subOf(g) }}</span>
-            </button>
-            <div class="poster-foot">
-              <span class="poster-spec">{{ fmtSize(g.best?.size) }} · ↑{{ fmtSeeds(g.best?.seeders) }}</span>
-            </div>
-          </div>
-
-          <!-- 下载键：统一放卡片右下角，悬停浮现 -->
-          <button
-            class="poster-dl"
-            type="button"
-            :class="[
-              'tone-' + (dlTone(g) || 'idle'),
-              { 'is-busy': submitting[dlKey(g.best)], 'is-done': submitted.has(dlKey(g.best)) },
-            ]"
-            :disabled="dlDisabled(g.best, g)"
-            :title="dlLabel(g.best, g)"
-            :aria-label="dlLabel(g.best, g)"
-            @click.stop="download(g.best, g)"
-          >
-            <span v-if="submitting[dlKey(g.best)]" class="dl-spin" />
-            <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke-linecap="round" stroke-linejoin="round" />
-              <path d="M4 17v3h16v-3" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-          </button>
-        </div>
-      </li>
+      <PosterCard
+        v-for="(g, i) in filteredItems"
+        :key="g.number"
+        tag="li"
+        class="pt-card"
+        :movie="g"
+        :cover="coverOf(g)"
+        :eager="i < 6"
+        :priority="i === 0"
+        :show-badges="false"
+        :badge-items="posterBadgeItems(g)"
+        :promo="posterPromo(g)"
+        :show-title="false"
+        :subtitle="subOf(g)"
+        :placeholder-sub="subOf(g)"
+        :spec="`${fmtSize(g.best?.size)} · ↑${fmtSeeds(g.best?.seeders)}`"
+        show-download
+        :dl-state="dlStateKey(g.best, g)"
+        :show-duration="false"
+        :aria-label="'查看 ' + g.number + ' 详情'"
+        @tap="openTorrent(g.best || (g.torrents || [])[0], g)"
+        @download="download(g.best, g)"
+      />
     </ul>
 
     <!-- 加载更多 -->
@@ -1255,95 +1178,7 @@ function clearFilters() {
   }
 }
 
-/* 海报卡片标准外观由 poster.css 的 poster-card/poster-cover 提供 */
-.pt-cover img {
-  transition: opacity var(--t-fast);
-}
-.pt-cover:active img { opacity: 0.86; }
-/* 占位内部子结构（容器样式由 poster-ph 提供） */
-.pt-ph-num {
-  font-family: var(--font-code);
-  font-size: var(--fs-caption1);
-  font-weight: 700;
-  color: var(--tx-2);
-}
-.pt-ph-sub {
-  font-size: var(--fs-caption2);
-  color: var(--tx-4);
-  line-height: 1.4;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-/* ⚠️ 2026-12-17：整张封面可点开详情（原来按钮只有底部 34px，
-   点海报大图没反应——用户报「广场海报点击不会加载详情」）。 */
-.pt-cover-hit {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: auto;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  align-items: stretch;
-  text-align: left;
-  padding: 20px 6px 36px; /* 底部留出规格行+下载键的位置 */
-  border: 0;
-  background: none;
-  color: inherit;
-  min-height: 0;
-}
-/* 规格行盖在整卡可点按钮之上 */
-.poster-foot {
-  z-index: 1;
-}
-
-/* 促销标 */
-.pt-discount {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  height: 17px;
-  padding: 0 5px;
-  font-family: var(--font-code);
-  font-size: var(--fs-caption2);
-  font-weight: 700;
-  border-radius: var(--r-s);
-  font-variant-numeric: tabular-nums;
-}
-.pt-discount.is-free {
-  background: var(--ok);
-  color: var(--ink);
-}
-.pt-discount.is-cut {
-  background: var(--lamp);
-  color: var(--ink);
-}
-
-/* 转圈 */
-.dl-spin {
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  margin-right: 4px;
-  vertical-align: -1px;
-  border: 1.5px solid currentColor;
-  border-top-color: transparent;
-  border-radius: 50%;
-  animation: dl-rotate 0.7s linear infinite;
-}
-@keyframes dl-rotate {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .dl-spin {
-    animation-duration: 2s;
-  }
-}
+/* 海报卡片标准外观（封面/角标/浮层/操作键）由 components/PosterCard.vue + poster.css 提供 */
 
 /* 加载更多 */
 .foot {
@@ -1390,9 +1225,7 @@ function clearFilters() {
     width: var(--touch-min);
     min-width: var(--touch-min);
   }
-  /* 触屏：视觉保持小图标，命中区由 poster.css 的 .poster-dl::after 扩展 */
-  .pt-cover-hit {
-    min-height: 44px;
-  }
 }
+
+/* 列数断点统一走全局 .archive-grid（P2-2） */
 </style>

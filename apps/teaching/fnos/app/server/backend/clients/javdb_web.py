@@ -1092,40 +1092,88 @@ def _parse_tag_id(value: str) -> Optional[Tuple[str, str]]:
     return (m.group(1), m.group(2)) if m else None
 
 
+#: 官网 /tags 页的分组标题 → 题材分组名（「基本」「年份」是筛选不是题材，跳过）
+_TAG_GROUPS = ("主題", "角色", "服裝", "體型", "行爲", "玩法", "類別", "時長")
+
+#: 热门题材的先后顺序。官网 /tags 页不给热度数据，这里按常用度手排：
+#: 最常被点的放前面，标签云里单独一块「热门」排在最上面，其余仍按官网分组。
+_HOT_ORDER: Tuple[str, ...] = (
+    "巨乳",
+    "中出",
+    "單體作品",
+    "女教師",
+    "熟女",
+    "制服",
+    "美少女",
+    "已婚婦女",
+    "女大學生",
+    "姐姐",
+    "角色扮演",
+    "連褲襪",
+    "戀腿癖",
+    "潮吹",
+    "口交",
+    "女上位",
+    "騎乗位",
+    "母親",
+    "OL",
+    "妹妹",
+    "無碼流出",
+    "4K",
+    "調教",
+    "捆綁",
+)
+_HOT_RANK: Dict[str, int] = {n: i for i, n in enumerate(_HOT_ORDER)}
+
+
 def tag_list() -> Dict[str, Any]:
     """
     类别标签清单。优先抓官网 /tags 页（带会话），解析失败回退内置热门清单。
-    返回 {tags:[{id,name}], source}。
+    返回 {tags:[{id,name,group,hot}], source}：热门排在前面（hot=True），
+    其余按官网分组顺序，group 是官网分组标题（主題/角色/服裝/…）。
     """
     try:
         soup = _doc("/tags")
-        out: List[Dict[str, str]] = []
+        out: List[Dict[str, Any]] = []
         seen = set()
-        for a in soup.select('a[href^="/tags?"]'):
-            href = a.get("href") or ""
-            m = re.search(r"/tags\?([a-z]\d{1,2})=(\d{1,8})", href)
-            name = _text(a).strip()
-            if not m or not name or len(name) > 24:
+        skip_names = ("類別", "有碼", "無碼", "歐美", "FC2", "動漫", "全部")
+        for dt in soup.select("dt.tag-category"):
+            strong = dt.find("strong")
+            group = _text(strong).strip() if strong else ""
+            if group not in _TAG_GROUPS:
                 continue
-            tid = f"{m.group(1)}:{m.group(2)}"
-            parsed = _parse_tag_id(tid)
-            if not parsed:
-                continue
-            group = parsed[0]
-            # 官网标签分组：c1~c9 是题材（淫亂/出軌/女教師/美少女…），
-            # c10=功能筛选（可播放/含磁鏈）、c11+=年份（2026/2025…），都不是题材。
-            if group not in {f"c{i}" for i in range(1, 10)}:
-                continue
-            # 跳过顶层导航，只收题材标签
-            if tid in seen or name in ("類別", "有碼", "無碼", "歐美", "FC2", "動漫", "全部"):
-                continue
-            seen.add(tid)
-            out.append({"id": tid, "name": name})
+            for a in dt.select('a[href^="/tags?"]'):
+                href = a.get("href") or ""
+                m = re.search(r"/tags\?([a-z]\d{1,2})=(\d{1,8})", href)
+                name = _text(a).strip()
+                if not m or not name or len(name) > 24:
+                    continue
+                tid = f"{m.group(1)}:{m.group(2)}"
+                parsed = _parse_tag_id(tid)
+                if not parsed:
+                    continue
+                cid = parsed[0]
+                # c1~c9 是题材（主題/角色/服裝/體型/行爲/玩法/類別/時長），
+                # c10=功能筛选、c11+=年份，都不是题材。
+                if cid not in {f"c{i}" for i in range(1, 10)}:
+                    continue
+                if tid in seen or name in skip_names:
+                    continue
+                seen.add(tid)
+                out.append({"id": tid, "name": name, "group": group, "hot": name in _HOT_RANK})
         if out:
-            return {"tags": out[:120], "source": "web"}
+            hot = sorted([t for t in out if t["hot"]], key=lambda t: _HOT_RANK[t["name"]])
+            rest = [t for t in out if not t["hot"]]
+            return {"tags": (hot + rest)[:400], "source": "web"}
     except Exception:
         logger.debug("抓取官网标签清单失败，回退内置热门清单", exc_info=True)
-    return {"tags": [dict(t) for t in _HOT_TAGS], "source": "builtin"}
+    fallback = []
+    for t in _HOT_TAGS:
+        d = dict(t)
+        d["group"] = "熱門"
+        d["hot"] = True
+        fallback.append(d)
+    return {"tags": fallback, "source": "builtin"}
 
 
 def tag_search(tag_id: str, page: int = 1) -> Optional[Dict[str, Any]]:
