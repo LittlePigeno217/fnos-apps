@@ -1505,7 +1505,7 @@ def _spec_of(row: Dict[str, Any]) -> Dict[str, Any]:
                 out["resolution"] = "720p"
 
     # 中文副标题里也常写规格（"4k高清破解 无水印"）
-    if not out["resolution"] or not out["is_uncensored"]:
+    if not out["resolution"] or not out["is_uncensored"] or not out["has_sub"]:
         desc = str(raw.get("smallDescr") or row.get("description") or "").lower()
         if not out["resolution"]:
             if "4k" in desc or "2160" in desc:
@@ -1514,6 +1514,8 @@ def _spec_of(row: Dict[str, Any]) -> Dict[str, Any]:
                 out["resolution"] = "1080p"
         if not out["is_uncensored"] and ("无码" in desc or "破解" in desc or "无水印" in desc):
             out["is_uncensored"] = True
+        if not out["has_sub"] and ("中字" in desc or "中文字幕" in desc or "字幕" in desc):
+            out["has_sub"] = True
 
     # 馒头数字编码兜底：standard 6=4K / 16=H265
     if not out["resolution"]:
@@ -1559,16 +1561,19 @@ def _search_sites_by_number(
 
     try:
         from ..runtime import db
+        from ..clients import sites as site_client
 
-        sites = [s for s in db.list_sites() if s.get("is_active")]
+        sites = [
+            s
+            for s in db.list_sites()
+            if s.get("is_active") and site_client.is_supported(s)
+        ]
     except Exception as e:
         logger.warning(f"读站点列表失败：{e}")
         return []
 
     if not sites:
         return []
-
-    from ..clients import sites as site_client
 
     logger.info(f"[PT按番号] 开始搜索 {keyword!r}（比对 {target}），启用站点 {len(sites)} 个")
 

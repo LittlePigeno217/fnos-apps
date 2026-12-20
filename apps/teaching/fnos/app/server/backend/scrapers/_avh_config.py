@@ -54,16 +54,16 @@ def load() -> Dict[str, Any]:
     if not isinstance(conf, dict):
         return {}
 
-    # 全局代理：scrapers 里 `_sukebei.py` / `dmm.py` 直接读 cfg["proxy"]。
-    # 复用 Teaching 现有的全局代理设置（settings 表 key='proxy'），
-    # 而不是让用户在刮削设置里再填一遍。
-    proxy = ""
-    try:
-        p = _db().get_setting("proxy") or {}
-        if isinstance(p, dict) and p.get("enabled"):
-            proxy = str(p.get("url") or "").strip()
-    except Exception:
-        pass
+    # 代理：刮削设置里填了「专用代理」就优先用它；
+    # 留空才回落到全局「网络代理」（settings 表 key='proxy'，需开启）。
+    proxy = str(conf.get("proxy") or "").strip()
+    if not proxy:
+        try:
+            p = _db().get_setting("proxy") or {}
+            if isinstance(p, dict) and p.get("enabled"):
+                proxy = str(p.get("url") or "").strip()
+        except Exception:
+            pass
 
     return {
         "proxy": proxy,

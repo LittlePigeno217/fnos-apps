@@ -864,6 +864,52 @@ def search_by_rule(
     return RuleEngine(site, rule, proxy).search(keyword, page)
 
 
+def browse_by_rule(
+    site: Dict[str, Any],
+    kind: str = "all",
+    keyword: str = "",
+    page: int = 1,
+    labels: Optional[List[str]] = None,
+    proxy: str = "",
+    ai_only: bool = False,
+    cnsub_only: bool = False,
+    res4k: bool = False,
+) -> Dict[str, Any]:
+    """
+    规则型站点的「浏览最新」：复用规则里的 browse 段；
+    没单独配 browse 时退回 search 段（空关键词即最新列表）。
+    """
+    name = str(site.get("name") or "站点")
+    rule = rule_for(site)
+    if not rule:
+        return {"rows": [], "note": "%s 未配置站点规则" % name, "has_more": False}
+    spec = rule.get("browse") or rule.get("search") or {}
+    if not spec:
+        return {"rows": [], "note": "%s 规则缺少浏览配置" % name, "has_more": False}
+    use = dict(rule)
+    use["search"] = spec
+    try:
+        rows, note = RuleEngine(site, use, proxy).search(keyword or "", max(0, int(page or 1) - 1))
+    except Exception as e:
+        logger.warning("%s 规则浏览异常：%s", name, e)
+        return {
+            "rows": [],
+            "note": "%s 浏览异常：%s" % (name, str(e)[:120]),
+            "has_more": False,
+        }
+    if not rows:
+        return {"rows": [], "note": note, "has_more": False}
+    try:
+        size = int(spec.get("page_size") or rule.get("page_size") or 30)
+    except (TypeError, ValueError):
+        size = 30
+    return {
+        "rows": rows,
+        "note": "%s 最新 %d 条" % (name, len(rows)),
+        "has_more": len(rows) >= max(1, size),
+    }
+
+
 def download_by_rule(
     site: Dict[str, Any], torrent_id: str, proxy: str = ""
 ) -> Tuple[str, str]:

@@ -964,6 +964,69 @@ def rankings(period: str = "week", kind: str = "censored") -> Optional[Dict[str,
     return {"movies": movies, "source": "web", "period": period, "kind": kind}
 
 
+def _pagination_meta(soup, page: int, path: str = "") -> Tuple[bool, int]:
+    """从官网页脚分页控件解析 (has_more, total_pages)。
+
+    ⚠️ 2026-12-20 修「演员榜页码永远只多一页」：旧实现只认 a.pagination-link
+    且没有页码时直接伪造 total = page + 1，页面没匹配到分页样式就会永远显示
+    「第 N 页 / 共 N+1 页」。这里改成同时看链接 href 里的 page 参数（不限
+    class）并识别「下一页」链接；下一页箭头只用来判 has_more，不拿来凑
+    总页数。看不到页码时 total 返回当前页（前端据此隐藏总页数），不再编造
+    一个假的总页数。
+    """
+    max_page = 0
+    has_more = False
+
+    def _page_from_href(href: str) -> int:
+        m = re.search(r"[?&](?:amp;)?page=(\d+)", href or "", re.I)
+        return int(m.group(1)) if m else 0
+
+    def _disabled(a) -> bool:
+        classes = " ".join(a.get("class") or []).lower()
+        return (
+            "disabled" in classes
+            or str(a.get("aria-disabled") or "").lower() == "true"
+        )
+
+    # 下一页：rel=next / 常见 class / 文案「下一页 / » / Next」
+    next_nodes = soup.select(
+        'a[rel="next"], a.pagination-next, a.next_page, '
+        'a[aria-label*="Next" i], a[aria-label*="下一页"]'
+    )
+    for a in next_nodes:
+        if not _disabled(a):
+            has_more = True
+            break
+
+    for a in soup.select("a[href]"):
+        href = str(a.get("href") or "")
+        if path and path not in href:
+            continue
+        pg = _page_from_href(href)
+        if not pg:
+            continue
+        text = a.get_text(" ", strip=True)
+        low = text.lower()
+        if low in ("下一页", "下页", "next", "next ›", "next »", "›", "»", ">", "→"):
+            if not _disabled(a):
+                has_more = True
+            continue
+        # 页码链接：数字文本，或带 pagination 字样（兼容其它分页皮肤）
+        classes = " ".join(a.get("class") or []).lower()
+        is_page_num = bool(re.fullmatch(r"\d+", text))
+        if is_page_num or "pagination" in classes:
+            if re.search(r"\d", text):
+                nums = re.findall(r"\d+", text)
+                if nums:
+                    max_page = max(max_page, int(nums[-1]))
+            max_page = max(max_page, pg)
+
+    if max_page > page:
+        has_more = True
+    total = max_page if max_page else page
+    return has_more, total
+
+
 #: 分类最新列表路径：官网 /tags?c10=1（有码）/ /tags/<kind>?c10=1。
 #: c10=1 是官网「可播放/含磁链」筛选（无登录时 /tags 会 302 登录页，需网页会话）。
 _CATEGORY_KINDS = {
@@ -999,17 +1062,7 @@ def category_latest(kind: str = "censored", page: int = 1) -> Optional[Dict[str,
     movies = _movies(soup)
     if not movies:
         return None
-    has_more = bool(soup.select_one('a[rel="next"], a.pagination-next'))
-    total = pg
-    for a in soup.select("a.pagination-link"):
-        m = re.search(r"(\d+)", a.get_text(strip=True) or "")
-        if m:
-            try:
-                total = max(total, int(m.group(1)))
-            except ValueError:
-                pass
-    if has_more:
-        total = max(total, pg + 1)
+    has_more, total = _pagination_meta(soup, pg, path)
     return {
         "movies": movies,
         "page": pg,
@@ -1116,6 +1169,34 @@ def actors_rank() -> Optional[Dict[str, Any]]:
 #: 演员库分页允许的分类（对应官网 /actors/<kind>）。
 _ACTOR_KINDS = ("censored", "uncensored", "western")
 
+#: 演员库总页数探测缓存：kind -> (时间戳, 总页数)。
+#: 官网分页只显示当前页附近的窗口页码（如 1..7 …），看不到末页；
+#: 请求一个超大页码时官网会夹到末页并把 is-current 标在真实末页上。
+_ACTOR_TOTAL_CACHE: Dict[str, Any] = {}
+
+
+def _probe_actor_total_pages(kind: str) -> int:
+    """探测演员库总页数（结果缓存 1 小时，避免每翻一页都多打一次源站）。"""
+    now = time.time()
+    hit = _ACTOR_TOTAL_CACHE.get(kind)
+    if hit and now - float(hit[0]) < 3600:
+        return int(hit[1])
+    total = 0
+    try:
+        soup = _doc("/actors/" + kind, page=99999)
+        cur = soup.select_one(".pagination-link.is-current")
+        if cur is not None:
+            m = re.search(r"(\d+)", cur.get_text(" ", strip=True) or "")
+            if not m:
+                m = re.search(r"page=(\d+)", str(cur.get("href") or ""))
+            if m:
+                total = int(m.group(1))
+    except Exception:
+        total = 0
+    if total:
+        _ACTOR_TOTAL_CACHE[kind] = (now, total)
+    return total
+
 
 def actors_library(page: int = 1, kind: str = "censored") -> Optional[Dict[str, Any]]:
     """
@@ -1147,19 +1228,29 @@ def actors_library(page: int = 1, kind: str = "censored") -> Optional[Dict[str, 
     if not rows:
         return None
 
-    # 解析分页：下一页链接 → has_more；可见页码最大值 → total_pages。
-    has_more = bool(soup.select_one('a[rel="next"], a.pagination-next'))
-    total = page
-    for a in soup.select("a.pagination-link"):
-        m = re.search(r"(\d+)", a.get_text(strip=True) or "")
+    # 解析分页：下一页链接 → has_more；链接/页码里的最大页 → total_pages。
+    # 官网分页皮肤变过（a.pagination-link 有时整块不出现），用 href page=N
+    # 统一解析，避免 total_pages 永远退化成 page+1。
+    has_more, total = _pagination_meta(soup, page, path)
+
+    # 请求页超过末页时官网会夹到末页：is-current 标的是真实页，以它为准。
+    cur_el = soup.select_one(".pagination-link.is-current")
+    cur_page = 0
+    if cur_el is not None:
+        m = re.search(r"(\d+)", cur_el.get_text(" ", strip=True) or "")
         if m:
-            try:
-                total = max(total, int(m.group(1)))
-            except ValueError:
-                pass
-    # 有下一页但可见页码没超过当前页（省略号折叠）→ 至少还有一页
+            cur_page = int(m.group(1))
+    if cur_page and cur_page < page:
+        page = cur_page
+        has_more = False
+
+    # 官网分页只露当前页附近的窗口页码，推算不出总页数 → 探测末页（有缓存）。
     if has_more:
-        total = max(total, page + 1)
+        probed = _probe_actor_total_pages(kind)
+        if probed:
+            total = max(total, probed)
+    elif total < page:
+        total = page
 
     return {
         "actors": rows,

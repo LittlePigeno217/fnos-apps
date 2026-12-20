@@ -14,7 +14,7 @@
  *   不归一的话「从列表点进来有头像，从详情页跳进来没头像」。
  *   这里统一收进 avatarOf()，模板只读这一个函数。
  */
-import { ref, computed, onMounted, watch, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, onActivated, onDeactivated, watch, nextTick } from 'vue'
 import { api, imgUrl } from '../api'
 import { pushBackLayer, popBackLayer, useBackLayer } from '../composables/mobileBack'
 import { toast } from '../store'
@@ -176,7 +176,10 @@ watch(
   { immediate: true },
 )
 
-onMounted(loadFavs)
+onMounted(() => {
+  bindMainScroll()
+  loadFavs()
+})
 
 async function loadFavs() {
   loading.value = true
@@ -490,6 +493,48 @@ async function loadMore() {
   const ok = await loadWorks(false)
   if (!ok) worksPage.value = next - 1
 }
+
+// ---------------- 作品页下滑自动加载 ----------------
+// 页面滚动容器是全站共用的 .app-main（参考 DiscoverView 的绑定写法）。
+// 只在演员作品页、没有弹层遮挡、且没有失败提示时自动触发；
+// 失败后由底部「加载更多」按钮手动重试，避免滚动时反复打接口。
+const PAGE_SCROLL_THRESHOLD = 240
+let mainScrollEl = null
+let mainScrollBound = false
+let lastScrollTs = 0
+
+function onMainScroll() {
+  if (!mainScrollEl) return
+  const now = Date.now()
+  if (now - lastScrollTs < 50) return
+  lastScrollTs = now
+  if (!picked.value || pickOpen.value || pickerOpen.value) return
+  if (worksError.value || worksLoading.value || !worksHasMore.value) return
+  const remain = mainScrollEl.scrollHeight - mainScrollEl.scrollTop - mainScrollEl.clientHeight
+  if (remain < PAGE_SCROLL_THRESHOLD) loadMore()
+}
+
+function bindMainScroll() {
+  if (mainScrollEl && !mainScrollEl.isConnected) mainScrollEl = null
+  if (!mainScrollEl) mainScrollEl = document.querySelector('.app-main')
+  if (!mainScrollEl || mainScrollBound) return
+  mainScrollBound = true
+  lastScrollTs = 0
+  mainScrollEl.addEventListener('scroll', onMainScroll, { passive: true })
+}
+
+function unbindMainScroll() {
+  if (!mainScrollBound) return
+  mainScrollBound = false
+  if (mainScrollEl) mainScrollEl.removeEventListener('scroll', onMainScroll)
+}
+
+onActivated(bindMainScroll)
+onDeactivated(unbindMainScroll)
+onUnmounted(() => {
+  unbindMainScroll()
+  mainScrollEl = null
+})
 
 function retryWorks() {
   worksPage.value = 1

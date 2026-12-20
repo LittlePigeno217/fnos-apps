@@ -2,17 +2,103 @@
   "schema": 1,
   "releases": [
     {
+      "version": "1.3.0",
+      "date": "2026-12-20",
+      "title": "刮削命名与订阅自动下载升级",
+      "summary": "刮削可按模板命名并自动翻译，订阅能按规则自动下载，广场支持 Rousi。",
+      "items": [
+        {
+          "kind": "new",
+          "text": "新增自定义命名模板。"
+        },
+        {
+          "kind": "new",
+          "text": "模板可用斜杠分文件夹。"
+        },
+        {
+          "kind": "new",
+          "text": "广场和资源列表支持 Rousi 站点。"
+        },
+        {
+          "kind": "new",
+          "text": "订阅可按规则自动选种下载。"
+        },
+        {
+          "kind": "new",
+          "text": "演员作品页下滑自动加载更多。"
+        },
+        {
+          "kind": "improve",
+          "text": "刮削设置页重新排版，更紧凑清楚。"
+        },
+        {
+          "kind": "improve",
+          "text": "模板占位符点一下就能填入。"
+        },
+        {
+          "kind": "improve",
+          "text": "刮削翻译接上应用的标题翻译。"
+        },
+        {
+          "kind": "improve",
+          "text": "手机筛选栏更紧凑，题材和刷新居右。"
+        },
+        {
+          "kind": "improve",
+          "text": "发现页题材按钮和广场对齐。"
+        },
+        {
+          "kind": "improve",
+          "text": "关闭影片详情页更流畅。"
+        },
+        {
+          "kind": "fix",
+          "text": "演员榜总页数显示不准。"
+        },
+        {
+          "kind": "fix",
+          "text": "列表滑动偶尔跳回开头。"
+        },
+        {
+          "kind": "fix",
+          "text": "换题材后未回到页面顶部。"
+        },
+        {
+          "kind": "fix",
+          "text": "广场刷新按钮大小对不齐。"
+        }
+      ]
+    },
+    {
       "version": "1.2.9",
       "date": "2026-12-20",
       "title": "演员页与详情页体验优化",
       "summary": "演员作品更准，详情更快更好看。",
       "items": [
-        { "kind": "improve", "text": "演员作品数与演员对应更准。" },
-        { "kind": "improve", "text": "演员热门标签可在页内筛选。" },
-        { "kind": "improve", "text": "详情打开更快，首屏先出。" },
-        { "kind": "improve", "text": "标签与演员按钮更好看。" },
-        { "kind": "improve", "text": "入库状态移到右上角。" },
-        { "kind": "improve", "text": "搜索页资源统一海报显示。" }
+        {
+          "kind": "improve",
+          "text": "演员作品数与演员对应更准。"
+        },
+        {
+          "kind": "improve",
+          "text": "演员热门标签可在页内筛选。"
+        },
+        {
+          "kind": "improve",
+          "text": "详情打开更快，首屏先出。"
+        },
+        {
+          "kind": "improve",
+          "text": "标签与演员按钮更好看。"
+        },
+        {
+          "kind": "improve",
+          "text": "入库状态移到右上角。"
+        },
+        {
+          "kind": "improve",
+          "text": "搜索页资源统一海报显示。"
+        }
       ]
     },
     {
@@ -21,12 +107,30 @@
       "title": "媒体库关联与详情体验优化",
       "summary": "海报能看出哪些片已入库，详情打开更快。",
       "items": [
-        { "kind": "new", "text": "海报显示已入库标记。" },
-        { "kind": "new", "text": "可连接 Emby、飞牛影视和媒体目录。" },
-        { "kind": "improve", "text": "设置页可关联或取消媒体库。" },
-        { "kind": "improve", "text": "点封面后详情打开更快。" },
-        { "kind": "improve", "text": "剧照下方不再重复显示标签。" },
-        { "kind": "fix", "text": "打开资源目录不再误判环境。" }
+        {
+          "kind": "new",
+          "text": "海报显示已入库标记。"
+        },
+        {
+          "kind": "new",
+          "text": "可连接 Emby、飞牛影视和媒体目录。"
+        },
+        {
+          "kind": "improve",
+          "text": "设置页可关联或取消媒体库。"
+        },
+        {
+          "kind": "improve",
+          "text": "点封面后详情打开更快。"
+        },
+        {
+          "kind": "improve",
+          "text": "剧照下方不再重复显示标签。"
+        },
+        {
+          "kind": "fix",
+          "text": "打开资源目录不再误判环境。"
+        }
       ]
     },
     {
@@ -35,9 +139,18 @@
       "title": "标题翻译免费接口",
       "summary": "标题翻译多了免费来源可选。",
       "items": [
-        { "kind": "new", "text": "标题翻译可用免费接口。" },
-        { "kind": "improve", "text": "设置页可选翻译来源并测试。" },
-        { "kind": "fix", "text": "旧翻译配置保持不变。" }
+        {
+          "kind": "new",
+          "text": "标题翻译可用免费接口。"
+        },
+        {
+          "kind": "improve",
+          "text": "设置页可选翻译来源并测试。"
+        },
+        {
+          "kind": "fix",
+          "text": "旧翻译配置保持不变。"
+        }
       ]
     },
     {
@@ -46,11 +159,26 @@
       "title": "动效与设置体验优化",
       "summary": "动效、返回和设置体验更顺了。",
       "items": [
-        { "kind": "new", "text": "下载配置可以设置下载标签。" },
-        { "kind": "improve", "text": "页面切换和弹层过渡更顺滑。" },
-        { "kind": "improve", "text": "打开应用会默认进入设置页。" },
-        { "kind": "fix", "text": "手机按一次返回就能关闭页面。" },
-        { "kind": "fix", "text": "广场题材与刷新按钮大小对齐。" }
+        {
+          "kind": "new",
+          "text": "下载配置可以设置下载标签。"
+        },
+        {
+          "kind": "improve",
+          "text": "页面切换和弹层过渡更顺滑。"
+        },
+        {
+          "kind": "improve",
+          "text": "打开应用会默认进入设置页。"
+        },
+        {
+          "kind": "fix",
+          "text": "手机按一次返回就能关闭页面。"
+        },
+        {
+          "kind": "fix",
+          "text": "广场题材与刷新按钮大小对齐。"
+        }
       ]
     },
     {
@@ -59,10 +187,22 @@
       "title": "下载体验与归档优化",
       "summary": "下载进度和订阅整理更清楚了。",
       "items": [
-        { "kind": "improve", "text": "下载时能实时看到网速。" },
-        { "kind": "improve", "text": "鼠标移上去才显示按钮。" },
-        { "kind": "fix", "text": "下载完成会自动整理资料。" },
-        { "kind": "fix", "text": "完成的作品留在已订阅。" }
+        {
+          "kind": "improve",
+          "text": "下载时能实时看到网速。"
+        },
+        {
+          "kind": "improve",
+          "text": "鼠标移上去才显示按钮。"
+        },
+        {
+          "kind": "fix",
+          "text": "下载完成会自动整理资料。"
+        },
+        {
+          "kind": "fix",
+          "text": "完成的作品留在已订阅。"
+        }
       ]
     },
     {
@@ -71,11 +211,26 @@
       "title": "订阅管理与资源选择优化",
       "summary": "订阅和下载更好用了。",
       "items": [
-        { "kind": "new", "text": "订阅分成两组查看。" },
-        { "kind": "new", "text": "订阅管理更好整理了。" },
-        { "kind": "improve", "text": "作品卡能搜资源和订阅。" },
-        { "kind": "improve", "text": "海报和下载按钮统一了。" },
-        { "kind": "fix", "text": "站点异常会自动重试。" }
+        {
+          "kind": "new",
+          "text": "订阅分成两组查看。"
+        },
+        {
+          "kind": "new",
+          "text": "订阅管理更好整理了。"
+        },
+        {
+          "kind": "improve",
+          "text": "作品卡能搜资源和订阅。"
+        },
+        {
+          "kind": "improve",
+          "text": "海报和下载按钮统一了。"
+        },
+        {
+          "kind": "fix",
+          "text": "站点异常会自动重试。"
+        }
       ]
     },
     {
@@ -84,10 +239,22 @@
       "title": "订阅挑片规则升级",
       "summary": "挑片条件可以自己排序。",
       "items": [
-        { "kind": "new", "text": "新增三套挑片预设。" },
-        { "kind": "improve", "text": "挑片条件改成卡片点选。" },
-        { "kind": "improve", "text": "条件可以自己排先后。" },
-        { "kind": "fix", "text": "旧规则会自动换算。" }
+        {
+          "kind": "new",
+          "text": "新增三套挑片预设。"
+        },
+        {
+          "kind": "improve",
+          "text": "挑片条件改成卡片点选。"
+        },
+        {
+          "kind": "improve",
+          "text": "条件可以自己排先后。"
+        },
+        {
+          "kind": "fix",
+          "text": "旧规则会自动换算。"
+        }
       ]
     },
     {
@@ -96,12 +263,30 @@
       "title": "更新内容预览与图片加载修复",
       "summary": "更新前能看内容，图片也修好了。",
       "items": [
-        { "kind": "new", "text": "更新前能看更新内容。" },
-        { "kind": "new", "text": "更新后首次打开会提示。" },
-        { "kind": "new", "text": "设置页能回看更新内容。" },
-        { "kind": "improve", "text": "更新内容只显示文字。" },
-        { "kind": "fix", "text": "订阅页裂图已修复。" },
-        { "kind": "fix", "text": "大图不再显示缩略图。" }
+        {
+          "kind": "new",
+          "text": "更新前能看更新内容。"
+        },
+        {
+          "kind": "new",
+          "text": "更新后首次打开会提示。"
+        },
+        {
+          "kind": "new",
+          "text": "设置页能回看更新内容。"
+        },
+        {
+          "kind": "improve",
+          "text": "更新内容只显示文字。"
+        },
+        {
+          "kind": "fix",
+          "text": "订阅页裂图已修复。"
+        },
+        {
+          "kind": "fix",
+          "text": "大图不再显示缩略图。"
+        }
       ]
     }
   ]

@@ -46,6 +46,29 @@ async function load() {
   } finally {
     loading.value = false
   }
+  // 内置站点预设与标签由后端站点注册表提供；读不到时沿用本地兜底。
+  try {
+    const a = await api.siteAdapters()
+    if (Array.isArray(a.adapters) && a.adapters.length) {
+      builtinSites.value = a.adapters
+        .filter((x) => x && x.key && x.domain)
+        .map((x) => ({
+          key: x.key,
+          name: x.name || x.label || x.key,
+          domain: x.domain,
+          url: x.url || ('https://' + x.domain + '/'),
+        }))
+    }
+    if (Array.isArray(a.supported) && a.supported.length) {
+      const next = { ...ADAPTER_LABEL }
+      for (const x of a.supported) {
+        if (x && x.key && x.label) next[x.key] = x.label
+      }
+      adapterLabels.value = next
+    }
+  } catch (e) {
+    // 老版本后端没有这个接口时静默退回内置列表
+  }
 }
 
 const filtered = computed(() => {
@@ -68,6 +91,31 @@ const ADAPTER_LABEL = {
   rousi: 'Rousi API',
   nexusphp: 'NexusPHP',
 }
+
+/**
+ * 内置站点地址。
+ *
+ * 新增站点只从这里选：站点名称 / 域名 / 访问地址自动填好并锁定，不能手动改。
+ * 地址与后端内置适配器（detect_adapter 的域名白名单）一一对应：
+ *   · 馒头（M-Team）网页域 kp.m-team.cc，API 域由后端自动推成 api.m-team.cc
+ *   · Rousi 网页域 rousi.pro，接口 https://rousi.pro/api/v1/...
+ * 名字沿用订阅规则默认 prefSites 里的写法（"馒头" / "Rousi"），
+ * 否则规则里的「优先站点」匹配不上。
+ */
+const BUILTIN_SITES = [
+  { key: 'mteam', name: '馒头', domain: 'kp.m-team.cc', url: 'https://kp.m-team.cc/' },
+  { key: 'rousi', name: 'Rousi', domain: 'rousi.pro', url: 'https://rousi.pro/' },
+]
+
+// 内置站点列表与适配器标签：先用本地兜底，页面加载后以后端注册表为准，
+// 以后新增站点只需在后端登记，这里会自动出现。
+const builtinSites = ref(BUILTIN_SITES)
+const adapterLabels = ref({ ...ADAPTER_LABEL })
+
+// 新增表单选中的内置站点 key（'' = 还没选）
+const presetKey = ref('')
+// 列表中已有的站点名（给内置站点卡打「已添加」标）
+const addedNames = computed(() => new Set(sites.value.map((s) => s.name)))
 
 /** 凭证状态文案 */
 function hasCred(s) {
@@ -126,6 +174,7 @@ function onRowClick(s) {
 
 function openCreate() {
   editing.value = null
+  presetKey.value = ''
   form.value = {
     name: '',
     domain: '',
@@ -150,6 +199,14 @@ function openCreate() {
   }
   showSecret.value = { cookie: false, apikey: false, token: false }
   showEdit.value = true
+}
+
+/** 新增站点时点选内置站点：名称、域名、访问地址自动填好（输入框只读，不能改）。 */
+function pickPreset(p) {
+  presetKey.value = p.key
+  form.value.name = p.name
+  form.value.domain = p.domain
+  form.value.url = p.url
 }
 
 function openEdit(s) {
@@ -184,6 +241,7 @@ function openEdit(s) {
 
 async function save() {
   const f = form.value
+  if (!editing.value && !presetKey.value) return toast('请先选择站点', 'err')
   if (!f.name.trim()) return toast('站点名称不能为空', 'err')
   if (!f.domain.trim()) return toast('域名不能为空', 'err')
 
@@ -317,8 +375,8 @@ async function toggleActive(s) {
                 不是用户配置项（编辑表单里已不提供选择）。
                 显示出来方便判断这个站会被哪套逻辑解析。
               -->
-              <span v-if="s.adapter" class="site-tag" :title="'按域名自动识别为 ' + ADAPTER_LABEL[s.adapter]">
-                {{ ADAPTER_LABEL[s.adapter] }}
+              <span v-if="s.adapter" class="site-tag" :title="'按域名自动识别为 ' + (adapterLabels[s.adapter] || s.adapter)">
+                {{ adapterLabels[s.adapter] || s.adapter }}
               </span>
               <span v-if="s.proxy" class="site-tag tag-dim">代理</span>
             </div>
@@ -353,7 +411,7 @@ async function toggleActive(s) {
 
       <div class="note">
         凭证（Cookie / API Key）加密存储，这里只显示是否已配置。<br />
-        点一行可编辑；凭证留空表示不改。
+        新增站点从内置站点里选，地址自动填好；点一行可编辑，凭证留空表示不改。
       </div>
     </template>
 
@@ -367,22 +425,63 @@ async function toggleActive(s) {
         <!-- ===== 基本信息 ===== -->
         <div class="fgroup">基本信息</div>
 
-        <label class="field">
-          <span class="field-label">站点名称 <i class="req">*</i></span>
-          <input v-model="form.name" class="input" placeholder="给自己看的站名，如：馒头" />
-        </label>
+        <!-- 新增：只能从内置站点地址里选，选中后名称/域名/访问地址自动填好并锁定 -->
+        <template v-if="!editing">
+          <div class="field">
+            <span class="field-label">选择站点 <i class="req">*</i></span>
+            <div class="site-pick" role="radiogroup" aria-label="内置站点">
+              <button
+                v-for="p in builtinSites"
+                :key="p.key"
+                type="button"
+                class="site-pick-btn"
+                :class="{ on: presetKey === p.key }"
+                role="radio"
+                :aria-checked="presetKey === p.key"
+                @click="pickPreset(p)"
+              >
+                <span class="site-pick-name">{{ p.name }}</span>
+                <span class="site-pick-domain">{{ p.domain }}</span>
+                <span v-if="addedNames.has(p.name)" class="site-pick-tag">已添加</span>
+              </button>
+            </div>
+            <span class="hint">只能选内置站点地址，名称和地址自动填好，不能改。</span>
+          </div>
 
-        <label class="field">
-          <span class="field-label">域名</span>
-          <input v-model="form.domain" class="input" placeholder="m-team.cc" />
-          <span class="hint">只填域名，不带 https:// 和路径</span>
-        </label>
+          <label class="field">
+            <span class="field-label">站点名称</span>
+            <input :value="form.name" class="input input-locked" readonly placeholder="先选上面的站点" />
+          </label>
 
-        <label class="field">
-          <span class="field-label">访问地址</span>
-          <input v-model="form.url" class="input" placeholder="https://kp.m-team.cc/" />
-          <span class="hint">填完整地址；留空就用 https://域名</span>
-        </label>
+          <label class="field">
+            <span class="field-label">域名</span>
+            <input :value="form.domain" class="input input-locked" readonly placeholder="先选上面的站点" />
+          </label>
+
+          <label class="field">
+            <span class="field-label">访问地址</span>
+            <input :value="form.url" class="input input-locked" readonly placeholder="先选上面的站点" />
+          </label>
+        </template>
+
+        <template v-else>
+          <label class="field">
+            <span class="field-label">站点名称 <i class="req">*</i></span>
+            <input v-model="form.name" class="input" placeholder="给自己看的站名，如：馒头" />
+          </label>
+
+          <label class="field">
+            <span class="field-label">域名</span>
+            <input v-model="form.domain" class="input" placeholder="m-team.cc" />
+            <span class="hint">只填域名，不带 https:// 和路径</span>
+          </label>
+
+          <label class="field">
+            <span class="field-label">访问地址</span>
+            <input v-model="form.url" class="input" placeholder="https://kp.m-team.cc/" />
+            <span class="hint">填完整地址；留空就用 https://域名</span>
+          </label>
+        </template>
 
         <!--
           ⚠️ 2026-12-12 用户确认「A 方案」：删掉配了不生效的字段。
@@ -772,6 +871,53 @@ async function toggleActive(s) {
 }
 .note b {
   color: var(--tx-2);
+}
+
+/* 新增站点：内置站点地址选择卡 */
+.site-pick {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.site-pick-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-height: var(--touch-min, 44px);
+  padding: 9px 12px;
+  border-radius: var(--r-m);
+  border: 1px solid var(--bd);
+  background: var(--bg-2);
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+.site-pick-btn.on {
+  border-color: var(--ac);
+  background: var(--ac-dim);
+}
+.site-pick-name {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--tx-1);
+}
+.site-pick-domain {
+  font-size: var(--fs-caption2);
+  color: var(--tx-3);
+}
+.site-pick-tag {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  font-size: var(--fs-caption2);
+  color: var(--tx-4);
+}
+.input-locked {
+  background: var(--bg-1);
+  color: var(--tx-3);
 }
 
 /* 弹窗表单 */

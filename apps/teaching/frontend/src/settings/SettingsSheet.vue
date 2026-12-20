@@ -80,6 +80,51 @@ function resolvePanel(init) {
 
 /** 当前面板 key（单层直达，不再维护导航栈） */
 const panelKey = ref(resolvePanel(props.initial || ''))
+/** 面板内跳转（如刮削设置 → 标题翻译）来时的上一面板，返回时回到它 */
+const previousPanel = ref('')
+/** 切换面板前若当前面板有未保存改动，先确认 */
+const confirmSwitch = ref(false)
+const switchTarget = ref('')
+/** 本次待确认的切换是否是「返回来时的面板」 */
+const switchIsBack = ref(false)
+
+function doOpenPanel(key, isBack = false) {
+  if (!PANELS[key] || key === panelKey.value) return
+  if (isBack) {
+    previousPanel.value = ''
+  } else {
+    previousPanel.value = panelKey.value
+  }
+  panelKey.value = key
+}
+
+/** 面板内部入口：切到另一个设置面板 */
+function openPanel(key) {
+  if (!PANELS[key] || key === panelKey.value) return
+  if (hasDirtyPanels()) {
+    switchTarget.value = key
+    switchIsBack.value = false
+    confirmSwitch.value = true
+    return
+  }
+  doOpenPanel(key)
+}
+
+function onConfirmSwitch() {
+  confirmSwitch.value = false
+  const key = switchTarget.value
+  const isBack = switchIsBack.value
+  switchTarget.value = ''
+  switchIsBack.value = false
+  doOpenPanel(key, isBack)
+}
+
+function onCancelSwitch() {
+  confirmSwitch.value = false
+  switchTarget.value = ''
+  switchIsBack.value = false
+}
+
 /**
  * 导航方向：进入面板恒为 forward（设置总览 → 面板）。
  * 保留 navDir 用于驱动入场横滑类名，返回直接关闭、没有反向层级。
@@ -89,14 +134,28 @@ const navDir = ref('forward')
 /** 当前页标题 */
 const title = computed(() => PANELS[panelKey.value]?.title || '设置')
 
-/** 返回按钮的标签：面板上一级永远是「设置」 */
-const backLabel = computed(() => '设置')
+/** 返回按钮的标签：从面板内跳转过来时回到上一个面板，否则回「设置」 */
+const backLabel = computed(() =>
+  previousPanel.value ? PANELS[previousPanel.value]?.title || '设置' : '设置',
+)
 
 /** 当前面板组件 */
 const panelComp = computed(() => PANELS[panelKey.value]?.comp || null)
 
-/** 返回「设置」：单层直达，关闭设置页（有未保存改动先确认） */
+/** 返回：面板内跳转过来就回上一个面板，否则关闭设置页（有未保存改动先确认） */
 function back() {
+  if (previousPanel.value && PANELS[previousPanel.value]) {
+    if (hasDirtyPanels()) {
+      switchTarget.value = previousPanel.value
+      switchIsBack.value = true
+      confirmSwitch.value = true
+      return
+    }
+    const prev = previousPanel.value
+    previousPanel.value = ''
+    panelKey.value = prev
+    return
+  }
   requestClose()
 }
 
@@ -158,8 +217,12 @@ function handleBack() {
     onCancelClose()
     return
   }
+  if (confirmSwitch.value) {
+    onCancelSwitch()
+    return
+  }
   if (hasHigherModal()) return
-  requestClose()
+  back()
 }
 defineExpose({ handleBack })
 
@@ -260,9 +323,23 @@ onBeforeUnmount(() => {
           v-if="panelComp"
           :key="'panel-' + panelKey"
           @back="back"
+          @open-panel="openPanel"
         />
       </div>
     </div>
+
+    <!-- 面板内跳转（如刮削设置 → 标题翻译）前当前面板有未保存改动 -->
+    <ConfirmDialog
+      :model-value="confirmSwitch"
+      title="放弃未保存的修改？"
+      message="当前面板还有没保存的改动，切换后会丢失这些改动。"
+      confirm-text="放弃并切换"
+      cancel-text="继续编辑"
+      danger
+      @update:model-value="confirmSwitch = $event"
+      @confirm="onConfirmSwitch"
+      @cancel="onCancelSwitch"
+    />
 
     <!-- 未保存改动：关闭前二次确认 -->
     <ConfirmDialog

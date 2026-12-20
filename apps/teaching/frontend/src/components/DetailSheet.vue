@@ -322,6 +322,13 @@ const libStatus = computed(() => statusFor(number.value))
 const libProviderLabel = computed(
   () => LIB_PROVIDER_LABELS[libStatus.value?.provider] || libStatus.value?.provider || '媒体库',
 )
+// 手动取消关联会持久化覆盖自动扫描结果，文案要说清为什么仍显示未入库
+const libStateLabel = computed(() => {
+  const st = libStatus.value
+  if (st?.in_library) return `已入库 · ${libProviderLabel.value}`
+  if (st?.matched_by === 'manual_unlink') return '未入库 · 已手动取消关联'
+  return '未入库'
+})
 const cover = computed(() => {
   if (baseCover.value) return baseCover.value
   const st = libStatus.value
@@ -827,7 +834,7 @@ async function acquire() {
 }
 
 /**
- * 订阅 / 取消订阅当前番号。半自动：订阅只是加入定期检查，不会自动下载。
+ * 订阅 / 取消订阅当前番号。订阅只加入定期检查：规则设为「等我确认」时只提示，设为「直接下载」时按规则自动入队。
  * 订阅成功后立刻拉一次快照，否则订阅页卡片墙是空的。
  */
 async function toggleSub() {
@@ -938,7 +945,7 @@ function actorAvatar(a) {
       <div class="d-head">
         <span class="d-num">{{ number }}</span>
         <span class="d-lib-state" :class="{ 'is-in': libStatus?.in_library }">
-          {{ libStatus?.in_library ? `已入库 · ${libProviderLabel}` : '未入库' }}
+          {{ libStateLabel }}
         </span>
       </div>
     </template>

@@ -468,16 +468,29 @@ class SettingsSheetTouchTests(unittest.TestCase):
         self.assertNotIn("if (u) list.push(u)", src)
 
     def test_sticky_filter_scrolls_as_one_row(self):
-        """吸顶分类栏整条横滑，题材/刷新不再固定占住右侧裁掉分类。"""
+        """吸顶时只有筛选内容横滑，题材/刷新固定在右侧；手机按钮统一收小。"""
         base = Path(__file__).resolve().parents[2] / "frontend/src/views"
         for name in ("PtSquareView.vue", "DiscoverView.vue"):
             src = (base / name).read_text(encoding="utf-8")
             marker = ".filters.stuck {\n    align-items: center;"
             self.assertIn(marker, src)
             block = src[src.index(marker):]
-            self.assertIn("overflow-x: auto", block[:400])
-            self.assertIn(".filters.stuck .filters-row", block[:900])
-            self.assertIn("align-self: center", block[:900])
+            inner_at = block.index(".filters.stuck .filters-inner")
+            self.assertIn("overflow: visible", block[:inner_at])
+            self.assertNotIn("overflow-x: auto", block[:inner_at])
+            inner = block[inner_at:inner_at + 500]
+            self.assertIn("overflow-x: auto", inner)
+            self.assertIn("overflow-y: hidden", inner)
+            self.assertIn("flex: 1", inner)
+            self.assertIn("min-width: 0", inner)
+            self.assertIn(".filters.stuck .filters-row", block[inner_at:inner_at + 900])
+            self.assertIn("align-self: center", block[inner_at:inner_at + 900])
+            mobile = src[src.index("@media (max-width: 899px)"):]
+            self.assertIn(".filters .chip", mobile[:900])
+            self.assertIn("height: 34px", mobile[:900])
+            self.assertIn(".filters .tag-entry", mobile[:1200])
+            self.assertIn(".filters .reload", mobile[:1400])
+            self.assertIn("width: 34px", mobile[:1400])
 
     def test_logs_page_with_export(self):
         """设置页「运行日志」入口已按用户要求删除（面板文件一并移除）。"""
@@ -591,6 +604,12 @@ class SettingsSheetTouchTests(unittest.TestCase):
         self.assertIn('<div class="sec-title">PT 站点</div>', sites)
         self.assertIn("{{ s.active ? '停用' : '启用' }}", sites)
         self.assertIn("添加一个就能开始搜索", sites)
+        # 新增站点只能从内置站点地址里选（馒头 / Rousi），选中后名称和地址自动填好并锁定
+        self.assertIn("BUILTIN_SITES", sites)
+        self.assertIn("pickPreset", sites)
+        self.assertIn("kp.m-team.cc", sites)
+        self.assertIn("rousi.pro", sites)
+        self.assertIn("只能选内置站点地址", sites)
         self.assertIn(".sec-title::before", sites)
         self.assertIn("@media (pointer: coarse)", sites)
         bt = (base / "BtPanel.vue").read_text(encoding="utf-8")
@@ -616,10 +635,33 @@ class SettingsSheetTouchTests(unittest.TestCase):
             src.index('<div class="sec-title">运行状态</div>'),
             src.index('<div class="sec-title">任务范围</div>'),
         )
-        for text in ("现在检查", "重新处理全部", "只处理：本项目推送到下载器的任务", "资料来源", "试一个番号"):
+        for text in (
+            "现在检查", "重新处理全部", "只处理：本项目推送到下载器的任务", "资料来源",
+            "试一个番号", "命名方案", "命名预览", "命名模板", "去设置标题翻译",
+            "过盾服务也走代理", "启用 MissAV 备用源", "下载目录",
+        ):
             self.assertIn(text, src)
+        self.assertLess(
+            src.index('<div class="sec-title">命名方案</div>'),
+            src.index('<div class="sec-title">标题翻译</div>'),
+        )
+        self.assertLess(
+            src.index('<div class="sec-title">标题翻译</div>'),
+            src.index('<div class="sec-title">资料来源</div>'),
+        )
+        self.assertIn("emit('open-panel', 'translate')", src)
+        self.assertIn("form.fs_use_proxy", src)
+        self.assertIn("v-model=\"form.naming_template\"", src)
+        self.assertIn('placeholder="{actor}/{code} {title}"', src)
+        self.assertIn("用 / 分文件夹", src)
+        self.assertIn("pv-path", src)
+        self.assertIn('min="10" max="86400"', src)
+        self.assertIn("['javbus', 'javdb', 'avsox', 'avmoo']", src)
+        self.assertNotIn("'javbus']", src)
         self.assertIn(".sec-title::before", src)
-        self.assertIn(".rec-forget", src[src.index("@media (pointer: coarse)"):])
+        coarse = src[src.index("@media (pointer: coarse)"):]
+        self.assertIn(".rec-forget", coarse)
+        self.assertIn(".link-btn", coarse)
 
     def test_downloader_copy_matches_current_behavior(self):
         """下载器页文案按功能重写：连接测试、全局偏好、BT 选项。"""

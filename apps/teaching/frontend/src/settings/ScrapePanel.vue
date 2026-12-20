@@ -14,13 +14,15 @@
  *   让用户先「测试一个番号」确认能刮到，再开总开关，
  *   避免开了之后整批失败还找不到原因。
  */
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, nextTick } from 'vue'
 import { api } from '../api'
 import { toast } from '../store'
 import { useDirty } from './useDirty'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import { confirmDialog } from '../components/confirm'
 import { pickDirectory } from './useDirPicker'
+
+const emit = defineEmits(['open-panel'])
 
 const loading = ref(true)
 const saving = ref(false)
@@ -34,6 +36,18 @@ const testNum = ref('')
 const testResult = ref(null)
 /** 「移动」模式的二次确认弹窗 */
 const confirmMove = ref(false)
+/** 命名模板输入框：点下方占位符时把文字插到光标处 */
+const tplInput = ref(null)
+/** 标题翻译联动状态（从 GET /scrape 返回，不含密钥） */
+const translateInfo = ref({
+  enabled: false,
+  provider: '',
+  provider_name: '',
+  model: '',
+  configured: false,
+  ready: false,
+  reason: '',
+})
 
 const form = ref({
   enabled: false,
@@ -44,7 +58,8 @@ const form = ref({
   sidecar_dir: '',
   actor_thumb_base: '',
   interval: 60,
-  folder_naming: 'code_title',
+  folder_naming: 'template',
+  naming_template: '{code} {title}',
   folder_title_zh: true,
   folder_actor_mode: 'first',
   translate: true,
@@ -71,12 +86,22 @@ const ALL_SOURCES = [
   { k: 'dmm', label: 'DMM/FANZA', hint: '官方源' },
 ]
 
-const NAMING_OPTIONS = [
-  { v: 'code', label: '仅番号', eg: 'SSIS-334' },
-  { v: 'code_title', label: '番号 + 片名', eg: 'SSIS-334 中文片名' },
-  { v: 'code_actor', label: '番号 + 演员', eg: 'SSIS-334 演员名' },
-  { v: 'code_title_actor', label: '番号 + 片名 + 演员', eg: 'SSIS-334 片名 演员' },
-  { v: 'actor', label: '仅演员（按演员分组）', eg: '演员名' },
+/** 以前 5 种固定命名：老配置载入时自动换成等价模板，统一走自定义模板 */
+const LEGACY_TEMPLATE = {
+  code: '{code}',
+  code_title: '{code} {title}',
+  code_actor: '{code} {actor}',
+  code_title_actor: '{code} {title} {actor}',
+  actor: '{actor}/{code}',
+}
+
+/** 命名模板可用占位符（与后端 render_naming_template 对齐） */
+const TEMPLATE_TOKENS = [
+  { k: '{code}', label: '番号（永不翻译）' },
+  { k: '{title}', label: '片名' },
+  { k: '{actor}', label: '演员' },
+  { k: '{year}', label: '年份' },
+  { k: '{tags}', label: '标签' },
 ]
 
 /**
@@ -112,6 +137,24 @@ onMounted(load)
 
 const { dirty, markSaved } = useDirty(() => form.value)
 
+/** 点下面的占位符：把文字插到输入框光标处（没聚焦就追加到末尾） */
+function insertTemplateToken(tok) {
+  const el = tplInput.value
+  const cur = String(form.value.naming_template || '')
+  if (el && typeof el.selectionStart === 'number') {
+    const start = el.selectionStart
+    const end = el.selectionEnd
+    form.value.naming_template = cur.slice(0, start) + tok + cur.slice(end)
+    nextTick(() => {
+      el.focus()
+      const pos = start + tok.length
+      if (typeof el.setSelectionRange === 'function') el.setSelectionRange(pos, pos)
+    })
+  } else {
+    form.value.naming_template = cur + tok
+  }
+}
+
 async function load() {
   loading.value = true
   try {
@@ -126,11 +169,17 @@ async function load() {
       sidecar_dir: c.sidecar_dir || '',
       actor_thumb_base: c.actor_thumb_base || '',
       interval: c.interval ?? 60,
-      folder_naming: c.folder_naming || 'code_title',
+      folder_naming: 'template',
+      naming_template:
+        (c.folder_naming === 'template' ? c.naming_template : LEGACY_TEMPLATE[c.folder_naming]) ||
+        c.naming_template ||
+        '{code} {title}',
       folder_title_zh: c.folder_title_zh !== false,
       folder_actor_mode: c.folder_actor_mode || 'first',
       translate: c.translate !== false,
-      sources: Array.isArray(c.sources) ? [...c.sources] : ['javbus'],
+      sources: Array.isArray(c.sources) && c.sources.length
+        ? [...c.sources]
+        : ['javbus', 'javdb', 'avsox', 'avmoo'],
       proxy: c.proxy || '',
       javdb_fs_url: c.javdb_fs_url || '',
       fc2_fs_url: c.fc2_fs_url || '',
@@ -141,6 +190,7 @@ async function load() {
     }
     status.value = d.status || status.value
     recent.value = d.recent || []
+    translateInfo.value = d.translate || translateInfo.value
     markSaved()
   } catch (e) {
     toast(e.message, 'err')
@@ -317,6 +367,203 @@ function toggleSource(k) {
   else form.value.sources.push(k)
 }
 
+async function browseDownloadDir() {
+  const r = await pickDirectory('选择下载目录')
+  if (r.ok) form.value.download_dir = r.path
+  else if (r.msg) toast(r.msg, 'err')
+}
+
+/* ---------------------------------------------------------------
+ * 命名实时预览（与后端 scrape.py 的命名算法保持一致）
+ * --------------------------------------------------------------- */
+const UNSAFE_CHARS = /[\\/:*?"<>|\x00-\x1f]/g
+function safeName(name) {
+  const s = String(name || '')
+    .replace(UNSAFE_CHARS, '')
+    .trim()
+    .replace(/^\.+|\.+$/g, '')
+  return s || 'untitled'
+}
+function cleanNameText(text) {
+  return String(text || '')
+    .replace(UNSAFE_CHARS, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\.+|\.+$/g, '')
+}
+function utf8Len(text) {
+  return new TextEncoder().encode(String(text || '')).length
+}
+function truncateUtf8(text, maxBytes) {
+  if (maxBytes <= 0) return ''
+  const s = String(text || '')
+  if (utf8Len(s) <= maxBytes) return s
+  let out = ''
+  for (const ch of s) {
+    if (utf8Len(out + ch) > maxBytes) break
+    out += ch
+  }
+  return out.replace(/[ .]+$/g, '')
+}
+function escapeRegExp(text) {
+  return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+function stripCodePrefix(title, code) {
+  if (!title) return ''
+  let t = String(title).trim()
+  if (code) {
+    const pat = new RegExp(
+      '^\\s*' + escapeRegExp(code) + '[\\s:：\\-_]*',
+      'i',
+    )
+    t = t.replace(pat, '')
+  }
+  return t.trim()
+}
+function composeTitle(code, zh, orig) {
+  let name = String(zh || orig || '').trim()
+  name = stripCodePrefix(name, code)
+  if (code && name && name.toUpperCase() !== code.toUpperCase()) {
+    return `${code} ${name}`
+  }
+  return code
+}
+function selectActors(movie, conf) {
+  let names = []
+  for (const a of movie.actors || []) {
+    const nm = String((a && typeof a === 'object' ? a.name : a) || '').trim()
+    if (nm && !names.includes(nm)) names.push(nm)
+  }
+  return conf.folder_actor_mode === 'all' ? names.slice(0, 7) : names.slice(0, 1)
+}
+function renderTemplate(tpl, code, movie, conf) {
+  const LIMIT = 200
+  const safeCode = safeName(code || '')
+  const raw = String(tpl || '').trim() || '{code} {title}'
+  const rawSegments = raw
+    .split('/')
+    .map((s) => s.trim())
+    .filter((s) => s && s !== '.' && s !== '..')
+  if (!rawSegments.length) rawSegments.push('{code}')
+  const lastRaw = rawSegments[rawSegments.length - 1]
+  if (!/^\s*\{\s*code\s*\}/i.test(lastRaw)) {
+    const rest = lastRaw.replace(/\{\s*code\s*\}/gi, ' ').trim()
+    rawSegments[rawSegments.length - 1] = rest ? `{code} ${rest}` : '{code}'
+  }
+  const useZh = conf.folder_title_zh !== false
+  const rawTitle = useZh && movie.titleZh ? movie.titleZh : (movie.title || '')
+  let title = stripCodePrefix(rawTitle, code)
+  if (title.toUpperCase() === safeCode.toUpperCase()) title = ''
+  const actors = selectActors(movie, conf).join(' ')
+  let year = ''
+  for (const cand of [movie.date, movie.year]) {
+    const m = String(cand || '').match(/(19|20)\d{2}/)
+    if (m) {
+      year = m[0]
+      break
+    }
+  }
+  const tags = (movie.tags || [])
+    .map((x) => cleanNameText(x && typeof x === 'object' ? x.name : x))
+    .filter(Boolean)
+    .slice(0, 3)
+    .join(' ')
+  const tokens = {
+    code: safeCode,
+    title: cleanNameText(title),
+    actor: cleanNameText(actors),
+    year,
+    tags: cleanNameText(tags),
+  }
+  const segments = []
+  for (const seg of rawSegments) {
+    const segTpl = seg.replace(/\\/g, ' ')
+    let rendered = cleanNameText(
+      segTpl.replace(/\{([a-zA-Z_]+)\}/g, (_, k) => tokens[k.toLowerCase()] ?? ''),
+    )
+    if (!rendered || rendered === '.' || rendered === '..') continue
+    rendered = truncateUtf8(rendered, LIMIT)
+    if (!rendered || rendered === '.' || rendered === '..') continue
+    segments.push(rendered)
+  }
+  if (utf8Len(safeCode) >= LIMIT) {
+    const codeOnly = truncateUtf8(safeCode, LIMIT) || 'unknown'
+    if (segments.length) {
+      segments[segments.length - 1] = codeOnly
+      return segments.join('/')
+    }
+    return codeOnly
+  }
+  if (!segments.length) return safeCode
+  const last = segments.length - 1
+  if (!segments[last].toUpperCase().startsWith(safeCode.toUpperCase())) {
+    segments[last] =
+      truncateUtf8(cleanNameText(`${safeCode} ${segments[last]}`), LIMIT) || safeCode
+  }
+  return segments.join('/')
+}
+
+const previewScenarios = computed(() => {
+  const conf = form.value
+  const actual = testResult.value
+  const list = []
+  if (actual && actual.ok && actual.code) {
+    list.push({
+      label: `测试结果 ${actual.code}`,
+      code: actual.code,
+      title: actual.title || '',
+      titleZh: actual.title || '',
+      actors: actual.actors || [],
+      date: actual.date || '',
+      tags: actual.tags || [],
+    })
+  }
+  const examples = [
+    {
+      label: '中文片名',
+      code: 'SSIS-334',
+      title: 'SSIS-334 新人NO.1STYLE 三上悠亜',
+      titleZh: '新人出道作品',
+      actors: ['三上悠亚'],
+      date: '2024-05-01',
+      tags: ['剧情', '高清', '单体'],
+    },
+    {
+      label: '多演员',
+      code: 'IPX-123',
+      title: 'IPX-123 共演作品',
+      titleZh: '共演作品',
+      actors: ['演员甲', '演员乙', '演员丙'],
+      date: '2023-08-12',
+      tags: ['共演', '剧情'],
+    },
+    {
+      label: '无演员长片名',
+      code: 'SDDE-700',
+      title: 'SDDE-700 とても長いタイトル',
+      titleZh:
+        '一个特别长的中文片名用来测试文件系统长度上限不会被截断到丢失番号还要继续写长一点再长一点',
+      actors: [],
+      date: '2022-11-30',
+      tags: ['长片名'],
+    },
+  ]
+  if (!(actual && actual.ok)) list.push(examples[0])
+  list.push(examples[1], examples[2])
+  return list.slice(0, 3).map((m) => {
+    const folder = renderTemplate(conf.naming_template, m.code, m, conf)
+    const folderParts = folder.split('/')
+    const stem = folderParts[folderParts.length - 1]
+    return {
+      label: m.label,
+      folder,
+      folderParts,
+      video: `${stem}.mp4`,
+      nfo: composeTitle(m.code, m.titleZh, m.title),
+    }
+  })
+})
+
 const lastRunText = computed(() => {
   const r = status.value.last_run || {}
   if (!r.at) return '还没检查过'
@@ -345,63 +592,62 @@ function shortPath(p) {
     <div v-if="loading" class="loading-row"><span class="spinner"></span></div>
 
     <template v-else>
-      <!-- 运行状态：状态与主动作置顶，不用先翻过一堆开关 -->
+      <!-- 运行状态：状态与主操作置顶 -->
       <section class="sec">
         <div class="sec-title">运行状态</div>
-        <div class="status-bar">
-          <span class="dot" :class="status.running ? 'is-on' : 'is-off'"></span>
-          <span class="status-text">
-            {{ status.running ? '正在监控' : '没在运行' }} ·
-            {{ lastRunText }}
-          </span>
-        </div>
-        <div class="stat-row">
-          <span>已处理 {{ status.done }}</span>
-          <span v-if="status.partial" class="is-warn">未归档 {{ status.partial }}</span>
-          <span v-if="status.failed" class="is-err">失败 {{ status.failed }}</span>
-          <span v-if="status.pending" class="is-dim">待处理 {{ status.pending }}</span>
-        </div>
+        <div class="card status-card">
+          <div class="status-top">
+            <span class="status-left">
+              <span class="dot" :class="status.running ? 'is-on' : 'is-off'"></span>
+              <span class="status-label">{{ status.running ? '正在监控' : '没在运行' }}</span>
+            </span>
+            <span class="status-time">{{ lastRunText }}</span>
+          </div>
+          <div class="stat-row">
+            <span class="stat-chip">已处理 {{ status.done }}</span>
+            <span v-if="status.partial" class="stat-chip is-warn">未归档 {{ status.partial }}</span>
+            <span v-if="status.failed" class="stat-chip is-err">失败 {{ status.failed }}</span>
+            <span v-if="status.pending" class="stat-chip is-dim">待处理 {{ status.pending }}</span>
+          </div>
 
-        <div class="btn-row">
-          <button
-            class="btn-test"
-            :disabled="running"
-            :aria-busy="running && runMode === 'check'"
-            @click="runNow(false)"
+          <div class="btn-row">
+            <button
+              class="btn-test"
+              :disabled="running"
+              :aria-busy="running && runMode === 'check'"
+              @click="runNow(false)"
+            >
+              {{ running && runMode === 'check' ? '检查中…' : '现在检查' }}
+            </button>
+            <button
+              class="btn-ghost"
+              :disabled="running"
+              :aria-busy="running && runMode === 'force'"
+              @click="runNow(true)"
+            >
+              {{ running && runMode === 'force' ? '重处理中…' : '重新处理全部' }}
+            </button>
+          </div>
+          <div
+            v-if="runResult"
+            class="run-result"
+            :class="runResult.ok ? 'is-ok' : 'is-err'"
+            role="status"
           >
-            {{ running && runMode === 'check' ? '检查中…' : '现在检查' }}
-          </button>
-          <button
-            class="btn-ghost"
-            :disabled="running"
-            :aria-busy="running && runMode === 'force'"
-            @click="runNow(true)"
-          >
-            {{ running && runMode === 'force' ? '重处理中…' : '重新处理全部' }}
-          </button>
-        </div>
-        <div
-          v-if="runResult"
-          class="run-result"
-          :class="runResult.ok ? 'is-ok' : 'is-err'"
-          role="status"
-        >
-          {{ runResult.text }}
+            {{ runResult.text }}
+          </div>
         </div>
       </section>
 
       <!-- 刮削设置 -->
       <section class="sec">
         <div class="sec-title">刮削设置</div>
-
         <div class="card">
           <label class="switch-row">
             <input v-model="form.enabled" type="checkbox" />
             <span class="switch-text">
               <span class="switch-label">启用刮削</span>
-              <span class="switch-hint">
-                下载完成后自动补封面和 NFO，每 {{ form.interval }} 秒查一次。
-              </span>
+              <span class="switch-hint">下载完成后自动补封面和 NFO。</span>
             </span>
           </label>
 
@@ -409,21 +655,11 @@ function shortPath(p) {
             <input v-model="form.archive" type="checkbox" />
             <span class="switch-text">
               <span class="switch-label">归档到媒体库</span>
-              <span class="switch-hint">
-                关掉就只在原目录写封面和 NFO，视频不动。
-              </span>
+              <span class="switch-hint">关掉就只在原目录写封面和 NFO，视频不动。</span>
             </span>
           </label>
 
-          <!--
-            归档方式：始终显示，不依赖 form.archive。
-
-            ⚠️ 2026-12-09 改成常显。原来用 v-if="form.archive"，
-            结果用户勾了「归档到媒体库」还是看不到 —— 排查发现是
-            浏览器加载了旧版 bundle（v-if 是后加的）。
-            常显更稳妥：用户一眼能看到三个选项，勾不勾归档都能理解语义。
-            未开归档时给一句灰字提示，说明现在不生效。
-          -->
+          <!-- 归档方式常显：未开归档时整组置灰并提示，不依赖 v-if -->
           <div class="field">
             <label class="field-label">归档方式</label>
             <div class="radio-list">
@@ -440,60 +676,30 @@ function shortPath(p) {
                   :disabled="!form.archive"
                 />
                 <span class="radio-text">
-                  <span>{{ m.label }}</span>
+                  <span class="radio-name">{{ m.label }}</span>
                   <span class="radio-eg">{{ m.hint }}</span>
                 </span>
               </label>
             </div>
-            <span class="field-hint">
-              <template v-if="form.archive">
-                硬链接不占额外空间，还能继续做种；不在同一块盘会自动改成复制。
-              </template>
-              <template v-else>
-                先打开上面的「归档到媒体库」才生效。
-              </template>
+            <span v-if="!form.archive" class="field-hint">
+              打开上面的「归档到媒体库」才生效。
             </span>
           </div>
-
-          <label class="switch-row">
-            <input v-model="form.translate" type="checkbox" />
-            <span class="switch-text">
-              <span class="switch-label">翻译标题和简介</span>
-              <span class="switch-hint">
-                用「标题翻译」里配的接口；没配就保留日文原名。
-              </span>
-            </span>
-          </label>
 
           <label class="switch-row">
             <input v-model="form.keep_on_fail" type="checkbox" />
             <span class="switch-text">
               <span class="switch-label">图片不全就先不归档</span>
-              <span class="switch-hint">
-                封面或背景图失败时保留源文件，避免留下残缺目录。
-              </span>
+              <span class="switch-hint">封面或背景图失败时保留源文件，避免残缺目录。</span>
             </span>
           </label>
         </div>
-
       </section>
 
-
-
-      <!-- 触发与目录 -->
+      <!-- 任务范围与目录 -->
       <section class="sec">
         <div class="sec-title">任务范围</div>
         <div class="card">
-          <!--
-            ⚠️ 2026-12-10 改为监听下载器
-            旧版是扫本地目录，会把手动拷进去的文件、历史合集全扫一遍，
-            1544 个视频里 1529 个没番号，白烧几千次请求还刮不到真 AV。
-            现在只认「下载器里下完的任务」。
-          -->
-          <!--
-            ⚠️ 2026-12-10 数据源改为 downloads 台账
-            只处理「本项目推送到下载器的任务」，手动加进 qB 的种子不碰。
-          -->
           <div class="field">
             <label class="field-label">刮削范围</label>
             <div class="scope-box">
@@ -507,23 +713,39 @@ function shortPath(p) {
               </div>
             </div>
             <span class="field-hint">
-              按「下载」页的台账来。下载完成后自动归档补资料，原文件留着继续做种。
+              按「下载」页的台账自动处理，原文件留着继续做种。
             </span>
           </div>
 
           <div class="field">
-            <label class="field-label">检查间隔</label>
-            <input v-model.number="form.interval" class="inp" type="number" min="30" max="3600" />
+            <label class="field-label">检查间隔（秒）</label>
+            <input v-model.number="form.interval" class="inp" type="number" min="10" max="86400" />
             <span class="field-hint">
               多久查一次已完成的下载任务，默认 60 秒。
             </span>
           </div>
-        </div>
-      </section>
 
-      <!-- 归档目录 -->
-      <section class="sec">
-        <div class="sec-title">片库目录</div>
+          <div class="field">
+            <label class="field-label">下载目录</label>
+            <div class="dir-pick-row">
+              <input
+                v-model="form.download_dir"
+                class="inp"
+                style="flex:1 1 auto;min-width:0"
+                type="text"
+                placeholder="/媒体库/小电影"
+                autocapitalize="off"
+                autocorrect="off"
+                spellcheck="false"
+              />
+              <button type="button" class="dir-browse" @click="browseDownloadDir">浏览</button>
+            </div>
+            <span class="field-hint">
+              路径里没认出番号时，从下载目录往下找最多 3 层文件夹名。
+            </span>
+          </div>
+        </div>
+
         <div class="card">
           <div class="field">
             <label class="field-label">片库目录</label>
@@ -541,7 +763,7 @@ function shortPath(p) {
               <button type="button" class="dir-browse" @click="browseArchiveDir">浏览</button>
             </div>
             <span class="field-hint">
-              会按上面的「文件夹命名」在这个目录里建番号子目录，目录要挂载进容器。
+              按「命名方案」建子目录，目录要挂载进容器。
             </span>
           </div>
 
@@ -561,7 +783,7 @@ function shortPath(p) {
               <button type="button" class="dir-browse" @click="browseSidecarDir">浏览</button>
             </div>
             <span class="field-hint">
-              只放海报、背景、NFO 和演员头像，<b>不放视频</b>。给 STRM 用：先出图再生成片子，避免出现没封面的空壳。留空关闭。
+              只放海报、背景、NFO 和演员头像，<b>不放视频</b>。给 STRM 用，留空关闭。
             </span>
           </div>
 
@@ -577,34 +799,50 @@ function shortPath(p) {
               spellcheck="false"
             />
             <span class="field-hint">
-              留空时 NFO 写相对路径 actors/演员名.jpg；填了则写 http(s) 地址，由本应用 /api/actor-img 从归档目录读头像，给只认网址头像的媒体服务器用。
+              留空时 NFO 写相对路径 actors/演员名.jpg；填了则写 http(s) 地址，由本应用 /api/actor-img 读取头像。
             </span>
           </div>
         </div>
       </section>
 
-      <!-- 归档命名 -->
+      <!-- 命名方案 -->
       <section class="sec">
-        <div class="sec-title">文件夹命名</div>
+        <div class="sec-title">命名方案</div>
         <div class="card">
           <div class="field">
-            <label class="field-label">文件夹名</label>
-            <div class="radio-list">
-              <label v-for="o in NAMING_OPTIONS" :key="o.v" class="radio-row">
-                <input v-model="form.folder_naming" type="radio" :value="o.v" />
-                <span class="radio-text">
-                  <span>{{ o.label }}</span>
-                  <span class="radio-eg">{{ o.eg }}</span>
-                </span>
-              </label>
+            <label class="field-label">命名模板</label>
+            <input
+              ref="tplInput"
+              v-model="form.naming_template"
+              class="inp"
+              type="text"
+              placeholder="{actor}/{code} {title}"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+            />
+            <div class="token-list">
+              <button
+                v-for="t in TEMPLATE_TOKENS"
+                :key="t.k"
+                type="button"
+                class="token-chip"
+                @click="insertTemplateToken(t.k)"
+              >
+                {{ t.k }} {{ t.label }}
+              </button>
+              <button type="button" class="token-chip" @click="insertTemplateToken('/')">/ 分目录</button>
             </div>
+            <span class="field-hint">
+              用 / 分文件夹，例如 {actor}/{code} {title} → 「演员名/番号 片名」；番号总在最前、不翻译，太长从末尾截断。
+            </span>
           </div>
 
           <label class="switch-row">
             <input v-model="form.folder_title_zh" type="checkbox" />
             <span class="switch-text">
               <span class="switch-label">用中文片名</span>
-              <span class="switch-hint">关掉用日文原名</span>
+              <span class="switch-hint">有中文片名就用中文，没有就用原名。</span>
             </span>
           </label>
 
@@ -625,34 +863,93 @@ function shortPath(p) {
               </button>
             </div>
           </div>
+
+          <div class="field">
+            <label class="field-label">命名预览</label>
+            <div class="preview-list">
+              <div v-for="p in previewScenarios" :key="p.label" class="pv-item">
+                <div class="pv-title">{{ p.label }}</div>
+                <div class="pv-line">
+                  <span class="pv-k">文件夹</span>
+                  <span class="pv-v pv-path">
+                    <template v-for="(seg, i) in p.folderParts" :key="i">
+                      <span class="pv-seg">{{ seg }}</span>
+                      <span v-if="i < p.folderParts.length - 1" class="pv-sep">/</span>
+                    </template>
+                  </span>
+                </div>
+                <div class="pv-line"><span class="pv-k">视频文件</span><span class="pv-v">{{ p.video }}</span></div>
+                <div class="pv-line"><span class="pv-k">NFO 标题</span><span class="pv-v">{{ p.nfo }}</span></div>
+              </div>
+            </div>
+            <span class="field-hint">
+              按当前设置实时预览，实际刮削以真实资料为准。
+            </span>
+          </div>
         </div>
       </section>
 
-      <!-- 数据源 -->
+      <!-- 标题翻译联动 -->
+      <section class="sec">
+        <div class="sec-title">标题翻译</div>
+        <div class="card">
+          <label class="switch-row">
+            <input v-model="form.translate" type="checkbox" />
+            <span class="switch-text">
+              <span class="switch-label">翻译标题和简介</span>
+              <span class="switch-hint">
+                用「标题翻译」里配的接口翻片名和简介，写进 NFO 和文件名；番号不翻。
+              </span>
+            </span>
+          </label>
+          <div class="tr-link" :class="form.translate && translateInfo.ready ? 'is-ok' : 'is-warn'">
+            <div class="tr-link-head">
+              <span class="dot" :class="form.translate && translateInfo.ready ? 'is-on' : 'is-off'"></span>
+              <span class="tr-link-text">
+                <template v-if="!form.translate">刮削翻译已关闭，NFO 和文件名都用原文。</template>
+                <template v-else-if="translateInfo.ready">
+                  已接入「标题翻译」：{{ translateInfo.provider_name }}<template v-if="translateInfo.model">（{{ translateInfo.model }}）</template>
+                </template>
+                <template v-else>
+                  还不能翻译：{{ translateInfo.reason || '标题翻译不可用' }}
+                </template>
+              </span>
+            </div>
+            <button type="button" class="link-btn" @click="emit('open-panel', 'translate')">
+              去设置标题翻译
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 资料来源与代理 -->
       <section class="sec">
         <div class="sec-title">资料来源</div>
         <div class="card">
-          <label v-for="s in ALL_SOURCES" :key="s.k" class="switch-row">
-            <input
-              type="checkbox"
-              :checked="form.sources.includes(s.k)"
-              @change="toggleSource(s.k)"
-            />
-            <span class="switch-text">
-              <span class="switch-label">{{ s.label }}</span>
-              <span class="switch-hint">{{ s.hint }}</span>
-            </span>
-          </label>
-        </div>
-        <div class="note">
-          勾选后用第一个成功的源。JavDB / FC2 需要过盾服务，没配就跳过。
-        </div>
-      </section>
+          <div class="source-grid">
+            <label
+              v-for="s in ALL_SOURCES"
+              :key="s.k"
+              class="source-row"
+              :class="{ 'is-on': form.sources.includes(s.k) }"
+            >
+              <input
+                type="checkbox"
+                :checked="form.sources.includes(s.k)"
+                @change="toggleSource(s.k)"
+              />
+              <span class="switch-text">
+                <span class="switch-label">{{ s.label }}</span>
+                <span class="switch-hint">{{ s.hint }}</span>
+              </span>
+            </label>
+          </div>
+          <div class="card-note">
+            勾选后用第一个成功的源。JavDB / FC2 需要过盾服务，没配就跳过。
+          </div>
 
-      <!-- 网络 -->
-      <section class="sec">
-        <div class="sec-title">代理设置</div>
-        <div class="card">
+          <div class="card-head">代理与过盾</div>
+
           <div class="field">
             <label class="field-label">专用代理</label>
             <input
@@ -665,9 +962,17 @@ function shortPath(p) {
               spellcheck="false"
             />
             <span class="field-hint">
-              留空就用「网络代理」里的全局设置。
+              填了只给刮削用；留空就用「代理设置」里的全局代理。
             </span>
           </div>
+
+          <label class="switch-row">
+            <input v-model="form.fs_use_proxy" type="checkbox" />
+            <span class="switch-text">
+              <span class="switch-label">过盾服务也走代理</span>
+              <span class="switch-hint">过盾请求复用上面的代理；关掉则直连。</span>
+            </span>
+          </label>
 
           <div class="field">
             <label class="field-label">JavDB 过盾服务</label>
@@ -689,11 +994,42 @@ function shortPath(p) {
               v-model="form.fc2_fs_url"
               class="inp"
               type="text"
-              placeholder="留空就沿用上面的"
+              placeholder="http://192.168.1.100:8191"
               autocapitalize="off"
               autocorrect="off"
               spellcheck="false"
             />
+            <span class="field-hint">留空则 FC2 源不可用。</span>
+          </div>
+
+          <label class="switch-row">
+            <input v-model="form.missav_enabled" type="checkbox" />
+            <span class="switch-text">
+              <span class="switch-label">启用 MissAV 备用源</span>
+              <span class="switch-hint">FC2 主源失败时换 MissAV 再试一次。</span>
+            </span>
+          </label>
+
+          <div v-if="form.missav_enabled" class="field">
+            <label class="field-label">MissAV 自定义域名</label>
+            <input
+              v-model="form.missav_base"
+              class="inp"
+              type="text"
+              placeholder="留空 = 使用默认域名"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+            />
+          </div>
+
+          <div class="tr-link">
+            <div class="tr-link-head">
+              <span class="tr-link-text">全局代理在「代理设置」里统一改。</span>
+            </div>
+            <button type="button" class="link-btn" @click="emit('open-panel', 'proxy')">
+              去设置全局代理
+            </button>
           </div>
         </div>
       </section>
@@ -810,17 +1146,22 @@ function shortPath(p) {
 
 <style scoped>
 .panel {
-  padding-bottom: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 2px 0 20px;
 }
 
 .sec {
-  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 .sec-title {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 2px 6px;
+  padding: 0 2px;
   font-size: var(--fs-caption1);
   font-weight: 600;
   color: var(--tx-3);
@@ -842,20 +1183,29 @@ function shortPath(p) {
 
 .card {
   background: var(--bg-2);
+  border: 1px solid var(--bd);
   border-radius: var(--r-l);
   overflow: hidden;
-  padding: 4px 0;
+}
+
+/* 卡片内相邻行统一发丝线分隔 */
+.card > .switch-row + .switch-row,
+.card > .field + .field,
+.card > .switch-row + .field,
+.card > .field + .switch-row,
+.card > .rec-row + .rec-row {
+  border-top: 1px solid var(--bd);
 }
 
 .switch-row {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 42px;
-  padding: 9px 14px;
-  font-size: var(--fs-body);
-  color: var(--tx-1);
+  min-height: var(--touch-min, 44px);
+  padding: 9px 12px;
+  box-sizing: border-box;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 .switch-row input {
   width: 20px;
@@ -867,6 +1217,12 @@ function shortPath(p) {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
+}
+.switch-label {
+  font-size: var(--fs-callout);
+  color: var(--tx-1);
+  line-height: 1.35;
 }
 .switch-hint {
   font-size: var(--fs-caption2);
@@ -878,16 +1234,12 @@ function shortPath(p) {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 9px 14px;
-  border-bottom: 1px solid var(--bd);
-}
-.field:last-child {
-  border-bottom: none;
+  padding: 10px 12px;
 }
 .field-label {
-  font-size: var(--fs-footnote);
-  font-weight: 500;
-  color: var(--tx-2);
+  font-size: var(--fs-caption1);
+  font-weight: 600;
+  color: var(--tx-3);
 }
 .inp {
   width: 100%;
@@ -897,7 +1249,7 @@ function shortPath(p) {
   border: 1px solid var(--bd);
   background: var(--bg-1);
   color: var(--tx-1);
-  font-size: var(--fs-body);
+  font-size: var(--fs-subhead);
   box-sizing: border-box;
   transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
@@ -911,52 +1263,83 @@ function shortPath(p) {
   line-height: 1.45;
 }
 
-.status-bar {
+/* 运行状态 */
+.status-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+}
+.status-top {
   display: flex;
   align-items: center;
-  gap: 7px;
-  margin-top: 10px;
-  padding: 0 4px;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.status-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.status-label {
+  font-size: var(--fs-subhead);
+  font-weight: 600;
+  color: var(--tx-1);
+}
+.status-time {
   font-size: var(--fs-caption2);
   color: var(--tx-3);
+  line-height: 1.4;
 }
 .dot {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   flex: none;
 }
 .dot.is-on {
   background: var(--ok);
+  box-shadow: 0 0 0 3px var(--ok-dim);
 }
 .dot.is-off {
   background: var(--tx-4);
 }
 .stat-row {
   display: flex;
-  gap: 14px;
-  padding: 6px 4px 0;
-  font-size: var(--fs-caption2);
-  color: var(--tx-4);
+  flex-wrap: wrap;
+  gap: 6px;
 }
-.stat-row .is-err {
+.stat-chip {
+  padding: 2px 8px;
+  border-radius: var(--r-full);
+  background: var(--bg-3);
+  font-size: var(--fs-caption2);
+  color: var(--tx-3);
+  line-height: 1.5;
+}
+.stat-chip.is-err {
+  background: var(--err-dim);
   color: var(--err);
 }
-.stat-row .is-warn {
+.stat-chip.is-warn {
+  background: var(--warn-dim);
   color: var(--lamp);
+}
+.stat-chip.is-dim {
+  color: var(--tx-4);
 }
 
 .btn-row {
   display: flex;
-  gap: 10px;
-  margin-top: 12px;
+  gap: 8px;
 }
 .btn-test,
 .btn-ghost {
   flex: 1;
   min-height: var(--touch-min, 44px);
   border-radius: var(--r-m);
-  font-size: var(--fs-body);
+  font-size: var(--fs-subhead);
   font-weight: 600;
 }
 .btn-test {
@@ -973,8 +1356,7 @@ function shortPath(p) {
   opacity: 0.4;
 }
 .run-result {
-  margin-top: 10px;
-  padding: 9px 11px;
+  padding: 9px 10px;
   border-radius: var(--r-m);
   font-size: var(--fs-caption1);
   line-height: 1.5;
@@ -991,6 +1373,7 @@ function shortPath(p) {
   color: var(--tx-1);
 }
 
+/* 归档方式 */
 .radio-list {
   display: flex;
   flex-direction: column;
@@ -1000,7 +1383,9 @@ function shortPath(p) {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 0;
+  min-height: var(--touch-min, 44px);
+  padding: 6px 0;
+  box-sizing: border-box;
   cursor: pointer;
 }
 .radio-row input {
@@ -1016,68 +1401,72 @@ function shortPath(p) {
   font-size: var(--fs-footnote);
   color: var(--tx-1);
 }
-/* 刮削范围说明：两行对照，一眼看清刮什么、不刮什么 */
-.scope-box {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
-  background: var(--bg-3);
-  border-radius: 10px;
+.radio-name {
+  line-height: 1.4;
 }
-
-.scope-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--fs-subhead);
-  color: var(--tx-1);
-}
-
-.scope-row.is-off {
-  color: var(--tx-4);
-}
-
-.scope-icon {
-  flex: 0 0 14px;
-  text-align: center;
-  font-weight: 600;
-}
-
-.scope-row .scope-icon {
-  color: var(--ok);
-}
-
-.scope-row.is-off .scope-icon {
-  color: var(--tx-4);
-}
-
 .radio-eg {
   font-size: var(--fs-caption2);
   color: var(--tx-4);
+  line-height: 1.4;
 }
-
 /* 危险选项（如「移动」会破坏做种）——文字整体染红，让用户看清代价 */
-.radio-row.is-danger .radio-text > span:first-child {
+.radio-row.is-danger .radio-name {
   color: var(--err);
 }
 .radio-row.is-danger .radio-eg {
   color: var(--err);
   opacity: 0.75;
 }
-
 /* 未开启归档时整组灰掉，提示「现在不生效」 */
 .radio-row.is-off {
   opacity: 0.45;
 }
 
+/* 刮削范围说明：两行对照，一眼看清刮什么、不刮什么 */
+.scope-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  background: var(--bg-3);
+  border-radius: var(--r-m);
+}
+.scope-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--fs-footnote);
+  color: var(--tx-1);
+  line-height: 1.4;
+}
+.scope-row.is-off {
+  color: var(--tx-4);
+}
+.scope-icon {
+  flex: 0 0 14px;
+  text-align: center;
+  font-weight: 600;
+}
+.scope-row .scope-icon {
+  color: var(--ok);
+}
+.scope-row.is-off .scope-icon {
+  color: var(--tx-4);
+}
+
+.dir-browse {
+  background: var(--bg-3);
+  color: var(--tx-1);
+}
+
+/* 分段按钮 */
 .seg {
   display: flex;
   gap: 8px;
 }
 .seg-btn {
   flex: 1;
-  min-height: 38px;
+  min-height: 40px;
   border-radius: var(--r-m);
   border: 1px solid var(--bd);
   background: var(--bg-1);
@@ -1087,9 +1476,9 @@ function shortPath(p) {
     border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
 .seg-btn.is-on {
-  border-color: var(--ac);
+  border-color: var(--ac-line);
   color: var(--ac);
-  background: var(--bg-3);
+  background: var(--ac-dim);
 }
 @media (prefers-reduced-motion: no-preference) {
   .seg-btn:active {
@@ -1097,30 +1486,215 @@ function shortPath(p) {
   }
 }
 
+/* 资料来源：响应式网格，选中项淡强调 */
+.source-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 6px;
+  padding: 10px 12px;
+}
+.source-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: var(--touch-min, 44px);
+  padding: 8px 10px;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-m);
+  background: var(--bg-1);
+  box-sizing: border-box;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+.source-row input {
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+  accent-color: var(--ac);
+  flex: none;
+}
+.source-row .switch-label {
+  font-size: var(--fs-footnote);
+  font-weight: 500;
+}
+.source-row.is-on {
+  border-color: var(--ac-line);
+  background: var(--ac-dim);
+}
+.card-note {
+  padding: 0 12px 10px;
+  font-size: var(--fs-caption2);
+  color: var(--tx-4);
+  line-height: 1.45;
+}
+.card-head {
+  padding: 12px 12px 2px;
+  border-top: 1px solid var(--bd);
+  font-size: var(--fs-caption1);
+  font-weight: 600;
+  color: var(--tx-3);
+}
+
+/* 命名预览 */
+.token-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.token-chip {
+  min-height: 32px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-s);
+  background: var(--bg-3);
+  color: var(--tx-2);
+  font-size: var(--fs-caption1);
+  font-family: inherit;
+  line-height: 1.4;
+  cursor: pointer;
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+.token-chip:hover {
+  border-color: var(--bd-2);
+  color: var(--tx-1);
+}
+.token-chip:active {
+  opacity: 0.6;
+}
+
+.preview-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.pv-item {
+  padding: 9px 10px;
+  border-radius: var(--r-m);
+  background: var(--bg-1);
+  border: 1px solid var(--bd);
+  min-width: 0;
+}
+.pv-title {
+  margin-bottom: 4px;
+  font-size: var(--fs-caption1);
+  font-weight: 600;
+  color: var(--tx-2);
+}
+.pv-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: var(--fs-footnote);
+  line-height: 1.5;
+  min-width: 0;
+}
+.pv-k {
+  flex: none;
+  color: var(--tx-4);
+}
+.pv-v {
+  color: var(--tx-1);
+  word-break: break-all;
+  min-width: 0;
+}
+.pv-path {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.pv-seg {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-3);
+  border: 1px solid var(--bd);
+}
+.pv-sep {
+  color: var(--tx-4);
+}
+@media (min-width: 600px) {
+  .preview-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* 跨面板联动条 */
+.tr-link {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin: 10px 12px 12px;
+  padding: 10px 11px;
+  border-radius: var(--r-m);
+  background: var(--bg-1);
+  border: 1px solid var(--bd);
+  font-size: var(--fs-footnote);
+  line-height: 1.45;
+}
+.tr-link.is-ok {
+  border-left: 2px solid var(--ok);
+}
+.tr-link.is-warn {
+  border-left: 2px solid var(--lamp);
+}
+.tr-link-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.tr-link-text {
+  color: var(--tx-1);
+  word-break: break-word;
+}
+.link-btn {
+  flex: none;
+  min-height: 34px;
+  margin-left: auto;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--r-m);
+  background: var(--bg-3);
+  color: var(--ac);
+  font-size: var(--fs-footnote);
+  font-weight: 600;
+  box-sizing: border-box;
+}
+
+/* 试一个番号 */
 .test-row {
   display: flex;
   gap: 8px;
 }
 .test-row .inp {
   flex: 1;
+  min-width: 0;
 }
 .btn-test-sm {
   flex: none;
   min-width: 70px;
   min-height: var(--touch-min, 44px);
+  padding: 0 12px;
   border-radius: var(--r-m);
   background: var(--bg-3);
   color: var(--ac);
   font-size: var(--fs-footnote);
   font-weight: 600;
+  box-sizing: border-box;
 }
 .btn-test-sm:disabled {
   opacity: 0.4;
 }
-
 .test-result {
-  margin: 0 14px 12px;
-  padding: 10px 12px;
+  margin: 0 12px 12px;
+  padding: 10px 11px;
   border-radius: var(--r-m);
   font-size: var(--fs-footnote);
   line-height: 1.55;
@@ -1150,12 +1724,9 @@ function shortPath(p) {
   color: var(--tx-3);
 }
 
+/* 最近处理 */
 .rec-row {
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--bd);
-}
-.rec-row:last-child {
-  border-bottom: none;
+  padding: 10px 12px;
 }
 .rec-main {
   display: flex;
@@ -1186,11 +1757,6 @@ function shortPath(p) {
   background: var(--bg-3);
   color: var(--tx-4);
 }
-
-.stat-row .is-dim {
-  color: var(--tx-4);
-}
-
 .rec-badge.is-err {
   background: var(--err-dim);
   color: var(--err);
@@ -1207,19 +1773,14 @@ function shortPath(p) {
   color: var(--err);
 }
 .rec-forget {
-  margin-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  margin-top: 4px;
   padding: 0;
   font-size: var(--fs-caption2);
   color: var(--ac);
   background: transparent;
-}
-
-.note {
-  margin-top: 10px;
-  padding: 0 4px;
-  font-size: var(--fs-caption2);
-  color: var(--tx-4);
-  line-height: 1.5;
+  box-sizing: border-box;
 }
 
 .save-bar {
@@ -1232,9 +1793,10 @@ function shortPath(p) {
   padding: 48px 0;
 }
 
-/* 触屏下分段按钮放大到触控标准；桌面保持紧凑。 */
+/* 触屏下小控件放大到触控标准；桌面保持紧凑。 */
 @media (pointer: coarse) {
-  .seg-btn, .btn-row .btn, .btn-test-sm, .rec-forget, .dir-browse {
+  .seg-btn, .btn-test, .btn-ghost, .btn-test-sm, .rec-forget,
+  .dir-browse, .link-btn, .token-chip, .radio-row, .source-row {
     min-height: var(--touch-min);
     box-sizing: border-box;
   }

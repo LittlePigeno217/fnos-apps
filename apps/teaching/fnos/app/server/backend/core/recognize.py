@@ -285,6 +285,18 @@ def enrich_from_site_row(row: dict) -> dict:
     """
     raw = row.get("raw") or {}
     parsed = parse_title(row.get("title") or "")
+
+    # 描述/副标题兜底：Rousi 把中字、破解、无码等写在 subtitle（映射进 description），
+    # 标题里往往只有日文原名；M-Team 的 smallDescr 同理。
+    desc = str(row.get("description") or raw.get("smallDescr") or raw.get("subtitle") or "")
+    if desc:
+        desc_parsed = parse_title(desc)
+        for flag in ("has_sub", "is_uncensored", "is_ai"):
+            if desc_parsed.get(flag):
+                parsed[flag] = True
+        if not parsed["resolution"] and desc_parsed.get("resolution"):
+            parsed["resolution"] = desc_parsed["resolution"]
+
     title_res = parsed["resolution"]      # 标题解析出来的
 
     # 分辨率：站点字段优先，但字段无效时用标题的

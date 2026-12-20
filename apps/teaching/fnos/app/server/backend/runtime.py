@@ -49,7 +49,7 @@ db = Database(config.DB_PATH)
 searcher = SearchService()
 downloader = DownloadService(db)
 push_queue = PushQueue(db, downloader)
-sub_scheduler = sub_sched_mod.SubScheduler(db, searcher)
+sub_scheduler = sub_sched_mod.SubScheduler(db, searcher, push_queue=push_queue)
 scrape_monitor = ScrapeMonitor(db)
 
 
@@ -119,7 +119,7 @@ def rebind(data_dir: str) -> bool:
     searcher = SearchService()
     downloader = DownloadService(db)
     push_queue = PushQueue(db, downloader)
-    sub_scheduler = sub_sched_mod.SubScheduler(db, searcher)
+    sub_scheduler = sub_sched_mod.SubScheduler(db, searcher, push_queue=push_queue)
     scrape_monitor = ScrapeMonitor(db)
     apply_configured_cache_root(db)
     return True

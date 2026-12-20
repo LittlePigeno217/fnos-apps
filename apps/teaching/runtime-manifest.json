@@ -1,7 +1,7 @@
 {
-  "version": "1.2.9",
-  "commit": "9b4d8b2",
-  "generated_at": "2026-12-19T16:23:33Z",
+  "version": "1.3.0",
+  "commit": "366c62b",
+  "generated_at": "2026-12-20T06:09:36Z",
   "files": {
     "server/config_store.py": {
       "sha256": "b31d1f0c87ecc62d3314add412ed998bcbae9dbc8f96f4bc7e601fb0624027b9",
@@ -32,7 +32,7 @@
       "size": 24901
     },
     "server/version.py": {
-      "sha256": "9ef8e101761dcf6a5e169589ba7da961f564b7d285b81bce2832a1e71a3d4801",
+      "sha256": "a953c1cd4f2764ba44c14bb5c41589fa4c2f2dfda961c60efe0cf0894ec2073d",
       "size": 231
     },
     "server/backend/__init__.py": {
@@ -56,44 +56,44 @@
       "size": 1962
     },
     "server/backend/runtime.py": {
-      "sha256": "d2837be32f2ad1a83d7320af4a2e0a7bb2178459503a9b28f8c4a24b96ec7838",
-      "size": 6435
+      "sha256": "7582e706a86ce67c6d76f86ebc1943b58a8c62c516b1c2e69fa52b91a9cab168",
+      "size": 6481
     },
     "server/backend/api/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "size": 0
     },
     "server/backend/api/compat.py": {
-      "sha256": "b7ac8f786824f4821282d7bc1482e44de1cb85f0801dbd7be812974997477f8e",
-      "size": 154290
+      "sha256": "01965247e6c343c4c328d324f4c4a79587556c2a66865ac96d4f7d115616bcb7",
+      "size": 155056
     },
     "server/backend/clients/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "size": 0
     },
     "server/backend/clients/browse.py": {
-      "sha256": "8d4a34782265976f9d707a14dfa4dfe15ce9d33a09ae2d383a261340c5d65050",
-      "size": 16200
+      "sha256": "88443c12367193608c6c3bfa3698b0855468dbb75ef1d81567cbcac1e5caa302",
+      "size": 16735
     },
     "server/backend/clients/javdb.py": {
       "sha256": "f21dc916e8e326c19dc396acaf3d5e39c466ccbba01817c953648da9905646f1",
       "size": 54485
     },
     "server/backend/clients/javdb_web.py": {
-      "sha256": "3f76400b4ac498f597025c67637b4ed583cfbece230f7bf5a0c1f9d721e52041",
-      "size": 52149
+      "sha256": "ebd8314691891f9585149c1c540d2289492d6cd5010875dbd10cda147f24ab48",
+      "size": 55843
     },
     "server/backend/clients/qbittorrent.py": {
       "sha256": "478491929c6ab99a5be8ee6b1986aabe2b21015f3d0c74da3b9cd091d992f055",
       "size": 22474
     },
     "server/backend/clients/site_rules.py": {
-      "sha256": "98c18ec6e78e2fbc1b1dfed2bd00cc93805d4c1367b1f5452693f74ce1b471e4",
-      "size": 30358
+      "sha256": "3f27f7f82d1be7fc94a9d81fc398d0ff50999ac010b57d2474e335622eeaaeac",
+      "size": 31905
     },
     "server/backend/clients/sites.py": {
-      "sha256": "774e2d0ec08b47d0486164207c1f2ff00d96cf7fd6675f7b28cc1f58b47696cd",
-      "size": 26698
+      "sha256": "2effda9d458d0c4bc6c3e7280575cabbf43219c9ab33306809507cffcb9e30fa",
+      "size": 31023
     },
     "server/backend/core/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -108,8 +108,8 @@
       "size": 5307
     },
     "server/backend/core/recognize.py": {
-      "sha256": "0f9dab5768c722f94538f23f1ec971afa42685ea6402af36c46d63f177c07ff2",
-      "size": 11551
+      "sha256": "d8c27ef382fb0f3f5df3fdfa3b140984fc4984b64aed15e0414663a4ac13861b",
+      "size": 12151
     },
     "server/backend/core/rule_defaults.py": {
       "sha256": "3f91db56707980eafbb8bfbedfebaa76aa0974e68cc36521e3ac8aafd65420b4",
@@ -140,8 +140,8 @@
       "size": 18479
     },
     "server/backend/scrapers/_avh_config.py": {
-      "sha256": "fed65ca24365d1873c43902cfe6b10fa26ce9035830573e5ec494625bb598fba",
-      "size": 2844
+      "sha256": "e06d4aec1a0dce7e9ddc6e5a9e65a45a89e0bb2e9f21f89bb38e5b0e6947eab4",
+      "size": 2861
     },
     "server/backend/scrapers/_detailcache.py": {
       "sha256": "107cbfc385c1b90056c3297fc1029eeb7ea83705424218093cea3af1e49e1a71",
@@ -232,16 +232,16 @@
       "size": 9001
     },
     "server/backend/services/pt_square.py": {
-      "sha256": "3901454fea5f4a26729af814e58820f90efdfa2c2d8734581a8e132cccaf25dd",
-      "size": 65915
+      "sha256": "bdaad15bc9eedf89da122e3b48470e265d34c9fd7f546c009f85ab468ffb9c5c",
+      "size": 66152
     },
     "server/backend/services/push_queue.py": {
       "sha256": "f1c386f186e2ee0cc8e23ec519f25656527a33c9926fa480692dbbcb683f5877",
       "size": 24153
     },
     "server/backend/services/scrape.py": {
-      "sha256": "40a95fec47a355c384fe1cd15c02fbd4c85659000781a5857c7cdc9c53820c86",
-      "size": 52624
+      "sha256": "ed978855d4acab19be41bfe23f2b5b7a72e0541312563c35f791e009cef90307",
+      "size": 62930
     },
     "server/backend/services/scrape_monitor.py": {
       "sha256": "7ac598682a3e3c3df2fdd907d4c7d1de0c5479c8ffccad52eac45a467d1f305f",
@@ -256,21 +256,61 @@
       "size": 6386
     },
     "server/backend/services/sub_scheduler.py": {
-      "sha256": "8113f68d700761d5dc159b706cf3f25fd269afaf8bab589dcff8ee228bcda706",
-      "size": 18247
+      "sha256": "fb8dd12c31b4e2790b2440f67700839e2b946798331320b739cc6fc304d41635",
+      "size": 30766
     },
     "server/backend/services/title_translate.py": {
-      "sha256": "05dae5b8132fe6896fbe7bf8a0e5e14d4d70aaed7ac97d8638c017a4a35dff0a",
-      "size": 21370
+      "sha256": "9b1d8e2398cb739e62fbd6a9782c0dd9244f872405b2dcbf9df8efe227b3e551",
+      "size": 23025
     },
     "www/index.html": {
-      "sha256": "0a5a36f63723b2d0efae97bf7d73d3d9b895065be78e940ef5569550613c72e7",
-      "size": 645202
+      "sha256": "862c995c2ee75741ea14435843551e1b27d95b0a480b848d0305839e2cf5e471",
+      "size": 664249
     }
   },
   "notes_schema": 1,
   "notes_url": "https://github.com/LittlePigeno217/fnos-apps/blob/main/apps/teaching/release-notes.json",
   "notes": [
+    {
+      "version": "1.3.0",
+      "date": "2026-12-20",
+      "title": "刮削命名与订阅自动下载升级",
+      "summary": "刮削可按模板命名并自动翻译，订阅能按规则自动下载，广场支持 Rousi。",
+      "items": [
+        {
+          "kind": "new",
+          "text": "新增自定义命名模板。"
+        },
+        {
+          "kind": "new",
+          "text": "模板可用斜杠分文件夹。"
+        },
+        {
+          "kind": "new",
+          "text": "广场和资源列表支持 Rousi 站点。"
+        },
+        {
+          "kind": "new",
+          "text": "订阅可按规则自动选种下载。"
+        },
+        {
+          "kind": "new",
+          "text": "演员作品页下滑自动加载更多。"
+        },
+        {
+          "kind": "improve",
+          "text": "刮削设置页重新排版，更紧凑清楚。"
+        },
+        {
+          "kind": "improve",
+          "text": "模板占位符点一下就能填入。"
+        },
+        {
+          "kind": "improve",
+          "text": "刮削翻译接上应用的标题翻译。"
+        }
+      ]
+    },
     {
       "version": "1.2.9",
       "date": "2026-12-20",

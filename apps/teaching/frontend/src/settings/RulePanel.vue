@@ -275,7 +275,7 @@ async function save() {
         <div class="setting-card">
           <div class="setting-head">
             <span class="setting-label">找到候选后</span>
-            <span class="setting-hint">等你确认，还是直接下载</span>
+            <span class="setting-hint">等你确认，或按规则直接下载</span>
           </div>
           <div class="chip-row">
             <button

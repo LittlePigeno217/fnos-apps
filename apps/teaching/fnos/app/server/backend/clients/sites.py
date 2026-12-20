@@ -89,6 +89,52 @@ def mteam_discount(status: Dict[str, Any]) -> Tuple[float, float, str]:
     return dvf, uvf, freedate
 ADAPTER_MP = "mp"          # 无原生适配器的站点（不参与搜索）
 
+
+class SiteAdapter:
+    """
+    站点适配器声明。
+
+    每个适配器登记：识别域名、显示名、能力位（能不能搜索 / 浏览 / 按
+    有码无码分类）、以及对应的实现函数。新增站点时只在这里加一条，
+    搜索、下载、广场、界面内置站点列表都会自动跟上，不需要再改多处 if。
+    """
+
+    __slots__ = (
+        "key",
+        "label",
+        "domains",
+        "supports_browse",
+        "supports_kind",
+        "search",
+        "download_url",
+        "browse",
+        "preset",
+    )
+
+    def __init__(
+        self,
+        key: str,
+        label: str,
+        *,
+        domains: Tuple[str, ...] = (),
+        supports_browse: bool = False,
+        supports_kind: bool = False,
+        search: Any = None,
+        download_url: Any = None,
+        browse: Any = None,
+        preset: Optional[Dict[str, str]] = None,
+    ):
+        self.key = key
+        self.label = label
+        self.domains = tuple(domains or ())
+        self.supports_browse = bool(supports_browse)
+        self.supports_kind = bool(supports_kind)
+        self.search = search
+        self.download_url = download_url
+        self.browse = browse
+        self.preset = dict(preset or {}) or None
+
+
 # M-Team 成人区分类 ID
 MTEAM_JAV_CENSORED = ["410", "424", "431", "437"]
 MTEAM_JAV_UNCENSORED = ["429", "430", "432", "426"]
@@ -100,15 +146,14 @@ def detect_adapter(site: Dict[str, Any]) -> str:
     判断站点该走哪个适配器。
 
     优先级：
-      1. 内置域名白名单（mteam / rousi）—— 保留原有行为
+      1. 注册表里的内置域名白名单（mteam / rousi / 以后新增的适配器）
       2. 站点配置了规则 JSON   → ADAPTER_RULE（配置驱动，新增站点走这里）
       3. 都没有                 → ADAPTER_MP（不支持）
     """
     raw = f"{site.get('domain') or ''} {site.get('url') or ''}".lower()
-    if any(d in raw for d in MTEAM_DOMAINS):
-        return ADAPTER_MTEAM
-    if any(d in raw for d in ROUSI_DOMAINS):
-        return ADAPTER_ROUSI
+    for spec in SITE_ADAPTERS.values():
+        if spec.domains and any(d in raw for d in spec.domains):
+            return spec.key
 
     # 配置驱动：站点自己带规则就能用，无需改代码
     try:
@@ -122,15 +167,43 @@ def detect_adapter(site: Dict[str, Any]) -> str:
     return ADAPTER_MP
 
 
+def adapter_spec(adapter: str) -> Optional[SiteAdapter]:
+    """按适配器 key 取声明；未知适配器返回 None。"""
+    return SITE_ADAPTERS.get(str(adapter or ""))
+
+
+def adapter_for(site: Dict[str, Any]) -> Optional[SiteAdapter]:
+    """取站点对应的适配器声明；不支持的站点返回 None。"""
+    return SITE_ADAPTERS.get(detect_adapter(site))
+
+
+def adapter_catalog() -> List[Dict[str, Any]]:
+    """可新增的内置站点预设（给界面「新增站点」列表用）。"""
+    out: List[Dict[str, Any]] = []
+    for spec in SITE_ADAPTERS.values():
+        if not spec.preset:
+            continue
+        out.append(
+            {
+                "key": spec.key,
+                "label": spec.label,
+                "name": spec.preset.get("name") or spec.label,
+                "domain": spec.preset.get("domain") or "",
+                "url": spec.preset.get("url") or "",
+            }
+        )
+    return out
+
+
 def is_supported(site: Dict[str, Any]) -> bool:
     """
     站点是否可用于搜索/下载。
 
-    ⚠️ 新增站点只需满足其一：内置适配器 / 配置了规则 JSON。
+    ⚠️ 新增站点只需满足其一：已登记适配器 / 配置了规则 JSON。
     调用方应改用本函数，而不是硬列 ADAPTER_MTEAM/ADAPTER_ROUSI ——
     否则新增规则型站点会被漏掉。
     """
-    return detect_adapter(site) in (ADAPTER_MTEAM, ADAPTER_ROUSI, ADAPTER_RULE)
+    return adapter_for(site) is not None
 
 
 def host_of(value: Any) -> str:
@@ -684,33 +757,114 @@ def _site_timeout(site: Dict[str, Any], default: int = 40) -> int:
     return max(5, min(30, val))
 
 
+def _search_mteam(
+    site: Dict[str, Any], keyword: str, page: int = 0, proxy: str = ""
+) -> Tuple[List[Dict[str, Any]], str]:
+    return search_mteam(site, keyword, page, proxy)
+
+
+def _search_rousi(
+    site: Dict[str, Any], keyword: str, page: int = 0, proxy: str = ""
+) -> Tuple[List[Dict[str, Any]], str]:
+    return search_rousi(site, keyword, page + 1, proxy)
+
+
+def _search_rule(
+    site: Dict[str, Any], keyword: str, page: int = 0, proxy: str = ""
+) -> Tuple[List[Dict[str, Any]], str]:
+    from .site_rules import search_by_rule
+
+    return search_by_rule(site, keyword, page, proxy)
+
+
+def _download_rule(
+    site: Dict[str, Any], torrent_id: str, proxy: str = ""
+) -> Tuple[str, str]:
+    from .site_rules import download_by_rule
+
+    return download_by_rule(site, torrent_id, proxy)
+
+
+def _browse_mteam(site: Dict[str, Any], **kwargs: Any) -> Dict[str, Any]:
+    from .browse import browse_mteam
+
+    return browse_mteam(site, **kwargs)
+
+
+def _browse_rousi(site: Dict[str, Any], **kwargs: Any) -> Dict[str, Any]:
+    from .browse import browse_rousi
+
+    return browse_rousi(site, **kwargs)
+
+
+def _browse_rule(site: Dict[str, Any], **kwargs: Any) -> Dict[str, Any]:
+    from .site_rules import browse_by_rule
+
+    return browse_by_rule(site, **kwargs)
+
+
+#: 站点适配器注册表（新增内置站点只需加一条）
+SITE_ADAPTERS: Dict[str, SiteAdapter] = {
+    spec.key: spec
+    for spec in (
+        SiteAdapter(
+            ADAPTER_MTEAM,
+            "馒头 API",
+            domains=MTEAM_DOMAINS,
+            supports_browse=True,
+            supports_kind=True,
+            search=_search_mteam,
+            download_url=mteam_dl_token,
+            browse=_browse_mteam,
+            preset={
+                "name": "馒头",
+                "domain": "kp.m-team.cc",
+                "url": "https://kp.m-team.cc/",
+            },
+        ),
+        SiteAdapter(
+            ADAPTER_ROUSI,
+            "Rousi API",
+            domains=ROUSI_DOMAINS,
+            supports_browse=True,
+            supports_kind=False,
+            search=_search_rousi,
+            download_url=rousi_download_url,
+            browse=_browse_rousi,
+            preset={
+                "name": "Rousi",
+                "domain": "rousi.pro",
+                "url": "https://rousi.pro/",
+            },
+        ),
+        SiteAdapter(
+            ADAPTER_RULE,
+            "规则站点",
+            supports_browse=True,
+            supports_kind=False,
+            search=_search_rule,
+            download_url=_download_rule,
+            browse=_browse_rule,
+        ),
+    )
+}
+
+
 def search_site(
     site: Dict[str, Any], keyword: str, page: int = 0, proxy: str = ""
 ) -> Tuple[List[Dict[str, Any]], str]:
     """按适配器分发搜索。规则型站点走通用引擎，无需改代码。"""
-    adapter = detect_adapter(site)
-    if adapter == ADAPTER_MTEAM:
-        return search_mteam(site, keyword, page, proxy)
-    if adapter == ADAPTER_ROUSI:
-        return search_rousi(site, keyword, page + 1, proxy)
-    if adapter == ADAPTER_RULE:
-        from .site_rules import search_by_rule
-
-        return search_by_rule(site, keyword, page, proxy)
-    return [], f"{site.get('name')} 暂不支持（未配置站点规则）"
+    spec = adapter_for(site)
+    if spec is None or spec.search is None:
+        return [], f"{site.get('name')} 暂不支持（未配置站点规则）"
+    return spec.search(site, keyword, page, proxy)
 
 
 def get_download_url(
     site: Dict[str, Any], torrent_id: str, proxy: str = ""
 ) -> Tuple[str, str]:
     """按适配器分发取下载地址。规则型站点走通用引擎。"""
-    adapter = detect_adapter(site)
-    if adapter == ADAPTER_MTEAM:
-        return mteam_dl_token(site, torrent_id, proxy)
-    if adapter == ADAPTER_ROUSI:
-        return rousi_download_url(site, torrent_id, proxy)
-    if adapter == ADAPTER_RULE:
-        from .site_rules import download_by_rule
-
-        return download_by_rule(site, torrent_id, proxy)
-    return "", f"{site.get('name')} 暂不支持"
+    spec = adapter_for(site)
+    if spec is None or spec.download_url is None:
+        return "", f"{site.get('name')} 暂不支持"
+    return spec.download_url(site, torrent_id, proxy)

@@ -1,29 +1,28 @@
 """
-订阅调度器 —— 定期检查订阅是否有新资源，命中则记入待确认。
+订阅调度器 —— 定期检查订阅是否有新资源，按规则提示或自动下载。
 
-设计（2026-12-14）
-==================
-**半自动**：只检查 + 通知，不自动下载。
-用户要在前端「订阅」页看到命中结果，自己决定点不点下载。
-
-为什么不自动下载
-----------------
-AV 站的番号搜索常返回大量同番号不同版本（不同压制组/分辨率/字幕），
-自动下单极易下错版本、IQ 重复下同一个资源。没有「已下载过」的强判重，
-自动下载就是灾难。半自动让用户看一眼再决定，成本低、风险小。
+设计（2026-12-20 更新）
+======================
+规则 trigger=notify（默认）：只检查 + 提示，用户自己决定点不点下载。
+规则 trigger=auto（直接下载）：每次检查命中后，把当前全部命中按同一套
+优先级规则/评分口径挑出最优候选（过滤已下载、已在队列、本订阅已自动
+入队的种子），自动入队并后台推送；受 maxPerDay（每天最多下载）与
+minIntervalMin（两次检查最小间隔）约束。首次检查命中同样可以自动选种。
 
 数据流
 ------
   定时器（默认 6 小时）
     → 遍历 sub 表里 auto_check=1 的订阅
       → 调 search 服务搜索该关键词
-        → 命中数 > 0 且与上次不同 → touch_sub 记录
-          → 有「新」资源（本次 torrent_id 集合 ⊃ 上次）→ 写入通知
+        → 命中数 > 0 且与上次不同 → touch_sub 记录并更新快照/基线
+          → trigger=auto 时从当前全部命中按规则选最优一颗入队
 
 如何判定「新」
 --------------
 sub 表没有存历史种子 ID 列表。为了不引入新表，用 payload_json 存
-上一次命中的 torrent_id 集合（JSON 数组）。每次检查对比差集。
+上一次命中的 torrent_id 集合（JSON 数组）。每次检查对比差集得到新命中。
+自动选种不只看「新命中」，也包括首次检查或 trigger 从 notify 改为 auto
+后就已存在的命中。
 
 配置（存 kv 表 `sub_conf`）
 --------------------------
@@ -37,6 +36,7 @@ sub 表没有存历史种子 ID 列表。为了不引入新表，用 payload_jso
 import json
 import logging
 import re
+from datetime import datetime, timezone
 from urllib.parse import quote
 import threading
 from typing import Any, Dict, List, Optional
@@ -45,6 +45,10 @@ logger = logging.getLogger(__name__)
 
 #: kv 表里存订阅调度配置的键
 CONF_KEY = "sub_conf"
+#: 自动下载记账（日期 + 当天次数），用于规则里的 maxPerDay 上限
+AUTO_KV_KEY = "sub_auto_state"
+#: 各订阅已自动入队的种子标识（sid -> ["site_id:torrent_id", ...]），防重复入队
+AUTO_QUEUED_KEY = "sub_auto_queued"
 
 DEFAULT_CONF: Dict[str, Any] = {
     "enabled": False,        # 默认关闭：用户主动开启才跑，避免无感消耗站点额度
@@ -139,9 +143,10 @@ def proxy_cover_url(url: str, number: str = "") -> str:
 class SubScheduler:
     """订阅定时检查线程。"""
 
-    def __init__(self, db: Any, searcher: Any):
+    def __init__(self, db: Any, searcher: Any, push_queue: Any = None):
         self._db = db
         self._searcher = searcher
+        self._push_queue = push_queue
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
         # RLock：check_once / check_sub 串行，避免手动检查与定时检查并发写同一条订阅
@@ -172,7 +177,12 @@ class SubScheduler:
             limit = int(conf.get("max_per_round") or 5)
             todo = subs[:limit]
 
-            stats = {"checked": 0, "hit": 0, "new": 0, "skipped": 0, "errors": 0}
+            stats = {"checked": 0, "hit": 0, "new": 0, "skipped": 0, "errors": 0,
+                     "interval_skipped": 0, "auto_queued": 0}
+            from ..core import rule_defaults
+
+            rule = rule_defaults.normalize_rule(self._db.kv_get("rule"))
+            now_utc = datetime.now(timezone.utc)
 
             for sub in todo:
                 sid = str(sub.get("id") or "")
@@ -181,8 +191,13 @@ class SubScheduler:
                     stats["skipped"] += 1
                     continue
 
+                # 规则里的「两次检查间隔」：自动巡检不到间隔就跳过（手动检查/强制不受限）
+                if not force and self._skip_by_check_interval(sub, rule, now_utc):
+                    stats["interval_skipped"] += 1
+                    continue
+
                 try:
-                    result = self._check_one(sub)
+                    result = self._check_one(sub, rule=rule)
                 except Exception as e:
                     logger.warning("[订阅] 检查 %s 异常（跳过）：%s", kw, e)
                     stats["errors"] += 1
@@ -205,14 +220,43 @@ class SubScheduler:
                     logger.info(
                         "[订阅] %s 发现 %d 条新资源", kw, len(result.get("new_ids") or [])
                     )
+                if result.get("auto_queued"):
+                    stats["auto_queued"] += 1
+                    logger.info(
+                        "[订阅] %s 已按「直接下载」规则自动入队 %s",
+                        kw, result.get("auto_number") or "",
+                    )
 
-            import datetime
-
-            self._last_run = datetime.datetime.now().isoformat(timespec="seconds")
+            self._last_run = datetime.now().isoformat(timespec="seconds")
             self._last_result = {**stats, "at": self._last_run}
             return stats
 
-    def _check_one(self, sub: Dict[str, Any]) -> Dict[str, Any]:
+    @staticmethod
+    def _skip_by_check_interval(sub: Dict[str, Any], rule: Dict[str, Any], now: datetime) -> bool:
+        """规则 minIntervalMin > 0 时，距上次检查不足间隔就跳过（填 0 不限制）。"""
+        try:
+            minutes = int(rule.get("minIntervalMin") or 0)
+        except (TypeError, ValueError):
+            minutes = 0
+        if minutes <= 0:
+            return False
+        raw = str(sub.get("last_check") or "").strip()
+        if not raw:
+            return False
+        try:
+            if raw.endswith("Z"):
+                raw = raw[:-1] + "+00:00"
+            dt = datetime.fromisoformat(raw)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            elapsed = (now - dt.astimezone(timezone.utc)).total_seconds()
+        except (TypeError, ValueError):
+            return False
+        return elapsed < minutes * 60
+
+    def _check_one(
+        self, sub: Dict[str, Any], rule: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
         """
         检查单个订阅（调用方需持有 self._lock）。
 
@@ -227,7 +271,10 @@ class SubScheduler:
         # 否则「只要免费种子」这类开关对订阅不生效。
         from ..core import rule_defaults
 
-        rule = rule_defaults.normalize_rule(self._db.kv_get("rule"))
+        if rule is None:
+            rule = rule_defaults.normalize_rule(self._db.kv_get("rule"))
+        else:
+            rule = rule_defaults.normalize_rule(rule)
         data = self._searcher.search(kw, rule=rule) or {}
 
         def _fail(err: str) -> Dict[str, Any]:
@@ -294,6 +341,16 @@ class SubScheduler:
             ids=cur_ids,
         )
 
+        auto: Dict[str, Any] = {}
+        # trigger=auto：首次检查、notify 改成 auto 后的已有命中、后续新命中
+        # 都从当前全部命中里按规则选种，不再只看「新出现的种子」。
+        if rule.get("trigger") == "auto":
+            try:
+                auto = self._auto_download(sid, kw, rows, rule)
+            except Exception as e:
+                logger.warning("[订阅] %s 自动下载判断异常：%s", kw, e)
+                auto = {"auto_queued": False, "auto_reason": str(e)}
+
         return {
             "ok": True,
             "total": total,
@@ -301,7 +358,243 @@ class SubScheduler:
             "new_ids": (new_ids if not is_first else []),
             "first": is_first,
             "snapshot": len(snapshot),
+            **auto,
         }
+
+    def _auto_download(
+        self,
+        sid: str,
+        kw: str,
+        rows: List[Dict[str, Any]],
+        rule: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """trigger=auto 时从当前全部命中里按优先级规则/评分选最优种子入队并后台推送。
+
+        过滤条件与搜索/评分同一套口径：优先级规则首条命中、onlyFree、mustCnsub、
+        minSeeders（免费种豁免）、分辨率策略、订阅站点 sites；排序用
+        scoring.sort_key（优先级档位 → 评分 → 做种数 → PT 偏好）。
+        跳过 downloads 已有记录、正在队列里以及本订阅已经自动入队过的种子。
+        返回 auto_queued / auto_number / auto_key / auto_reason。
+        受规则 maxPerDay（每天最多下载，0/缺省=不限）约束，不真的操作下载器。
+        """
+        from ..core import recognize, rule_engine, scoring
+
+        q = self._push_queue
+        if q is None:
+            return {"auto_queued": False, "auto_reason": "no_queue"}
+
+        # 每天最多下载：跨天自动清零
+        try:
+            max_per_day = int(rule.get("maxPerDay") or 0)
+        except (TypeError, ValueError):
+            max_per_day = 0
+        today = datetime.now().strftime("%Y-%m-%d")
+        state = self._db.kv_get(AUTO_KV_KEY) or {}
+        if not isinstance(state, dict) or state.get("date") != today:
+            state = {"date": today, "count": 0}
+        try:
+            used = int(state.get("count") or 0)
+        except (TypeError, ValueError):
+            used = 0
+        if max_per_day > 0 and used >= max_per_day:
+            return {"auto_queued": False, "auto_reason": "maxPerDay"}
+
+        want_num = recognize.extract_number(kw) or ""
+        want_key = recognize.normalize_key(want_num) if want_num else ""
+        allowed_sites = [
+            str(x).strip() for x in (rule.get("sites") or []) if str(x).strip()
+        ]
+        all_rules = list((rule.get("priority") or {}).get("rules") or ["ANY"])
+        engine = rule_engine.RuleEngine(all_rules)
+        score_rule = dict(rule)
+        if rule.get("rule_schema") == 2:
+            score_rule["onlyFree"] = False
+            score_rule["mustCnsub"] = False
+        try:
+            min_seeders = int(rule.get("minSeeders") or 0)
+        except (TypeError, ValueError):
+            min_seeders = 0
+
+        ranked: List[Dict[str, Any]] = []
+        for raw_row in rows:
+            if not isinstance(raw_row, dict):
+                continue
+            row = dict(raw_row)
+            # 兼容快照/接口字段命名：is_free 与 free 都是免费标记
+            if "free" not in row and row.get("is_free"):
+                row["free"] = True
+            if not row.get("site_name") and row.get("site"):
+                row["site_name"] = row.get("site")
+
+            title = str(row.get("title") or "")
+            parsed = row.get("parsed")
+            if not isinstance(parsed, dict) or not parsed:
+                parsed = recognize.enrich_from_site_row(row)
+            else:
+                parsed = dict(parsed)
+                res0 = str(row.get("resolution") or "").strip().lower()
+                if res0 and not parsed.get("resolution"):
+                    parsed["resolution"] = res0
+                for flag in ("has_sub", "is_uncensored", "is_ai"):
+                    if row.get(flag) and not parsed.get(flag):
+                        parsed[flag] = True
+
+            num = str(
+                row.get("number")
+                or parsed.get("number")
+                or recognize.extract_number(title)
+                or ""
+            ).strip()
+            if not num:
+                continue
+            if want_key and recognize.normalize_key(num) != want_key:
+                continue
+
+            # 站点范围：规则 sites 为空表示全部站点
+            if allowed_sites:
+                site_name = str(row.get("site_name") or "").strip()
+                site_id_s = str(row.get("site_id") or "").strip()
+                if site_name not in allowed_sites and site_id_s not in allowed_sites:
+                    continue
+
+            row_free = scoring.is_free(row)
+            seeders = int(row.get("seeders") or 0)
+            if rule.get("onlyFree") and not row_free:
+                continue
+            if not row_free and seeders < min_seeders:
+                continue
+            if rule.get("mustCnsub") and not parsed.get("has_sub"):
+                continue
+
+            # 分辨率策略：只排除低于目标画质的低清，避免 res=1080p 选到 720p
+            want_res = str(rule.get("res") or "").strip().lower()
+            row_res = str(parsed.get("resolution") or "").strip().lower()
+            if want_res == "only4k":
+                if row_res not in ("4k", "2160p", "uhd"):
+                    continue
+            elif want_res in ("1080p", "2160p"):
+                if row_res not in ("1080p", "4k", "2160p", "uhd"):
+                    continue
+
+            # 优先级规则：与搜索同一套 RuleEngine，首条命中定档
+            if rule_engine.is_bt_row(row):
+                if str(rule.get("btMode") or "") == "off":
+                    continue
+                priority_rank = len(all_rules)
+                priority_rule = "BT 源（不参与订阅规则）"
+            else:
+                hit = engine.first_match(engine.attributes(row, parsed))
+                if hit is None:
+                    continue
+                priority_rank, priority_rule = hit
+
+            score, _reasons = scoring.score_torrent(row, parsed, score_rule)
+            ranked.append(
+                {
+                    **row,
+                    "number": num,
+                    "parsed": parsed,
+                    "priority_rank": priority_rank,
+                    "priority_rule": priority_rule,
+                    "score": score,
+                }
+            )
+
+        if not ranked:
+            return {"auto_queued": False, "auto_reason": "no_candidate"}
+
+        ranked.sort(key=lambda x: scoring.sort_key(x, rule))
+
+        queued_tokens = self._auto_queued_tokens(sid)
+        last_reason = ""
+        best: Optional[Dict[str, Any]] = None
+        best_key = ""
+        best_token = ""
+        for cand in ranked:
+            tid = str(cand.get("torrent_id") or "").strip()
+            site_id_s = str(cand.get("site_id") or "").strip()
+            number = str(cand.get("number") or "").strip()
+            key = recognize.normalize_key(number)
+            token = f"{site_id_s}:{tid}" if tid else key
+            if token and token in queued_tokens:
+                last_reason = "already_auto_queued"
+                continue
+            try:
+                exist = self._db.query_one(
+                    "SELECT key, state FROM downloads WHERE key = ?", (key,)
+                )
+            except Exception:
+                exist = None
+            if exist:
+                last_reason = "already_" + str(exist.get("state") or "exists")
+                continue
+            best = cand
+            best_key = key
+            best_token = token
+            break
+
+        if best is None:
+            return {
+                "auto_queued": False,
+                "auto_reason": last_reason or "already_downloaded",
+            }
+
+        title = str(best.get("title") or "")
+        number = str(best.get("number") or "")
+        res = q.enqueue(
+            number=number,
+            title=title,
+            site_id=best.get("site_id") or "",
+            torrent_id=str(best.get("torrent_id") or ""),
+            size=int(best.get("size") or 0),
+            source="sub",
+        ) or {}
+        if not res.get("ok"):
+            return {
+                "auto_queued": False,
+                "auto_number": number,
+                "auto_key": best_key,
+                "auto_reason": str(res.get("message") or "enqueue_failed"),
+            }
+
+        # 记账成功才占当天额度，并记住本订阅已自动入队的种子
+        self._db.kv_set(AUTO_KV_KEY, {"date": today, "count": used + 1})
+        self._remember_auto_queued(sid, best_token)
+        qkey = str(res.get("key") or best_key)
+        try:
+            threading.Thread(
+                target=q.push_now, args=(qkey,), daemon=True,
+                name="sub-auto-push",
+            ).start()
+        except Exception as e:
+            logger.warning("[订阅] 自动推送线程启动失败 %s：%s", qkey, e)
+        return {"auto_queued": True, "auto_number": number, "auto_key": qkey}
+
+    def _auto_queued_tokens(self, sid: str) -> set:
+        """读本订阅已自动入队的种子标识集合。"""
+        data = self._db.kv_get(AUTO_QUEUED_KEY) or {}
+        if not isinstance(data, dict):
+            return set()
+        vals = data.get(sid)
+        if not isinstance(vals, list):
+            return set()
+        return {str(x) for x in vals if str(x).strip()}
+
+    def _remember_auto_queued(self, sid: str, token: str) -> None:
+        """记下本订阅已自动入队的种子，避免下次检查重复入队。"""
+        if not sid or not token:
+            return
+        data = self._db.kv_get(AUTO_QUEUED_KEY) or {}
+        if not isinstance(data, dict):
+            data = {}
+        vals = data.get(sid)
+        if not isinstance(vals, list):
+            vals = []
+        token = str(token)
+        if token not in vals:
+            vals = [*vals, token]
+        data = {**data, sid: vals}
+        self._db.kv_set(AUTO_QUEUED_KEY, data)
 
     def check_sub(self, sub_id: str) -> Dict[str, Any]:
         """手动检查单条订阅（入口持锁，记录到 status 的 last_run/last_result）。"""
@@ -341,6 +634,7 @@ class SubScheduler:
                 "checked": 1 if ok else 0,
                 "hit": 1 if ok and res.get("total") else 0,
                 "new": 1 if ok and res.get("new_ids") else 0,
+                "auto_queued": 1 if ok and res.get("auto_queued") else 0,
                 "skipped": 0,
                 "errors": 0 if ok else 1,
                 "single": sid,

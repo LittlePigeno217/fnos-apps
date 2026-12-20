@@ -90,7 +90,11 @@ def default_conf() -> Dict[str, Any]:
         # 不再需要 categories —— 数据源是 downloads 台账（项目推送过的任务），
         # 手动加进 qB 的种子天然不在表里，不会被刮。
         "interval": 60,
+        # 归档命名：保留 5 个旧值（code / code_title / code_actor /
+        # code_title_actor / actor）保证老配置归档目录名不变；
+        # 新增 template = 自定义模板，用 naming_template 同时决定文件夹名与视频文件名。
         "folder_naming": "code_title",
+        "naming_template": "{code} {title}",
         "folder_title_zh": True,
         "folder_actor_mode": "first",
         "translate": True,
@@ -132,6 +136,11 @@ _BOOL_FIELDS = {
 
 #: 整数字段
 _INT_FIELDS = {"interval"}
+
+#: 归档命名模式（前 5 个为旧版固定方案，template 为新增自定义模板）
+_FOLDER_NAMING_MODES = (
+    "code", "code_title", "code_actor", "code_title_actor", "actor", "template",
+)
 
 
 def _to_bool(v: Any, default: bool = False) -> bool:
@@ -182,6 +191,17 @@ def save_conf(conf: Dict[str, Any]) -> Dict[str, Any]:
             # 只允许三个合法值，其余回落 hardlink（最安全的默认）
             s = str(v or "").strip().lower()
             clean[k] = s if s in ("hardlink", "copy", "move") else "hardlink"
+        elif k == "folder_naming":
+            # 旧版 5 个值原样保留；新值 template 才走自定义模板，其余回落默认
+            s = str(v or "").strip()
+            clean[k] = s if s in _FOLDER_NAMING_MODES else "code_title"
+        elif k == "folder_actor_mode":
+            s = str(v or "").strip().lower()
+            clean[k] = "all" if s == "all" else "first"
+        elif k == "naming_template":
+            # 模板最长 200 字符，空串回落默认模板
+            s = str(v or "").strip()
+            clean[k] = (s[:200] or str(dv))
         elif k == "sources":
             # 必须是字符串列表，去空去重
             if isinstance(v, str):
@@ -511,27 +531,191 @@ def _compose_title(code: str, name_zh: str, name_orig: str = "") -> str:
     return code
 
 
+def _clean_name_text(text: str) -> str:
+    """模板 / 命名用的清洗：删非法字符、合并空白、去掉首尾空格和点。"""
+    s = _UNSAFE_CHARS.sub("", str(text or ""))
+    s = re.sub(r"\s+", " ", s).strip().strip(".")
+    return s
+
+
+def _select_actors(movie: Dict[str, Any], conf: Dict[str, Any]) -> List[str]:
+    """按「多名演员时」设置取演员名（去重；first 只取 1 个，all 最多 7 个）。"""
+    names: List[str] = []
+    for a in (movie.get("actors") or []):
+        raw = a.get("name") if isinstance(a, dict) else a
+        nm = str(raw or "").strip()
+        if nm:
+            names.append(nm)
+    names = list(dict.fromkeys(names))
+    if conf.get("folder_actor_mode", "first") != "all":
+        return names[:1]
+    return names[:7]
+
+
+_TEMPLATE_TOKEN_RE = re.compile(r"\{([a-zA-Z_]+)\}")
+_TEMPLATE_CODE_RE = re.compile(r"\{\s*code\s*\}", re.IGNORECASE)
+
+
+def _naming_title(movie: Dict[str, Any], conf: Dict[str, Any], title_zh: str = "") -> str:
+    """命名用片名：folder_title_zh 为真且已有中文译名时用译名，否则用原名。"""
+    use_zh = conf.get("folder_title_zh", True)
+    if use_zh and title_zh:
+        return str(title_zh)
+    return str(movie.get("title") or "")
+
+
+def _render_naming_parts(template: str, code: str, movie: Dict[str, Any],
+                         conf: Dict[str, Any], title_zh: str = "") -> List[str]:
+    """
+    按模板生成归档相对路径的各段目录名（最后一段同时是视频文件名主体）。
+
+    模板里的 / 表示多级目录；每段独立清洗、截断到 200 字节，空段与 . / ..
+    直接丢弃，确保结果永远落在归档根内。
+    """
+    safe_code = safe_name(code) if code else "unknown"
+    LIMIT = 200
+    tpl = str(template or "").strip() or "{code} {title}"
+
+    raw_segments: List[str] = []
+    for raw in tpl.split("/"):
+        raw = raw.strip()
+        if not raw or raw in (".", ".."):
+            continue
+        raw_segments.append(raw)
+    if not raw_segments:
+        raw_segments = ["{code}"]
+
+    # 番号必须出现在最后一段开头：模板没放对位置时按单层同一规则补上并去重
+    last = raw_segments[-1]
+    if not _TEMPLATE_CODE_RE.match(last):
+        rest = _TEMPLATE_CODE_RE.sub(" ", last).strip()
+        last = f"{{code}} {rest}" if rest else "{code}"
+    raw_segments[-1] = last
+
+    raw_title = _naming_title(movie, conf, title_zh)
+    title = _strip_code_prefix(raw_title, code)
+    if title.upper() == safe_code.upper():
+        title = ""
+    actors = " ".join(_select_actors(movie, conf))
+
+    year = ""
+    for cand in (movie.get("release_date"), movie.get("year")):
+        m = re.search(r"(19|20)\d{2}", str(cand or ""))
+        if m:
+            year = m.group(0)
+            break
+
+    tags: List[str] = []
+    for t in (movie.get("tags") or []):
+        raw_tag = t.get("name") if isinstance(t, dict) else t
+        s = _clean_name_text(str(raw_tag or ""))
+        if s:
+            tags.append(s)
+        if len(tags) >= 3:
+            break
+
+    tokens = {
+        "code": safe_code,
+        "title": _clean_name_text(title),
+        "actor": _clean_name_text(actors),
+        "year": year,
+        "tags": _clean_name_text(" ".join(tags)),
+    }
+
+    segments: List[str] = []
+    for raw in raw_segments:
+        # 反斜杠保持旧行为：当空白处理，不作为目录分隔符
+        seg_tpl = raw.replace("\\", " ")
+        rendered = _TEMPLATE_TOKEN_RE.sub(
+            lambda m: tokens.get(m.group(1).lower(), ""), seg_tpl
+        )
+        rendered = _clean_name_text(rendered)
+        if not rendered or rendered in (".", ".."):
+            continue
+        rendered = _truncate_utf8(rendered, LIMIT).rstrip(" .")
+        if not rendered or rendered in (".", ".."):
+            continue
+        segments.append(rendered)
+
+    if len(safe_code.encode("utf-8")) >= LIMIT:
+        code_only = _truncate_utf8(safe_code, LIMIT).rstrip(" .") or "unknown"
+        if segments:
+            segments[-1] = code_only
+            return segments
+        return [code_only]
+    if not segments:
+        return [safe_code]
+    if not segments[-1].upper().startswith(safe_code.upper()):
+        fixed = _clean_name_text(f"{safe_code} {segments[-1]}")
+        fixed = _truncate_utf8(fixed, LIMIT).rstrip(" .")
+        segments[-1] = fixed or safe_code
+    return segments
+
+
+def render_naming_template(template: str, code: str, movie: Dict[str, Any],
+                           conf: Dict[str, Any], title_zh: str = "") -> str:
+    """
+    按模板生成统一的归档相对目录（多级目录用 / 连接，不含扩展名）。
+
+    占位符：
+        {code}   番号（永远保持原样、永不翻译）
+        {title}  片名（folder_title_zh 控制中文译名优先，翻不到自动回退原名）
+        {actor}  演员（遵循「多名演员时」设置）
+        {year}   发行年份
+        {tags}   前 3 个标签
+
+    规则：
+      · / 表示多级目录，例如 {actor}/{code} {title} → 演员名/番号 片名；
+        不含 / 时行为与旧版单层完全一致；
+      · 最后一段目录名就是视频文件名主体，番号永远在最后一段开头（模板没写
+        {code} 或没放在开头时自动前置），保证 Emby/Jellyfin 靠番号前缀匹配，
+        且截断从末尾进行不会切掉番号；
+      · 每段分别过滤非法字符、合并空白，UTF-8 截断到 200 字节；空段、. 和 ..
+        全部丢弃，结果不会逃出归档根目录。
+    """
+    return "/".join(_render_naming_parts(template, code, movie, conf, title_zh))
+
+
+def video_stem(code: str, movie: Dict[str, Any], conf: Dict[str, Any],
+               title_zh: str = "") -> str:
+    """
+    视频文件名主体（不含扩展名）。
+
+    template 模式下取模板渲染路径的最后一段（多级模板时最后一段目录名即视频名）；
+    旧版固定模式保持「仅番号」，不改动老用户的归档文件布局。
+    """
+    if str(conf.get("folder_naming") or "code_title") == "template":
+        parts = _render_naming_parts(
+            conf.get("naming_template", "{code} {title}"),
+            code, movie, conf, title_zh,
+        )
+        return parts[-1]
+    return safe_name(code) if code else "unknown"
+
+
 def folder_name(code: str, movie: Dict[str, Any], conf: Dict[str, Any],
                 title_zh: str = "") -> str:
     """
     构造归档文件夹名。
 
-    支持 5 种模式（照抄 jav-search 的 _archive_folder_name）：
+    旧版 5 种固定模式（行为保持不变，避免老用户重刮时目录名变化产生重复归档）：
         code                SSIS-334
         code_title          SSIS-334 中文片名
         code_actor          SSIS-334 演员名
         code_title_actor    SSIS-334 中文片名 演员名
         actor               演员名（按演员分组）
+
+    新增 template 模式：按 naming_template 渲染（见 render_naming_template）。
     """
     safe_code = safe_name(code) if code else "unknown"
     mode = conf.get("folder_naming", "code_title")
+    if mode == "template":
+        return render_naming_template(
+            conf.get("naming_template", "{code} {title}"),
+            code, movie, conf, title_zh,
+        )
 
-    names = [str(a.get("name") or "").strip() for a in (movie.get("actors") or [])]
-    names = list(dict.fromkeys(n for n in names if n))
-    if conf.get("folder_actor_mode", "first") != "all":
-        names = names[:1]
-    else:
-        names = names[:7]
+    names = _select_actors(movie, conf)
     actor_suffix = " ".join(names)
 
     title = ""
@@ -570,6 +754,55 @@ def folder_name(code: str, movie: Dict[str, Any], conf: Dict[str, Any],
     if not suffix:
         return base
     return f"{base} {suffix}".strip()
+
+
+def _find_existing_archive_dir(archive_root: Path, code: str) -> Optional[Path]:
+    """在归档根及其各级子目录里找同番号的已有目录（防重复归档）。"""
+    try:
+        if not archive_root.is_dir():
+            return None
+        for root, dirs, _files in os.walk(archive_root):
+            for dn in sorted(dirs):
+                # 目录名以「番号」或「番号 」开头即认为是同一部片
+                if dn == code or dn.startswith(f"{code} ") or dn.startswith(f"{code}_"):
+                    return Path(root) / dn
+    except OSError:
+        pass
+    return None
+
+
+def _resolve_archive_paths(conf: Dict[str, Any], folder: str, code: str
+                           ) -> Tuple[Path, Optional[Path]]:
+    """
+    根据模板渲染出的相对目录（可含 /）确定归档目录与 sidecar 镜像目录。
+
+    同一部片重刮 / 换模板后，已存在的同番号目录（含嵌套在里层的）优先复用；
+    镜像目录沿用 work_dir 相对归档根的实际路径，保证多级目录一一对应。
+    """
+    archive_root = Path(conf["archive_dir"])
+    work_dir = archive_root / folder
+    if not work_dir.exists():
+        reused = _find_existing_archive_dir(archive_root, code)
+        if reused is not None:
+            try:
+                shown = reused.relative_to(archive_root)
+            except ValueError:
+                shown = reused.name
+            logger.info(
+                f"[刮削] {code} 已有归档目录「{shown}」，复用它（避免重复）"
+            )
+            work_dir = reused
+
+    sidecar_root = str(conf.get("sidecar_dir") or "").strip()
+    sidecar_dir = None
+    if sidecar_root:
+        try:
+            rel = work_dir.relative_to(archive_root)
+            sidecar_dir = Path(sidecar_root) / rel
+        except ValueError:
+            # work_dir 不在 archive_dir 下（理论不会发生），退化用 folder
+            sidecar_dir = Path(sidecar_root) / folder
+    return work_dir, sidecar_dir
 
 
 # ======================================================================
@@ -853,8 +1086,15 @@ class Scraper:
 
     # ---------------------------------------------------------------- 翻译
 
-    def _translate(self, movie: Dict[str, Any], conf: Dict[str, Any]) -> Tuple[str, str]:
-        """翻译标题和简介。返回 (title_zh, plot_zh)。"""
+    def _translate(self, movie: Dict[str, Any], conf: Dict[str, Any],
+                   code: str = "") -> Tuple[str, str]:
+        """
+        翻译标题和简介。返回 (title_zh, plot_zh)。
+
+        翻译源复用应用内「标题翻译」设置（MyMemory / 百度 / 自定义接口），
+        走 title_translate 现有缓存与限速；番号本身绝不送翻：
+        传了 code 时先把标题里的番号前缀剥掉，剥完为空就跳过。
+        """
         if not conf.get("translate", True):
             return "", ""
 
@@ -862,17 +1102,29 @@ class Scraper:
         plot_zh = ""
 
         try:
-            from .title_translate import translate_title
+            from . import title_translate
 
-            raw_title = str(movie.get("title") or "")
+            info = title_translate.ready_info()
+            if not info.get("ready"):
+                logger.info(f"[刮削] 跳过翻译：{info.get('reason') or '标题翻译不可用'}")
+                return "", ""
+
+            raw_title = str(movie.get("title") or "").strip()
+            if raw_title and code:
+                stripped = _strip_code_prefix(raw_title, code)
+                # 标题只有番号时不翻译（番号永远保持原样）
+                if not stripped or stripped.upper() == safe_name(code).upper():
+                    raw_title = ""
+                else:
+                    raw_title = stripped
             if raw_title:
-                r = translate_title(raw_title)
+                r = title_translate.translate_title(raw_title)
                 if r.get("ok") and r.get("zh"):
                     title_zh = str(r["zh"]).strip()
 
             raw_desc = str(movie.get("description") or "")
             if raw_desc and len(raw_desc) > 10:
-                r = translate_title(raw_desc)
+                r = title_translate.translate_title(raw_desc)
                 if r.get("ok") and r.get("zh"):
                     plot_zh = str(r["zh"]).strip()
 
@@ -1098,8 +1350,18 @@ class Scraper:
         result["source"] = movie.get("_source_used", "")
         result["title"] = str(movie.get("title") or "")
 
-        # 3) 翻译
-        title_zh, plot_zh = self._translate(movie, conf)
+        # 3) 翻译（番号不送翻）
+        title_zh, plot_zh = self._translate(movie, conf, code=code)
+        if conf.get("translate", True):
+            try:
+                from . import title_translate
+                ti = title_translate.ready_info()
+                if not ti.get("ready"):
+                    result["translate_warning"] = str(
+                        ti.get("reason") or "标题翻译不可用"
+                    )
+            except Exception:
+                pass
 
         # 4) 组装最终标题（番号 + 片名，削掉标题里重复的番号前缀）
         final_title = _compose_title(code, title_zh, str(movie.get("title") or ""))
@@ -1107,53 +1369,22 @@ class Scraper:
         title_for_folder = _strip_code_prefix(
             title_zh or str(movie.get("title") or ""), code
         )
+        naming_mode = str(conf.get("folder_naming") or "code_title")
+        # 视频文件名主体：template 模式与文件夹同名，旧模式仍只用番号
+        stem = video_stem(code, movie, conf, title_for_folder)
 
         # 5) 决定落盘位置
         work_dir = video.parent
         # ⚠️ 2026-12-11 新增：刮削文件镜像目录（配合 STRM）
         # 与 work_dir 相对 archive_dir 的路径完全一致，只是根换成 sidecar_dir。
         # 留空则不镜像，行为与改造前完全一样。
-        sidecar_root = str(conf.get("sidecar_dir") or "").strip()
         sidecar_dir = None
         if conf.get("archive"):
             folder = folder_name(code, movie, conf, title_for_folder)
-            # ⚠️ 2026-12-11 用户要求：不再按年月分目录，直接 归档根/番号文件夹
-            # 原来：archive_dir/YYYYMM/<folder>
-            # 现在：archive_dir/<folder>
-            work_dir = Path(conf["archive_dir"]) / folder
-
-            # ⚠️ 2026-12-10 防重复归档
-            # ------------------------------------------------------------
-            # 改了 folder_naming 配置后重刮，会按新命名再建一个目录，
-            # 同一部片就出现两份（实测 MLA-184 撞到过：202408/MLA-184/
-            # 和 202408/MLA-184 超长片名/）。
-            #
-            # 这里检查归档根下有没有「同番号的另一个目录」，有就复用旧的 ——
-            # 宁可保留旧目录名，也不要产生重复。
-            try:
-                if not work_dir.exists():
-                    for d in Path(conf["archive_dir"]).iterdir():
-                        if not d.is_dir():
-                            continue
-                        # 目录名以「番号」或「番号 」开头即认为是同一部片
-                        dn = d.name
-                        if dn == code or dn.startswith(f"{code} ") or dn.startswith(f"{code}_"):
-                            logger.info(
-                                f"[刮削] {code} 已有归档目录「{dn}」，复用它（避免重复）"
-                            )
-                            work_dir = d
-                            break
-            except OSError:
-                pass
-
-            # 镜像目录沿用 work_dir 的实际相对路径（含复用旧目录名的情况）
-            if sidecar_root:
-                try:
-                    rel = work_dir.relative_to(Path(conf["archive_dir"]))
-                    sidecar_dir = Path(sidecar_root) / rel
-                except ValueError:
-                    # work_dir 不在 archive_dir 下（理论不会发生），退化用 folder
-                    sidecar_dir = Path(sidecar_root) / folder
+            # 归档根/folder；template 模式下 folder 可含多级目录（用 / 分隔）。
+            # 防重复归档：改配置后重刮时复用已有同番号目录（含嵌套），
+            # 镜像目录也沿用 work_dir 相对归档根的实际路径。
+            work_dir, sidecar_dir = _resolve_archive_paths(conf, folder, code)
 
         try:
             work_dir.mkdir(parents=True, exist_ok=True)
@@ -1250,11 +1481,27 @@ class Scraper:
             result["error"] = f"写 NFO 失败：{e}"
             return result
 
+        # 7.05) template 模式下额外写一份与视频同名的 NFO，
+        # 因为此时视频文件名是「番号 + 片名」；Emby/Jellyfin 两种命名都能认。
+        nfo_alias_path = None
+        if naming_mode == "template":
+            safe_code = safe_name(code) if code else "unknown"
+            if stem and stem != safe_code:
+                try:
+                    nfo_alias_path = work_dir / f"{stem}.nfo"
+                    shutil.copy2(nfo_path, nfo_alias_path)
+                    _fix_owner(nfo_alias_path)
+                except Exception as e:
+                    logger.warning(f"[刮削] {code} 写同名 NFO 失败：{e}")
+                    nfo_alias_path = None
+
         # 7.1) ⚠️ 2026-12-11 新增：NFO + actors 镜像到 sidecar_dir（配合 STRM）
         if sidecar_dir is not None:
             try:
-                shutil.copy2(nfo_path, sidecar_dir / nfo_path.name)
-                _fix_owner(sidecar_dir / nfo_path.name)
+                for src_nfo in (nfo_path, nfo_alias_path):
+                    if src_nfo is not None and src_nfo.exists():
+                        shutil.copy2(src_nfo, sidecar_dir / src_nfo.name)
+                        _fix_owner(sidecar_dir / src_nfo.name)
             except Exception as e:
                 logger.warning(f"[刮削] {code} 镜像 NFO 到 sidecar_dir 失败：{e}")
             # 演员头像目录
@@ -1286,7 +1533,8 @@ class Scraper:
                 result["ok"] = False
                 return result
 
-            target_video = work_dir / f"{code}{video.suffix}"
+            target_video = work_dir / f"{stem}{video.suffix}"
+            result["video_name"] = target_video.name
             try:
                 mode = str(conf.get("archive_mode") or "hardlink")
                 used, note = _place_file(video, target_video, mode)
@@ -1300,7 +1548,8 @@ class Scraper:
                 result["error"] = f"归档失败：{e}"
                 return result
         else:
-            target_video = video.parent / f"{code}{video.suffix}"
+            target_video = video.parent / f"{stem}{video.suffix}"
+            result["video_name"] = target_video.name
             try:
                 if video.resolve() != target_video.resolve():
                     video.rename(target_video)

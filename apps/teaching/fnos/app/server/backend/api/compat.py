@@ -2975,9 +2975,17 @@ async def api_scrape_get() -> Dict[str, Any]:
     recent   最近处理记录
     """
     from ..runtime import scrape_monitor
-    from ..services import scrape
+    from ..services import scrape, title_translate
 
     st = scrape_monitor.status()
+    try:
+        tr_info = title_translate.ready_info()
+    except Exception:
+        tr_info = {
+            "enabled": False, "provider": "", "provider_name": "",
+            "model": "", "configured": False, "ready": False,
+            "reason": "标题翻译状态读取失败",
+        }
     return ok(
         {
             # ⚠️ 2026-12-10 修 bug：原来写 st.get("conf")，
@@ -2996,6 +3004,7 @@ async def api_scrape_get() -> Dict[str, Any]:
                 "last_run": st.get("last_run") or {},
             },
             "recent": scrape_monitor.recent(50),
+            "translate": tr_info,
         }
     )
 
@@ -3157,6 +3166,22 @@ async def api_sites() -> Dict[str, Any]:
     return ok({"sites": out})
 
 
+@router.get("/sites/adapters")
+async def api_site_adapters() -> Dict[str, Any]:
+    """可新增的内置站点预设（前端「新增站点」列表直接读这里）。"""
+    from ..clients import sites as site_client
+
+    return ok(
+        {
+            "adapters": site_client.adapter_catalog(),
+            "supported": [
+                {"key": spec.key, "label": spec.label}
+                for spec in site_client.SITE_ADAPTERS.values()
+            ],
+        }
+    )
+
+
 # ---------------------------------------------------------------- 站点管理
 #
 # 凭证语义（重要）：
@@ -3176,11 +3201,12 @@ def _site_out(r: Dict[str, Any]) -> Dict[str, Any]:
     cookie = r.get("cookie") or ""
     apikey = r.get("apikey") or ""
     token = r.get("token") or ""
+    adapter = _adapter_of(r)
     return {
         "id": r.get("id"),
         "name": r.get("name") or "",
         "domain": r.get("domain") or "",
-        "adapter": r.get("adapter") or "",
+        "adapter": adapter,
         "proxy": bool(r.get("proxy")),
         "proxy_url": r.get("proxy_url") or "",
         "timeout": int(r.get("timeout") or 15),
@@ -4079,10 +4105,7 @@ async def api_longimage(number: str = "", force: int = 0) -> Dict[str, Any]:
 # ---------------------------------------------------------------- 工具
 
 def _adapter_of(site: Dict[str, Any]) -> str:
-    """判断站点适配器。"""
-    raw = f"{site.get('domain') or ''}{site.get('url') or ''}".lower()
-    if "m-team" in raw or "mteam" in raw:
-        return "mteam"
-    if "rousi" in raw:
-        return "rousi"
-    return "mp"
+    """判断站点适配器：统一走后端站点注册表。"""
+    from ..clients import sites as site_client
+
+    return site_client.detect_adapter(site)

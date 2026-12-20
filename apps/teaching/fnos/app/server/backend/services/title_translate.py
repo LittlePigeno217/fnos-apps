@@ -552,6 +552,52 @@ def translate_title(text: str, use_cache: bool = True) -> Dict[str, Any]:
     return {"ok": True, "zh": zh, "cached": False, "model": model, "ms": ms}
 
 
+_PROVIDER_NAMES: Dict[str, str] = {
+    "mymemory": "MyMemory",
+    "baidu": "百度翻译",
+    "llm": "自定义接口",
+}
+
+
+def ready_info(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """
+    给刮削设置页用的翻译联动状态（不含任何密钥）。
+
+    返回 enabled / provider / provider_name / model / configured / ready / reason。
+    `ready` 才表示真的能翻；用户看到未就绪时前端会给出原因和「去设置标题翻译」入口。
+    """
+    cfg = cfg if isinstance(cfg, dict) else get_config()
+    provider = _norm_provider(cfg.get("provider"))
+    enabled = bool(cfg.get("enabled"))
+    configured = True
+    reason = ""
+    if provider == "baidu":
+        configured = bool(
+            str(cfg.get("baidu_appid") or "").strip()
+            and str(cfg.get("baidu_secret") or "").strip()
+        )
+        if not configured:
+            reason = "百度翻译还没填 APP ID 和密钥"
+    elif provider == "llm":
+        configured = bool(
+            str(cfg.get("base_url") or "").strip()
+            and str(cfg.get("model") or "").strip()
+        )
+        if not configured:
+            reason = "自定义翻译接口还没填地址和模型"
+    if not enabled:
+        reason = "「标题翻译」还没开启"
+    return {
+        "enabled": enabled,
+        "provider": provider,
+        "provider_name": _PROVIDER_NAMES.get(provider, provider),
+        "model": str(cfg.get("model") or "").strip() if provider == "llm" else "",
+        "configured": configured,
+        "ready": bool(enabled and configured),
+        "reason": "" if (enabled and configured) else reason,
+    }
+
+
 def test_config(cfg_override: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """设置页「测试」按钮：拿一条固定日文片名试翻，不走缓存。"""
     cfg = get_config()

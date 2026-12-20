@@ -80,7 +80,7 @@ const emptyCopy = computed(() => {
   if (activeTab.value === TAB_DONE) {
     return { title: '还没有下载完成的订阅', desc: '番号下载完成后会自动归到这里。' }
   }
-  return { title: '还没有订阅', desc: '在影片详情里点「订阅」，就会出现在这里；右上角齿轮可以设置定时检查。订阅不会自动下载。' }
+  return { title: '还没有订阅', desc: '在影片详情里点「订阅」，就会出现在这里；右上角齿轮可以设置定时检查，按规则提示或自动下载。' }
 })
 
 function openManage() {
@@ -378,7 +378,7 @@ onActivated(() => {
 
     <div v-else-if="!subs.length" class="empty">
       <p class="empty-title">还没有订阅</p>
-      <p class="empty-desc">在影片详情里点「订阅」，就会出现在这里；右上角齿轮可以设置定时检查。订阅不会自动下载。</p>
+      <p class="empty-desc">在影片详情里点「订阅」，就会出现在这里；右上角齿轮可以设置定时检查，按规则提示或自动下载。</p>
     </div>
 
     <div v-else-if="!displayCards.length" class="empty">

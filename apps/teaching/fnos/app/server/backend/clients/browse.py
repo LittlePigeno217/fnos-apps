@@ -20,8 +20,6 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from .sites import (
-    ADAPTER_MTEAM,
-    ADAPTER_ROUSI,
     UA,
     _request,
     _request_retry,
@@ -273,6 +271,11 @@ def browse_rousi(
     proxy: str = "",
     ai_only: bool = False,
     kind: str = "all",
+    # 统一签名（browse_site 会按统一参数调用）；肉丝服务端没有这三个标签位，
+    # 中字/4K 过滤由上层本地筛选负责，这里只收下不用。
+    labels: Optional[List[str]] = None,
+    cnsub_only: bool = False,
+    res4k: bool = False,
 ) -> Dict[str, Any]:
     """
     Rousi 成人区最新发布。
@@ -367,6 +370,40 @@ def browse_rousi(
     }
 
 
+def _row_is_uncensored(row: Dict[str, Any]) -> bool:
+    """单条种子是否无码：优先用现成 parsed，没有就按标题+描述补算。"""
+    parsed = row.get("parsed")
+    if not isinstance(parsed, dict):
+        from ..core import recognize
+
+        parsed = recognize.enrich_from_site_row(row)
+        row["parsed"] = parsed
+    return bool(parsed.get("is_uncensored"))
+
+
+def _filter_by_kind_local(
+    result: Dict[str, Any], kind: str, name: str
+) -> Dict[str, Any]:
+    """
+    站点服务端不支持有码/无码分类时的本地过滤。
+    kind=uncensored 只留判为无码的；kind=censored 排除判为无码的。
+    """
+    k = str(kind or "all").strip().lower()
+    if k not in ("censored", "uncensored"):
+        return result
+    rows = result.get("rows") or []
+    if not rows:
+        return result
+    want = k == "uncensored"
+    kept = [r for r in rows if _row_is_uncensored(r) == want]
+    out = dict(result)
+    out["rows"] = kept
+    if not out.get("error"):
+        label = "无码" if want else "有码"
+        out["note"] = f"{name} {label} {len(kept)} 条"
+    return out
+
+
 def browse_site(
     site: Dict[str, Any],
     kind: str = "all",
@@ -379,53 +416,38 @@ def browse_site(
     res4k: bool = False,
 ) -> Dict[str, Any]:
     """
-    按站点的适配器类型分发到对应 browse 实现。
+    按站点的适配器声明分发到对应 browse 实现。
 
     三个标签位（对齐原插件 browse() 同名参数）：
       ai_only    → 馒头 labels=["AI破解"]；肉丝 keyword=LTX
       cnsub_only → 馒头 labels=["中字"]
       res4k      → 馒头 labels=["4k"]（小写！大写 4K 不匹配）
 
-    ⚠️ 肉丝服务端不支持中字/4K 标签，只在本地对结果做二次过滤。
+    ⚠️ 适配器声明 supports_kind=False 的站点（如肉丝、规则型）
+    服务端没有有码/无码分类，这里用本地识别结果过滤，不再整站跳过。
     """
-    from .sites import detect_adapter
+    from .sites import adapter_for
 
-    adapter = detect_adapter(site)
+    spec = adapter_for(site)
     name = str(site.get("name") or "")
+    if spec is None or not spec.supports_browse or spec.browse is None:
+        return {"rows": [], "note": f"{name} 不支持成人区浏览", "has_more": False}
 
     try:
-        if adapter == ADAPTER_MTEAM:
-            return browse_mteam(
-                site, kind=kind, keyword=keyword, page=page, labels=labels,
-                proxy=proxy, ai_only=ai_only,
-                cnsub_only=cnsub_only, res4k=res4k,
-            )
-        if adapter == ADAPTER_ROUSI:
-            # ⚠️ 2026-12-13 修「点无码筛选没变化」：
-            #
-            # 肉丝服务端没有有码/无码分类参数（category=9kg 就是全部成人内容），
-            # 所以 browse_rousi 无法按 kind 过滤。原来无条件调用它，
-            # 结果选「无码」时肉丝的 100 条全量混进聚合结果
-            # （实测 uncensored 下 40 组里绝大多数是有码番号如 IPZZ-858）。
-            #
-            # 现在：kind 不是 all 时直接跳过肉丝，只查支持分类的站点。
-            # 代价是「无码」结果条数变少（只剩馒头的无码区），
-            # 但列表是准确的 —— 好过给用户看一堆有码片。
-            if str(kind or "all").lower() not in ("all", ""):
-                return {
-                    "rows": [],
-                    "note": f"{name} 不支持有码/无码分类，已跳过",
-                    "has_more": False,
-                }
-            return browse_rousi(
-                site, keyword=keyword, page=page, proxy=proxy, ai_only=ai_only,
-                kind=kind,
-            )
+        result = spec.browse(
+            site, kind=kind, keyword=keyword, page=page, labels=labels,
+            proxy=proxy, ai_only=ai_only,
+            cnsub_only=cnsub_only, res4k=res4k,
+        )
     except Exception as e:
         logger.warning(f"{name} 浏览异常：{e}")
         return {"rows": [], "note": f"{name} 浏览异常：{str(e)[:120]}", "has_more": False}
 
-    return {"rows": [], "note": f"{name} 不支持成人区浏览", "has_more": False}
+    if not isinstance(result, dict):
+        return {"rows": [], "note": f"{name} 浏览异常：返回格式不对", "has_more": False}
+    if not spec.supports_kind:
+        result = _filter_by_kind_local(result, kind, name)
+    return result
 
 
 def _int(v: Any) -> int:

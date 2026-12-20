@@ -412,6 +412,7 @@ export const api = {
 
   // 站点管理（本地配置，不依赖 MP）
   sitesManage: () => req('/sites/manage'),
+  siteAdapters: () => req('/sites/adapters'),
 
   // 全局代理
   proxy: () => req('/proxy'),

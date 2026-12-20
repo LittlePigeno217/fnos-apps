@@ -83,14 +83,29 @@ function toggleTagBrowser() {
     return
   }
   // 打开标签云：重置标签浏览态（云可见需先退出已选题材内容）
+  tagSeq += 1
   activeTag.value = ''
   tagPage.value = 1
   tagResults.value = []
   tagError.value = ''
   tagLoading.value = false
+  tagLoadingMore.value = false
   tagBrowserOpen.value = true
+  scrollToTop()
   // 上次读取失败（或还没读过）时，打开标签云顺手重试
   if (!tagsLoaded.value && !tagsLoading.value) void loadTags()
+}
+
+let tagSeq = 0
+const tagLoadingMore = ref(false)
+
+/** 滑过的页面换题材后回到最顶部，并清掉吸顶态 */
+function scrollToTop() {
+  if (!scrollEl) scrollEl = document.querySelector('.app-main')
+  filtersStuck.value = false
+  lastScrollTop = 0
+  lastScrollTs = 0
+  if (scrollEl) scrollEl.scrollTop = 0
 }
 
 /** 关闭标签云：回列表 */
@@ -101,37 +116,52 @@ function closeTagBrowser() {
 /** 点标签：退出分类列表，进入该题材的影片浏览态 */
 async function doTagSearch(tagId, page = 1) {
   if (!tagId) return
-  if (tagId !== activeTag.value || page === 1) tagResults.value = []
+  const token = ++tagSeq
+  const first = page === 1
+  if (tagId !== activeTag.value || first) tagResults.value = []
   activeTag.value = tagId
   tagPage.value = page
-  tagLoading.value = true
+  if (first) {
+    scrollToTop()
+    tagLoading.value = true
+  } else {
+    tagLoadingMore.value = true
+  }
   tagError.value = ''
   try {
     const d = await api.tagSearch(tagId, page)
+    if (token !== tagSeq) return
     const movies = d.movies || []
-    tagResults.value = page === 1 ? movies : tagResults.value.concat(movies)
+    tagResults.value = first ? movies : tagResults.value.concat(movies)
     // 标签列表每页约 40 部：不满一页视为已到底（滚动自动加载的停止条件）
     tagHasMore.value = movies.length >= 40
   } catch (e) {
+    if (token !== tagSeq) return
     tagError.value = e.message
   } finally {
-    tagLoading.value = false
+    if (token === tagSeq) {
+      tagLoading.value = false
+      tagLoadingMore.value = false
+    }
   }
 }
 
 /** 标签结果加载下一页 */
 function moreTag() {
-  if (!activeTag.value || tagLoading.value) return
-  doTagSearch(activeTag.value, tagPage.value + 1)
+  if (!activeTag.value || tagLoading.value || tagLoadingMore.value) return
+  void doTagSearch(activeTag.value, tagPage.value + 1)
 }
 
 /** 回到上一级：从影片浏览态回标签云；若标签云未开则回列表 */
 function backToRank() {
+  tagSeq += 1
   activeTag.value = ''
   tagPage.value = 1
   tagResults.value = []
   tagError.value = ''
   tagLoading.value = false
+  tagLoadingMore.value = false
+  scrollToTop()
 }
 
 /** 题材浏览的下钻层：系统返回先退到标签云/列表，再退栏目 */
@@ -581,16 +611,16 @@ onMounted(() => ensure())
       </div>
       <button
         class="tag-entry"
-        :class="{ active: tagBrowserOpen }"
+        :class="{ active: tagBrowserOpen || !!activeTag }"
         type="button"
         :title="
           tagBrowserOpen
-            ? '收起题材，回列表'
+            ? '收起题材'
             : tagsError
               ? '标签读取失败，点击重试'
               : tagsLoading
                 ? '正在读取标签…'
-                : '按题材浏览（' + tags.length + ' 个标签）'
+                : '按题材筛选（' + tags.length + ' 个标签）'
         "
         :aria-expanded="tagBrowserOpen"
         @click="toggleTagBrowser"
@@ -622,7 +652,7 @@ onMounted(() => ensure())
         <button class="btn btn-sm btn-ghost" type="button" @click="backToRank">← 返回</button>
         <p class="view-note">{{ activeTagName }}，共 {{ tagResults.length }} 部</p>
       </div>
-      <div v-if="tagLoading" class="grid archive-grid" aria-busy="true" aria-label="正在加载标签影片">
+      <div v-if="tagLoading && !tagResults.length" class="grid archive-grid" aria-busy="true" aria-label="正在加载标签影片">
         <div v-for="i in 8" :key="i" class="skel-card">
           <div class="skeleton skel-cover"></div>
           <div class="skeleton skel-line"></div>
@@ -654,9 +684,9 @@ onMounted(() => ensure())
           </template>
         </PosterCard>
       </div>
-      <div v-if="!tagLoading && tagResults.length" class="tag-more">
-        <button v-if="tagHasMore" class="btn btn-ghost" type="button" :disabled="tagLoading" @click="moreTag">
-          {{ tagLoading ? '加载中…' : '加载更多' }}
+      <div v-if="tagResults.length" class="tag-more">
+        <button v-if="tagHasMore" class="btn btn-ghost" type="button" :disabled="tagLoadingMore" @click="moreTag">
+          {{ tagLoadingMore ? '加载中…' : '加载更多' }}
         </button>
         <span v-else class="foot-end">已到底部</span>
       </div>
@@ -696,7 +726,7 @@ onMounted(() => ensure())
     <!-- 分类列表现态 -->
     <template v-else>
       <!-- 加载骨架 -->
-      <div v-if="loading" class="grid archive-grid" aria-busy="true" aria-label="正在加载列表">
+      <div v-if="loading && !movies.length" class="grid archive-grid" aria-busy="true" aria-label="正在加载列表">
         <div v-for="i in 8" :key="i" class="skel-card">
           <div class="skeleton skel-cover"></div>
           <div class="skeleton skel-line"></div>
@@ -817,23 +847,40 @@ onMounted(() => ensure())
 }
 @media (max-width: 899px) {
   .filters-break { display: none; }
-  /* 吸顶时整条筛选栏是一行横滑：分类、题材、刷新排在同一条轨道上。
-     以前只有 inner 能滑、题材/刷新固定在右侧占掉 120px，导致分类被按钮压住。 */
+  /* 手机端筛选栏按钮收小一档，减少占用高度 */
+  .filters .chip {
+    height: 34px;
+    min-height: 34px;
+    padding: 0 9px;
+    font-size: var(--fs-caption1);
+  }
+  .filters .tag-entry {
+    height: 34px;
+    min-height: 34px;
+    padding: 0 8px;
+  }
+  .filters .reload {
+    width: 34px;
+    height: 34px;
+    min-height: 34px;
+  }
+  /* 吸顶时只有筛选内容横滑；题材/刷新固定在右侧不随滚动走 */
   .filters.stuck {
     align-items: center;
+    overflow: visible;
+  }
+  .filters.stuck .filters-inner {
+    flex: 1;
+    min-width: 0;
+    width: auto;
+    max-width: none;
+    flex-wrap: nowrap;
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
   }
-  .filters.stuck::-webkit-scrollbar { display: none; }
-  .filters.stuck .filters-inner {
-    flex: none;
-    width: max-content;
-    max-width: none;
-    flex-wrap: nowrap;
-    overflow: visible;
-  }
+  .filters.stuck .filters-inner::-webkit-scrollbar { display: none; }
   .filters.stuck .filters-row {
     flex: none;
     overflow: visible;

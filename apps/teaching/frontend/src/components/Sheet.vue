@@ -89,6 +89,18 @@ function closeLayer() {
   stackEntry = null
   syncModalLayers()
 }
+
+/** 退出动画结束再收起弹层栈并归还焦点，避免关闭瞬间切整页 inert/重排 */
+function finishLeave() {
+  leaveTimer = null
+  leaving.value = false
+  closeLayer()
+  const el = restoreEl
+  restoreEl = null
+  if (el && document.contains(el)) {
+    try { el.focus() } catch { /* 元素不可聚焦时忽略 */ }
+  }
+}
 function isTopLayer() {
   const stack = modalStack()
   return !!stackEntry && stack[stack.length - 1] === stackEntry
@@ -216,16 +228,10 @@ watch(
       })
     } else if (wasOpen) {
       wasOpen = false
-      closeLayer()
       leaving.value = true
-      leaveTimer = setTimeout(() => { leaving.value = false }, 320)
-      // 关闭：焦点归还触发元素；元素已消失时归还 body
-      nextTick(() => {
-        if (restoreEl && document.contains(restoreEl)) {
-          try { restoreEl.focus() } catch { /* 元素不可聚焦时忽略 */ }
-        }
-        restoreEl = null
-      })
+      leaveTimer = setTimeout(() => {
+        finishLeave()
+      }, 320)
     }
   },
   { immediate: true },
@@ -306,8 +312,22 @@ onUnmounted(() => {
   box-shadow: none;
   animation: none;
 }
+/* 离场阶段：先隐藏重内容（剧照/长图/模糊背景）再收起容器，并去掉遮罩模糊 */
+.sheet-mask.is-leaving {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  pointer-events: none;
+}
 .sheet.sheet.is-leaving {
   animation: none;
+  pointer-events: none;
+}
+.sheet.is-leaving .sheet-body {
+  visibility: hidden;
+}
+.sheet.is-leaving .sheet-panel {
+  will-change: transform;
+  contain: layout paint style;
 }
 
 /* 内层 .sheet-panel：真正可见的抽屉面板，承担位移与动画 */

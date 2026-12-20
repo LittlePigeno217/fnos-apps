@@ -83,6 +83,15 @@ function onMainScroll() {
   if (scrollEl.scrollHeight - top - scrollEl.clientHeight < 240) loadMore()
 }
 
+/** 滑过的页面换筛选/题材后回到最顶部，并清掉吸顶态 */
+function scrollToTop() {
+  if (!scrollEl) scrollEl = document.querySelector('.app-main')
+  barStuck.value = false
+  lastScrollTop = 0
+  lastScrollTs = 0
+  if (scrollEl) scrollEl.scrollTop = 0
+}
+
 /** 滚动监听只在视图激活时挂载：KeepAlive 下切走栏目不会 unmount，
     隐藏的广场页不能再跟着别的页面滚到底而自动翻页 */
 let scrollBound = false
@@ -558,6 +567,7 @@ function onCoverError(num) {
 
 /** 筛选位变化后：换数据集，页码从 1 起，有缓存先秒切（整套状态一起恢复） */
 function resetListForFilterChange() {
+  scrollToTop()
   const hit = cache.get(`${CACHE_VER}|${cacheKey()}`)
   if (hit) {
     applyCached(hit)
@@ -1014,23 +1024,41 @@ function clearFilters() {
 }
 @media (max-width: 899px) {
   .filters-break { display: none; }
-  /* 吸顶时整条筛选栏是一行横滑：分类、筛选、题材、刷新排在同一条轨道上。
-     以前只有 inner 能滑、题材/刷新固定在右侧占掉 120px，导致只露出 3 个分类且被按钮压住。 */
+  /* 手机端筛选栏按钮收小一档，减少占用高度 */
+  .filters .chip {
+    height: 34px;
+    min-height: 34px;
+    padding: 0 9px;
+    font-size: var(--fs-caption1);
+  }
+  .filters .tag-entry {
+    height: 34px;
+    min-height: 34px;
+    padding: 0 8px;
+  }
+  .filters .reload {
+    width: 34px;
+    min-width: 34px;
+    height: 34px;
+    min-height: 34px;
+  }
+  /* 吸顶时只有筛选内容横滑；题材/刷新固定在右侧不随滚动走 */
   .filters.stuck {
     align-items: center;
+    overflow: visible;
+  }
+  .filters.stuck .filters-inner {
+    flex: 1;
+    min-width: 0;
+    width: auto;
+    max-width: none;
+    flex-wrap: nowrap;
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
   }
-  .filters.stuck::-webkit-scrollbar { display: none; }
-  .filters.stuck .filters-inner {
-    flex: none;
-    width: max-content;
-    max-width: none;
-    flex-wrap: nowrap;
-    overflow: visible;
-  }
+  .filters.stuck .filters-inner::-webkit-scrollbar { display: none; }
   .filters.stuck .filters-row {
     flex: none;
     overflow: visible;
