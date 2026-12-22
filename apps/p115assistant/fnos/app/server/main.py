@@ -83,6 +83,7 @@ ACTIONS = {
     "checkin_now": ("POST", "checkinNow"),
     "check_hotfix": ("GET", "checkHotfix"),
     "apply_hotfix": ("POST", "applyHotfix"),
+    "restart_app": ("POST", "restartApp"),
     "link": ("GET", "link"),
     "history": ("GET", "history"),
     "history_clear": ("POST", "clearHistory"),

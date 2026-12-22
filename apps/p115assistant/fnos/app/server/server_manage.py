@@ -1138,6 +1138,34 @@ class ManageMixin:
         finally:
             self._hotfixBusy = False
 
+    async def restartApp(self):
+        """应用自主重启：root 优先 appcenter-cli，回退 trim-cli（用已配置的 fnOS 凭据）。"""
+        if getattr(self, "_hotfixBusy", False):
+            return error("功能更新正在执行中，请稍候")
+        self._hotfixBusy = True
+        try:
+            cfg = self.store.getConfig()
+            res = await hotfix_module.restartApp(
+                str(self._updateDataDir()),
+                {
+                    "username": _s(_jget(cfg, "fnos_username")),
+                    "password": _s(_jget(cfg, "fnos_password")),
+                },
+            )
+            if _truthy(res) and _truthy(_jget(res, "ok")):
+                try:
+                    self.recordLog("收到重启请求，应用即将退出并由系统重新拉起", "INFO", "SYSTEM")
+                except Exception:
+                    pass
+                # 与热更成功后同一条路径：退出进程，由 fnOS 进程管理器拉起
+                setTimeout(lambda: os._exit(0), 2500)
+                return ok({"restarting": True, "via": _s(_jget(res, "out"))}, "正在重启…")
+            return error("重启失败：" + (_s(_jget(res, "err")) or "未知原因"))
+        except Exception as err:
+            return error("重启失败：" + _err_text(err))
+        finally:
+            self._hotfixBusy = False
+
     # ── 签到 ──
     def _markCheckinSuccess(self, source):
         ms = now_ms()
