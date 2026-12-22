@@ -67,7 +67,7 @@ watch(() => props.stuck, () => {
           role="dialog"
           aria-label="分类筛选"
         >
-          <div class="bar-expand-strip">
+          <div class="bar-expand-body">
             <slot />
             <slot name="more" />
           </div>
@@ -347,28 +347,25 @@ watch(() => props.stuck, () => {
   background: var(--bg-1);
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
 }
-/* 与吸顶折叠态同一条：一行横滑全部筛选 */
-.bar-expand-strip {
+/* 多维筛选全部展开（多行换行铺满，不横滑） */
+.bar-expand-body {
   display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
+  flex-direction: column;
   gap: 8px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
+  max-height: 62vh;
+  overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
-  mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
+  padding: 2px 2px 2px 5px;
 }
-.bar-expand-strip::-webkit-scrollbar { display: none; }
-.bar-expand-strip :deep(.filters-row) {
+.bar-expand-body :deep(.filters-row) {
   flex: none;
-  width: auto;
+  width: 100%;
   max-width: none;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
+  row-gap: 8px;
   overflow: visible;
 }
-.bar-expand-strip :deep(.filters-break) { display: none; }
+.bar-expand-body :deep(.filters-break) { display: none; }
 
 /* ---------- 更多筛选悬浮球（右下角） ---------- */
 .more-fab {
