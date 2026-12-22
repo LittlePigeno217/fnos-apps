@@ -274,7 +274,8 @@ const emit = defineEmits(['toggle-more', 'reload'])
 .more-fab {
   position: fixed;
   right: calc(14px + env(safe-area-inset-right));
-  bottom: calc(18px + env(safe-area-inset-bottom));
+  /* 页签栏（--tabbar-h 56px + 安全区）上方，不与页签重叠 */
+  bottom: calc(var(--tabbar-h) + var(--safe-b) + 14px);
   z-index: calc(var(--z-sticky) + 2);
   width: 52px;
   height: 52px;
