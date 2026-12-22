@@ -33,7 +33,6 @@ const expandOpen = ref(false)
       <slot />
     </div>
     <slot v-if="tagPlacement === 'bar'" name="tag" />
-    <span v-if="stuck && showMore && expandOpen" class="bar-expand-label">筛选</span>
     <button
       v-if="stuck && showMore"
       class="bar-expand"
@@ -92,6 +91,16 @@ const expandOpen = ref(false)
       </svg>
     </button>
     <div v-if="expandOpen" class="bar-expand-drop" role="dialog" aria-label="分类筛选">
+      <button
+        class="bar-expand-close"
+        type="button"
+        aria-label="收起分类栏"
+        @click="expandOpen = false"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M6 15l6-6 6 6" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </button>
       <div class="filters-inner bar-expand-inner" :class="{ 'type-row-full': typeRowFull }">
         <slot />
       </div>
@@ -339,9 +348,9 @@ const expandOpen = ref(false)
   background: rgba(0, 0, 0, 0.25);
 }
 .bar-expand-drop {
-  /* 贴在分类栏底边（随栏伸缩/折叠展开自动贴合），整体感靠同底色无缝衔接 */
+  /* 展开面板：占据折叠栏位置，从第一行筛选开始显示 */
   position: absolute;
-  top: 100%;
+  top: 0;
   left: 0;
   right: 0;
   z-index: 1;
@@ -349,32 +358,48 @@ const expandOpen = ref(false)
   max-height: min(70vh, calc(100dvh - var(--safe-t) - 64px));
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding: 0 0 8px;
-  border-bottom: 1px solid var(--bd);
-  border-radius: 0 0 var(--r-m) var(--r-m);
+  padding: 4px 0 8px;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-m);
   background: var(--bg-1);
   box-shadow: 0 12px 24px rgba(0, 0, 0, 0.25);
 }
-/* 展开时隐藏吸顶栏里被折叠的单行内容（面板里已有完整三行，避免「浏览」等重复） */
-.filters.expand-open > .filters-inner {
-  display: none;
-}
-.bar-expand-label {
-  flex: 1;
-  align-self: center;
-  font-size: var(--fs-caption1);
-  font-weight: 600;
-  color: var(--tx-3);
-  padding-left: 13px;
-}
-/* 展开时吸顶栏去掉底边与投影：与下方悬浮面板无缝拼成一个整体 */
-.filters.stuck.expand-open {
+/* 展开时折叠栏整行让位：面板从第一行筛选直接开始显示（避免「浏览」等重复行） */
+.filters.expand-open {
+  padding-block: 0;
+  background: transparent;
   border-bottom-color: transparent;
   box-shadow: none;
 }
+.filters.expand-open > .filters-inner,
+.filters.expand-open > .bar-expand {
+  display: none;
+}
+/* 展开面板右上角收起按钮 */
+.bar-expand-close {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  z-index: 2;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  border-radius: var(--r-s);
+  border: 1px solid var(--bd);
+  background: var(--bg-1);
+  color: var(--tx-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.bar-expand-close svg { width: 16px; height: 16px; }
+.bar-expand-close:hover { background: var(--bg-3); color: var(--tx-1); }
 /* 展开内容 = 分类栏原始三行排版（不挤页面空间，悬浮盖在页面之上） */
 .bar-expand-inner {
-  padding-right: 13px;
+  /* 右侧给右上角收起按钮留位 */
+  padding-right: 46px;
 }
 
 /* ---------- 更多筛选悬浮球（右下角） ---------- */
