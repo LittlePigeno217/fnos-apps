@@ -30,20 +30,33 @@ const emit = defineEmits(['toggle-more', 'reload'])
       <slot />
     </div>
     <slot v-if="tagPlacement === 'bar'" name="tag" />
-    <button
-      v-if="showMore"
-      class="more-entry"
-      :class="{ active: moreActive }"
-      type="button"
-      :aria-expanded="moreOpen"
-      aria-label="更多筛选"
-      @click="emit('toggle-more')"
-    >
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-        <path d="M4 6h16M7 12h10M10 18h4" stroke-linecap="round" />
-      </svg>
-      <span>{{ moreOpen ? '收起' : '更多筛选' }}</span>
-    </button>
+    <Teleport to="body">
+      <button
+        v-if="showMore"
+        class="more-fab"
+        :class="{ active: moreActive, open: moreOpen }"
+        type="button"
+        :aria-expanded="moreOpen"
+        aria-label="更多筛选"
+        @click="emit('toggle-more')"
+      >
+        <svg v-if="!moreOpen" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M4 6h16M7 12h10M10 18h4" stroke-linecap="round" />
+        </svg>
+        <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M6 6l12 12M18 6L6 18" stroke-linecap="round" />
+        </svg>
+      </button>
+      <div v-if="showMore && moreOpen" class="more-fab-mask" @click.self="emit('toggle-more')">
+        <div class="more-fab-panel" role="dialog" aria-label="更多筛选">
+          <div class="more-fab-head">
+            <span class="more-fab-title">更多筛选</span>
+            <button class="more-fab-done" type="button" @click="emit('toggle-more')">完成</button>
+          </div>
+          <slot name="more" />
+        </div>
+      </div>
+    </Teleport>
     <button
       v-if="showReload"
       class="reload"
@@ -62,9 +75,6 @@ const emit = defineEmits(['toggle-more', 'reload'])
     </button>
   </div>
 
-  <div v-if="moreOpen" class="more-panel">
-    <slot name="more" />
-  </div>
 </template>
 
 <style scoped>
@@ -258,6 +268,78 @@ const emit = defineEmits(['toggle-more', 'reload'])
 }
 @media (prefers-reduced-motion: reduce) {
   .more-entry { transition: none; }
+}
+
+/* ---------- 更多筛选悬浮球（右下角） ---------- */
+.more-fab {
+  position: fixed;
+  right: calc(14px + env(safe-area-inset-right));
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  z-index: calc(var(--z-sticky) + 2);
+  width: 52px;
+  height: 52px;
+  min-height: 52px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid var(--bd-2);
+  background: var(--bg-1);
+  color: var(--tx-2);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.more-fab svg { width: 22px; height: 22px; }
+.more-fab.active {
+  color: var(--ac);
+  border-color: var(--ac-dim, var(--ac));
+}
+.more-fab-mask {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-sticky) + 3);
+  background: rgba(0, 0, 0, 0.4);
+  display: flex;
+  align-items: flex-end;
+}
+.more-fab-panel {
+  width: 100%;
+  max-height: 72vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 12px 16px calc(18px + env(safe-area-inset-bottom));
+  background: var(--bg-1);
+  border-top: 1px solid var(--bd);
+  border-radius: var(--r-l) var(--r-l) 0 0;
+  box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.35);
+}
+.more-fab-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.more-fab-title {
+  font-size: var(--fs-footnote);
+  font-weight: 600;
+  color: var(--tx-1);
+}
+.more-fab-done {
+  border: none;
+  background: transparent;
+  color: var(--ac);
+  font-size: var(--fs-footnote);
+  font-weight: 600;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+.more-fab-panel :deep(.filters-row) {
+  flex: none;
+  width: 100%;
+  flex-wrap: wrap;
+  overflow-x: auto;
 }
 
 /* ---------- 更多筛选抽屉 ---------- */
