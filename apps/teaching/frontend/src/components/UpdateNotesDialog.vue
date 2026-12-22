@@ -485,7 +485,7 @@ onUnmounted(() => {
 .un-mask {
   position: fixed;
   inset: 0;
-  z-index: calc(var(--z-popup, 400) + 20);
+  z-index: calc(var(--z-popup) + 20);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -533,11 +533,15 @@ onUnmounted(() => {
   padding: 0 8px;
   border: none;
   background: transparent;
-  color: var(--ac);
+  color: var(--tx-2);
   font-size: var(--fs-subhead);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
-  transition: opacity var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+  transition: opacity var(--t-fast) var(--ease), background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+.un-close:hover {
+  color: var(--tx-1);
 }
 
 /* 内容区最大约 60vh、内部滚动；按钮固定在底部 */
@@ -576,7 +580,7 @@ onUnmounted(() => {
 }
 .un-missing {
   margin: 0 0 8px;
-  font-size: var(--fs-caption2, 11px);
+  font-size: var(--fs-caption2);
   color: var(--tx-4);
 }
 .un-empty {
@@ -615,7 +619,7 @@ onUnmounted(() => {
   color: var(--ac);
 }
 .un-ver-date {
-  font-size: var(--fs-caption2, 11px);
+  font-size: var(--fs-caption2);
   color: var(--tx-4);
   font-family: var(--font-code);
 }
@@ -630,7 +634,7 @@ onUnmounted(() => {
 }
 .un-ver-count {
   flex: none;
-  font-size: var(--fs-caption2, 11px);
+  font-size: var(--fs-caption2);
   color: var(--tx-4);
 }
 .un-chev {
@@ -677,7 +681,7 @@ onUnmounted(() => {
   padding: 1px 6px;
   border-radius: var(--r-s);
   border: 1px solid var(--bd);
-  font-size: var(--fs-caption2, 11px);
+  font-size: var(--fs-caption2);
   line-height: 1.5;
   color: var(--tx-2);
   white-space: nowrap;
@@ -696,13 +700,6 @@ onUnmounted(() => {
 }
 .un-kind.k-other {
   color: var(--tx-3);
-}
-.un-items {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 .un-item {
   flex: 1;
@@ -744,7 +741,7 @@ onUnmounted(() => {
   min-width: 88px;
   min-height: 44px;
   padding: 0 16px;
-  border-radius: var(--r-s);
+  border-radius: var(--r-m);
   border: none;
   background: var(--paper);
   color: var(--ink);
@@ -759,9 +756,11 @@ onUnmounted(() => {
   transform: scale(0.985);
 }
 .un-close:active,
-.un-tool-btn:active,
 .un-ver-head:active {
   background: var(--bg-3);
+}
+.un-tool-btn:active {
+  background: var(--bg-4);
 }
 .un-btn:focus-visible,
 .un-close:focus-visible,
@@ -792,19 +791,19 @@ onUnmounted(() => {
 /* 动效：CSS keyframes，离场节点由 setTimeout 摘除 */
 @media (prefers-reduced-motion: no-preference) {
   .un-mask {
-    animation: un-mask-in 0.18s var(--ease) both;
+    animation: un-mask-in var(--t-fast) var(--ease) both;
   }
   .un-panel {
-    animation: un-pop-in 0.24s var(--ease-out) both;
+    animation: un-pop-in var(--t-view) var(--ease-out) both;
   }
   .un-mask.is-leaving {
-    animation: un-mask-out 0.2s var(--ease) both;
+    animation: un-mask-out var(--t-fast) var(--ease) both;
   }
   .un-mask.is-leaving .un-panel {
-    animation: un-pop-out 0.2s var(--ease-in) both;
+    animation: un-pop-out var(--t-fast) var(--ease-in) both;
   }
   .un-ver-body {
-    transition: grid-template-rows 0.24s var(--ease-out),
+    transition: grid-template-rows var(--t-view) var(--ease-out),
       opacity var(--t-fast) var(--ease);
   }
   .un-mask,
@@ -818,12 +817,12 @@ onUnmounted(() => {
 @media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
   .un-panel {
     animation-name: un-sheet-in;
-    animation-duration: 0.24s;
+    animation-duration: var(--t-view);
     animation-timing-function: var(--ease-ios);
   }
   .un-mask.is-leaving .un-panel {
     animation-name: un-sheet-out;
-    animation-duration: 0.2s;
+    animation-duration: var(--t-fast);
     animation-timing-function: var(--ease-ios);
   }
 }

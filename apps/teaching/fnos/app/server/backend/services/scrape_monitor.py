@@ -464,6 +464,19 @@ class ScrapeMonitor:
                         "exhausted": False,
                     }
                     self._done.add(key)
+                    archived_to = str(res.get("archived_to") or "").strip()
+                    if archived_to:
+                        try:
+                            from . import library_link
+
+                            library_link.mark_archived(
+                                res.get("code") or code,
+                                archived_to,
+                                title=str(meta.get("title") or ""),
+                                db=self.db,
+                            )
+                        except Exception:
+                            logger.debug("[刮削] 回写入库状态失败", exc_info=True)
                     logger.info(
                         f"[刮削] ✓ {res.get('code') or code}"
                         f"（{res.get('source')}）"

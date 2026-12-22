@@ -746,5 +746,69 @@ class ScrapeConfigTests(TempDirMixin):
         self.assertEqual(config_store.scrape_proxy({}), "")
 
 
+# ── 归档结果 → 入库缓存存活性 ─────────────────────────────────────────────
+
+
+class ArchiveLibraryStateTests(TempDirMixin):
+    def test_archive_result_alive_until_directory_removed(self):
+        import shutil
+
+        from backend.services import library_link
+
+        cfg = {"archiveDir": os.path.join(self.tmp, "archive")}
+        result = scraper.archive(
+            cfg, "ABC-123", {"code": "ABC-123", "title": "ABC-123 归档测试"}
+        )
+        self.assertTrue(result["ok"], result)
+        row = {
+            "in_library": 1,
+            "provider": "folder",
+            "matched_by": "archive",
+            "path": result["output_path"],
+        }
+        self.assertTrue(library_link._cached_row_alive(row))
+        shutil.rmtree(result["output_path"])
+        self.assertFalse(library_link._cached_row_alive(row))
+
+    def test_cached_row_alive_edge_cases(self):
+        from backend.services import library_link
+
+        self.assertFalse(library_link._cached_row_alive(None))
+        self.assertFalse(library_link._cached_row_alive({"in_library": 0}))
+        self.assertFalse(library_link._cached_row_alive({"in_library": "x"}))
+        self.assertFalse(
+            library_link._cached_row_alive(
+                {
+                    "in_library": 1,
+                    "provider": "folder",
+                    "matched_by": "archive",
+                    "path": "",
+                }
+            )
+        )
+        # 普通目录扫描 / Emby 行由各自刷新路径负责，不要求本地 path 存在
+        self.assertTrue(
+            library_link._cached_row_alive(
+                {"in_library": 1, "provider": "emby", "matched_by": "emby:path"}
+            )
+        )
+        self.assertTrue(
+            library_link._cached_row_alive(
+                {
+                    "in_library": 1,
+                    "provider": "folder",
+                    "matched_by": "folder:filename",
+                    "path": "/not/required/to/exist",
+                }
+            )
+        )
+
+    def test_mark_archived_invalid_input_false(self):
+        from backend.services import library_link
+
+        self.assertFalse(library_link.mark_archived("", "/tmp/x"))
+        self.assertFalse(library_link.mark_archived("ABC-123", ""))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -88,7 +88,7 @@ function listOf(key) {
           <div class="row row-col">
             <span class="row-label">
               用哪个下载器
-              <span class="row-hint">「默认」就是上面标为默认的那个</span>
+              <span class="row-hint">不选就用默认下载器</span>
             </span>
             <div class="seg">
               <button
@@ -123,7 +123,7 @@ function listOf(key) {
           <div class="row row-col">
             <span class="row-label">
               下载标签
-              <span class="row-hint">会写成 qBittorrent 的标签；多个用逗号分隔，留空就不加</span>
+              <span class="row-hint">写成 qB 标签，逗号分隔，留空不加</span>
             </span>
             <input v-model="form.downloadTags" class="input" placeholder="例如：教材管理,已下载（留空则不设）" />
           </div>
@@ -137,7 +137,7 @@ function listOf(key) {
           <div class="row row-col">
             <span class="row-label">
               限定站点
-              <span class="row-hint">不勾选就搜全部已配置的站点</span>
+              <span class="row-hint">不选就搜全部站点</span>
             </span>
             <div class="chips">
               <button
@@ -155,7 +155,7 @@ function listOf(key) {
           <div class="row row-col">
             <span class="row-label">
               优先站点
-              <span class="row-hint">先搜这里选的站点，找到就不再搜其它站；按选择顺序来</span>
+              <span class="row-hint">先搜这些站，找到就不再搜其它</span>
             </span>
             <div class="chips">
               <button
@@ -179,7 +179,7 @@ function listOf(key) {
           <div class="row row-col">
             <span class="row-label">
               PT 没找到时
-              <span class="row-hint">决定什么时候也去 BT 站找种子</span>
+              <span class="row-hint">什么时候也去 BT 站找</span>
             </span>
             <div class="seg">
               <button
@@ -196,7 +196,7 @@ function listOf(key) {
           <label v-if="form.btMode !== 'off'" class="row">
             <span class="row-label">
               优先用 PT 种子
-              <span class="row-hint">开着时合适 PT 排在 BT 前面；关掉就只按种子质量排</span>
+              <span class="row-hint">开着时 PT 排在 BT 前面</span>
             </span>
             <input v-model="form.preferPtOverBt" type="checkbox" class="sw" />
           </label>
@@ -215,42 +215,18 @@ function listOf(key) {
 <style scoped>
 .panel {
   --dp-gap: 10px;
-  --dp-pad: 10px 12px;
+  --dp-pad: 12px 14px;
   padding: 2px 0 16px;
 }
 
 .sec {
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
 
-/* 分区标题行：标记 + 名称 + 延伸到边缘的发丝线（档案索引感） */
-.sec-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 2px 6px;
-  font-size: var(--fs-caption1);
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  color: var(--tx-3);
-}
-.sec-title::before {
-  content: "";
-  flex: none;
-  width: 3px;
-  height: 12px;
-  border-radius: 2px;
-  background: var(--ac);
-}
-.sec-title::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--bd);
-}
-
+/* 分区标题行：与设置总览 / 全站筛选栏同一套档案索引语言（3×13 金条 + 13px 600 + 发丝线） */
 .card {
   background: var(--bg-2);
+  border: 1px solid var(--bd);
   border-radius: var(--r-l);
   overflow: hidden;
 }
@@ -263,7 +239,7 @@ function listOf(key) {
   gap: 12px;
   padding: var(--dp-pad);
   border-bottom: 1px solid var(--bd);
-  min-height: 42px;
+  min-height: var(--row-h);
   box-sizing: border-box;
 }
 .row:last-child {
@@ -279,10 +255,11 @@ function listOf(key) {
 
 .row-label {
   font-size: var(--fs-subhead);
+  font-weight: 500;
   color: var(--tx-1);
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   min-width: 0;
 }
 /* 控件（chips/seg/输入）落到网格第二列 */
@@ -307,26 +284,25 @@ function listOf(key) {
   overflow-wrap: anywhere;
 }
 
-.sw {
-  width: 20px;
-  height: 20px;
-  flex: none;
-}
+/* 开关统一用全局 .sw（48×28），这里不再缩小覆盖 */
 
 .chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 6px;
 }
 
+/* 与全站 .chip 同一筛选语言：32px、小圆角、激活金边金字 */
 .chip {
-  min-height: 30px;
-  padding: 0 10px;
-  border-radius: var(--r-full);
+  position: relative;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: var(--r-s);
   border: 1px solid var(--bd);
   background: transparent;
   color: var(--tx-3);
   font-size: var(--fs-footnote);
+  font-weight: 500;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
@@ -334,24 +310,26 @@ function listOf(key) {
 }
 .chip.active {
   background: var(--ac-dim);
-  border-color: transparent;
-  color: var(--ac-2);
+  border-color: var(--ac-line);
+  color: var(--verd);
   font-weight: 600;
 }
 
 .seg {
   display: flex;
-  gap: 4px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 .seg-btn {
-  min-height: 30px;
-  padding: 0 10px;
-  border-radius: var(--r-m);
+  position: relative;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: var(--r-s);
   border: 1px solid var(--bd);
   background: transparent;
   color: var(--tx-3);
   font-size: var(--fs-footnote);
+  font-weight: 500;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
@@ -359,8 +337,8 @@ function listOf(key) {
 }
 .seg-btn.on {
   background: var(--ac-dim);
-  border-color: transparent;
-  color: var(--ac-2);
+  border-color: var(--ac-line);
+  color: var(--verd);
   font-weight: 600;
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -370,25 +348,27 @@ function listOf(key) {
   }
 }
 
+/* 输入框对齐全局 .input：44px、bg-2、聚焦金边 */
 .input {
   width: 100%;
-  min-height: 36px;
-  padding: 0 12px;
+  min-height: var(--touch-min);
+  padding: 0 13px;
   border-radius: var(--r-m);
   border: 1px solid var(--bd);
-  background: var(--bg-1);
+  background: var(--bg-2);
   color: var(--tx-1);
-  font-size: var(--fs-body);
+  font-size: var(--fs-subhead);
   box-sizing: border-box;
   transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
 .input:focus {
   outline: none;
-  border-color: var(--ac);
+  border-color: var(--verd);
+  background: var(--bg-3);
 }
 
 .actions {
-  margin-top: 14px;
+  margin-top: 16px;
 }
 
 
@@ -414,8 +394,17 @@ function listOf(key) {
   }
 }
 
-/* 触屏下 chip/segment 放大到触控标准；桌面保持紧凑。 */
+/* 触屏下视觉保持紧凑，命中区用 ::after 扩到 44px。 */
 @media (pointer: coarse) {
-  .chip, .seg-btn { min-height: var(--touch-min); box-sizing: border-box; }
+  .chip::after,
+  .seg-btn::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: var(--touch-min);
+    transform: translateY(-50%);
+  }
 }
 </style>

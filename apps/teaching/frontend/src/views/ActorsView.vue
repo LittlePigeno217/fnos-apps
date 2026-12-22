@@ -18,11 +18,13 @@ import { ref, computed, onMounted, onUnmounted, onActivated, onDeactivated, watc
 import { api, imgUrl } from '../api'
 import { pushBackLayer, popBackLayer, useBackLayer } from '../composables/mobileBack'
 import { toast } from '../store'
-import { ensurePosterTitles } from '../composables/posterTitle'
+import { syncPosterTitleScope } from '../composables/posterTitle'
 import { posterBadgeItems, posterPromo } from '../composables/posterBadges'
 import Sheet from '../components/Sheet.vue'
 import PickDialog from '../components/PickDialog.vue'
 import PosterCard from '../components/PosterCard.vue'
+import { ensureNumbers } from '../composables/useLibraryBadges'
+import { ensureSubBadges } from '../composables/useSubBadges'
 
 // ---------------- 收藏列表 ----------------
 const favs = ref([])
@@ -85,7 +87,7 @@ const worksPage = ref(1)
 const worksHasMore = ref(false)
 const worksTotal = ref(0)
 
-watch(works, (list) => { void ensurePosterTitles(list || []) }, { immediate: true })
+watch(works, (list) => { syncPosterTitleScope(list || []) }, { immediate: true })
 const activeTag = ref('')       // 源站题材筛选码
 const actorHotTags = ref([])    // 源站标签云：{name, count, code}
 let worksSeq = 0                // 请求序号：切演员/切筛选时丢弃过期响应
@@ -185,16 +187,19 @@ onMounted(() => {
   loadFavs()
 })
 
-async function loadFavs() {
-  loading.value = true
-  loadError.value = ''
+let lastFavsAt = 0
+async function loadFavs(silent = false) {
+  if (!silent) loading.value = true
+  if (!silent) loadError.value = ''
   try {
     const d = await api.favs()
     favs.value = d.favs || []
+    loadError.value = ''
   } catch (e) {
-    loadError.value = e.message
+    if (!silent || !favs.value.length) loadError.value = e.message
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
+    lastFavsAt = Date.now()
   }
 }
 
@@ -263,7 +268,7 @@ async function loadRank(page = 1) {
     pickerHasMore.value = !!d.has_more
     pickerTotalPages.value = d.total_pages || pickerPage.value
   } catch (e) {
-    toast(e.message || '演员榜抓取失败，稍后重试', 'err')
+    toast(e.message || '演员榜刷新失败，稍后重试', 'err')
     pickerRows.value = []
   } finally {
     pickerLoading.value = false
@@ -528,7 +533,15 @@ function unbindMainScroll() {
   if (mainScrollEl) mainScrollEl.removeEventListener('scroll', onMainScroll)
 }
 
-onActivated(bindMainScroll)
+onActivated(() => {
+  bindMainScroll()
+  // 切回栏目时静默刷新收藏列表与海报角标（不动作品列表与滚动位置）
+  if (!loading.value && Date.now() - lastFavsAt > 1500) void loadFavs(true)
+  ensureNumbers(
+    shownWorks.value.map((m) => m.number).filter(Boolean),
+    true,
+  )
+})
 onDeactivated(unbindMainScroll)
 onUnmounted(() => {
   unbindMainScroll()
@@ -655,6 +668,7 @@ async function subscribeWork(m) {
   subBusy.value = true
   try {
     const r = await api.addSub(num)
+    void ensureSubBadges(true)
     const sub = r?.sub || r || {}
     toast(`已订阅 ${num}`, 'ok')
     if (sub?.id) {
@@ -742,7 +756,7 @@ async function subscribeWork(m) {
         正在筛选：{{ activeTagName }} · 已显示 {{ shownWorks.length }} 部
       </div>
       <div v-if="worksLoading && !works.length" class="loading-row">
-        <span class="spinner"></span><span>正在抓取作品史…</span>
+        <span class="spinner"></span><span>正在加载作品史…</span>
       </div>
       <div v-else-if="worksError" class="errbar">
         <span>{{ worksError }}</span>
@@ -919,7 +933,7 @@ async function subscribeWork(m) {
 
         <div class="pk-body">
           <div v-if="pickerLoading" class="loading-row">
-            <span class="spinner"></span><span>正在抓取演员榜…</span>
+            <span class="spinner"></span><span>正在加载演员榜…</span>
           </div>
           <template v-else-if="!pickerShown.length">
             <p v-if="pickerAlreadyOwned.length" class="pk-note">
@@ -986,10 +1000,12 @@ async function subscribeWork(m) {
 @media (prefers-reduced-motion: no-preference) {
   .av-head,
   .profile,
-  .works,
+  .works {
+    animation: av-in var(--t-fast) var(--ease-out) both;
+  }
   .av-grid,
   .pk-grid {
-    animation: av-in var(--t-fast) var(--ease-out) both;
+    animation: av-in var(--t-view) var(--ease-out) both;
   }
 }
 @keyframes av-in {
@@ -1055,12 +1071,30 @@ async function subscribeWork(m) {
     border-color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
 }
 .av-fav.is-on {
-  border-color: rgba(227, 179, 65, 0.5);
+  border-color: var(--ac-line);
   background: var(--ac-dim);
   color: var(--verd);
 }
 .av-fav:disabled {
   opacity: 0.6;
+}
+@media (pointer: coarse) {
+  /* 视觉高度保持 36px，命中区用伪元素扩到 44px */
+  .av-back,
+  .av-fav {
+    position: relative;
+  }
+  .av-back::after,
+  .av-fav::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 100%;
+    min-width: var(--touch-min);
+    height: var(--touch-min);
+    transform: translate(-50%, -50%);
+  }
 }
 
 /* ---------- 档案卡 ---------- */
@@ -1092,7 +1126,7 @@ async function subscribeWork(m) {
   object-fit: cover;
 }
 .pf-ph {
-  font-size: 1.9rem;
+  font-size: var(--fs-title1);
   color: var(--tx-3);
 }
 .pf-info {
@@ -1139,18 +1173,21 @@ async function subscribeWork(m) {
 }
 .pf-tag,
 .pf-tag-clear {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 5px;
   min-height: 24px;
   padding: 0 9px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--r-s);
   background: var(--bg-3);
   color: var(--tx-2);
   font-size: var(--fs-caption2);
   line-height: 1;
   white-space: nowrap;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease);
 }
 .pf-tag::before {
   content: '';
@@ -1159,11 +1196,15 @@ async function subscribeWork(m) {
   flex: none;
   border-radius: 50%;
   background: var(--tx-4);
+  transition: background var(--t-fast) var(--ease);
 }
 .pf-tag:hover,
 .pf-tag.is-on {
   background: var(--ac-dim);
   color: var(--verd);
+}
+.pf-tag.is-on {
+  box-shadow: inset 0 0 0 1px var(--ac-line);
 }
 .pf-tag.is-on::before,
 .pf-tag:hover::before {
@@ -1191,10 +1232,30 @@ async function subscribeWork(m) {
     justify-content: flex-start;
     overflow-x: auto;
     padding-bottom: 2px;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
   }
   .pf-tag,
   .pf-tag-clear {
     flex: none;
+  }
+}
+@media (pointer: coarse) {
+  /* 题材标签视觉 24px 不变：容器上下留隐形余量，伪元素把命中区扩到 44px */
+  .pf-tags {
+    padding-block: 10px;
+    margin-block: -10px;
+  }
+  .pf-tag::after,
+  .pf-tag-clear::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 100%;
+    min-width: var(--touch-min);
+    height: var(--touch-min);
+    transform: translate(-50%, -50%);
   }
 }
 
@@ -1228,7 +1289,6 @@ async function subscribeWork(m) {
 .av-search .input {
   width: 100%;
   padding-left: 33px;
-  height: 34px;
 }
 .av-count {
   flex: none;
@@ -1277,7 +1337,7 @@ async function subscribeWork(m) {
   object-fit: cover;
 }
 .av-face-ph {
-  font-size: 1.4rem;
+  font-size: var(--fs-title2);
   color: var(--tx-3);
 }
 .av-name {
@@ -1303,7 +1363,8 @@ async function subscribeWork(m) {
   border: 1px solid var(--bd-2);
   color: var(--tx-3);
   opacity: 0;
-  transition: opacity var(--t-fast), color var(--t-fast);
+  transition: opacity var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease);
 }
 /* 舒适型：视觉保持小叉，触屏命中区扩到 44px */
 @media (pointer: coarse) {
@@ -1384,7 +1445,7 @@ async function subscribeWork(m) {
 }
 .pk-kind.on {
   background: var(--ac-dim);
-  border-color: rgba(227, 179, 65, 0.5);
+  border-color: var(--ac-line);
   color: var(--verd);
   font-weight: 600;
 }
@@ -1447,9 +1508,9 @@ async function subscribeWork(m) {
     color var(--t-fast) var(--ease);
 }
 .pk-add.on {
-  background: var(--verd);
-  border-color: var(--verd);
-  color: var(--ink);
+  background: var(--ac-dim);
+  border-color: var(--ac-line);
+  color: var(--verd);
   cursor: default;
 }
 @media (pointer: coarse) {
@@ -1502,9 +1563,9 @@ async function subscribeWork(m) {
   }
 }
 
-@media (max-width: 360px) {
+@media (max-width: 359px) {
   .pk-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>

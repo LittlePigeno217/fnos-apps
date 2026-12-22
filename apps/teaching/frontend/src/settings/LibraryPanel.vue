@@ -10,6 +10,7 @@ import { api } from '../api'
 import { toast } from '../store'
 import { useDirty } from './useDirty'
 import { pickDirectory } from './useDirPicker'
+import { invalidateLibraryBadges } from '../composables/useLibraryBadges'
 
 const loading = ref(true)
 const saving = ref(false)
@@ -140,6 +141,9 @@ async function save() {
     if (clearKey.value) payload.emby_api_key = '__CLEAR__'
     const d = await api.saveLibraryConfig(payload)
     applyConf(d?.conf || {})
+    // 配置改了（开关 / 媒体库来源 / 封面选项），清掉模块级配置与入库状态缓存，
+    // 各页海报徽标自动重新拉取
+    invalidateLibraryBadges()
     toast('已保存', 'ok')
     markSaved()
   } catch (e) {
@@ -159,10 +163,10 @@ async function save() {
 
     <template v-else>
       <section class="sec">
-        <div class="sec-title">媒体库关联</div>
+        <div class="sec-title" data-anchor="library">媒体库关联</div>
         <div class="card">
           <label class="switch-row">
-            <input v-model="form.enabled" type="checkbox" />
+            <input v-model="form.enabled" type="checkbox" class="sw" />
             <span class="switch-text">
               <span class="switch-label">启用入库标记</span>
               <span class="switch-hint">
@@ -177,6 +181,7 @@ async function save() {
               <label v-for="p in PROVIDER_OPTIONS" :key="p.k" class="check-row">
                 <input
                   type="checkbox"
+                  class="sw"
                   :checked="form.providers.includes(p.k)"
                   @change="toggleProvider(p.k)"
                 />
@@ -198,12 +203,12 @@ async function save() {
               max="1440"
             />
             <span class="field-hint">
-              缓存过期后先在后台刷新，不阻塞列表首屏。默认 30 分钟。
+              过期后后台刷新，默认 30 分钟。
             </span>
           </div>
 
           <label class="switch-row">
-            <input v-model="form.use_emby_poster" type="checkbox" />
+            <input v-model="form.use_emby_poster" type="checkbox" class="sw" />
             <span class="switch-text">
               <span class="switch-label">Emby 主图兜底</span>
               <span class="switch-hint">
@@ -215,7 +220,7 @@ async function save() {
       </section>
 
       <section class="sec">
-        <div class="sec-title">Emby</div>
+        <div class="sec-title" data-anchor="library-emby">Emby</div>
         <div class="card">
           <div class="field">
             <label class="field-label">Emby 地址</label>
@@ -228,7 +233,7 @@ async function save() {
               autocorrect="off"
               spellcheck="false"
             />
-            <span class="field-hint">只填地址，不用带路径；主图由本应用代理，不暴露给浏览器。</span>
+            <span class="field-hint">只填地址不带路径；主图由后端代理。</span>
           </div>
 
           <div class="field">
@@ -259,7 +264,7 @@ async function save() {
                 @click="undoClearKey"
               >撤销</button>
             </div>
-            <span class="field-hint">只存在后端并加密保存，不会回传前端或写入日志。</span>
+            <span class="field-hint">加密保存在后端，不回传前端。</span>
           </div>
 
           <div class="field">
@@ -277,11 +282,11 @@ async function save() {
 
           <div class="btn-row">
             <button
-              class="btn-test"
+              class="btn btn-secondary"
               type="button"
               :disabled="testing"
               @click="testConnection"
-            >{{ testing ? '测试中…' : '测试连接' }}</button>
+            >{{ testing ? '测试中' : '测试连接' }}</button>
           </div>
           <div
             v-if="testResult"
@@ -295,7 +300,7 @@ async function save() {
       </section>
 
       <section class="sec">
-        <div class="sec-title">媒体目录</div>
+        <div class="sec-title" data-anchor="library-dirs">媒体目录</div>
         <div class="card">
           <div class="field">
             <label class="field-label">扫描目录（只读）</label>
@@ -315,7 +320,7 @@ async function save() {
               <button type="button" class="dir-browse" @click="addFolder">添加</button>
             </div>
             <span class="field-hint">
-              也会自动扫描刮削设置里的归档目录；只读不删不改，不移动任何文件。
+              也会自动扫描归档目录；只读不改，不移动文件。
             </span>
           </div>
 
@@ -348,37 +353,19 @@ async function save() {
 
 <style scoped>
 .panel {
-  padding-bottom: 20px;
+  padding: 4px 0 24px;
 }
 
 .sec {
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
-.sec-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 2px 6px;
-  font-size: var(--fs-caption1);
-  font-weight: 600;
-  color: var(--tx-3);
-}
-.sec-title::before {
-  content: "";
-  flex: none;
-  width: 3px;
-  height: 10px;
-  border-radius: 2px;
-  background: var(--ac);
-}
-
 .card {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
+  gap: 12px;
+  padding: 14px;
   border: 1px solid var(--bd);
-  border-radius: var(--r-m);
+  border-radius: var(--r-l);
   background: var(--bg-2);
 }
 
@@ -388,8 +375,8 @@ async function save() {
   gap: 6px;
 }
 .field-label {
-  font-size: var(--fs-caption1);
-  font-weight: 600;
+  font-size: var(--fs-footnote);
+  font-weight: 500;
   color: var(--tx-2);
 }
 .field-hint {
@@ -398,29 +385,27 @@ async function save() {
   line-height: 1.45;
 }
 
+/* 开关行：文字在左、全局 .sw 在右（row-reverse 把 DOM 里的 input 放到右侧） */
 .switch-row {
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: var(--row-h);
   padding: 4px 0;
   cursor: pointer;
 }
-.switch-row input {
-  margin-top: 3px;
-  width: 18px;
-  height: 18px;
-  flex: none;
-  accent-color: var(--ac);
-}
 .switch-text {
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
 }
 .switch-label {
-  font-size: var(--fs-caption1);
-  font-weight: 600;
+  font-size: var(--fs-subhead);
+  font-weight: 500;
   color: var(--tx-1);
 }
 .switch-hint {
@@ -436,24 +421,21 @@ async function save() {
 }
 .check-row {
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 6px 0;
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: var(--row-h);
+  padding: 4px 0;
   cursor: pointer;
 }
-.check-row input {
-  margin-top: 3px;
-  width: 18px;
-  height: 18px;
-  flex: none;
-  accent-color: var(--ac);
-}
 .check-text {
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-  font-size: var(--fs-caption1);
+  font-size: var(--fs-footnote);
   color: var(--tx-1);
 }
 .check-hint {
@@ -461,21 +443,23 @@ async function save() {
   color: var(--tx-4);
 }
 
+/* 对齐全局 .input：44px、6px 圆角、发丝边、聚焦金边 + 提亮底 */
 .inp {
   width: 100%;
-  min-height: 38px;
-  padding: 0 10px;
+  min-height: var(--touch-min);
+  padding: 0 13px;
   border: 1px solid var(--bd);
-  border-radius: var(--r-s);
-  background: var(--bg-1);
+  border-radius: var(--r-m);
+  background: var(--bg-2);
   color: var(--tx-1);
-  font-size: var(--fs-body);
+  font-size: var(--fs-subhead);
   box-sizing: border-box;
   transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
 .inp:focus {
   outline: none;
-  border-color: var(--ac);
+  border-color: var(--verd);
+  background: var(--bg-3);
 }
 .inp-narrow {
   max-width: 140px;
@@ -492,35 +476,31 @@ async function save() {
   flex: 1;
 }
 .link-btn {
-  padding: 0;
+  position: relative;
+  min-height: var(--touch-secondary);
+  padding: 0 4px;
   border: 0;
   background: transparent;
-  color: var(--ac);
-  font-size: var(--fs-caption2);
+  color: var(--tx-3);
+  font-size: var(--fs-caption1);
+  font-weight: 500;
   cursor: pointer;
+}
+.link-btn:hover {
+  color: var(--tx-1);
 }
 
 .btn-row {
   display: flex;
   gap: 10px;
-  margin-top: 4px;
+  margin-top: 2px;
 }
-.btn-test {
+.btn-row .btn {
   flex: 1;
-  min-height: var(--touch-min, 44px);
-  border-radius: var(--r-m);
-  background: var(--bg-3);
-  color: var(--ac);
-  font-size: var(--fs-body);
-  font-weight: 600;
-  cursor: pointer;
-}
-.btn-test:disabled {
-  opacity: 0.4;
 }
 .run-result {
-  padding: 9px 11px;
-  border-radius: var(--r-m);
+  padding: 10px 12px;
+  border-radius: var(--r-s);
   font-size: var(--fs-caption1);
   line-height: 1.5;
   word-break: break-word;
@@ -533,23 +513,25 @@ async function save() {
 .run-result.is-err {
   background: var(--err-dim);
   border-left: 2px solid var(--err);
-  color: var(--tx-1);
+  color: var(--tx-2);
 }
 
 .dir-add {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
 }
+/* 浏览/添加按钮：与全局 .dir-browse 同尺寸，底色提亮一档与输入框区分 */
 .dir-browse {
   flex: none;
-  min-height: 38px;
-  padding: 0 12px;
+  min-height: var(--touch-min);
+  padding: 0 14px;
   border: 1px solid var(--bd);
-  border-radius: var(--r-s);
+  border-radius: var(--r-m);
   background: var(--bg-3);
-  color: var(--tx-2);
-  font-size: var(--fs-caption1);
+  color: var(--tx-1);
+  font-size: var(--fs-footnote);
+  font-weight: 500;
   cursor: pointer;
 }
 .dir-list {
@@ -558,15 +540,15 @@ async function save() {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 .dir-item {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
+  padding: 6px 8px 6px 12px;
   border: 1px solid var(--bd);
-  border-radius: var(--r-s);
+  border-radius: var(--r-m);
   background: var(--bg-1);
 }
 .dir-path {
@@ -580,18 +562,21 @@ async function save() {
   color: var(--tx-2);
 }
 .dir-del {
+  position: relative;
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
   padding: 0;
   border: 0;
   border-radius: var(--r-s);
   background: transparent;
   color: var(--tx-4);
   cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
 .dir-del svg {
   width: 14px;
@@ -617,13 +602,15 @@ async function save() {
 }
 
 @media (pointer: coarse) {
-  .btn-test,
-  .dir-browse,
-  .dir-del {
+  .dir-browse {
     min-height: var(--touch-min);
   }
-  .dir-del {
-    width: var(--touch-min);
+  /* 紧凑视觉 + 伪元素扩命中区，不撑大行高 */
+  .link-btn::after,
+  .dir-del::after {
+    content: "";
+    position: absolute;
+    inset: -8px;
   }
 }
 </style>

@@ -9,8 +9,9 @@
  *    按钮带图标和文字，状态直接写在按钮上（无悬停提示也能看懂）。
  * 2. 长图默认折叠到 380px，点击展开；不展开时整页高度可控。
  */
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { api, imgUrl } from '../api'
+import { hasKana, normalizeTranslateSource, getCachedTitle, setCachedTitle } from '../composables/posterTitle'
 import { pushBackLayer, popBackLayer } from '../composables/mobileBack'
 import { toast } from '../store'
 import {
@@ -19,10 +20,24 @@ import {
   requestDetail,
   requestDetailQuick,
 } from '../composables/detailCache'
-import { useLibraryBadges, LIB_PROVIDER_LABELS } from '../composables/useLibraryBadges'
-import { DL_STATES as DL_META } from '../dlState'
+import { useLibraryBadges, ensureNumbers, LIB_PROVIDER_LABELS } from '../composables/useLibraryBadges'
+import { ensureSubBadges } from '../composables/useSubBadges'
+import {
+  DL_STATES as DL_META,
+  bumpDlRevision,
+  dlRevision,
+  normalizeState,
+  ACTIVE_STATES,
+  pct,
+  fmtSize,
+  fmtSpeedShort,
+  canPauseTask,
+  canResumeTask,
+} from '../dlState'
 import Sheet from './Sheet.vue'
 import Lightbox from './Lightbox.vue'
+import ConfirmDialog from './ConfirmDialog.vue'
+import JavdbEntitySheet from './JavdbEntitySheet.vue'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -42,6 +57,48 @@ const detail = ref(null)
 const showAllPreviews = ref(false)
 const acquiring = ref(false)
 
+/* 实体跳转（番号前缀 / 系列 / 片商 / 导演）与嵌套详情 */
+const entityOpen = ref(false)
+const entityKind = ref('code')
+const entityRef = ref('')
+const nestedOpen = ref(false)
+const nestedMovie = ref(null)
+
+function openEntity(kind, refName) {
+  const r = String(refName || '').trim()
+  if (!kind || !r) return
+  entityKind.value = kind
+  entityRef.value = r
+  entityOpen.value = true
+}
+
+function openNestedMovie(m) {
+  if (!m || typeof m !== 'object') return
+  nestedMovie.value = m
+  nestedOpen.value = true
+}
+
+/** 从番号取前缀（SSIS-123 → SSIS；FC2 系列 → FC2），用于按前缀浏览同系列番号 */
+const codePrefix = computed(() => {
+  const s = String(number.value || '').trim().toUpperCase()
+  if (!s) return ''
+  if (/^FC2/i.test(s)) return 'FC2'
+  const m = s.match(/^[A-Z]+/)
+  return m ? m[0] : s.split(/[-_\s]/)[0]
+})
+
+/** 当前跟踪的下载任务（一键下载成功后用 key 拉真实状态、控制暂停/继续/取消） */
+const activeKey = ref('')
+const dlTask = ref(null)
+const dlActionBusy = ref('')
+const cancelOpen = ref(false)
+const cancelDeleteFiles = ref(false)
+const DL_POLL_MS = 2500
+let dlPollTimer = 0
+let dlReqSeq = 0
+let dlMiss = 0
+let dlLastState = ''
+
 /* ---------------------------------------------------------------
  * 订阅
  * --------------------------------------------------------------- */
@@ -51,34 +108,27 @@ const subscribed = computed(() => !!detail.value?.subscribed)
 
 /**
  * 一键下载按钮状态。
- *   1. 全程没有任何可用下载源 → 灰掉
- *   2. 台账状态 completed / downloading → 按状态显示并禁用
- *   3. 其余 → 可点
- * 下载源要等二次请求（PT 实时搜 / BT 源），判断必须带上 loading，
- * 否则刚打开时按钮会先灰一下再亮，像坏了。
+ *
+ * 一键下载走后端 /tasks/acquire 按番号实时搜索并推送，不依赖前端已加载的
+ * PT / BT / 磁力列表，所以按钮可用性不再按「无下载链接」判断；只有正在提交
+ * 或台账状态本身不可再下（下载中/已提交/无磁力）时才禁用。
  */
-const noSource = computed(() => {
-  if (ptLoading.value || btLoading.value) return false
-  return !magnets.value.length && !ptTorrents.value.length && !btTorrents.value.length
-})
-
-const dlState = computed(() => String(detail.value?.dl_state || ''))
-const dlMeta = computed(() => {
-  if (noSource.value) {
-    return {
-      label: '无下载链接',
-      tone: 'muted',
-      hint: '这个番号在 javdb / PT 站 / BT 源都没有可用链接',
-      canDownload: false,
-    }
+const dlState = computed(() => {
+  const t = dlTask.value
+  if (t) {
+    const ns = normalizeState(t)
+    if (ns === 'completed') return 'completed'
+    if (ns === 'paused') return 'paused'
+    if (ns === 'deleted') return 'deleted'
+    if (ACTIVE_STATES.includes(ns)) return 'downloading'
   }
-  return DL_META[dlState.value] || DL_META['']
+  return String(detail.value?.dl_state || '')
 })
+const dlMeta = computed(() => DL_META[dlState.value] || DL_META[''])
 
 /** 主按钮上的可见文案：状态一目了然，不依赖悬停提示与颜色 */
 const acquireLabel = computed(() => {
   if (acquiring.value) return '推送中…'
-  if (noSource.value) return '无下载链接'
   if (!dlState.value) return '一键下载'
   return (
     String(dlMeta.value.label || '')
@@ -86,6 +136,27 @@ const acquireLabel = computed(() => {
       .trim() || '一键下载'
   )
 })
+
+/** 进度条区域：有跟踪任务且处于进行中 / 失败态时替换主按钮 */
+const dlNs = computed(() => (dlTask.value ? normalizeState(dlTask.value) : ''))
+const showDlProgress = computed(
+  () =>
+    !!activeKey.value &&
+    !!dlTask.value &&
+    (ACTIVE_STATES.includes(dlNs.value) || dlNs.value === 'failed'),
+)
+const dlPct = computed(() => (dlTask.value ? pct(dlTask.value) : 0))
+const dlStatusText = computed(() => {
+  const map = {
+    downloading: '下载中',
+    queued: '排队中',
+    pushing: '推送中',
+    paused: '已暂停',
+    failed: '下载失败',
+  }
+  return map[dlNs.value] || '下载中'
+})
+const dlSpeedText = computed(() => fmtSpeedShort(dlTask.value?.dl_speed))
 
 /* ---------------------------------------------------------------
  * 长缩略图（剧情长条图）
@@ -129,18 +200,21 @@ const title = computed(
  * 直接拿它会把中文再翻一遍，还会丢掉番号和演员名。优先用列表卡片
  * 带过来的原始标题，其次再在详情字段里挑真正含假名的那条。
  */
-const sourceTitle = computed(() => {
+const rawSourceTitle = computed(() => {
   const candidates = [
     props.seed?.title || '',
     detail.value?.title_ja || '',
     detail.value?.origin_title || '',
     detail.value?.title || '',
   ]
-  return candidates.find((s) => /[぀-ヿ]/.test(s)) || candidates.find(Boolean) || ''
+  return candidates.find((s) => hasKana(s)) || ''
 })
 
-/** 纯英文/数字的标题翻成中文没有意义，干脆不显示按钮 */
-const canTranslate = computed(() => /[぀-ヿ一-鿿]/.test(sourceTitle.value))
+/** 送翻译的原文与海报/刮削统一归一化（去番号、方括号、压缩空白），共享后端缓存键 */
+const sourceTitle = computed(() => normalizeTranslateSource(rawSourceTitle.value))
+
+/** 只认假名；纯中文/纯英文/汉字标题不显示自动翻译 */
+const canTranslate = computed(() => hasKana(sourceTitle.value))
 
 const zhText = ref('')
 const zhBusy = ref(false)
@@ -148,7 +222,7 @@ const zhErr = ref('')
 const translateCfg = ref(null)
 
 /** 保留原标题的番号前缀、演员名和分隔格式，只把中间的日文描述换成中文。 */
-const formattedZh = computed(() => formatTranslatedTitle(sourceTitle.value, zhText.value))
+const formattedZh = computed(() => formatTranslatedTitle(rawSourceTitle.value, zhText.value))
 
 /** 标题行显示：有译文就替换原标题，不另起一行。 */
 const displayTitle = computed(() => formattedZh.value || title.value)
@@ -197,6 +271,17 @@ function scheduleAutoTranslate() {
 async function maybeAutoTranslate() {
   const src = sourceTitle.value
   if (!src || !canTranslate.value || zhText.value || zhBusy.value) return
+  // 列表/详情共享缓存：海报已翻过这条原文就直接用，零请求
+  const cached = getCachedTitle(src)
+  if (cached) {
+    zhText.value = cached
+    return
+  }
+  // 已有可用中文标题（title_zh 或计算后的 title 已是中文）就不再花额度自动翻
+  const zhSeed = String(detail.value?.title_zh || props.seed?.title_zh || '').trim()
+  if (zhSeed && !hasKana(zhSeed)) return
+  const cur = String(title.value || '').trim()
+  if (cur && !hasKana(cur) && /[\u4e00-\u9fff]/.test(cur)) return
   const sig = `${props.number || ''}|${props.mid || ''}|${src}`
   if (autoKey === sig || autoPendingKey === sig) return
   autoPendingKey = sig
@@ -213,7 +298,29 @@ async function maybeAutoTranslate() {
   }
 }
 
-async function doTranslate(noCache = false) {
+const RETRY_COOLDOWN_MS = 6000
+const retryCooling = ref(false)
+let retryCooldownTimer = 0
+
+function clearRetryCooldown() {
+  clearTimeout(retryCooldownTimer)
+  retryCooldownTimer = 0
+  retryCooling.value = false
+}
+
+/** 用户点重新翻译：显式 no_cache + force，并加短冷却防连点反复扣额度 */
+function onRetryClick() {
+  if (zhBusy.value || retryCooling.value) return
+  retryCooling.value = true
+  clearTimeout(retryCooldownTimer)
+  retryCooldownTimer = setTimeout(() => {
+    retryCooldownTimer = 0
+    retryCooling.value = false
+  }, RETRY_COOLDOWN_MS)
+  void doTranslate(true, true)
+}
+
+async function doTranslate(noCache = false, force = false) {
   const src = sourceTitle.value
   if (!src || zhBusy.value) return
 
@@ -221,10 +328,12 @@ async function doTranslate(noCache = false) {
   zhBusy.value = true
   zhErr.value = ''
   try {
-    // 已经有译文 = 用户想重译，绕过缓存重新生成
-    const d = await api.translateTitle(src, noCache || !!zhText.value)
+    // 自动流程永不传 no_cache；只有用户主动点重译/强制翻译才由按钮传 true
+    const d = await api.translateTitle(src, noCache, force)
     if (seq !== translateSeq) return
     zhText.value = d.zh || ''
+    // 写回共享缓存：详情翻过的片，列表/下次打开详情都零请求
+    if (zhText.value) setCachedTitle(src, zhText.value)
     if (!zhText.value) {
       zhErr.value = '未取到译文，稍后可重试'
       toast(zhErr.value, 'err', 3000)
@@ -314,7 +423,7 @@ const baseCover = computed(() =>
  * --------------------------------------------------------------- */
 const {
   statusFor,
-  ensureNumbers,
+  refreshStatus,
   loadConfig: loadLibraryConfig,
   config: libraryCfg,
 } = useLibraryBadges()
@@ -349,7 +458,10 @@ function scheduleLibraryProbe(num) {
   libTimer = setTimeout(() => {
     libTimer = 0
     if (!props.modelValue) return
+    // 每次打开详情都向后端要一次最新入库状态（后端缓存优先，开销小），
+    // 其它页缓存的状态也一起更新，切回海报墙时角标不会停在上次的结果
     ensureNumbers([num])
+    void refreshStatus(num, false)
     loadLibraryConfig()
   }, 0)
 }
@@ -364,6 +476,33 @@ watch(
 )
 
 const previews = computed(() => detail.value?.preview_images || [])
+
+/** 素材 URL 清单（CLI assets list，只读；点开按需加载） */
+const assetsOpen = ref(false)
+const assetsLoading = ref(false)
+const assetsItems = ref([])
+const assetsErr = ref('')
+
+async function toggleAssets() {
+  assetsOpen.value = !assetsOpen.value
+  if (!assetsOpen.value || assetsItems.value.length) return
+  assetsLoading.value = true
+  assetsErr.value = ''
+  try {
+    const num = detail.value?.number || ''
+    const r = await api.javdbAssets(num, 'image')
+    const d = r?.data || r || {}
+    const list = d.assets || d.items || d.urls || []
+    assetsItems.value = list
+      .map((x) => (typeof x === 'string' ? { url: x } : { url: x.url || x.link || '', type: x.type || '' }))
+      .filter((x) => x.url)
+    if (!assetsItems.value.length) assetsErr.value = '没有发现素材'
+  } catch (e) {
+    assetsErr.value = e.message || '素材读取失败'
+  } finally {
+    assetsLoading.value = false
+  }
+}
 const actors = computed(() => detail.value?.actors || [])
 const magnets = computed(() => detail.value?.magnets || [])
 
@@ -383,6 +522,9 @@ const ptTorrents = computed(() => {
     ...extra.filter((t) => !seen.has(`${t.site_id || ''}::${t.torrent_id || ''}`)),
   ]
 })
+
+/** 一键下载按钮：只在有 PT 种子且不在加载中时显示 */
+const showAcquire = computed(() => !ptLoading.value && ptTorrents.value.length > 0)
 
 /* ---------------------------------------------------------------
  * 外部 BT 源（二次请求补）
@@ -423,6 +565,7 @@ async function downloadTorrent(t, i) {
       number: number.value || '',
       size: t.size || 0,
     })
+    bumpDlRevision()
     toast('已加入下载队列，可关闭页面', 'ok', 2600)
   } catch (e) {
     toast(e.message || '加入队列失败', 'err', 4000)
@@ -445,6 +588,7 @@ async function downloadBt(t, i) {
       number: number.value || '',
       size: t.size || 0,
     })
+    bumpDlRevision()
     toast('已加入下载队列，可关闭页面', 'ok', 2600)
   } catch (e) {
     toast(e.message || '加入队列失败', 'err', 4000)
@@ -779,14 +923,107 @@ function openLongLightbox() {
   lbOpen.value = true
 }
 
+/* ---------------------------------------------------------------
+ * 影片评论：默认折叠不加载，用户点开才请求；手动翻页；纯文本渲染
+ * --------------------------------------------------------------- */
+const COMMENTS_PAGE_SIZE = 20
+const commentsOpen = ref(false)
+const comments = ref([])
+const commentsPage = ref(1)
+const commentsLoading = ref(false)
+const commentsError = ref('')
+const commentsLoaded = ref(false)
+const commentsHasMore = ref(false)
+let commentsReqSeq = 0
+
+function resetComments() {
+  commentsReqSeq++
+  commentsOpen.value = false
+  comments.value = []
+  commentsPage.value = 1
+  commentsLoading.value = false
+  commentsError.value = ''
+  commentsLoaded.value = false
+  commentsHasMore.value = false
+}
+
+async function loadComments(page = 1) {
+  const num = String(number.value || props.number || '').trim()
+  if (!num) return
+  const seq = ++commentsReqSeq
+  commentsLoading.value = true
+  commentsError.value = ''
+  try {
+    const d = await api.comments(num, page, COMMENTS_PAGE_SIZE)
+    if (seq !== commentsReqSeq) return
+    const list = Array.isArray(d?.comments) ? d.comments : []
+    comments.value = list
+    commentsPage.value = page
+    commentsLoaded.value = true
+    commentsHasMore.value =
+      typeof d?.has_more === 'boolean' ? d.has_more : list.length >= COMMENTS_PAGE_SIZE
+  } catch (e) {
+    if (seq !== commentsReqSeq) return
+    commentsError.value = e?.message || '评论加载失败'
+    commentsLoaded.value = true
+  } finally {
+    if (seq === commentsReqSeq) commentsLoading.value = false
+  }
+}
+
+function toggleComments() {
+  if (commentsOpen.value) {
+    commentsOpen.value = false
+    return
+  }
+  commentsOpen.value = true
+  if (!commentsLoaded.value) loadComments(1)
+}
+
+function commentsPrev() {
+  if (commentsPage.value <= 1 || commentsLoading.value) return
+  loadComments(commentsPage.value - 1)
+}
+
+function commentsNext() {
+  if (!commentsHasMore.value || commentsLoading.value) return
+  loadComments(commentsPage.value + 1)
+}
+
+/** 评论字段兼容 CLI 不同版本的键名；内容只作为纯文本展示，绝不解析 HTML */
+function commentText(c) {
+  if (!c || typeof c !== 'object') return String(c ?? '')
+  return String(c.content ?? c.text ?? c.body ?? c.comment ?? '').trim()
+}
+function commentAuthor(c) {
+  if (!c || typeof c !== 'object') return ''
+  return String(c.author ?? c.username ?? c.user ?? c.nickname ?? '').trim()
+}
+function commentScore(c) {
+  if (!c || typeof c !== 'object') return ''
+  const s = c.score ?? c.rating ?? c.rate ?? ''
+  return s === '' || s == null ? '' : String(s)
+}
+function commentTime(c) {
+  if (!c || typeof c !== 'object') return ''
+  return String(c.time ?? c.date ?? c.created_at ?? c.created ?? '').trim()
+}
+
 watch(
   () => [props.modelValue, props.number, props.mid],
   ([v]) => {
     if (v) {
       showAllPreviews.value = false
+      resetComments()
       // 换片要清掉上一部的数据，否则会短暂显示上一部的内容。
       // 有缓存时 load() 会立刻填回来。
       detail.value = null
+      stopDlPoll()
+      dlReqSeq++
+      activeKey.value = ''
+      dlTask.value = null
+      dlMiss = 0
+      dlLastState = ''
       btTorrents.value = []
       btError.value = ''
       btLoading.value = false
@@ -802,6 +1039,7 @@ watch(
       zhText.value = ''
       zhErr.value = ''
       zhBusy.value = false
+      clearRetryCooldown()
       resetLong()
       lbOverride.value = null
       load()
@@ -810,22 +1048,251 @@ watch(
   { immediate: true },
 )
 
+/** 打开详情 / 番号确定后同步一次真实下载状态；关闭时停轮询 */
+watch(
+  () => [props.modelValue, number.value],
+  ([open, num]) => {
+    if (open && num) {
+      dlMiss = 0
+      void refreshDlTask()
+    } else if (!open) {
+      stopDlPoll()
+    }
+  },
+  { immediate: true },
+)
+
+/** 其它操作推送下载后（bumpDlRevision）详情页同步刷新 */
+watch(dlRevision, () => {
+  if (props.modelValue && !acquiring.value) void refreshDlTask()
+})
+
 function close() {
   emit('update:modelValue', false)
+}
+
+/* ---------------------------------------------------------------
+ * 下载任务跟踪：按 key / 番号从 /downloads 拉真实状态
+ * --------------------------------------------------------------- */
+function stopDlPoll() {
+  if (dlPollTimer) {
+    clearInterval(dlPollTimer)
+    dlPollTimer = 0
+  }
+}
+
+function startDlPoll() {
+  if (dlPollTimer || !props.modelValue || document.hidden) return
+  if (!dlTask.value || !ACTIVE_STATES.includes(normalizeState(dlTask.value))) return
+  dlPollTimer = window.setInterval(() => {
+    if (!props.modelValue || document.hidden) return
+    void refreshDlTask()
+  }, DL_POLL_MS)
+}
+
+function taskDlState(ns) {
+  if (ns === 'completed') return 'completed'
+  if (ns === 'paused') return 'paused'
+  if (ns === 'deleted') return 'deleted'
+  if (ns === 'failed') return ''
+  if (ACTIVE_STATES.includes(ns)) return 'downloading'
+  return ''
+}
+
+/** 拉一次下载台账，把当前番号 / key 对应任务的真实状态同步到详情页。 */
+async function refreshDlTask() {
+  const num = String(number.value || props.number || '').trim()
+  if (!num) return
+  const seq = ++dlReqSeq
+  try {
+    const d = await api.downloads(200)
+    if (seq !== dlReqSeq) return
+    const list = d?.downloads || d?.items || []
+    const want = num.toUpperCase()
+    const isLive = (x) => {
+      const ns = normalizeState(x)
+      return ACTIVE_STATES.includes(ns) || ns === 'failed'
+    }
+    const mine = list.filter(
+      (x) => String(x?.number || '').trim().toUpperCase() === want,
+    )
+    let it = null
+    if (activeKey.value) {
+      it = list.find((x) => String(x?.key || '') === activeKey.value) || null
+      // 跟踪中的任务已结束 / 台账里查不到时，若同番号又有新的活跃任务则切过去
+      if (it && !isLive(it)) {
+        const live = mine.find(isLive)
+        if (live) it = live
+      }
+    }
+    if (!it) {
+      it = mine.find(isLive) || mine[0] || null
+    }
+    if (it) {
+      dlMiss = 0
+      if (it.key) activeKey.value = String(it.key)
+      dlTask.value = it
+      const ns = normalizeState(it)
+      if (detail.value) detail.value.dl_state = taskDlState(ns)
+      if (dlLastState && dlLastState !== ns) {
+        if (ns === 'completed') toast(`${num} 下载完成`, 'ok')
+        else if (ns === 'failed') toast(`${num} 下载失败`, 'err', 4000)
+      }
+      dlLastState = ns
+      if (ACTIVE_STATES.includes(ns)) startDlPoll()
+      else stopDlPoll()
+    } else if (activeKey.value) {
+      // 台账连续两次查不到这条：任务已被外部清掉，停止跟踪并恢复主按钮
+      dlMiss += 1
+      if (dlMiss >= 2) {
+        activeKey.value = ''
+        dlTask.value = null
+        dlLastState = ''
+        dlMiss = 0
+        if (detail.value && detail.value.dl_state === 'downloading') detail.value.dl_state = ''
+        stopDlPoll()
+      }
+    } else {
+      dlTask.value = null
+      stopDlPoll()
+    }
+  } catch {
+    // 轮询失败静默，下一轮再试
+  }
+}
+
+function onDlVisibility() {
+  if (!props.modelValue) return
+  if (document.hidden) {
+    stopDlPoll()
+    return
+  }
+  if (dlTask.value && ACTIVE_STATES.includes(normalizeState(dlTask.value))) {
+    void refreshDlTask()
+    startDlPoll()
+  }
+}
+
+onMounted(() => document.addEventListener('visibilitychange', onDlVisibility))
+onUnmounted(() => {
+  stopDlPoll()
+  dlReqSeq++
+  clearRetryCooldown()
+  document.removeEventListener('visibilitychange', onDlVisibility)
+})
+
+async function pauseDl() {
+  const key = activeKey.value
+  const it = dlTask.value
+  if (!key || !it || dlActionBusy.value) return
+  dlActionBusy.value = 'pause'
+  try {
+    const d = await api.downloadsPause(key)
+    dlTask.value = { ...it, state: 'paused', dl_speed: 0 }
+    dlLastState = 'paused'
+    toast(d?.message || '已暂停', 'ok')
+    await refreshDlTask()
+  } catch (e) {
+    toast(e.message || '暂停失败', 'err')
+  } finally {
+    dlActionBusy.value = ''
+  }
+}
+
+async function resumeDl() {
+  const key = activeKey.value
+  const it = dlTask.value
+  if (!key || !it || dlActionBusy.value) return
+  dlActionBusy.value = 'resume'
+  try {
+    const d = await api.downloadsResume(key)
+    dlTask.value = { ...it, state: 'downloading', dl_speed: 0 }
+    dlLastState = 'downloading'
+    toast(d?.message || '已开始', 'ok')
+    await refreshDlTask()
+    startDlPoll()
+  } catch (e) {
+    toast(e.message || '继续失败', 'err')
+  } finally {
+    dlActionBusy.value = ''
+  }
+}
+
+async function retryDl() {
+  const key = activeKey.value
+  const it = dlTask.value
+  if (!key || !it || dlActionBusy.value) return
+  dlActionBusy.value = 'retry'
+  try {
+    const d = await api.downloadsRetry(key)
+    dlTask.value = { ...it, state: 'queued', dl_speed: 0 }
+    dlLastState = 'queued'
+    toast(d?.message || '已重新加入队列', 'ok')
+    await refreshDlTask()
+    startDlPoll()
+  } catch (e) {
+    toast(e.message || '重试失败', 'err')
+  } finally {
+    dlActionBusy.value = ''
+  }
+}
+
+function cancelDl() {
+  if (!activeKey.value || dlActionBusy.value) return
+  cancelDeleteFiles.value = false
+  cancelOpen.value = true
+}
+
+async function doCancelDl() {
+  const key = activeKey.value
+  if (!key || dlActionBusy.value) return
+  dlActionBusy.value = 'remove'
+  try {
+    const d = await api.downloadsRemove(key, cancelDeleteFiles.value)
+    toast(d?.message || '已取消下载', 'ok')
+    cancelOpen.value = false
+    activeKey.value = ''
+    dlTask.value = null
+    dlMiss = 0
+    dlLastState = ''
+    if (detail.value) detail.value.dl_state = ''
+    stopDlPoll()
+    bumpDlRevision()
+  } catch (e) {
+    toast(e.message || '取消失败', 'err')
+  } finally {
+    dlActionBusy.value = ''
+  }
 }
 
 /** 一键最优下载：搜 PT 站 → 选最优 → 推下载器 */
 async function acquire() {
   const num = number.value
-  if (!num) return
+  if (!num || acquiring.value) return
 
   acquiring.value = true
   try {
     const r = await api.acquire(num)
+    bumpDlRevision()
     toast(`已推送：${r.picked?.site_name || '下载器'}`, 'ok')
     emit('download', r)
-    // 推完立刻切成「下载中/已提交」，不然用户会连点
+    // 推完立刻用返回的 key 跟踪真实任务；/downloads 回来前先占位显示「推送中」
+    activeKey.value = r?.key ? String(r.key) : ''
+    dlTask.value = {
+      key: activeKey.value,
+      number: num,
+      state: 'pushing',
+      progress: 0,
+      last_progress: 0,
+      size: Number(r?.picked?.size) || 0,
+      downloader: r?.picked?.site_name || '',
+      dl_speed: 0,
+    }
+    dlMiss = 0
+    dlLastState = 'pushing'
     if (detail.value) detail.value.dl_state = 'downloading'
+    await refreshDlTask()
+    startDlPoll()
   } catch (e) {
     toast(e.message, 'err', 4000)
   } finally {
@@ -851,6 +1318,7 @@ async function toggleSub() {
         detail.value.subscribed = false
         detail.value.sub_id = ''
       }
+      void ensureSubBadges(true)
       toast(`已取消订阅 ${num}`, 'ok')
     } else {
       const r = await api.addSub(num)
@@ -859,6 +1327,7 @@ async function toggleSub() {
         detail.value.subscribed = true
         detail.value.sub_id = sub.id || ''
       }
+      void ensureSubBadges(true)
       toast(`已订阅 ${num}，正在拉取种子…`, 'ok')
 
       if (sub.id) {
@@ -898,6 +1367,7 @@ async function pushMagnet(m, i) {
       number: number.value,
       size_mb: m.size_mb || 0,
     })
+    bumpDlRevision()
     toast('已推送到下载器', 'ok')
   } catch (e) {
     toast(e.message, 'err')
@@ -943,7 +1413,15 @@ function actorAvatar(a) {
   >
     <template #head>
       <div class="d-head">
-        <span class="d-num">{{ number }}</span>
+        <button
+          v-if="codePrefix"
+          class="d-num d-num-btn"
+          type="button"
+          :title="'查看 ' + codePrefix + ' 前缀的全部影片'"
+          :aria-label="'查看 ' + codePrefix + ' 前缀的全部影片'"
+          @click="openEntity('code', codePrefix)"
+        >{{ number }}</button>
+        <span v-else class="d-num">{{ number }}</span>
         <span class="d-lib-state" :class="{ 'is-in': libStatus?.in_library }">
           {{ libStateLabel }}
         </span>
@@ -1017,18 +1495,18 @@ function actorAvatar(a) {
           <!-- 译文直接替换原标题，保持同一行同一格式；悬停可看原文 -->
           <h2
             class="d-title clamp-3"
-            :title="zhText ? sourceTitle : ''"
+            :title="zhText ? rawSourceTitle : ''"
           >
             {{ displayTitle }}
-            <span v-if="zhBusy" class="d-title-mark" aria-label="自动翻译中"></span>
+            <span v-if="zhBusy" class="spinner spinner-sm d-title-mark" aria-label="自动翻译中"></span>
             <button
               v-else-if="formattedZh"
               class="d-title-retry"
               type="button"
               title="重新翻译标题"
               aria-label="重新翻译标题"
-              :disabled="zhBusy"
-              @click.stop="doTranslate(true)"
+              :disabled="zhBusy || retryCooling"
+              @click.stop="onRetryClick"
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path d="M20 11a8 8 0 1 0-2.3 5.7" stroke-linecap="round" />
@@ -1040,9 +1518,9 @@ function actorAvatar(a) {
           <!-- 翻译关闭时的手动入口 -->
           <button
             v-if="canTranslate && translateCfg?.enabled === false && !formattedZh"
-            class="d-zh-btn"
+            class="btn btn-ghost btn-sm d-zh-btn"
             :disabled="zhBusy"
-            @click="doTranslate(false)"
+            @click="doTranslate(false, true)"
           >
             {{ zhBusy ? '翻译中…' : '译成中文' }}
           </button>
@@ -1095,14 +1573,39 @@ function actorAvatar(a) {
             </li>
           </ul>
 
-          <dl v-if="detail.studio || detail.series" class="d-facts">
+          <dl v-if="detail.studio || detail.series || detail.director" class="d-facts">
             <div v-if="detail.studio" class="d-fact">
               <dt>片商</dt>
-              <dd>{{ detail.studio }}</dd>
+              <dd>
+                <button
+                  type="button"
+                  class="d-fact-link"
+                  :title="'查看片商 ' + detail.studio + ' 的全部影片'"
+                  @click="openEntity('maker', detail.studio)"
+                >{{ detail.studio }}</button>
+              </dd>
             </div>
             <div v-if="detail.series" class="d-fact">
               <dt>系列</dt>
-              <dd>{{ detail.series }}</dd>
+              <dd>
+                <button
+                  type="button"
+                  class="d-fact-link"
+                  :title="'查看系列 ' + detail.series + ' 的全部影片'"
+                  @click="openEntity('series', detail.series)"
+                >{{ detail.series }}</button>
+              </dd>
+            </div>
+            <div v-if="detail.director" class="d-fact">
+              <dt>导演</dt>
+              <dd>
+                <button
+                  type="button"
+                  class="d-fact-link"
+                  :title="'查看导演 ' + detail.director + ' 的全部影片'"
+                  @click="openEntity('director', detail.director)"
+                >{{ detail.director }}</button>
+              </dd>
             </div>
           </dl>
 
@@ -1127,7 +1630,104 @@ function actorAvatar(a) {
               <span>{{ subBusy ? '处理中…' : subscribed ? '已订阅' : '订阅' }}</span>
             </button>
 
+            <!-- 已推送：与订阅按钮同高的一行进度条 + 暂停/继续/取消 -->
+            <div
+              v-if="showDlProgress"
+              class="d-prog"
+              :class="'is-' + dlNs"
+              role="group"
+              :aria-label="'下载任务：' + dlStatusText"
+              :title="
+                [dlStatusText, dlTask?.size ? fmtSize(dlTask.size) : '', dlNs !== 'paused' && dlNs !== 'failed' ? '↓ ' + dlSpeedText : '', dlTask?.downloader || '']
+                  .filter(Boolean)
+                  .join(' · ')
+              "
+            >
+              <span class="d-prog-state">{{ dlStatusText }}</span>
+              <div
+                class="d-prog-track"
+                role="progressbar"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                :aria-valuenow="dlPct"
+                :aria-label="'下载进度 ' + dlPct + '%'"
+              >
+                <span
+                  class="d-prog-fill"
+                  :style="{ width: (dlNs === 'failed' ? 100 : dlPct) + '%' }"
+                ></span>
+              </div>
+              <span class="d-prog-pct">{{ dlNs === 'failed' ? '失败' : dlPct + '%' }}</span>
+              <span class="d-prog-meta">
+                <span v-if="dlTask?.size" class="mono">{{ fmtSize(dlTask.size) }}</span>
+                <span v-if="dlNs !== 'paused' && dlNs !== 'failed'" class="mono">
+                  ↓ {{ dlSpeedText }}
+                </span>
+                <span v-if="dlTask?.downloader" class="d-prog-src">{{ dlTask.downloader }}</span>
+              </span>
+              <span class="d-prog-acts">
+                <button
+                  v-if="canPauseTask(dlTask)"
+                  class="btn btn-sm d-prog-btn"
+                  type="button"
+                  :disabled="!!dlActionBusy"
+                  title="暂停下载"
+                  aria-label="暂停下载"
+                  @click="pauseDl"
+                >
+                  <span v-if="dlActionBusy === 'pause'" class="spinner spinner-sm" />
+                  <svg v-else viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <rect x="7" y="5" width="3.5" height="14" rx="1" />
+                    <rect x="13.5" y="5" width="3.5" height="14" rx="1" />
+                  </svg>
+                </button>
+                <button
+                  v-if="canResumeTask(dlTask)"
+                  class="btn btn-primary btn-sm d-prog-btn"
+                  type="button"
+                  :disabled="!!dlActionBusy"
+                  title="继续下载"
+                  aria-label="继续下载"
+                  @click="resumeDl"
+                >
+                  <span v-if="dlActionBusy === 'resume'" class="spinner spinner-sm" />
+                  <svg v-else viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M8 5.5l10 6.5-10 6.5z" />
+                  </svg>
+                </button>
+                <button
+                  v-if="dlNs === 'failed'"
+                  class="btn btn-primary btn-sm d-prog-btn"
+                  type="button"
+                  :disabled="!!dlActionBusy"
+                  title="重新推送下载"
+                  aria-label="重试下载"
+                  @click="retryDl"
+                >
+                  <span v-if="dlActionBusy === 'retry'" class="spinner spinner-sm" />
+                  <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M20 11a8 8 0 1 0-2.3 5.7" stroke-linecap="round" />
+                    <path d="M20 5v6h-6" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </button>
+                <button
+                  class="btn btn-sm btn-ghost d-prog-btn"
+                  type="button"
+                  :disabled="!!dlActionBusy"
+                  title="取消下载任务"
+                  aria-label="取消下载任务"
+                  @click="cancelDl"
+                >
+                  <span v-if="dlActionBusy === 'remove'" class="spinner spinner-sm" />
+                  <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M6 6l12 12M18 6L6 18" stroke-linecap="round" />
+                  </svg>
+                </button>
+              </span>
+            </div>
+
             <button
+              v-else-if="showAcquire"
               class="btn btn-primary d-acquire"
               :class="'tone-' + (dlMeta.tone || 'idle')"
               :disabled="acquiring || !dlMeta.canDownload"
@@ -1149,7 +1749,7 @@ function actorAvatar(a) {
       <!-- 剧照 -->
       <section v-if="previews.length" class="d-section">
         <header class="d-sec-head">
-          <h3 class="d-sec-title">剧照</h3>
+          <h3 class="sec-title d-sec-title">剧照</h3>
           <span class="d-sec-count">{{ previews.length }}</span>
           <button
             v-if="previews.length > 4"
@@ -1179,10 +1779,92 @@ function actorAvatar(a) {
         </div>
       </section>
 
+      <!-- 影片评论：默认折叠不请求，点开才加载；纯文本渲染 -->
+      <!-- 素材（CLI assets list，只读 URL 清单） -->
+      <section v-if="detail?.number" class="d-section">
+        <header class="d-sec-head">
+          <button class="d-assets-toggle" type="button" :aria-expanded="assetsOpen" @click="toggleAssets">
+            <h3 class="sec-title d-sec-title">素材 {{ assetsOpen ? '▾' : '▸' }}</h3>
+          </button>
+        </header>
+        <div v-if="assetsOpen" class="d-assets-box">
+          <div v-if="assetsLoading" class="d-hint">读取素材…</div>
+          <div v-else-if="assetsErr" class="d-hint">{{ assetsErr }}</div>
+          <template v-else>
+            <a
+              v-for="(a, i) in assetsItems"
+              :key="'asset-' + i"
+              class="d-asset-link"
+              :href="a.url"
+              target="_blank"
+              rel="noopener noreferrer"
+            >{{ a.url }}</a>
+          </template>
+        </div>
+      </section>
+      <section class="d-section">
+        <header class="d-sec-head">
+          <h3 class="sec-title d-sec-title">影片评论</h3>
+          <span v-if="commentsLoaded && !commentsError" class="d-sec-count">{{ comments.length }}</span>
+          <button
+            class="d-sec-more"
+            type="button"
+            :aria-expanded="commentsOpen"
+            @click="toggleComments"
+          >
+            {{ commentsOpen ? '收起' : '查看评论' }}
+          </button>
+        </header>
+        <template v-if="commentsOpen">
+          <div v-if="commentsLoading" class="d-note d-note--inline">
+            <span class="spinner spinner-sm" aria-hidden="true"></span>
+            <span>正在读取评论…</span>
+          </div>
+          <div v-else-if="commentsError" class="d-longerr">
+            <p>{{ commentsError }}</p>
+            <button class="btn btn-sm btn-ghost" type="button" @click="loadComments(commentsPage)">
+              重试
+            </button>
+          </div>
+          <template v-else>
+            <p v-if="!comments.length" class="d-note">暂无评论</p>
+            <ul v-else class="d-comment-list">
+              <li v-for="(c, i) in comments" :key="i" class="d-comment">
+                <div class="d-comment-head">
+                  <span v-if="commentAuthor(c)" class="d-comment-author">{{ commentAuthor(c) }}</span>
+                  <span v-if="commentScore(c)" class="d-comment-score">{{ commentScore(c) }}</span>
+                  <span v-if="commentTime(c)" class="d-comment-time">{{ commentTime(c) }}</span>
+                </div>
+                <p class="d-comment-text">{{ commentText(c) }}</p>
+              </li>
+            </ul>
+            <div v-if="commentsPage > 1 || commentsHasMore" class="d-comment-pager">
+              <button
+                class="btn btn-sm btn-ghost"
+                type="button"
+                :disabled="commentsPage <= 1 || commentsLoading"
+                @click="commentsPrev"
+              >
+                上一页
+              </button>
+              <span class="d-comment-page">第 {{ commentsPage }} 页</span>
+              <button
+                class="btn btn-sm btn-ghost"
+                type="button"
+                :disabled="!commentsHasMore || commentsLoading"
+                @click="commentsNext"
+              >
+                下一页
+              </button>
+            </div>
+          </template>
+        </template>
+      </section>
+
       <!-- 剧情长图：默认折叠，点击展开 -->
       <section v-if="longSrc || longLoading || longError" class="d-section">
         <header class="d-sec-head">
-          <h3 class="d-sec-title">剧情长图</h3>
+          <h3 class="sec-title d-sec-title">剧情长图</h3>
           <button v-if="longSrc" class="d-sec-more" @click="onLongClick">
             {{ longExpanded ? '看大图' : '展开' }}
           </button>
@@ -1216,14 +1898,14 @@ function actorAvatar(a) {
       <!-- 下载链接：PT 种子在前，BT 源其次，磁力最后 -->
       <section class="d-section">
         <header class="d-sec-head">
-          <h3 class="d-sec-title">下载链接</h3>
+          <h3 class="sec-title d-sec-title">下载链接</h3>
           <span class="d-sec-count">{{ ptTorrents.length + magnets.length + btTorrents.length }}</span>
         </header>
 
         <!-- 已有链接：PT 搜索中只在列表顶部加行内提示，不替换已有列表 -->
         <div v-if="hasLinks" class="d-magnets">
           <p v-if="ptLoading && !ptTorrents.length" class="d-note d-note--inline">
-            <span class="d-bt-spin d-pt-spin" />正在搜索 PT 站点…
+            <span class="spinner spinner-sm" />正在搜索 PT 站点…
           </p>
 
           <!-- ① PT 站种子 -->
@@ -1273,7 +1955,7 @@ function actorAvatar(a) {
 
           <!-- ③ 外部 BT 源 -->
           <p v-if="btLoading" class="d-note d-note--inline">
-            <span class="d-bt-spin" />BT 源搜索中…
+            <span class="spinner spinner-sm" />BT 源搜索中…
           </p>
           <p v-else-if="btError" class="d-note d-note--inline">{{ btError }}</p>
           <header v-else-if="btTorrents.length" class="d-bt-head">
@@ -1366,7 +2048,7 @@ function actorAvatar(a) {
         <!-- 一个链接都没有：检索中显示进度，都搜完仍为空给「重新搜索」 -->
         <template v-else>
           <p v-if="linksLoading" class="d-note d-note--inline">
-            <span class="d-bt-spin" />正在搜索下载资源…
+            <span class="spinner spinner-sm" />正在搜索下载资源…
           </p>
           <div v-else class="d-links-empty">
             <p class="d-note">暂无下载链接。PT 站和 BT 源都没搜到，可以重新搜索试试。</p>
@@ -1381,6 +2063,46 @@ function actorAvatar(a) {
 
   <!-- 图片灯箱：封面 + 全部剧照，支持缩放/平移/切换 -->
   <Lightbox v-model="lbOpen" :images="lbList" :start="lbStart" />
+
+  <ConfirmDialog
+    v-model="cancelOpen"
+    title="取消下载"
+    :message="`确定取消 ${number} 这个下载任务？`"
+    :detail="
+      cancelDeleteFiles
+        ? '会删除下载目录的文件 + 归档目录的整个文件夹（含 NFO、封面、演员头像），不可恢复'
+        : '只从下载器移除任务，已下载的文件会保留（下载目录和归档目录都不动）。想彻底删除请勾选下面的选项'
+    "
+    confirm-text="取消任务"
+    cancel-text="继续下载"
+    danger
+    :loading="dlActionBusy === 'remove'"
+    @confirm="doCancelDl"
+  >
+    <label class="opt-row">
+      <input v-model="cancelDeleteFiles" type="checkbox" />
+      <span>同时删除文件</span>
+    </label>
+  </ConfirmDialog>
+
+  <!-- 分类实体抽屉：番号前缀 / 系列 / 片商 / 导演 -->
+  <JavdbEntitySheet
+    v-model="entityOpen"
+    :kind="entityKind"
+    :ref-name="entityRef"
+    @open="openNestedMovie"
+  />
+
+  <!-- 实体结果里点影片：叠一层详情，关闭后回到实体列表 -->
+  <DetailSheet
+    v-if="nestedOpen"
+    v-model="nestedOpen"
+    :number="String(nestedMovie?.number || '')"
+    :mid="String(nestedMovie?.id || nestedMovie?.movie_id || '')"
+    :seed="nestedMovie"
+    @open-actor="emit('openActor', $event)"
+    @open-tag="emit('openTag', $event)"
+  />
 </template>
 
 <style scoped>
@@ -1398,6 +2120,19 @@ function actorAvatar(a) {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
   white-space: nowrap;
+}
+.d-num-btn {
+  position: relative;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.d-num-btn:active {
+  opacity: 0.7;
 }
 
 /* ---------- 放映厅 Hero（2026-12-17 全新设计）---------- */
@@ -1460,7 +2195,7 @@ function actorAvatar(a) {
     color-mix(in srgb, var(--bg-1) 38%, transparent) 100%
   );
 }
-/* 前景大海报：悬浮卡，阴影托起 */
+/* 前景大海报：卡片无投影，靠发丝边与底色分层 */
 .d-cover {
   width: min(250px, 34vw);
   flex-shrink: 0;
@@ -1471,7 +2206,6 @@ function actorAvatar(a) {
   border-radius: var(--r-m);
   overflow: hidden;
   background: var(--bg-2);
-  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.42);
   cursor: zoom-in;
   transition: transform var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
@@ -1513,19 +2247,11 @@ function actorAvatar(a) {
 /* ---------- 标题行内的译文标识：不另起一行 ---------- */
 .d-title-mark {
   display: inline-block;
-  width: 12px;
-  height: 12px;
   margin-left: 8px;
-  border: 2px solid var(--bd-2);
-  border-top-color: var(--ac);
-  border-radius: 50%;
   vertical-align: middle;
-  animation: d-title-spin 0.8s linear infinite;
-}
-@keyframes d-title-spin {
-  to { transform: rotate(360deg); }
 }
 .d-title-retry {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1541,7 +2267,8 @@ function actorAvatar(a) {
   color: var(--tx-4);
   vertical-align: middle;
   cursor: pointer;
-  transition: background var(--t-fast), color var(--t-fast), transform var(--t-fast);
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+    transform var(--t-fast) var(--ease);
 }
 .d-title-retry svg {
   width: 14px;
@@ -1563,16 +2290,6 @@ function actorAvatar(a) {
 
 .d-zh-btn {
   align-self: flex-start;
-  min-height: 30px;
-  padding: 0 12px;
-  border: 1px solid var(--bd-2);
-  border-radius: var(--r-s);
-  background: transparent;
-  font-size: var(--fs-caption1);
-  color: var(--verd);
-}
-.d-zh-btn:disabled {
-  opacity: 0.5;
 }
 
 .d-badges {
@@ -1618,9 +2335,13 @@ function actorAvatar(a) {
 
 /* 题材标签可点：沿用标签外观，悬停/键盘聚焦反馈，按下轻微回弹 */
 .d-tag-link {
+  position: relative;
   font: inherit;
   cursor: pointer;
   transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.d-tag-link::before {
+  transition: background var(--t-fast) var(--ease);
 }
 .d-tag-link:hover,
 .d-tag-link:focus-visible {
@@ -1659,6 +2380,7 @@ function actorAvatar(a) {
   margin: 0;
 }
 .d-actor {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1736,6 +2458,29 @@ function actorAvatar(a) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.d-fact-link {
+  position: relative;
+  max-width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  color: var(--tx-2);
+  font: inherit;
+  line-height: inherit;
+  text-align: left;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+  vertical-align: bottom;
+}
+.d-fact-link:active {
+  color: var(--tx-1);
+}
 
 /* ---------- 区块 ---------- */
 .d-section {
@@ -1749,8 +2494,10 @@ function actorAvatar(a) {
   gap: 8px;
 }
 .d-sec-title {
-  font-size: var(--fs-subhead);
-  font-weight: 600;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0 2px;
   color: var(--tx-1);
 }
 .d-sec-count {
@@ -1759,10 +2506,15 @@ function actorAvatar(a) {
   color: var(--tx-4);
 }
 .d-sec-more {
+  position: relative;
   margin-left: auto;
   min-height: 26px;
   font-size: var(--fs-caption1);
-  color: var(--verd);
+  color: var(--tx-2);
+  transition: color var(--t-fast) var(--ease);
+}
+.d-sec-more:hover {
+  color: var(--tx-1);
 }
 
 /* ---------- 剧照 ---------- */
@@ -1804,6 +2556,8 @@ function actorAvatar(a) {
   overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
 }
 .d-tags::-webkit-scrollbar {
   display: none;
@@ -1822,7 +2576,7 @@ function actorAvatar(a) {
   font-size: var(--fs-caption2);
   line-height: 1;
   border: 0;
-  border-radius: var(--r-full);
+  border-radius: var(--r-s);
   color: var(--tx-2);
   background: color-mix(in srgb, var(--tx-1) 8%, transparent);
   white-space: nowrap;
@@ -1918,6 +2672,63 @@ function actorAvatar(a) {
   color: var(--tx-2);
 }
 
+/* ---------- 影片评论 ---------- */
+.d-comment-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.d-comment {
+  padding: 10px 12px;
+  background: var(--bg-2);
+  border: 1px solid var(--bd);
+  border-radius: var(--r-s);
+}
+.d-comment-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.d-comment-author {
+  font-size: var(--fs-caption1);
+  font-weight: 600;
+  color: var(--tx-2);
+}
+.d-comment-score {
+  font-family: var(--font-code);
+  font-size: var(--fs-caption2);
+  color: var(--tx-3);
+}
+.d-comment-time {
+  margin-left: auto;
+  font-size: var(--fs-caption2);
+  color: var(--tx-4);
+}
+.d-comment-text {
+  margin: 0;
+  font-size: var(--fs-caption1);
+  color: var(--tx-2);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.d-comment-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding-top: 4px;
+}
+.d-comment-page {
+  font-family: var(--font-code);
+  font-size: var(--fs-caption1);
+  color: var(--tx-3);
+}
+
 /* ---------- 说明行 ---------- */
 .d-note {
   padding: 10px 0;
@@ -1937,10 +2748,6 @@ function actorAvatar(a) {
   align-items: flex-start;
   gap: 8px;
 }
-.d-pt-spin {
-  border-top-color: var(--verd);
-}
-
 /* ---------- 种子行 ---------- */
 .d-magnets {
   display: flex;
@@ -2000,21 +2807,6 @@ function actorAvatar(a) {
   padding: 8px 0 2px;
   font-size: var(--fs-caption1);
 }
-.d-bt-spin {
-  width: 12px;
-  height: 12px;
-  border: 2px solid var(--bd);
-  border-top-color: var(--purple);
-  border-radius: 50%;
-  animation: d-bt-rot 0.7s linear infinite;
-  flex-shrink: 0;
-}
-@keyframes d-bt-rot {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 /* 窄屏：种子标签多时按钮整行落到下方 */
 @media (max-width: 400px) {
   .d-mag {
@@ -2064,6 +2856,8 @@ function actorAvatar(a) {
 .d-mini-icon {
   min-width: 28px;
   width: 28px;
+  height: 28px;
+  min-height: 28px;
   padding: 0;
   display: inline-flex;
   align-items: center;
@@ -2076,7 +2870,12 @@ function actorAvatar(a) {
 }
 /* 触屏命中区仍达标 */
 @media (pointer: coarse) {
-  .d-mini-icon { min-width: var(--touch-min); width: var(--touch-min); }
+  .d-mini-icon {
+    min-width: var(--touch-min);
+    width: var(--touch-min);
+    height: var(--touch-min);
+    min-height: var(--touch-min);
+  }
 }
 /*
  * 已订阅：描边 + 金边（视觉上「已完成」），但**仍然可点** ——
@@ -2135,6 +2934,165 @@ function actorAvatar(a) {
   opacity: 0.55;
 }
 
+/* ---------- 下载进度条：一键推送后替换主按钮位置 ----------
+ * 视觉语言对齐订阅按钮 .d-sub：透明底 + 发丝描边 + --r-m 圆角；
+ * 单行 44px（--touch-min），与订阅按钮并排平齐。
+ */
+.d-prog {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  height: var(--touch-min);
+  min-height: var(--touch-min);
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--bd-2);
+  border-radius: var(--r-m);
+  background: transparent;
+}
+.d-prog-state {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--fs-caption1);
+  font-weight: 600;
+  color: var(--tx-1);
+  white-space: nowrap;
+}
+.d-prog-state::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--verd);
+  flex: none;
+}
+.d-prog.is-paused .d-prog-state::before {
+  background: var(--warn);
+}
+.d-prog.is-failed .d-prog-state::before {
+  background: var(--err);
+}
+.d-prog-pct {
+  flex: none;
+  font-family: var(--font-code);
+  font-size: var(--fs-caption1);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: var(--verd);
+  white-space: nowrap;
+}
+.d-prog.is-paused .d-prog-pct {
+  color: var(--warn);
+}
+.d-prog.is-failed .d-prog-pct {
+  color: var(--err);
+}
+.d-prog-track {
+  flex: 1 1 auto;
+  display: block;
+  min-width: 28px;
+  height: var(--bar-h-lg);
+  border-radius: var(--r-m);
+  background: var(--bd);
+  overflow: hidden;
+}
+.d-prog-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--verd);
+  transition: width var(--t-mid) var(--ease-out);
+}
+.d-prog.is-paused .d-prog-fill {
+  background: repeating-linear-gradient(
+    45deg,
+    color-mix(in srgb, var(--warn) 65%, transparent) 0 6px,
+    color-mix(in srgb, var(--warn) 32%, transparent) 6px 12px
+  );
+}
+.d-prog.is-failed .d-prog-fill {
+  background: var(--err);
+}
+.d-prog-meta {
+  flex: 0 1 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--fs-caption2);
+  color: var(--tx-3);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.d-prog-meta .mono {
+  flex: none;
+}
+.d-prog-src {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 5px;
+  border-radius: var(--r-s);
+  background: var(--bd);
+}
+.d-prog-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+/* 与订阅按钮同一胶囊语言：透明底 / 发丝描边 / --r-m 圆角；
+   主操作（继续、重试）用纸白底墨字主按钮体系，金色只留给选中与强调。
+   单行内只留 28px 纯图标按钮，文字进 title / aria-label。 */
+.d-prog .d-prog-btn {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  gap: 0;
+  font-size: var(--fs-caption1);
+  border-radius: var(--r-m);
+  background: transparent;
+  color: var(--tx-2);
+  border: 1px solid var(--bd-2);
+}
+.d-prog .d-prog-btn.btn-primary {
+  background: var(--paper);
+  color: var(--ink);
+  border-color: var(--paper);
+}
+.d-prog-btn svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+  flex: none;
+}
+/* 窄屏：体积/速度/来源收进容器 title，不再占用一行宽度 */
+@media (max-width: 559px) {
+  .d-prog-meta {
+    display: none;
+  }
+}
+@media (max-width: 400px) {
+  .d-prog {
+    gap: 5px;
+    padding: 0 6px 0 8px;
+  }
+  .d-prog-state {
+    font-size: var(--fs-caption2);
+    gap: 4px;
+  }
+}
+
 /* ---------- 手机：Hero 纵排，背景仍融进页面 ---------- */
 @media (max-width: 559px) {
   .d-wrap {
@@ -2159,6 +3117,82 @@ function actorAvatar(a) {
   .d-hero-bg img {
     filter: blur(26px) saturate(0.85);
   }
+}
+
+
+.opt-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 10px;
+  font-size: var(--fs-caption1);
+  color: var(--tx-2);
+  cursor: pointer;
+}
+
+/* 触屏命中区 44px：视觉尺寸保持紧凑，用伪元素扩展点按范围 */
+@media (pointer: coarse) {
+  .d-title-retry::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: var(--touch-min);
+    height: var(--touch-min);
+    transform: translate(-50%, -50%);
+  }
+  .d-sec-more::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 100%;
+    min-width: var(--touch-min);
+    height: var(--touch-min);
+    transform: translate(-50%, -50%);
+  }
+  .d-tags {
+    padding-block: 8px;
+    margin-block: -8px;
+  }
+  .d-tag-link::after {
+    content: '';
+    position: absolute;
+    left: -2px;
+    right: -2px;
+    top: 50%;
+    height: var(--touch-min);
+    transform: translateY(-50%);
+  }
+  .d-actor::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: var(--touch-min);
+    transform: translateY(-50%);
+  }
+  .d-prog .d-prog-btn::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: var(--touch-min);
+    height: var(--touch-min);
+    transform: translate(-50%, -50%);
+  }
+}
+
+.d-assets-toggle {
+  display: flex; align-items: center; width: 100%;
+  padding: 0; border: none; background: transparent;
+  cursor: pointer; text-align: left;
+}
+.d-assets-box { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.d-asset-link {
+  font-size: var(--fs-caption1); color: var(--tx-2);
+  word-break: break-all; text-decoration: none;
 }
 
 </style>

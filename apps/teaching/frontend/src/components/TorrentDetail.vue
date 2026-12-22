@@ -207,7 +207,7 @@ function doDownload() {
 
       <!-- 推荐理由 -->
       <div v-if="reasons.length" class="td-reasons">
-        <div class="td-r-title">为什么推荐</div>
+        <div class="sec-title td-r-title">为什么推荐</div>
         <div class="td-r-list">
           <span v-for="(r, i) in reasons" :key="i" class="td-r">{{ r }}</span>
         </div>
@@ -237,7 +237,7 @@ function doDownload() {
       </div>
     </div>
 
-    <div v-else class="td-empty">没有种子数据</div>
+    <div v-else class="empty empty-compact"><p class="empty-desc">没有种子数据</p></div>
   </Sheet>
 </template>
 
@@ -359,11 +359,6 @@ function doDownload() {
 .td-reasons {
   margin-top: 16px;
 }
-.td-r-title {
-  font-size: var(--fs-caption1);
-  color: var(--tx-4);
-  margin-bottom: 6px;
-}
 .td-r-list {
   display: flex;
   flex-wrap: wrap;
@@ -400,13 +395,6 @@ function doDownload() {
   height: 16px;
   display: block;
   flex: none;
-}
-
-.td-empty {
-  text-align: center;
-  padding: 40px 16px;
-  color: var(--tx-3);
-  font-size: var(--fs-footnote);
 }
 
 @media (max-width: 360px) {

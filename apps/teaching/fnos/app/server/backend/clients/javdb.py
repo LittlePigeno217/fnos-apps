@@ -31,6 +31,109 @@ TTL_DETAIL = 3600       # 详情 1 小时
 TTL_SEARCH = 300        # 搜索 5 分钟
 TTL_TAGS = 1800         # 类别标签清单 30 分钟
 TTL_TAG_SEARCH = 300    # 按标签搜影片 5 分钟
+TTL_COMMENTS = 300      # 影片评论 5 分钟
+TTL_ENTITY = 600        # 番号前缀/系列/片商/导演影片列表 10 分钟
+TTL_COLLECTIONS = 1800  # 实体索引（collections）30 分钟
+TTL_PERSONAL = 300      # 个人片单（想看/看过/最近/清单）5 分钟
+TTL_ASSETS = 1800       # 影片素材清单 30 分钟
+TTL_MODEL = 1800        # OCR 模型清单 30 分钟
+TTL_UPDATE = 600        # CLI 更新检查 10 分钟
+
+ENTITY_KINDS = ("code", "series", "maker", "director", "list")
+COLLECTION_KINDS = ("actors", "series", "codes", "makers", "directors")
+PERSONAL_KINDS = ("want", "watched", "recent")
+LIST_SORTS = ("created", "name", "movies_count", "views_count", "updated", "default")
+ASSET_TYPES = ("", "image", "video")
+MODEL_REF_RE = re.compile(r"^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+$")
+
+# 搜索筛选合法取值（以 javdb-cli v0.9.1 `search --help` 实测为准）
+SEARCH_TYPES = ("movie", "code", "series", "actor", "maker", "director", "list")
+SEARCH_ZONES = ("censored", "uncensored", "western", "fc2", "all")
+SEARCH_SORTS = ("relevance", "release", "score", "update", "hit")
+SEARCH_MIN_SIZE_RE = re.compile(r"^\d+(?:\.\d+)?(?:[kmgt]?b)?$", re.IGNORECASE)
+
+# 分类 browse 筛选合法取值（以 javdb-cli v0.9.1 `browse --help` 实测为准）
+BROWSE_SORTS = ("hit", "release", "score", "update", "want_watch_count", "watched_count")
+BROWSE_MAINS = ("p", "m", "c", "s", "i", "v")
+BROWSE_ORDERS = ("asc", "desc")
+BROWSE_TAG_MAX_LEN = 64
+BROWSE_YEAR_RE = re.compile(r"^\d{4}$")
+
+
+def _norm_multi_values(value: Any, *, lower: bool = False) -> List[str]:
+    """把可重复筛选参数归一化成去重列表（字符串按逗号拆，非法空值丢弃）。"""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        items = value.split(",")
+    elif isinstance(value, (list, tuple, set)):
+        items = list(value)
+    else:
+        items = [value]
+    out: List[str] = []
+    for item in items:
+        v = str(item or "").strip()
+        if lower:
+            v = v.lower()
+        if v and v not in out:
+            out.append(v)
+    return out
+
+
+def _norm_discover_filters(
+    year: str = "",
+    month: Any = 0,
+    has_magnets: bool = False,
+    sort: str = "",
+    main: Any = None,
+    order: str = "",
+    tags: Any = None,
+) -> Dict[str, Any]:
+    """规范化发现页分类筛选：非法年份/月份/排序/主分类/方向/标签一律丢弃，不透传给 CLI。"""
+    y = str(year or "").strip()
+    try:
+        m = int(month or 0)
+    except (TypeError, ValueError):
+        m = 0
+    s = str(sort or "").strip().lower()
+    mains = sorted(v for v in _norm_multi_values(main, lower=True) if v in BROWSE_MAINS)
+    o = str(order or "").strip().lower()
+    tag_list = sorted(
+        v for v in _norm_multi_values(tags)
+        if len(v) <= BROWSE_TAG_MAX_LEN
+    )
+    return {
+        "year": y if BROWSE_YEAR_RE.match(y) else "",
+        "month": m if 1 <= m <= 12 else 0,
+        "has_magnets": bool(has_magnets),
+        "sort": s if s in BROWSE_SORTS else "",
+        "main": mains,
+        "order": o if o in BROWSE_ORDERS else "",
+        "tags": tag_list,
+    }
+
+
+def _norm_search_filters(
+    type: str = "",
+    zone: str = "",
+    cnsub: bool = False,
+    hd: bool = False,
+    min_size: str = "",
+    sort: str = "",
+) -> Dict[str, Any]:
+    """规范化搜索筛选参数：非法枚举/格式一律丢弃，不透传给 CLI。"""
+    t = str(type or "").strip().lower()
+    z = str(zone or "").strip().lower()
+    s = str(sort or "").strip().lower()
+    ms = re.sub(r"\s+", "", str(min_size or "").strip())
+    return {
+        "type": t if t in SEARCH_TYPES else "",
+        "zone": z if z in SEARCH_ZONES else "",
+        "cnsub": bool(cnsub),
+        "hd": bool(hd),
+        "min_size": ms if (ms and SEARCH_MIN_SIZE_RE.match(ms)) else "",
+        "sort": s if s in SEARCH_SORTS else "",
+    }
 
 # ---------------------------------------------------------------------------
 # JavDB 全局限流
@@ -166,6 +269,13 @@ class _Cache:
         with self._lock:
             return len(self._data)
 
+    def delete_prefix(self, prefix: str) -> int:
+        with self._lock:
+            keys = [k for k in self._data if k.startswith(prefix)]
+            for k in keys:
+                self._data.pop(k, None)
+            return len(keys)
+
 
 def _proxy_from_config() -> str:
     """
@@ -200,11 +310,63 @@ def _friendly_auth_message(raw: str) -> str:
     low = first.lower()
     if "account not found" in low or "no accounts" in low or "need to sign in" in low:
         return "未登录：请到「设置 → JavDB 登录」用账号密码+验证码登录，无需命令行登录"
+    if any(
+        k in low
+        for k in (
+            "not logged in",
+            "login required",
+            "please login",
+            "please log in",
+            "please sign in",
+            "need login",
+            "unauthorized",
+        )
+    ):
+        return "未登录：请到「设置 → JavDB 登录」登录后再试"
     if "upgraderequired" in low or "upgrade required" in low:
         return "JavDB 接口要求升级，请使用网页登录通道"
     if "banneduser" in low or "suspended" in low:
         return "账号被临时封禁，等解封后再试；期间不要反复重试"
     return first[:200]
+
+
+def _adapt_cli_tags(data: Any) -> List[Dict[str, Any]]:
+    """
+    把 `javdb tags --json` 的分组结构摊平成前端契约的扁平标签列表。
+
+    输入：{"categories":[{"id":"main","name_en":"Main","name_zh":"基本",
+            "tags":[{"id":"p","name_en":"Playable","name_zh":"可播放"}]}]}
+    输出：[{"id":"p","name":"可播放","group":"基本","hot":False}]
+    分组名优先 name_zh，标签名优先 name_zh（无则 name_en），空 id/空 name 过滤，
+    保持 CLI 返回顺序（官网分组顺序）。
+    """
+    cats: Any = []
+    if isinstance(data, dict):
+        cats = data.get("categories")
+    elif isinstance(data, list):
+        cats = data
+    if not isinstance(cats, list):
+        return []
+
+    out: List[Dict[str, Any]] = []
+    seen = set()
+    for cat in cats:
+        if not isinstance(cat, dict):
+            continue
+        group = str(cat.get("name_zh") or cat.get("name_en") or "").strip()
+        tags = cat.get("tags")
+        if not isinstance(tags, list):
+            continue
+        for t in tags:
+            if not isinstance(t, dict):
+                continue
+            tid = str(t.get("id") or "").strip()
+            name = str(t.get("name_zh") or t.get("name_en") or "").strip()
+            if not tid or not name or tid in seen:
+                continue
+            seen.add(tid)
+            out.append({"id": tid, "name": name, "group": group, "hot": False})
+    return out
 
 
 class JavDBClient:
@@ -239,7 +401,50 @@ class JavDBClient:
 
     def cli_available(self) -> bool:
         """javdb-cli 二进制是否可用。"""
-        return bool(self.binary) and Path(self.binary).is_file()
+        binary = getattr(self, "binary", "") or ""
+        return bool(binary) and Path(binary).is_file()
+
+    def _cli_env(self, base: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+        """构造 javdb-cli 子进程环境（代理 + 独立登录态目录）。"""
+        env = dict(base if base is not None else os.environ)
+        proxy = getattr(self, "proxy", "")
+        if proxy:
+            env["HTTPS_PROXY"] = proxy
+            env["HTTP_PROXY"] = proxy
+            env["ALL_PROXY"] = proxy
+        config_dir = getattr(self, "config_dir", "")
+        if config_dir:
+            # javdb 用 XDG 风格目录存登录态
+            env["XDG_CONFIG_HOME"] = config_dir
+            env["HOME"] = config_dir
+        return env
+
+    def cli_logged_in(self) -> bool:
+        """CLI 备用通道是否已登录（本地 auth 状态有效，60 秒缓存）。"""
+        if not self.cli_available() or self._ban_blocked():
+            return False
+        now = time.time()
+        cached = getattr(self, "_cli_auth_checked", None)
+        if cached and now - cached[0] < 60:
+            return bool(cached[1])
+        ok = False
+        try:
+            r = subprocess.run(
+                [self.binary, "auth", "check"],
+                capture_output=True,
+                timeout=12,
+                env=self._cli_env(),
+            )
+            out = (r.stdout or b"").decode("utf-8", "replace").strip()
+            ok = r.returncode == 0 and out.startswith("ok")
+        except Exception as e:
+            logger.debug("JavDB CLI 登录态检查失败：%s", type(e).__name__)
+        self._cli_auth_checked = (now, ok)
+        return ok
+
+    def _cli_can_fallback(self) -> bool:
+        """网页通道失败时能否回落到 CLI：二进制可用且已登录。"""
+        return self.cli_available() and self.cli_logged_in()
 
     def available(self) -> bool:
         """能否工作：命令行二进制或网页通道任一可用即可。"""
@@ -317,20 +522,26 @@ class JavDBClient:
             return True
         return self._upgrade_active() and self.web_available()
 
-    def _web_mode_failed(self, label: str) -> bool:
+    def _web_mode_failed(self, label: str, allow_cli: bool = True) -> bool:
         """
-        网页优先/降级通道失败时：不再回落 CLI，给出明确错误。
+        网页优先/降级通道失败时：按需回落 CLI，或给出明确错误。
 
-        返回 True 表示调用方应直接返回 None（error 已写入 self._last_error）。
+        · 网页优先模式下，若 CLI 可用且已登录（allow_cli=True）则返回 False，
+          调用方继续走 CLI 兜底；
+        · CLI 不可用/未登录、或调用方明确不支持 CLI 兜底（如分页演员库、
+          按源站 id 查演员）时，写入错误并返回 True，调用方直接返回 None。
         """
         if self._ban_blocked():
             return True
         if not (self.web_mode or self._upgrade_active()):
             return False
-        if self.web_mode:
+        if self.web_mode and not self._upgrade_active() and allow_cli and self._cli_can_fallback():
+            logger.debug("JavDB 网页通道失败，回落 CLI：%s", label)
+            return False
+        if self.web_mode and not self._upgrade_active():
+            hint = "备用命令行通道未就绪" if allow_cli else "当前功能不支持命令行兜底"
             self._last_error = (
-                f"{label}暂时不可用：JavDB 网页通道访问失败，请稍后重试"
-                "（当前为网页优先模式，不回落命令行通道）"
+                f"{label}暂时不可用：网页通道和命令行通道都失败（{hint}），请稍后重试"
             )
         else:
             self._last_error = (
@@ -338,6 +549,40 @@ class JavDBClient:
                 "请稍后重试（期间不反复重试，避免触发风控）"
             )
         logger.debug("JavDB 网页通道失败，不回落 CLI：%s", label)
+        return True
+
+    def _run_fallback(self, args: List[str], timeout: int, label: str) -> Optional[Any]:
+        """网页失败后调用 CLI；若 CLI 也失败，错误信息明确说明两通道都失败。"""
+        data = self._run(args, timeout=timeout)
+        if data is None:
+            cli_err = self._last_error or "命令行通道调用失败"
+            self._last_error = (
+                f"{label}暂时不可用：网页通道和命令行通道都失败（{cli_err}）"
+            )
+        return data
+
+    def _cli_failed_use_web(self, label: str) -> bool:
+        """
+        CLI 主线下 CLI 调用失败时：判断是否可以回落网页通道。
+
+        返回 True = 调用方应立即用网页兜底一次（自己调 javdb_web 对应函数）；
+        返回 False = 不兜底（封禁/仅网页模式/网页不可用），保留 CLI 的 last_error。
+
+        ⚠️ 只做判定与日志，不发起请求；网页调用与结果归一化由调用方内联完成，
+        且调用方必须保证网页通道此前没失败过（web_failed=False），避免重复打站点。
+        """
+        if self._ban_blocked():
+            return False
+        if self.web_mode:
+            # 网页优先/仅网页模式：网页刚失败过，不二次兜底
+            return False
+        if not self.web_available():
+            return False
+        try:
+            from . import javdb_web  # noqa: F401
+        except Exception:
+            return False
+        logger.debug("JavDB CLI 失败，回落网页：%s", label)
         return True
 
     def _run(self, args: List[str], timeout: int = 0) -> Optional[Any]:
@@ -374,15 +619,13 @@ class JavDBClient:
     def _run_locked(self, args: List[str], timeout: int = 0) -> Optional[Any]:
         """真正执行（调用方必须已持有 _JAVDB_LOCK）。"""
         cmd = [self.binary] + args
-        env = os.environ.copy()
-        if self.proxy:
-            env["HTTPS_PROXY"] = self.proxy
-            env["HTTP_PROXY"] = self.proxy
-            env["ALL_PROXY"] = self.proxy
-        if self.config_dir:
-            # javdb 用 XDG 风格目录存登录态
-            env["XDG_CONFIG_HOME"] = self.config_dir
-            env["HOME"] = self.config_dir
+        env = self._cli_env()
+        config_dir = getattr(self, "config_dir", "")
+        if config_dir:
+            try:
+                Path(config_dir).mkdir(parents=True, exist_ok=True)
+            except Exception:
+                logger.debug("创建 JavDB 配置目录失败：%s", config_dir)
 
         t0 = time.time()
         try:
@@ -459,6 +702,7 @@ class JavDBClient:
                 return None
 
         self._last_error = ""
+        self._upgrade_required_at = 0.0
         logger.debug(f"javdb {' '.join(args[:2])} → {elapsed:.2f}s")
         return data
 
@@ -476,6 +720,7 @@ class JavDBClient:
             return hit
 
         # ---- 网页通道（当前唯一可用）----
+        web_failed = False
         if self._try_web():
             try:
                 from . import javdb_web
@@ -488,21 +733,41 @@ class JavDBClient:
                 logger.debug("网页榜单失败", exc_info=True)
             if self._web_mode_failed("榜单"):
                 return None
+            web_failed = True
 
-        data = self._run(
-            ["rankings", "movies", "--period", period, "--type", kind, "--json"],
-            timeout=30,
+        args = ["rankings", "movies", "--period", period, "--type", kind, "--json"]
+        data = (
+            self._run_fallback(args, 30, "榜单")
+            if web_failed
+            else self._run(args, timeout=30)
         )
+        # CLI 主线下 CLI 失败 → 网页兜底一次（网页此前未失败过才兜）
+        if data is None and not web_failed and self._cli_failed_use_web("榜单"):
+            try:
+                from . import javdb_web
+
+                wdata = javdb_web.rankings(period, kind)
+                if wdata and wdata.get("movies"):
+                    wdata.setdefault("source", "web")
+                    self.cache.set(key, wdata, TTL_RANK)
+                    return wdata
+            except Exception:
+                logger.debug("网页榜单兜底失败", exc_info=True)
         if data:
             self.cache.set(key, data, TTL_RANK)
         return data
 
     def tag_list(self) -> Dict:
-        """类别标签清单（官网题材标签，需网页会话；失败回退内置热门清单）。"""
+        """
+        类别标签清单（CLI 优先）：
+        CLI `tags --zone censored --json` → 网页 `/tags` 兜底 → 内置热门清单兜底。
+        """
         key = "tag_list"
         hit = self.cache.get(key)
         if hit is not None:
             return hit
+
+        # 网页优先/仅网页模式：保持现有优先级，CLI 不抢
         if self._try_web():
             try:
                 from . import javdb_web
@@ -513,7 +778,26 @@ class JavDBClient:
                     return data
             except Exception:
                 logger.debug("网页标签清单失败", exc_info=True)
-        # 兜底：直接取内置清单（即使网页通道没开也有热门标签可用）
+        elif not self._ban_blocked():
+            # CLI 主线：封禁期不发起任何 CLI/网页读取，直接走内置兜底
+            data = self._run(["tags", "--zone", "censored", "--json"], timeout=40)
+            tags = _adapt_cli_tags(data)
+            if tags:
+                out = {"tags": tags, "source": "cli"}
+                self.cache.set(key, out, TTL_TAGS)
+                return out
+            # CLI 失败/未登录 → 网页兜底一次
+            if self._cli_failed_use_web("标签清单"):
+                try:
+                    from . import javdb_web
+
+                    wdata = javdb_web.tag_list()
+                    if wdata and wdata.get("tags"):
+                        self.cache.set(key, wdata, TTL_TAGS)
+                        return wdata
+                except Exception:
+                    logger.debug("网页标签清单兜底失败", exc_info=True)
+        # 兜底：直接取内置清单（即使网页/CLI 都不可用也有热门标签可用）
         try:
             from . import javdb_web
 
@@ -523,19 +807,26 @@ class JavDBClient:
         except Exception:
             return {"tags": [], "source": "builtin"}
 
-    def tag_search(self, tag_id: str, page: int = 1) -> Optional[Dict]:
-        """按类别标签搜影片（真·标签搜索）。tag_id 形如「c2:158」。"""
+    def tag_search(self, tag_id: str, page: int = 1, kind: str = "censored") -> Optional[Dict]:
+        """按类别标签搜影片。tag_id 支持「cN:数字」（网页/CLI）、纯数字 id 或中文名（CLI）。"""
         from . import javdb_web
 
-        if not javdb_web._parse_tag_id(tag_id):
+        raw_tag = str(tag_id or "").strip()
+        parsed = javdb_web._parse_tag_id(raw_tag)
+        # CLI tags 适配出的 id 是纯数字（如「20」），网页通道只认 cN:数字；
+        # 纯数字/中文名走 CLI browse --tag（实测两者都可用），跳过网页。
+        if not raw_tag:
             return None
-        key = f"tagsearch:{tag_id}:{page}"
+        cli_tag = parsed[1] if parsed else raw_tag
+        k = javdb_web._normalize_kind(kind)
+        key = f"tagsearch:{raw_tag}:{page}:{k}"
         hit = self.cache.get(key)
         if hit is not None:
             return hit
-        if self._try_web():
+        web_failed = False
+        if parsed and self._try_web():
             try:
-                data = javdb_web.tag_search(tag_id, page)
+                data = javdb_web.tag_search(raw_tag, page, k)
                 if data and data.get("movies"):
                     self.cache.set(key, data, TTL_TAG_SEARCH)
                     return data
@@ -543,10 +834,62 @@ class JavDBClient:
                 logger.debug("网页标签搜索失败", exc_info=True)
             if self._web_mode_failed("标签搜索"):
                 return None
-        return None
+            web_failed = True
 
-    def category_latest(self, kind: str = "censored", page: int = 1) -> Optional[Dict]:
-        """分类最新列表（可分页；官网 /tags?c10=1 每页约 40 部）。"""
+        parsed = javdb_web._parse_tag_id(raw_tag)
+        try:
+            pg = max(1, int(page))
+        except (TypeError, ValueError):
+            pg = 1
+        args = [
+            "browse",
+            "--zone",
+            k,
+            "--tag",
+            cli_tag,
+            "--page",
+            str(pg),
+            "--limit",
+            "40",
+            "--json",
+        ]
+        data = (
+            self._run_fallback(args, 40, "标签搜索")
+            if web_failed
+            else self._run(args, timeout=40)
+        )
+        # CLI 主线下 CLI 失败 → 网页兜底一次（网页此前未失败过才兜）
+        if data is None and not web_failed and self._cli_failed_use_web("标签搜索"):
+            try:
+                wdata = javdb_web.tag_search(tag_id, page, k)
+                if wdata and wdata.get("movies"):
+                    wdata.setdefault("source", "web")
+                    self.cache.set(key, wdata, TTL_TAG_SEARCH)
+                    return wdata
+            except Exception:
+                logger.debug("网页标签搜索兜底失败", exc_info=True)
+        if data:
+            self.cache.set(key, data, TTL_TAG_SEARCH)
+        return data
+
+    def category_latest(
+        self,
+        kind: str = "censored",
+        page: int = 1,
+        year: str = "",
+        month: int = 0,
+        has_magnets: bool = False,
+        sort: str = "",
+        main: Any = None,
+        order: str = "",
+        tags: Any = None,
+    ) -> Optional[Dict]:
+        """分类最新列表（可分页；官网 /tags?c10=1 每页约 40 部）。
+
+        筛选参数全部可选：不传时行为与旧版完全一致（网页优先/CLI 兜底不变）。
+        网页通道不支持年份/月份/是否有磁力/排序/主分类/方向/内容标签，带筛选时仅走 CLI；
+        CLI 不可用/未登录时给出明确提示，不返回未筛选结果冒充筛选结果。
+        """
         from . import javdb_web
 
         k = str(kind or "censored").strip().lower()
@@ -554,21 +897,127 @@ class JavDBClient:
             pg = max(1, int(page))
         except (TypeError, ValueError):
             pg = 1
-        key = f"catlatest:{k}:{pg}"
+        f = _norm_discover_filters(
+            year=year, month=month, has_magnets=has_magnets, sort=sort,
+            main=main, order=order, tags=tags,
+        )
+        has_filters = bool(
+            f["year"] or f["month"] or f["has_magnets"] or f["sort"]
+            or f["main"] or f["order"] or f["tags"]
+        )
+        key = (
+            f"catlatest:{k}:{pg}:{f['year']}:{f['month']}:{int(f['has_magnets'])}:{f['sort']}"
+            f":{','.join(f['main'])}:{f['order']}:{','.join(f['tags'])}"
+            if has_filters
+            else f"catlatest:{k}:{pg}"
+        )
         hit = self.cache.get(key)
         if hit is not None:
             return hit
-        if self._try_web():
-            try:
-                data = javdb_web.category_latest(k, pg)
-                if data and data.get("movies"):
-                    self.cache.set(key, data, TTL_RANK)
-                    return data
-            except Exception:
-                logger.debug("网页分类列表失败", exc_info=True)
-            if self._web_mode_failed("分类列表"):
+
+        if has_filters:
+            # ---- 带筛选：仅命令行通道（网页通道无对应筛选实现）----
+            if self._ban_blocked():
                 return None
-        return None
+            if os.environ.get("JAVDB_WEB_MODE", "").strip().lower() == "only":
+                self._last_error = "筛选分类仅支持命令行通道，当前为仅网页模式，暂不可用"
+                return None
+            if not self.cli_available():
+                self._last_error = "筛选分类仅支持命令行通道，当前命令行通道不可用"
+                return None
+
+            args = [
+                "browse",
+                "--zone",
+                k,
+                "--page",
+                str(pg),
+                "--limit",
+                "40",
+            ]
+            if f["year"]:
+                args += ["--year", f["year"]]
+            if f["month"]:
+                args += ["--month", str(f["month"])]
+            if f["has_magnets"]:
+                args += ["--has-magnets"]
+            if f["sort"]:
+                args += ["--sort", f["sort"]]
+            for mv in f["main"]:
+                args += ["--main", mv]
+            if f["order"]:
+                args += ["--order", f["order"]]
+            for tv in f["tags"]:
+                args += ["--tag", tv]
+            args += ["--json"]
+            data = self._run(args, timeout=40)
+            if data is None:
+                detail = _friendly_auth_message(self._last_error or "")
+                self._last_error = (
+                    f"筛选分类的命令行通道失败：{detail}" if detail
+                    else "筛选分类的命令行通道失败，请稍后重试或检查 JavDB 登录"
+                )
+                return None
+        else:
+            # ---- 默认行为（无筛选，保持原链路不变）----
+            web_failed = False
+            if self._try_web():
+                try:
+                    data = javdb_web.category_latest(k, pg)
+                    if data and data.get("movies"):
+                        self.cache.set(key, data, TTL_RANK)
+                        return data
+                except Exception:
+                    logger.debug("网页分类列表失败", exc_info=True)
+                if self._web_mode_failed("分类列表"):
+                    return None
+                web_failed = True
+
+            # CLI 兜底：browse 按 zone 分类取列表（网页失败/额度用尽时走这里）
+            args = [
+                "browse",
+                "--zone",
+                k,
+                "--page",
+                str(pg),
+                "--limit",
+                "40",
+                "--json",
+            ]
+            data = (
+                self._run_fallback(args, 40, "分类列表")
+                if web_failed
+                else self._run(args, timeout=40)
+            )
+            # CLI 主线下 CLI 失败 → 网页兜底一次（网页此前未失败过才兜）
+            if data is None and not web_failed and self._cli_failed_use_web("分类列表"):
+                try:
+                    wdata = javdb_web.category_latest(k, pg)
+                    if wdata and wdata.get("movies"):
+                        wdata.setdefault("source", "web")
+                        self.cache.set(key, wdata, TTL_RANK)
+                        return wdata
+                except Exception:
+                    logger.debug("网页分类列表兜底失败", exc_info=True)
+
+        if isinstance(data, dict):
+            movies = data.get("movies")
+            if movies is None and isinstance(data.get("data"), dict):
+                movies = data["data"].get("movies")
+            if isinstance(movies, list):
+                out = dict(data)
+                out["movies"] = movies
+                out.setdefault("page", pg)
+                out.setdefault("kind", k)
+                out.setdefault("source", "cli")
+                if "has_more" not in out:
+                    out["has_more"] = len(movies) >= 40
+                if "total_pages" not in out:
+                    out["total_pages"] = pg + (1 if out["has_more"] else 0)
+                data = out
+        if data:
+            self.cache.set(key, data, TTL_RANK)
+        return data
 
     def actors_rank(self) -> Optional[Dict]:
         """演员榜。"""
@@ -577,6 +1026,7 @@ class JavDBClient:
         if hit is not None:
             return hit
 
+        web_failed = False
         if self._try_web():
             try:
                 from . import javdb_web
@@ -589,8 +1039,25 @@ class JavDBClient:
                 logger.debug("网页演员榜失败", exc_info=True)
             if self._web_mode_failed("演员榜"):
                 return None
+            web_failed = True
 
-        data = self._run(["rankings", "actors", "--json"], timeout=40)
+        data = (
+            self._run_fallback(["rankings", "actors", "--json"], 40, "演员榜")
+            if web_failed
+            else self._run(["rankings", "actors", "--json"], timeout=40)
+        )
+        # CLI 主线下 CLI 失败 → 网页兜底一次（网页此前未失败过才兜）
+        if data is None and not web_failed and self._cli_failed_use_web("演员榜"):
+            try:
+                from . import javdb_web
+
+                wdata = javdb_web.actors_rank()
+                if wdata and wdata.get("actors"):
+                    wdata.setdefault("source", "web")
+                    self.cache.set(key, wdata, TTL_ACTOR)
+                    return wdata
+            except Exception:
+                logger.debug("网页演员榜兜底失败", exc_info=True)
         if data:
             self.cache.set(key, data, TTL_ACTOR)
         return data
@@ -623,7 +1090,9 @@ class JavDBClient:
                     return data
             except Exception:
                 logger.debug("网页演员库榜失败", exc_info=True)
-            self._web_mode_failed("演员库榜")
+            if self._web_mode_failed("演员库榜", allow_cli=False):
+                return None
+            self._last_error = ""
         return None
 
     # ---------------------------------------------------------------- 演员 / 搜索 / 详情
@@ -641,6 +1110,7 @@ class JavDBClient:
         self._last_error = ""
 
         # 有源站 ID 时只能走网页通道按 ID 取；命令行只认名字，回落会串人。
+        web_failed = False
         web_try = self._try_web() or (
             jid and self.web_available() and not self._ban_blocked()
         )
@@ -658,28 +1128,136 @@ class JavDBClient:
             except Exception:
                 logger.debug("网页演员作品失败", exc_info=True)
                 self._last_error = "演员网页数据抓取失败，请检查网页登录状态后重试"
-            if self._web_mode_failed("演员作品"):
+            if self._web_mode_failed("演员作品", allow_cli=not jid):
                 return None
             if jid:
                 if not self._last_error:
                     self._last_error = "演员网页数据抓取失败，请检查网页登录状态后重试"
                 return None
+            web_failed = True
 
-        data = self._run(
-            ["actor", name, "--page", str(page), "--limit", str(limit), "--json"],
-            timeout=40,
+        args = ["actor", name, "--page", str(page), "--limit", str(limit), "--json"]
+        data = (
+            self._run_fallback(args, 40, "演员作品")
+            if web_failed
+            else self._run(args, timeout=40)
         )
+        # CLI 主线下 CLI 失败 → 网页兜底一次（按 jid 查除外：网页已失败且 jid 路径无 CLI 对应）
+        if (
+            data is None
+            and not web_failed
+            and not jid
+            and self._cli_failed_use_web("演员作品")
+        ):
+            try:
+                from . import javdb_web
+
+                wdata = javdb_web.actor(name, page, limit, tag, "")
+                if wdata and not wdata.get("error") and wdata.get("movies"):
+                    wdata.setdefault("source", "web")
+                    self.cache.set(key, wdata, TTL_ACTOR)
+                    return wdata
+            except Exception:
+                logger.debug("网页演员作品兜底失败", exc_info=True)
         if data:
             self.cache.set(key, data, TTL_ACTOR)
         return data
 
-    def search(self, keyword: str) -> Optional[Dict]:
-        """番号搜索。"""
-        key = f"search:{keyword}"
+    def search(
+        self,
+        keyword: str,
+        type: str = "",
+        zone: str = "",
+        cnsub: bool = False,
+        hd: bool = False,
+        min_size: str = "",
+        sort: str = "",
+        page: int = 1,
+    ) -> Optional[Dict]:
+        """
+        番号搜索。
+
+        筛选参数全部可选：不传时行为与旧版完全一致（网页优先/CLI 兜底不变）。
+        网页通道只支持关键词搜索，因此带筛选或翻页时仅走 CLI；
+        CLI 不可用/封禁/仅网页模式时给出明确提示，不返回未筛选结果冒充筛选结果。
+        """
+        try:
+            page = max(1, int(page or 1))
+        except (TypeError, ValueError):
+            page = 1
+        f = _norm_search_filters(
+            type=type,
+            zone=zone,
+            cnsub=cnsub,
+            hd=hd,
+            min_size=min_size,
+            sort=sort,
+        )
+        has_filters = bool(
+            f["type"]
+            or f["zone"]
+            or f["cnsub"]
+            or f["hd"]
+            or f["min_size"]
+            or f["sort"]
+            or page > 1
+        )
+        key = (
+            f"search:{keyword}:{f['type']}:{f['zone']}:{int(f['cnsub'])}:{int(f['hd'])}:"
+            f"{f['min_size']}:{f['sort']}:{page}"
+            if has_filters
+            else f"search:{keyword}"
+        )
         hit = self.cache.get(key)
         if hit is not None:
             return hit
 
+        # ---- 带筛选/翻页：仅命令行通道（网页通道无对应实现）----
+        if has_filters:
+            if self._ban_blocked():
+                return None
+            if os.environ.get("JAVDB_WEB_MODE", "").strip().lower() == "only":
+                self._last_error = "筛选搜索仅支持命令行通道，当前为仅网页模式，暂不可用"
+                return None
+            if not self.cli_available():
+                self._last_error = "筛选搜索仅支持命令行通道，当前命令行通道不可用"
+                return None
+
+            args = ["search", keyword]
+            if page > 1:
+                args += ["--page", str(page)]
+            if f["type"]:
+                args += ["--type", f["type"]]
+            if f["zone"]:
+                args += ["--zone", f["zone"]]
+            if f["sort"]:
+                args += ["--sort", f["sort"]]
+            if f["cnsub"] or f["hd"] or f["min_size"]:
+                # --cnsub / --hd / --min-size 均要求 --magnets；0=取全部磁力用于筛选
+                args += ["--magnets", "0"]
+                if f["cnsub"]:
+                    args += ["--cnsub"]
+                if f["hd"]:
+                    args += ["--hd"]
+                if f["min_size"]:
+                    args += ["--min-size", f["min_size"]]
+            args += ["--json"]
+
+            data = self._run(args, timeout=35)
+            if data is None:
+                # 筛选仅走 CLI：失败时说清是命令行通道的问题，别只抛底层退出码
+                detail = _friendly_auth_message(self._last_error or "")
+                self._last_error = (
+                    f"筛选搜索的命令行通道失败：{detail}" if detail
+                    else "筛选搜索的命令行通道失败，请稍后重试或检查 JavDB 登录"
+                )
+                return None
+            if data:
+                self.cache.set(key, data, TTL_SEARCH)
+            return data
+
+        # ---- 默认行为（无筛选，保持原链路不变）----
+        web_failed = False
         if self._try_web():
             try:
                 from . import javdb_web
@@ -692,11 +1270,794 @@ class JavDBClient:
                 logger.debug("网页搜索失败", exc_info=True)
             if self._web_mode_failed("搜索"):
                 return None
+            web_failed = True
 
-        data = self._run(["search", keyword, "--json"], timeout=35)
+        args = ["search", keyword, "--json"]
+        data = (
+            self._run_fallback(args, 35, "搜索")
+            if web_failed
+            else self._run(args, timeout=35)
+        )
+        # CLI 主线下 CLI 失败 → 网页兜底一次（网页此前未失败过才兜）
+        if data is None and not web_failed and self._cli_failed_use_web("搜索"):
+            try:
+                from . import javdb_web
+
+                wdata = javdb_web.search(keyword)
+                if wdata and (wdata.get("movies") or wdata.get("actors")):
+                    wdata.setdefault("source", "web")
+                    self.cache.set(key, wdata, TTL_SEARCH)
+                    return wdata
+            except Exception:
+                logger.debug("网页搜索兜底失败", exc_info=True)
         if data:
             self.cache.set(key, data, TTL_SEARCH)
         return data
+
+    def comments(
+        self,
+        number: str,
+        page: int = 1,
+        limit: int = 20,
+        use_id: bool = False,
+    ) -> Optional[Dict]:
+        """
+        影片评论（仅命令行通道）。默认折叠页按需调用，复用全局锁/限速/短缓存。
+
+        返回统一形状 {comments: [...], page, limit, ...}；失败返回 None 并写入
+        last_error（未登录/封禁/升级等给出明确中文提示，不抛异常）。
+        """
+        target = str(number or "").strip()
+        if not target:
+            self._last_error = "缺少番号或影片 id"
+            return None
+        try:
+            page = max(1, int(page or 1))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            limit = int(limit or 20)
+        except (TypeError, ValueError):
+            limit = 20
+        limit = max(1, min(limit, 50))
+
+        key = f"comments:{target}:{int(bool(use_id))}:{page}:{limit}"
+        hit = self.cache.get(key)
+        if hit is not None:
+            return hit
+
+        if self._ban_blocked():
+            return None
+        if os.environ.get("JAVDB_WEB_MODE", "").strip().lower() == "only":
+            self._last_error = "评论仅支持命令行通道，当前为仅网页模式，暂不可用"
+            return None
+        if not self.cli_available():
+            self._last_error = "评论仅支持命令行通道，当前命令行通道不可用"
+            return None
+
+        args = ["comments", target]
+        if use_id:
+            args += ["--id"]
+        args += ["--page", str(page), "--limit", str(limit), "--json"]
+        data = self._run(args, timeout=35)
+        if data is None:
+            if self._last_error:
+                self._last_error = _friendly_auth_message(self._last_error)
+            return None
+
+        if isinstance(data, dict) and data.get("success") is False:
+            msg = data.get("error") or data.get("message") or "评论读取失败"
+            self._last_error = _friendly_auth_message(str(msg))
+            return None
+        if isinstance(data, list):
+            data = {"comments": data}
+        elif isinstance(data, dict):
+            if not isinstance(data.get("comments"), list):
+                for alt in ("items", "list", "reviews"):
+                    if isinstance(data.get(alt), list):
+                        data = {**data, "comments": data[alt]}
+                        break
+                else:
+                    data = {**data, "comments": []}
+        else:
+            self._last_error = "评论数据格式异常"
+            return None
+
+        data.setdefault("page", page)
+        data.setdefault("limit", limit)
+        self.cache.set(key, data, TTL_COMMENTS)
+        return data
+
+    # ------------------------------------------------------------------
+    # v0.9.1 新增能力（全部复用全局锁/限速/熔断/缓存框架）
+    # ------------------------------------------------------------------
+
+    def _cli_only_block_reason(self, label: str, require_login: bool = False) -> str:
+        """命令行独有能力的统一前置检查；返回非空字符串表示直接拒绝。"""
+        if self._ban_blocked():
+            return "账号处于封禁冷却中，请稍后再试"
+        if os.environ.get("JAVDB_WEB_MODE", "").strip().lower() == "only":
+            return f"{label}仅支持命令行通道，当前为仅网页模式，暂不可用"
+        if not self.cli_available():
+            return f"{label}仅支持命令行通道，当前命令行通道不可用"
+        return ""
+
+    def _map_cli_failure(self, label: str, require_login: bool = False) -> None:
+        raw = self._last_error or ""
+        if raw:
+            msg = _friendly_auth_message(raw)
+            if require_login and ("登录" not in msg):
+                msg = f"{msg}；该功能需登录「设置 → JavDB 登录」"
+            self._last_error = msg
+        elif require_login:
+            self._last_error = f"{label}读取失败，请确认已登录「设置 → JavDB 登录」"
+        else:
+            self._last_error = f"{label}读取失败"
+
+    @staticmethod
+    def _payload_movies(data: Any, label: str) -> Optional[List[Dict[str, Any]]]:
+        if isinstance(data, list):
+            return [m for m in data if isinstance(m, dict)]
+        if isinstance(data, dict):
+            for alt in ("movies", "items", "results"):
+                if isinstance(data.get(alt), list):
+                    return [m for m in data[alt] if isinstance(m, dict)]
+            return []
+        return None
+
+    def _entity_movies(
+        self,
+        kind: str,
+        ref: str,
+        page: int = 1,
+        limit: int = 30,
+        zone: str = "",
+        sort: str = "",
+        order: str = "",
+        has_magnets: bool = False,
+    ) -> Optional[Dict[str, Any]]:
+        """code/series/maker/director/list 维度影片列表（CLI 独有）。"""
+        kind = str(kind or "").strip().lower()
+        ref = str(ref or "").strip()
+        label_map = {
+            "code": "番号前缀", "series": "系列", "maker": "片商",
+            "director": "导演", "list": "清单",
+        }
+        label = label_map.get(kind, "维度")
+        if kind not in ENTITY_KINDS:
+            self._last_error = f"不支持的维度类型：{kind}"
+            return None
+        if not ref:
+            self._last_error = f"缺少{label}名称"
+            return None
+        try:
+            page = max(1, int(page or 1))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            limit = max(1, min(int(limit or 30), 100))
+        except (TypeError, ValueError):
+            limit = 30
+        zone = str(zone or "").strip().lower()
+        if zone and zone not in SEARCH_ZONES:
+            zone = ""
+        sort = str(sort or "").strip().lower()
+        if sort and sort not in ("hit", "release", "score", "update", "want_watch_count", "watched_count"):
+            sort = ""
+        order = str(order or "").strip().lower()
+        if order not in BROWSE_ORDERS:
+            order = ""
+
+        key = f"entity:{kind}:{ref}:{page}:{limit}:{zone}:{sort}:{order}:{int(bool(has_magnets))}"
+        hit = self.cache.get(key)
+        if hit is not None:
+            return hit
+        reason = self._cli_only_block_reason(label, require_login=(kind == "list"))
+        if reason:
+            self._last_error = reason
+            return None
+
+        args = [kind, ref, "--page", str(page), "--limit", str(limit)]
+        if zone:
+            args += ["--zone", zone]
+        if sort:
+            args += ["--sort", sort]
+        if order:
+            args += ["--order", order]
+        if has_magnets:
+            args += ["--has-magnets"]
+        args += ["--json"]
+        data = self._run(args, timeout=40)
+        if data is None:
+            self._map_cli_failure(label, require_login=(kind == "list"))
+            return None
+        if isinstance(data, dict) and data.get("success") is False:
+            self._last_error = _friendly_auth_message(str(data.get("error") or data.get("message") or f"{label}读取失败"))
+            return None
+        movies = self._payload_movies(data, label)
+        if movies is None:
+            self._last_error = f"{label}数据格式异常"
+            return None
+        out = {
+            "kind": kind,
+            "entity": (data.get("entity") if isinstance(data, dict) else None) or ref,
+            "entity_id": (data.get("entity_id") if isinstance(data, dict) else "") or "",
+            "movies": movies,
+            "page": page,
+            "limit": limit,
+            "has_more": len(movies) >= limit,
+        }
+        self.cache.set(key, out, TTL_ENTITY)
+        return out
+
+    def code(self, ref: str, page: int = 1, limit: int = 30, **kw) -> Optional[Dict[str, Any]]:
+        return self._entity_movies("code", ref, page=page, limit=limit, **kw)
+
+    def series(self, name: str, page: int = 1, limit: int = 30, **kw) -> Optional[Dict[str, Any]]:
+        return self._entity_movies("series", name, page=page, limit=limit, **kw)
+
+    def maker(self, name: str, page: int = 1, limit: int = 30, **kw) -> Optional[Dict[str, Any]]:
+        return self._entity_movies("maker", name, page=page, limit=limit, **kw)
+
+    def director(self, name: str, page: int = 1, limit: int = 30, **kw) -> Optional[Dict[str, Any]]:
+        return self._entity_movies("director", name, page=page, limit=limit, **kw)
+
+    def list_movies(self, ref: str, page: int = 1, limit: int = 30, **kw) -> Optional[Dict[str, Any]]:
+        return self._entity_movies("list", ref, page=page, limit=limit, **kw)
+
+    def collections(self, kind: str) -> Optional[Dict[str, Any]]:
+        """实体索引（actors|series|codes|makers|directors，需要登录）。"""
+        kind = str(kind or "").strip().lower()
+        if kind not in COLLECTION_KINDS:
+            self._last_error = f"不支持的索引类型：{kind}"
+            return None
+        label = "实体索引"
+        key = f"collections:{kind}"
+        hit = self.cache.get(key)
+        if hit is not None:
+            return hit
+        reason = self._cli_only_block_reason(label, require_login=True)
+        if reason:
+            self._last_error = reason
+            return None
+        data = self._run(["collections", kind, "--json"], timeout=40)
+        if data is None:
+            self._map_cli_failure(label, require_login=True)
+            return None
+        if isinstance(data, dict) and data.get("success") is False:
+            self._last_error = _friendly_auth_message(str(data.get("error") or data.get("message") or "实体索引读取失败"))
+            return None
+        items: Any = data.get("items") if isinstance(data, dict) else data
+        if items is None and isinstance(data, dict):
+            for alt in ("list", "collections", "results"):
+                if isinstance(data.get(alt), list):
+                    items = data[alt]
+                    break
+        # CLI 对空收藏返回 {"items": null}：这是正常空态（账号无该类收藏），不是格式异常
+        if items is None and isinstance(data, dict):
+            items = []
+        if not isinstance(items, list):
+            self._last_error = "实体索引数据格式异常"
+            return None
+        out = {"kind": kind, "items": items}
+        self.cache.set(key, out, TTL_COLLECTIONS)
+        return out
+
+    def top250(
+        self,
+        page: int = 1,
+        limit: int = 40,
+        zone: str = "",
+        year: str = "",
+        start_from: int = 1,
+        ignore_watched: bool = False,
+        has_magnets: bool = False,
+    ) -> Optional[Dict[str, Any]]:
+        """TOP250 榜单（需要登录）。"""
+        label = "TOP250"
+        try:
+            page = max(1, int(page or 1))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            limit = max(1, min(int(limit or 40), 100))
+        except (TypeError, ValueError):
+            limit = 40
+        try:
+            start_from = max(1, int(start_from or 1))
+        except (TypeError, ValueError):
+            start_from = 1
+        zone = str(zone or "").strip().lower()
+        if zone and zone not in SEARCH_ZONES:
+            zone = ""
+        year_s = str(year or "").strip()
+        if not (year_s.isdigit() and len(year_s) == 4):
+            year_s = ""
+        key = f"top250:{page}:{limit}:{zone}:{year_s}:{start_from}:{int(bool(ignore_watched))}:{int(bool(has_magnets))}"
+        hit = self.cache.get(key)
+        if hit is not None:
+            return hit
+        reason = self._cli_only_block_reason(label, require_login=True)
+        if reason:
+            self._last_error = reason
+            return None
+        args = ["top250", "--page", str(page), "--limit", str(limit), "--from", str(start_from)]
+        if zone:
+            args += ["--zone", zone]
+        if year_s:
+            args += ["--year", year_s]
+        if ignore_watched:
+            args += ["--ignore-watched"]
+        if has_magnets:
+            args += ["--has-magnets"]
+        args += ["--json"]
+        data = self._run(args, timeout=45)
+        if data is None:
+            self._map_cli_failure(label, require_login=True)
+            return None
+        if isinstance(data, dict) and data.get("success") is False:
+            self._last_error = _friendly_auth_message(str(data.get("error") or data.get("message") or "TOP250 读取失败"))
+            return None
+        movies = self._payload_movies(data, label)
+        if movies is None:
+            self._last_error = "TOP250 数据格式异常"
+            return None
+        out = {"movies": movies, "page": page, "limit": limit, "has_more": len(movies) >= limit}
+        self.cache.set(key, out, TTL_RANK)
+        return out
+
+    def personal_list(self, kind: str, has_magnets: bool = False) -> Optional[Dict[str, Any]]:
+        """个人片单只读：want / watched / recent（需要登录）。"""
+        kind = str(kind or "").strip().lower()
+        label_map = {"want": "想看", "watched": "看过", "recent": "最近浏览"}
+        if kind not in PERSONAL_KINDS:
+            self._last_error = f"不支持的片单类型：{kind}"
+            return None
+        label = label_map[kind]
+        key = f"personal:{kind}:{int(bool(has_magnets))}"
+        hit = self.cache.get(key)
+        if hit is not None:
+            return hit
+        reason = self._cli_only_block_reason(label, require_login=True)
+        if reason:
+            self._last_error = reason
+            return None
+        args = [kind, "--json"]
+        if has_magnets:
+            args = [kind, "--has-magnets", "--json"]
+        data = self._run(args, timeout=45)
+        if data is None:
+            self._map_cli_failure(label, require_login=True)
+            return None
+        if isinstance(data, dict) and data.get("success") is False:
+            self._last_error = _friendly_auth_message(str(data.get("error") or data.get("message") or f"{label}读取失败"))
+            return None
+        movies = self._payload_movies(data, label)
+        if movies is None:
+            self._last_error = f"{label}数据格式异常"
+            return None
+        out = {"kind": kind, "movies": movies}
+        self.cache.set(key, out, TTL_PERSONAL)
+        return out
+
+    def lists(self, page: int = 1, limit: int = 20, sort_by: str = "") -> Optional[Dict[str, Any]]:
+        """用户清单列表（只读，需要登录）。"""
+        label = "用户清单"
+        try:
+            page = max(1, int(page or 1))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            limit = max(1, min(int(limit or 20), 100))
+        except (TypeError, ValueError):
+            limit = 20
+        sort_by = str(sort_by or "").strip().lower()
+        if sort_by not in LIST_SORTS:
+            sort_by = ""
+        key = f"lists:{page}:{limit}:{sort_by}"
+        hit = self.cache.get(key)
+        if hit is not None:
+            return hit
+        reason = self._cli_only_block_reason(label, require_login=True)
+        if reason:
+            self._last_error = reason
+            return None
+        args = ["lists", "--page", str(page), "--limit", str(limit)]
+        if sort_by:
+            args += ["--sort-by", sort_by]
+        args += ["--json"]
+        data = self._run(args, timeout=40)
+        if data is None:
+            self._map_cli_failure(label, require_login=True)
+            return None
+        if isinstance(data, dict) and data.get("success") is False:
+            self._last_error = _friendly_auth_message(str(data.get("error") or data.get("message") or "用户清单读取失败"))
+            return None
+        items = data.get("lists") if isinstance(data, dict) else data
+        if not isinstance(items, list):
+            self._last_error = "用户清单数据格式异常"
+            return None
+        out = {
+            "lists": items,
+            "page": page,
+            "limit": limit,
+            "current_page": (data.get("current_page") if isinstance(data, dict) else page) or page,
+            "has_more": len(items) >= limit,
+        }
+        self.cache.set(key, out, TTL_PERSONAL)
+        return out
+
+    def list_show(self, ref: str) -> Optional[Dict[str, Any]]:
+        """清单详情（只读，需要登录）。"""
+        ref = str(ref or "").strip()
+        if not ref:
+            self._last_error = "缺少清单标识"
+            return None
+        label = "清单详情"
+        key = f"list_show:{ref}"
+        hit = self.cache.get(key)
+        if hit is not None:
+            return hit
+        reason = self._cli_only_block_reason(label, require_login=True)
+        if reason:
+            self._last_error = reason
+            return None
+        data = self._run(["lists", "show", ref, "--json"], timeout=40)
+        if data is None:
+            self._map_cli_failure(label, require_login=True)
+            return None
+        if isinstance(data, dict) and data.get("success") is False:
+            self._last_error = _friendly_auth_message(str(data.get("error") or data.get("message") or "清单详情读取失败"))
+            return None
+        if not isinstance(data, dict):
+            self._last_error = "清单详情数据格式异常"
+            return None
+        out = {"ref": ref, **data}
+        self.cache.set(key, out, TTL_PERSONAL)
+        return out
+
+    def lists_search(self, keyword: str, page: int = 1, limit: int = 20, zone: str = "all") -> Optional[Dict[str, Any]]:
+        """搜索用户清单（只读，需要登录）。"""
+        keyword = str(keyword or "").strip()
+        if not keyword:
+            self._last_error = "请输入清单关键词"
+            return None
+        label = "搜索清单"
+        try:
+            page = max(1, int(page or 1))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            limit = max(1, min(int(limit or 20), 100))
+        except (TypeError, ValueError):
+            limit = 20
+        zone = str(zone or "all").strip().lower()
+        if zone not in SEARCH_ZONES:
+            zone = "all"
+        key = f"lists_search:{keyword}:{page}:{limit}:{zone}"
+        hit = self.cache.get(key)
+        if hit is not None:
+            return hit
+        reason = self._cli_only_block_reason(label, require_login=True)
+        if reason:
+            self._last_error = reason
+            return None
+        data = self._run(["lists", "search", keyword, "--zone", zone, "--page", str(page), "--limit", str(limit), "--json"], timeout=40)
+        if data is None:
+            self._map_cli_failure(label, require_login=True)
+            return None
+        if isinstance(data, dict) and data.get("success") is False:
+            self._last_error = _friendly_auth_message(str(data.get("error") or data.get("message") or "搜索清单失败"))
+            return None
+        items = data.get("lists") if isinstance(data, dict) else data
+        if not isinstance(items, list):
+            self._last_error = "清单搜索数据格式异常"
+            return None
+        out = {"lists": items, "keyword": keyword, "page": page, "limit": limit, "has_more": len(items) >= limit}
+        self.cache.set(key, out, TTL_PERSONAL)
+        return out
+
+    def lists_related(self, number: str, page: int = 1, limit: int = 20, use_id: bool = False) -> Optional[Dict[str, Any]]:
+        """相关清单（只读，需要登录）。"""
+        number = str(number or "").strip()
+        if not number:
+            self._last_error = "缺少番号或影片 id"
+            return None
+        label = "相关清单"
+        try:
+            page = max(1, int(page or 1))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            limit = max(1, min(int(limit or 20), 100))
+        except (TypeError, ValueError):
+            limit = 20
+        key = f"lists_related:{number}:{int(bool(use_id))}:{page}:{limit}"
+        hit = self.cache.get(key)
+        if hit is not None:
+            return hit
+        reason = self._cli_only_block_reason(label, require_login=True)
+        if reason:
+            self._last_error = reason
+            return None
+        args = ["lists", "related", number]
+        if use_id:
+            args += ["--id"]
+        args += ["--page", str(page), "--limit", str(limit), "--json"]
+        data = self._run(args, timeout=40)
+        if data is None:
+            self._map_cli_failure(label, require_login=True)
+            return None
+        if isinstance(data, dict) and data.get("success") is False:
+            self._last_error = _friendly_auth_message(str(data.get("error") or data.get("message") or "相关清单读取失败"))
+            return None
+        items = data.get("lists") if isinstance(data, dict) else data
+        if not isinstance(items, list):
+            self._last_error = "相关清单数据格式异常"
+            return None
+        out = {"lists": items, "number": number, "page": page, "limit": limit, "has_more": len(items) >= limit}
+        self.cache.set(key, out, TTL_PERSONAL)
+        return out
+
+    def assets(self, number: str, asset_type: str = "", selector: str = "") -> Optional[Dict[str, Any]]:
+        """影片素材 URL 清单（assets list）。"""
+        number = str(number or "").strip()
+        if not number:
+            self._last_error = "缺少番号或影片 id"
+            return None
+        asset_type = str(asset_type or "").strip().lower()
+        if asset_type not in ASSET_TYPES:
+            self._last_error = f"不支持的素材类型：{asset_type}"
+            return None
+        selector = str(selector or "").strip()
+        label = "素材"
+        key = f"assets:{number}:{asset_type}:{selector}"
+        hit = self.cache.get(key)
+        if hit is not None:
+            return hit
+        reason = self._cli_only_block_reason(label)
+        if reason:
+            self._last_error = reason
+            return None
+        args = ["assets", "list", number]
+        if selector:
+            args.append(selector)
+        if asset_type:
+            args += ["--type", asset_type]
+        args += ["--json"]
+        data = self._run(args, timeout=40)
+        if data is None:
+            self._map_cli_failure(label)
+            return None
+        if isinstance(data, dict) and data.get("success") is False:
+            self._last_error = _friendly_auth_message(str(data.get("error") or data.get("message") or "素材读取失败"))
+            return None
+        items = data if isinstance(data, list) else (data.get("assets") if isinstance(data, dict) else None)
+        if items is None and isinstance(data, dict):
+            for alt in ("items", "results"):
+                if isinstance(data.get(alt), list):
+                    items = data[alt]
+                    break
+        if not isinstance(items, list):
+            self._last_error = "素材数据格式异常"
+            return None
+        clean = []
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            url = str(it.get("url") or "").strip()
+            if not url:
+                continue
+            row = {"type": str(it.get("type") or ""), "url": url}
+            for k in ("width", "height", "duration", "label", "name"):
+                if it.get(k) not in (None, ""):
+                    row[k] = it.get(k)
+            clean.append(row)
+        out = {"number": number, "type": asset_type, "assets": clean}
+        self.cache.set(key, out, TTL_ASSETS)
+        return out
+    def _run_text(self, args, timeout: int = 12):
+        """执行纯文本输出的 CLI 命令（仅 auth list），复用全局锁与限速。"""
+        if not self.cli_available():
+            self._last_error = f"javdb 二进制不可用：{self.binary or '(未配置)'}"
+            return None
+        if self._ban_blocked():
+            return None
+        with _JAVDB_LOCK:
+            wait = self._min_interval - (time.time() - _LAST_CALL_AT[0])
+            if wait > 0:
+                time.sleep(wait)
+            try:
+                r = subprocess.run(
+                    [self.binary] + args,
+                    capture_output=True,
+                    timeout=timeout or self.timeout,
+                    env=self._cli_env(),
+                )
+            except subprocess.TimeoutExpired:
+                self._last_error = f"javdb 超时：{' '.join(args[:2])}"
+                return None
+            except Exception as e:
+                self._last_error = f"javdb 执行失败：{type(e).__name__}: {e}"
+                return None
+            finally:
+                _LAST_CALL_AT[0] = time.time()
+        out = (r.stdout or b"").decode("utf-8", "replace").strip()
+        err = (r.stderr or b"").decode("utf-8", "replace").strip()
+        return r.returncode, out, err
+
+    def auth_accounts(self):
+        """只读列出 CLI 已登录账号（不返回任何 token）。"""
+        label = "账号列表"
+        reason = self._cli_only_block_reason(label)
+        if reason:
+            self._last_error = reason
+            return None
+        res = self._run_text(["auth", "list"])
+        if res is None:
+            self._map_cli_failure(label)
+            return None
+        code, out, err = res
+        if code != 0 and not out:
+            self._last_error = _friendly_auth_message(err or "未读取到已登录账号")
+            return None
+        accounts = []
+        for line in out.splitlines():
+            raw = line.rstrip()
+            if not raw.strip():
+                continue
+            current = raw.lstrip().startswith("*")
+            parts = [x.strip() for x in raw.strip().lstrip("*").strip().split("\t") if x.strip()]
+            if len(parts) < 2:
+                continue
+            has_token = True
+            if parts[-1].startswith("has_token="):
+                has_token = parts[-1].split("=", 1)[1].lower() in ("true", "1", "yes")
+                parts = parts[:-1]
+            accounts.append({
+                "user_id": parts[0] if len(parts) > 0 else "",
+                "username": parts[1] if len(parts) > 1 else "",
+                "current": current,
+                "has_token": has_token,
+            })
+        current_row = next((a for a in accounts if a.get("current")), None)
+        return {
+            "accounts": accounts,
+            "current": current_row,
+            "logged_in": bool(accounts and current_row),
+        }
+
+    def models_list(self):
+        """OCR 模型清单（只读）。"""
+        label = "OCR 模型"
+        key = "models:list"
+        hit = self.cache.get(key)
+        if hit is not None:
+            return hit
+        reason = self._cli_only_block_reason(label)
+        if reason:
+            self._last_error = reason
+            return None
+        data = self._run(["model", "list", "--json"], timeout=35)
+        if data is None:
+            self._map_cli_failure(label)
+            return None
+        if isinstance(data, dict) and data.get("success") is False:
+            msg = data.get("error") or data.get("message") or "模型清单读取失败"
+            self._last_error = _friendly_auth_message(str(msg))
+            return None
+        items = data if isinstance(data, list) else (data.get("models") if isinstance(data, dict) else None)
+        if not isinstance(items, list):
+            self._last_error = "模型清单数据格式异常"
+            return None
+        out = {"models": items}
+        self.cache.set(key, out, TTL_MODEL)
+        return out
+
+    def model_install(self, ref: str):
+        """安装 OCR 模型（格式 MODEL@REVISION）。"""
+        ref = str(ref or "").strip()
+        if not ref:
+            self._last_error = "缺少模型标识（格式 MODEL@REVISION）"
+            return None
+        if not MODEL_REF_RE.match(ref):
+            self._last_error = "模型标识格式不正确，应为 MODEL@REVISION"
+            return None
+        label = "安装 OCR 模型"
+        reason = self._cli_only_block_reason(label)
+        if reason:
+            self._last_error = reason
+            return None
+        data = self._run(["model", "install", ref, "--json"], timeout=180)
+        if data is None:
+            self._map_cli_failure(label)
+            return None
+        if isinstance(data, dict) and data.get("success") is False:
+            msg = data.get("error") or data.get("message") or "模型安装失败"
+            self._last_error = _friendly_auth_message(str(msg))
+            return None
+        self.cache.delete_prefix("models:")
+        return data if isinstance(data, dict) else {"model": ref, "result": data}
+
+    def cli_update_check(self):
+        """只检查 CLI 是否有新版本，不自动安装。"""
+        label = "CLI 更新检查"
+        key = "cli_update:check"
+        hit = self.cache.get(key)
+        if hit is not None:
+            return hit
+        reason = self._cli_only_block_reason(label)
+        if reason:
+            self._last_error = reason
+            return None
+        data = self._run(["update", "--check", "--json"], timeout=35)
+        if data is None:
+            self._map_cli_failure(label)
+            return None
+        if isinstance(data, dict) and data.get("success") is False:
+            msg = data.get("error") or data.get("message") or "检查更新失败"
+            self._last_error = _friendly_auth_message(str(msg))
+            return None
+        if not isinstance(data, dict):
+            self._last_error = "更新检查数据格式异常"
+            return None
+        out = {
+            "source": data.get("source") or "",
+            "current_version": data.get("current_version") or "",
+            "latest_version": data.get("latest_version") or "",
+            "update_available": bool(data.get("update_available")),
+        }
+        self.cache.set(key, out, TTL_UPDATE)
+        return out
+
+    def image_search(self, image_path: str):
+        """以图搜片（CLI 会把图片上传到第三方反搜服务）。"""
+        image_path = str(image_path or "").strip()
+        if not image_path:
+            self._last_error = "缺少图片"
+            return None
+        label = "以图搜片"
+        reason = self._cli_only_block_reason(label)
+        if reason:
+            self._last_error = reason
+            return None
+        data = self._run(["search", "--image", image_path, "--json"], timeout=60)
+        if data is None:
+            self._map_cli_failure(label)
+            return None
+        if isinstance(data, dict) and data.get("success") is False:
+            msg = data.get("error") or data.get("message") or "以图搜片失败"
+            self._last_error = _friendly_auth_message(str(msg))
+            return None
+        if not isinstance(data, dict):
+            self._last_error = "以图搜片返回格式异常"
+            return None
+        matches = data.get("matches")
+        if not isinstance(matches, list):
+            matches = []
+        movies = []
+        clean_matches = []
+        for m in matches:
+            if not isinstance(m, dict):
+                continue
+            clean_matches.append(m)
+            movie = m.get("movie")
+            if isinstance(movie, dict) and (movie.get("number") or movie.get("id")):
+                movies.append(movie)
+            elif m.get("movie_id") or m.get("candidate"):
+                movies.append({
+                    "id": m.get("movie_id") or "",
+                    "number": m.get("candidate") or "",
+                    "title": m.get("title") or "",
+                })
+        rs = data.get("reverse_search")
+        return {
+            "reverse_search": rs if isinstance(rs, dict) else {},
+            "matches": clean_matches,
+            "movies": movies,
+        }
+
+
 
     def detail(self, number: str, mid: str = "", with_magnets: bool = False) -> Optional[Dict]:
         """
@@ -721,6 +2082,7 @@ class JavDBClient:
         # ---- 网页通道（当前唯一可用）----
         # 2026-12-15：App API 全端点 UpgradeRequired，cli detail 必失败。
         # 网页通道同时支持「按 id」和「按番号」两种查法。
+        web_failed = False
         if self._try_web():
             try:
                 from . import javdb_web
@@ -743,6 +2105,7 @@ class JavDBClient:
                 logger.debug("网页详情失败", exc_info=True)
             if self._web_mode_failed("详情"):
                 return None
+            web_failed = True
 
         args = ["detail", target]
         if by_id:
@@ -753,7 +2116,12 @@ class JavDBClient:
 
         # 封禁期间不走 cli —— _run 会直接返回 None，更不回落网页（避免延长封禁）。
         self._ban_blocked()
-        data = None if is_banned() else self._run(args, timeout=40)
+        if is_banned():
+            data = None
+        elif web_failed:
+            data = self._run_fallback(args, 40, "详情")
+        else:
+            data = self._run(args, timeout=40)
 
         # 按 id 查失败时回落按番号查（前端偶尔把 id 传到 number 上）
         if data is None and by_id and number and number != target and not is_banned():
@@ -761,15 +2129,19 @@ class JavDBClient:
             if with_magnets:
                 args2 += ["--magnets"]
             args2 += ["--json"]
-            data = self._run(args2, timeout=40)
+            data = (
+                self._run_fallback(args2, 40, "详情")
+                if web_failed
+                else self._run(args2, timeout=40)
+            )
 
         if data:
             self.cache.set(key, data, TTL_DETAIL)
             return data
 
         # ---- 网页兜底 ----
-        # 默认（CLI 主线）下 CLI 拿不到时用网页兜底一次；封禁期不兜底。
-        if not is_banned() and not by_id and number:
+        # 默认（CLI 主线）下 CLI 拿不到时用网页兜底一次；封禁期、网页已失败时不兜底。
+        if not web_failed and not is_banned() and not by_id and number:
             data = self._web_detail(number, with_magnets=with_magnets)
             if data:
                 self.cache.set(key, data, TTL_DETAIL)
@@ -855,6 +2227,7 @@ class JavDBClient:
             return hit
 
         # ---- 网页通道（当前唯一可用）----
+        web_failed = False
         if self._try_web():
             try:
                 from . import javdb_web
@@ -872,20 +2245,26 @@ class JavDBClient:
                 logger.debug("网页磁力失败", exc_info=True)
             if self._web_mode_failed("磁力"):
                 return None
+            web_failed = True
 
         args = ["magnets", number, "--json"]
         if cnsub:
             args += ["--cnsub"]
         # 封禁期间跳过 cli，也不回落网页（读取通道统一暂停）
         self._ban_blocked()
-        data = None if is_banned() else self._run(args, timeout=40)
+        if is_banned():
+            data = None
+        elif web_failed:
+            data = self._run_fallback(args, 40, "磁力")
+        else:
+            data = self._run(args, timeout=40)
         if data:
             self.cache.set(key, data, TTL_DETAIL)
             return data
 
         # ---- 网页兜底 ----
-        # 只取网页的磁力列表，结构对齐 cli 的 magnets 输出。
-        if self._ban_blocked():
+        # 只取网页的磁力列表，结构对齐 cli 的 magnets 输出；网页已失败时不重复打网页。
+        if web_failed or self._ban_blocked():
             return None
         try:
             from . import javdb_web
@@ -1091,6 +2470,7 @@ class JavDBClient:
         self.cache = _Cache()
         self.detail_quick_cache = _Cache()
         self._last_error = ""
+        self._cli_auth_checked = (time.time(), True)
         logger.info("JavDB 登录成功（cli 验证码流程）")
         return {"ok": True, "logged_in": True, "source": "cli",
                 "message": f"登录成功（{data.get('account') or ''}）".strip("（）") or "登录成功"}
@@ -1129,6 +2509,7 @@ class JavDBClient:
             clear_ban()
             self.cache = _Cache()
             self.detail_quick_cache = _Cache()
+            self._cli_auth_checked = (time.time(), True)
             return {"ok": True, "logged_in": True, "source": "cli",
                     "message": f"登录成功（{data.get('account') or user}）"}
 
@@ -1254,13 +2635,7 @@ class JavDBClient:
                 "source": "cli",
             }
 
-        env = os.environ.copy()
-        if self.proxy:
-            env["HTTPS_PROXY"] = self.proxy
-            env["ALL_PROXY"] = self.proxy
-        if self.config_dir:
-            env["XDG_CONFIG_HOME"] = self.config_dir
-            env["HOME"] = self.config_dir
+        env = self._cli_env()
 
         # 先用 `auth list` 判断有没有保存账号。
         # 直接跑 `auth check` 在没有账号时会往 stderr 打一整行英文 ERROR，

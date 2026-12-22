@@ -4,7 +4,7 @@
  *
  * 数据只读 props.subs，动作全部 emit 给上层 useSubs 处理；
  * 本地只保存搜索、筛选、排序、选择模式、视图与行内编辑状态。
- * 列表按下载状态分「订阅中 / 已订阅」两组；弹层都压系统返回层。
+ * 列表按下载状态分「下载中 / 已完成」两组；弹层都压系统返回层。
  */
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { confirmDialog } from '../confirm'
@@ -66,6 +66,16 @@ function ts(v) {
 
 function resultCount(s) {
   return Array.isArray(s?.items) ? s.items.length : 0
+}
+
+/** 订阅当前状态标签：已入库优先，其余只提示下载中的瞬态。 */
+function statusLabel(s) {
+  if (!s) return ''
+  if (s.in_library) return '已入库'
+  const st = String(s.dl_state || '')
+  if (st === 'paused') return '已暂停'
+  if (st === 'queued' || st === 'pushing' || st === 'downloading') return '下载中'
+  return ''
 }
 
 /* ---------------- 视图与返回层 ---------------- */
@@ -254,7 +264,7 @@ const sortedSubs = computed(() => {
   return arr
 })
 
-/** 按下载状态分组：订阅中在前，已订阅在后；只显示有内容的组。 */
+/** 按下载状态分组：下载中在前，已完成在后；只显示有内容的组。 */
 const groups = computed(() => {
   const active = []
   const done = []
@@ -264,10 +274,10 @@ const groups = computed(() => {
   }
   const out = []
   if (active.length) {
-    out.push({ key: 'active', label: `订阅中 ${active.length} 个`, items: active })
+    out.push({ key: 'active', label: `下载中 ${active.length} 个`, items: active })
   }
   if (done.length) {
-    out.push({ key: 'done', label: `已订阅 ${done.length} 个`, items: done })
+    out.push({ key: 'done', label: `已完成 ${done.length} 个`, items: done })
   }
   return out
 })
@@ -440,7 +450,7 @@ async function batchDelete() {
 
     <!-- ============ 列表视图 ============ -->
     <div v-if="view === 'list'" class="mng-view">
-      <div v-if="!subs.length" class="empty mng-empty">
+      <div v-if="!subs.length" class="empty empty-compact">
         <p class="empty-title">还没有订阅</p>
         <p class="empty-desc">先在订阅页添加番号或关键词。</p>
       </div>
@@ -492,7 +502,7 @@ async function batchDelete() {
           </label>
         </div>
 
-        <div v-if="!sortedSubs.length" class="empty mng-empty">
+        <div v-if="!sortedSubs.length" class="empty empty-compact">
           <p class="empty-title">没有匹配的订阅</p>
           <p class="empty-desc">换个关键词，或清空搜索和筛选。</p>
           <button class="btn btn-sm btn-ghost" type="button" @click="clearFilters">清空条件</button>
@@ -519,7 +529,14 @@ async function batchDelete() {
                     {{ isSelected(s.id) ? '✓' : '' }}
                   </span>
                   <span class="mng-lines">
-                    <span class="mng-kw">{{ s.keyword }}</span>
+                    <span class="mng-kw-line">
+                      <span class="mng-kw">{{ s.keyword }}</span>
+                      <span
+                        v-if="statusLabel(s)"
+                        class="mng-tag"
+                        :class="{ lib: !!s.in_library }"
+                      >{{ statusLabel(s) }}</span>
+                    </span>
                     <span v-if="s.note" class="mng-note">{{ s.note }}</span>
                     <span class="mng-sum">{{ rowSummary(s) }}</span>
                   </span>
@@ -594,7 +611,14 @@ async function batchDelete() {
 
     <!-- ============ 订阅详情视图 ============ -->
     <div v-else-if="view === 'detail' && detailSub" class="mng-view mng-detail">
-      <p class="dt-kw">{{ detailSub.keyword }}</p>
+      <div class="dt-kw-row">
+        <p class="dt-kw">{{ detailSub.keyword }}</p>
+        <span
+          v-if="statusLabel(detailSub)"
+          class="mng-tag"
+          :class="{ lib: !!detailSub.in_library }"
+        >{{ statusLabel(detailSub) }}</span>
+      </div>
 
       <form class="dt-field dt-note" @submit.prevent="saveNote">
         <label class="dt-label" for="mng-detail-note">备注</label>
@@ -663,39 +687,21 @@ async function batchDelete() {
 </template>
 
 <style scoped>
-.mng-view {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
 @media (prefers-reduced-motion: no-preference) {
-  .mng-view {
-    animation: mng-list-in var(--t-fast) var(--ease-out) both;
-  }
   .mng-view.mng-detail {
     animation-name: mng-detail-in;
   }
-  .mng-batch-bar {
-    animation: mng-batch-in var(--t-fast) var(--ease-out) both;
-  }
-}
-@keyframes mng-list-in {
-  from { opacity: 0; transform: translateX(-10px); }
-  to { opacity: 1; transform: translateX(0); }
 }
 @keyframes mng-detail-in {
   from { opacity: 0; transform: translateX(10px); }
   to { opacity: 1; transform: translateX(0); }
-}
-@keyframes mng-batch-in {
-  from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: translateY(0); }
 }
 
 .mng-head-btn {
   position: relative;
   flex: none;
   height: var(--touch-secondary);
+  min-height: var(--touch-secondary);
   padding: 0 10px;
   border: 1px solid var(--bd-2);
   border-radius: var(--r-s);
@@ -750,17 +756,9 @@ async function batchDelete() {
   flex: none;
 }
 
-.mng-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
 .mng-search {
   flex: 1;
   min-width: 0;
-}
-.mng-select-btn {
-  flex: none;
 }
 
 .mng-filters {
@@ -798,10 +796,6 @@ async function batchDelete() {
   }
 }
 
-.mng-empty {
-  padding: 36px 12px;
-}
-
 .mng-groups {
   display: flex;
   flex-direction: column;
@@ -813,48 +807,7 @@ async function batchDelete() {
   font-weight: 600;
   color: var(--tx-3);
 }
-.mng-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  border: 1px solid var(--bd);
-  border-radius: var(--r-m);
-  background: var(--bg-2);
-  overflow: hidden;
-}
-.mng-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  flex-wrap: wrap;
-  transition: background var(--t-fast) var(--ease);
-}
-.mng-row + .mng-row {
-  border-top: 1px solid var(--bd);
-}
-.mng-row.selected {
-  background: var(--ac-dim);
-}
-.mng-main {
-  flex: 1 1 150px;
-  min-width: 0;
-  min-height: var(--touch-min);
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.mng-main:focus-visible {
-  outline: 2px solid var(--verd);
-  outline-offset: 2px;
-  border-radius: var(--r-s);
-}
+/* ---------- 列表补充 ---------- */
 .mng-lines {
   display: flex;
   flex-direction: column;
@@ -862,12 +815,31 @@ async function batchDelete() {
   min-width: 0;
   flex: 1;
 }
-.mng-kw {
-  font-family: var(--font-code);
-  font-size: var(--fs-subhead);
-  font-weight: 600;
-  color: var(--tx-1);
-  word-break: break-all;
+.mng-kw-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.mng-tag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--bd);
+  border-radius: 999px;
+  background: var(--bg-2);
+  color: var(--tx-2);
+  font-size: var(--fs-caption1);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+.mng-tag.lib {
+  border-color: var(--verd);
+  color: var(--verd);
 }
 .mng-note {
   font-size: var(--fs-caption1);
@@ -879,37 +851,6 @@ async function batchDelete() {
   color: var(--tx-4);
   line-height: 1.5;
 }
-.mng-check {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  margin-top: 2px;
-  border: 1px solid var(--bd-2);
-  border-radius: var(--r-s);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: var(--fs-caption1);
-  font-weight: 700;
-  color: var(--ink);
-  line-height: 1;
-  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
-}
-.mng-row.selected .mng-check {
-  background: var(--verd);
-  border-color: var(--verd);
-}
-
-.mng-right {
-  flex: none;
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-
 .auto-toggle {
   display: inline-flex;
   align-items: center;
@@ -934,43 +875,15 @@ async function batchDelete() {
   }
 }
 
-.mng-batch-bar {
-  position: sticky;
-  bottom: calc(-1 * (20px + var(--safe-b)));
-  z-index: 5;
-  margin: 4px -16px calc(-20px - var(--safe-b));
-  padding: 10px 16px calc(10px + var(--safe-b));
-  background: var(--bg-1);
-  border-top: 1px solid var(--bd-2);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.mng-batch-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.mng-batch-count {
-  font-size: var(--fs-footnote);
-  font-weight: 600;
-  color: var(--tx-1);
-  font-variant-numeric: tabular-nums;
-}
-.mng-batch-actions {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.mng-batch-actions .btn {
-  flex: 1 1 auto;
-  padding: 0 10px;
-}
-
 /* ---------- 详情 ---------- */
 .mng-detail {
   gap: 14px;
+}
+.dt-kw-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .dt-kw {
   margin: 0;
@@ -1045,11 +958,12 @@ async function batchDelete() {
 }
 .dt-actions {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+  margin-top: 4px;
 }
 .dt-actions .btn {
-  width: 100%;
+  flex: 1;
+  min-height: var(--touch-min);
 }
 
 @media (prefers-reduced-motion: reduce) {

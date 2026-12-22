@@ -162,6 +162,7 @@ class PushQueue:
         source: str = "",
         need_magnet: bool = False,
         hash: str = "",
+        sub_id: str = "",
     ) -> Dict[str, Any]:
         """记一条待推送。已在队列里的同番号同站点不重复入队。"""
         num = str(number or "").strip()
@@ -236,11 +237,13 @@ class PushQueue:
                 # 复用而不是新 INSERT 的好处：key 唯一，不会出现同一颗种子两条记录。
                 # ---------------------------------------------------------
                 if state in ("deleted", "error", "cancelled"):
+                    sub_owner = str(sub_id or "").strip()
                     self.db.execute(
                         "UPDATE downloads SET state='queued', attempts=0, "
                         "failed_reason='', miss=0, hash='', last_progress=0, "
-                        "last_try_at='', next_try_at='', updated_at=? WHERE key=?",
-                        (_now(), key),
+                        "last_try_at='', next_try_at='', updated_at=?, "
+                        "sub_id=CASE WHEN ?<>'' THEN ? ELSE sub_id END WHERE key=?",
+                        (_now(), sub_owner, sub_owner, key),
                     )
                     logger.info(
                         f"[推送队列] {key} 原状态 {state}（已结束），按用户重新下载处理 → 重置为 queued"
@@ -271,9 +274,10 @@ class PushQueue:
 
             self.db.execute(
                 "INSERT INTO downloads "
-                "(key, number, title, size, hash, state, source, created_at, updated_at, "
+                "(key, number, title, size, hash, state, source, sub_id, "
+                " created_at, updated_at, "
                 " torrent_id, site_id, attempts, last_try_at, next_try_at, need_magnet) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,0,'','',?)",
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,0,'','',?)",
                 (
                     key,
                     num,
@@ -282,6 +286,7 @@ class PushQueue:
                     str(hash or ""),
                     "queued",
                     str(source or ""),
+                    str(sub_id or "").strip(),
                     _now(),
                     _now(),
                     str(torrent_id or ""),

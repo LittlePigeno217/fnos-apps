@@ -19,10 +19,12 @@
 """
 
 import asyncio
+import base64
 import hashlib
 import json
 import logging
 import re
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -292,6 +294,39 @@ async def api_javdb_login_captcha(body: Dict[str, Any]) -> Dict[str, Any]:
     return ok(res)
 
 
+@router.post("/javdb/cli-login")
+async def api_javdb_cli_login(
+    body: Optional[Dict[str, Any]] = Body(default=None),
+) -> Dict[str, Any]:
+    """
+    顺带登录 JavDB CLI 备用通道（App API + 本地 OCR 自动识别验证码）。
+
+    body: {username, password}
+
+    ⚠️ 密码只在本次请求里传给 auth_login_ocr（内部用临时 0600 凭据文件，用完即删），
+       不写日志、不落库、不回传。CLI 与网页登录态分开保存（独立 auth.json）。
+    """
+    body = body or {}
+    username = str(body.get("username") or "").strip()
+    password = str(body.get("password") or "")
+    if not username or not password:
+        return ok({"ok": False, "logged_in": False, "message": "请填写账号和密码"})
+    try:
+        res = await asyncio.to_thread(
+            javdb.get_client().auth_login_ocr, username, password
+        )
+    except Exception as e:
+        logger.warning("JavDB CLI 登录异常：%s", type(e).__name__)
+        return ok({"ok": False, "logged_in": False,
+                   "message": "备用通道登录异常：%s" % type(e).__name__})
+
+    if res.get("ok"):
+        logger.info("JavDB CLI 备用通道登录成功")
+    else:
+        logger.info("JavDB CLI 备用通道登录未成功：%s", res.get("reason") or "failed")
+    return ok(res)
+
+
 @router.post("/javdb/logout")
 async def api_javdb_logout() -> Dict[str, Any]:
     """清除本地 JavDB 网页会话（不请求官网）。"""
@@ -379,16 +414,89 @@ async def api_rankings(
 
 
 @router.get("/discover")
-async def api_discover(kind: str = "censored", page: int = 1) -> Dict[str, Any]:
+async def api_discover(
+    kind: str = "censored",
+    page: int = 1,
+    year: str = "",
+    month: str = "",
+    has_magnets: bool = False,
+    sort: str = "",
+    main: Optional[List[str]] = None,
+    order: str = "",
+    tag: Optional[List[str]] = None,
+) -> Any:
     """
     发现页分类最新（按源站翻页）：javdb 官网 /tags(/<kind>)?c10=1，每页约 40 部。
 
     与 /rankings 的差别：榜单固定 60 部、源站无翻页；分类列表支持官网 page 参数，
     供发现页「加载更多」继续向后取源站下一页。未登录 javdb 网页时会失败。
-    kind: censored / uncensored / fc2 / western / anime
+
+    筛选参数均可选（与 javdb-cli v0.9.1 `browse --help` 实测一致），非法值直接 400 拒绝；
+    不传筛选时行为与旧版完全一致。带筛选仅走命令行通道。
+    kind: censored / uncensored / western / fc2
+    main: 可重复，p/m/c/s/i/v；order: asc/desc；tag: 可重复，内容标签 id
     """
+    y = str(year or "").strip()
+    m_raw = str(month or "").strip()
+    s = str(sort or "").strip().lower()
+    if y and not javdb.BROWSE_YEAR_RE.match(y):
+        return _search_bad_request("年份格式无效（需四位数字，如 2025）")
+    m = 0
+    if m_raw:
+        try:
+            m = int(m_raw)
+        except (TypeError, ValueError):
+            return _search_bad_request("月份无效（需 1-12）")
+        if m < 1 or m > 12:
+            return _search_bad_request("月份无效（需 1-12）")
+    if s and s not in javdb.BROWSE_SORTS:
+        return _search_bad_request(f"不支持的排序方式：{s}")
+
+    def _as_list(v: Any) -> List[str]:
+        if v is None:
+            return []
+        if isinstance(v, (list, tuple)):
+            return list(v)
+        return [v]
+
+    mains: List[str] = []
+    for raw in _as_list(main):
+        v = str(raw or "").strip().lower()
+        if v not in javdb.BROWSE_MAINS:
+            return _search_bad_request(f"不支持的主分类：{raw}")
+        if v not in mains:
+            mains.append(v)
+    ord_v = str(order or "").strip().lower()
+    if ord_v and ord_v not in javdb.BROWSE_ORDERS:
+        return _search_bad_request(f"不支持的排序方向：{order}")
+    tags: List[str] = []
+    for raw in _as_list(tag):
+        v = str(raw or "").strip()
+        if not v:
+            return _search_bad_request("标签不能为空")
+        if len(v) > javdb.BROWSE_TAG_MAX_LEN:
+            return _search_bad_request("标签参数过长")
+        if v not in tags:
+            tags.append(v)
+    if page < 1:
+        return _search_bad_request("页码必须从 1 开始")
+
     jc = javdb.get_client()
-    data = await asyncio.to_thread(jc.category_latest, kind, page)
+    extra = {}
+    if mains:
+        extra["main"] = mains
+    if ord_v:
+        extra["order"] = ord_v
+    if tags:
+        extra["tags"] = tags
+    if extra:
+        data = await asyncio.to_thread(
+            jc.category_latest, kind, page, y, m, bool(has_magnets), s, **extra
+        )
+    else:
+        data = await asyncio.to_thread(
+            jc.category_latest, kind, page, y, m, bool(has_magnets), s
+        )
     if data is None:
         return fail(
             f"分类列表抓取失败：{jc.last_error or '站点超时或未登录 javdb 网页'}",
@@ -530,6 +638,21 @@ def _proxy_images(m: Dict[str, Any], thumb_cache: Optional[Dict[str, str]] = Non
     #    是同一个日文串，切 locale=zh-CN 也只翻 UI 不翻片名）。
     #    中文译名只能从 PT 站的 description 里取 —— 见 _zh_from_torrents()。
     out["title_zh"] = m.get("title") or m.get("origin_title") or ""
+
+    # 关联实体（片商/龍? /系列/导演）：统一字段，前端可点击跳转
+    maker_name = str(m.get("maker_name") or m.get("studio") or m.get("maker") or "").strip()
+    series_name = str(m.get("series_name") or m.get("series") or "").strip()
+    director_name = str(m.get("director_name") or m.get("director") or "").strip()
+    out["maker_name"] = maker_name
+    out["series_name"] = series_name
+    out["director_name"] = director_name
+    out["maker_id"] = str(m.get("maker_id") or "").strip()
+    out["series_id"] = str(m.get("series_id") or "").strip()
+    out["director_id"] = str(m.get("director_id") or "").strip()
+    out["studio"] = maker_name
+    out["series"] = series_name
+    out["director"] = director_name
+    out.setdefault("code", str(m.get("code") or "").strip())
 
     # 演员
     actors = m.get("actors") or m.get("actress") or []
@@ -1614,18 +1737,55 @@ async def api_detail_bt(number: str = "") -> Dict[str, Any]:
     return ok(data)
 
 
+def _search_bad_request(message: str) -> JSONResponse:
+    """搜索/评论参数非法：400 + 统一信封。"""
+    return JSONResponse(
+        status_code=400,
+        content={"success": False, "data": None, "message": message},
+    )
+
+
 @router.get("/search")
-async def api_search(keyword: str = "") -> Dict[str, Any]:
+async def api_search(
+    keyword: str = "",
+    type: str = "",
+    zone: str = "",
+    cnsub: bool = False,
+    hd: bool = False,
+    min_size: str = "",
+    sort: str = "",
+    page: int = 1,
+) -> Any:
     """
     JavDB 番号搜索（元数据）。
+
+    筛选参数均可选（与 javdb-cli v0.9.1 实测枚举一致），非法值直接 400 拒绝；
+    不传筛选时行为与旧版完全一致。
 
     注意：这不是 PT 站点搜索。要下载种子请用 /api/pt-square。
     """
     if not keyword:
         return fail("缺少关键词")
 
+    t = str(type or "").strip().lower()
+    z = str(zone or "").strip().lower()
+    s = str(sort or "").strip().lower()
+    ms = re.sub(r"\s+", "", str(min_size or "").strip())
+    if t and t not in javdb.SEARCH_TYPES:
+        return _search_bad_request(f"不支持的搜索类型：{t}")
+    if z and z not in javdb.SEARCH_ZONES:
+        return _search_bad_request(f"不支持的搜索区域：{z}")
+    if s and s not in javdb.SEARCH_SORTS:
+        return _search_bad_request(f"不支持的排序方式：{s}")
+    if ms and not javdb.SEARCH_MIN_SIZE_RE.match(ms):
+        return _search_bad_request("最小体积格式无效（示例：2000、500MB、4GB）")
+    if page < 1:
+        return _search_bad_request("页码必须从 1 开始")
+
     jc = javdb.get_client()
-    data = await asyncio.to_thread(jc.search, keyword)
+    data = await asyncio.to_thread(
+        jc.search, keyword, t, z, bool(cnsub), bool(hd), ms, s, page
+    )
     if data is None:
         return fail(f"搜索失败：{jc.last_error or '未知错误'}", {"movies": []})
 
@@ -1635,7 +1795,331 @@ async def api_search(keyword: str = "") -> Dict[str, Any]:
     movies = [_proxy_images(m, thumbs, avatar_writes) for m in (data.get("movies") or []) if isinstance(m, dict)]
     if avatar_writes:
         pt_square._thumbs_save(thumbs)
-    return ok({"movies": movies, "keyword": keyword})
+    payload: Dict[str, Any] = {"movies": movies, "keyword": keyword, "page": page}
+    if isinstance(data, dict):
+        for k in ("total", "pages", "total_pages", "has_more", "totalPages"):
+            v = data.get(k)
+            if v is not None and isinstance(v, (int, float, bool, str)):
+                payload[k] = v
+    return ok(payload)
+
+
+@router.get("/comments")
+async def api_comments(
+    number: str = "",
+    id: str = "",
+    page: int = 1,
+    limit: int = 20,
+) -> Any:
+    """
+    影片评论（仅命令行通道，按需加载）。number=番号，id=站内影片 id。
+
+    命令行通道不可用/未登录/封禁时返回 fail + 明确原因，不抛异常。
+    """
+    num = str(number or "").strip()
+    mid = str(id or "").strip()
+    if not num and not mid:
+        return fail("缺少番号或影片 id")
+    if page < 1:
+        return _search_bad_request("页码必须从 1 开始")
+    if limit < 1 or limit > 50:
+        return _search_bad_request("每页条数需在 1-50 之间")
+
+    target = num or mid
+    use_id = not num and bool(mid)
+    jc = javdb.get_client()
+    data = await asyncio.to_thread(jc.comments, target, page, limit, use_id)
+    if data is None:
+        return fail(
+            f"评论读取失败：{jc.last_error or '未知错误'}",
+            {"comments": [], "page": page},
+        )
+    return ok(data)
+
+
+def _javdb_proxy_movie_list(jc, movies):
+    """把 javdb-cli 返回的影片列表转成前端契约（封面代理 + 下载态）。"""
+    if not isinstance(movies, list):
+        return []
+    thumbs = pt_square._thumbs_load()
+    avatar_writes = {}
+    out = [_proxy_images(m, thumbs, avatar_writes) for m in movies if isinstance(m, dict)]
+    if avatar_writes:
+        pt_square._thumbs_save(thumbs)
+    try:
+        from ..services.pt_square import _mark_downloaded
+        _mark_downloaded(out)
+    except Exception:
+        logger.debug("实体影片下载态标记失败", exc_info=True)
+    return out
+
+
+@router.get("/javdb/entity")
+async def api_javdb_entity(
+    kind: str = "",
+    ref: str = "",
+    page: int = 1,
+    limit: int = 30,
+    zone: str = "",
+    sort: str = "",
+    order: str = "",
+    has_magnets: bool = False,
+) -> Any:
+    """番号前缀 / 系列 / 片商 / 导演 / 清单的影片列表（CLI 独有维度）。"""
+    kind = str(kind or "").strip().lower()
+    ref = str(ref or "").strip()
+    if kind not in javdb.ENTITY_KINDS:
+        return _search_bad_request("不支持的维度类型")
+    if not ref:
+        return _search_bad_request("缺少维度名称")
+    if page < 1 or limit < 1 or limit > 100:
+        return _search_bad_request("分页参数不合法")
+    jc = javdb.get_client()
+    data = await asyncio.to_thread(
+        jc._entity_movies, kind, ref, page, limit, zone, sort, order, has_magnets
+    )
+    if data is None:
+        return fail(f"读取失败：{jc.last_error or '未知错误'}")
+    movies = await asyncio.to_thread(_javdb_proxy_movie_list, jc, data.get("movies") or [])
+    payload = dict(data)
+    payload["movies"] = movies
+    return ok(payload)
+
+
+@router.get("/javdb/collections")
+async def api_javdb_collections(kind: str = "makers") -> Any:
+    """实体索引（actors|series|codes|makers|directors），需要 CLI 登录。"""
+    kind = str(kind or "").strip().lower()
+    if kind not in javdb.COLLECTION_KINDS:
+        return _search_bad_request("不支持的索引类型")
+    jc = javdb.get_client()
+    data = await asyncio.to_thread(jc.collections, kind)
+    if data is None:
+        return fail(f"索引读取失败：{jc.last_error or '未知错误'}")
+    return ok(data)
+
+
+@router.get("/javdb/top250")
+async def api_javdb_top250(
+    page: int = 1,
+    limit: int = 40,
+    zone: str = "",
+    year: str = "",
+    from_: int = Query(1, alias="from"),
+    ignore_watched: bool = False,
+    has_magnets: bool = False,
+) -> Any:
+    """TOP250 榜单（需要 CLI 登录）。"""
+    if page < 1 or limit < 1 or limit > 100:
+        return _search_bad_request("分页参数不合法")
+    jc = javdb.get_client()
+    data = await asyncio.to_thread(
+        jc.top250, page, limit, zone, year, from_, ignore_watched, has_magnets
+    )
+    if data is None:
+        return fail(f"TOP250 读取失败：{jc.last_error or '未知错误'}")
+    movies = await asyncio.to_thread(_javdb_proxy_movie_list, jc, data.get("movies") or [])
+    payload = dict(data)
+    payload["movies"] = movies
+    return ok(payload)
+
+@router.get("/javdb/personal")
+async def api_javdb_personal(kind: str = "want", has_magnets: bool = False) -> Any:
+    """个人片单只读：want / watched / recent（需要 CLI 登录）。"""
+    kind = str(kind or "").strip().lower()
+    if kind not in javdb.PERSONAL_KINDS:
+        return _search_bad_request("不支持的片单类型")
+    jc = javdb.get_client()
+    data = await asyncio.to_thread(jc.personal_list, kind, has_magnets)
+    if data is None:
+        return fail(f"片单读取失败：{jc.last_error or '未知错误'}")
+    movies = await asyncio.to_thread(_javdb_proxy_movie_list, jc, data.get("movies") or [])
+    payload = dict(data)
+    payload["movies"] = movies
+    return ok(payload)
+
+
+@router.get("/javdb/lists")
+async def api_javdb_lists(page: int = 1, limit: int = 20, sort_by: str = "") -> Any:
+    """用户清单列表（只读，需要 CLI 登录）。"""
+    if page < 1 or limit < 1 or limit > 100:
+        return _search_bad_request("分页参数不合法")
+    jc = javdb.get_client()
+    data = await asyncio.to_thread(jc.lists, page, limit, sort_by)
+    if data is None:
+        return fail(f"用户清单读取失败：{jc.last_error or '未知错误'}")
+    return ok(data)
+
+
+@router.get("/javdb/lists/show")
+async def api_javdb_list_show(ref: str = "") -> Any:
+    """清单详情（只读，需要 CLI 登录）。"""
+    ref = str(ref or "").strip()
+    if not ref:
+        return _search_bad_request("缺少清单标识")
+    jc = javdb.get_client()
+    data = await asyncio.to_thread(jc.list_show, ref)
+    if data is None:
+        return fail(f"清单详情读取失败：{jc.last_error or '未知错误'}")
+    return ok(data)
+
+
+@router.get("/javdb/lists/search")
+async def api_javdb_lists_search(
+    keyword: str = "", page: int = 1, limit: int = 20, zone: str = "all"
+) -> Any:
+    """搜索用户清单（只读，需要 CLI 登录）。"""
+    keyword = str(keyword or "").strip()
+    if not keyword:
+        return _search_bad_request("请输入清单关键词")
+    if page < 1 or limit < 1 or limit > 100:
+        return _search_bad_request("分页参数不合法")
+    jc = javdb.get_client()
+    data = await asyncio.to_thread(jc.lists_search, keyword, page, limit, zone)
+    if data is None:
+        return fail(f"搜索清单失败：{jc.last_error or '未知错误'}")
+    return ok(data)
+
+
+@router.get("/javdb/lists/related")
+async def api_javdb_lists_related(
+    number: str = "", page: int = 1, limit: int = 20, use_id: bool = False
+) -> Any:
+    """相关清单（只读，需要 CLI 登录）。"""
+    number = str(number or "").strip()
+    if not number:
+        return _search_bad_request("缺少番号或影片 id")
+    if page < 1 or limit < 1 or limit > 100:
+        return _search_bad_request("分页参数不合法")
+    jc = javdb.get_client()
+    data = await asyncio.to_thread(jc.lists_related, number, page, limit, use_id)
+    if data is None:
+        return fail(f"相关清单读取失败：{jc.last_error or '未知错误'}")
+    return ok(data)
+
+@router.get("/javdb/assets")
+async def api_javdb_assets(
+    number: str = "", type: str = "", selector: str = ""
+) -> Any:
+    """影片素材 URL 清单（assets list，只读）。"""
+    number = str(number or "").strip()
+    if not number:
+        return _search_bad_request("缺少番号或影片 id")
+    t = str(type or "").strip().lower()
+    if t not in javdb.ASSET_TYPES:
+        return _search_bad_request("不支持的素材类型")
+    jc = javdb.get_client()
+    data = await asyncio.to_thread(jc.assets, number, t, selector)
+    if data is None:
+        return fail(f"素材读取失败：{jc.last_error or '未知错误'}")
+    return ok(data)
+
+
+def _decode_image_payload(raw: str):
+    """解析前端上传的 data URL / base64 图片，返回 (bytes, 后缀)。"""
+    s = str(raw or "").strip()
+    if not s:
+        raise ValueError("缺少图片内容")
+    ext = ".img"
+    if s.startswith("data:"):
+        header, _, data = s.partition(",")
+        if not header.startswith("data:image/") or "base64" not in header:
+            raise ValueError("只支持 base64 图片")
+        m = re.search(r"image/([A-Za-z0-9.+-]+)", header)
+        if m:
+            ext = "." + m.group(1).split("+")[0].lower()
+        s = data
+    if ext not in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".img"):
+        ext = ".img"
+    try:
+        payload = base64.b64decode(s, validate=False)
+    except Exception:
+        raise ValueError("图片数据解码失败")
+    if not payload:
+        raise ValueError("图片内容为空")
+    if len(payload) > 8 * 1024 * 1024:
+        raise ValueError("图片太大（上限 8MB）")
+    return payload, ext
+
+
+@router.post("/javdb/image-search")
+async def api_javdb_image_search(
+    payload: Dict[str, Any] = Body(default={}),
+) -> Any:
+    """以图搜片：把图片交给 CLI 上传到第三方反搜服务（前端已做隐私确认）。"""
+    try:
+        data, ext = _decode_image_payload(
+            payload.get("image") or payload.get("image_base64") or ""
+        )
+    except ValueError as e:
+        return _search_bad_request(str(e))
+    # 文件名后缀来自白名单，内容只写临时目录，用完即删
+    tmp_path = ""
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as fh:
+            fh.write(data)
+            tmp_path = fh.name
+        jc = javdb.get_client()
+        result = await asyncio.to_thread(jc.image_search, tmp_path)
+        if result is None:
+            return fail(f"以图搜片失败：{jc.last_error or '未知错误'}")
+        movies = await asyncio.to_thread(
+            _javdb_proxy_movie_list, jc, result.get("movies") or []
+        )
+        out = dict(result)
+        out["movies"] = movies
+        return ok(out)
+    finally:
+        if tmp_path:
+            try:
+                Path(tmp_path).unlink(missing_ok=True)
+            except Exception:
+                logger.debug("以图搜片临时文件清理失败", exc_info=True)
+
+
+@router.get("/javdb/models")
+async def api_javdb_models() -> Any:
+    """OCR 模型清单（只读）。"""
+    jc = javdb.get_client()
+    data = await asyncio.to_thread(jc.models_list)
+    if data is None:
+        return fail(f"模型清单读取失败：{jc.last_error or '未知错误'}")
+    return ok(data)
+
+
+@router.post("/javdb/models/install")
+async def api_javdb_model_install(
+    payload: Dict[str, Any] = Body(default={}),
+) -> Any:
+    """安装 OCR 模型（格式 MODEL@REVISION）。"""
+    ref = str((payload or {}).get("ref") or "").strip()
+    if not ref:
+        return _search_bad_request("缺少模型标识（格式 MODEL@REVISION）")
+    jc = javdb.get_client()
+    data = await asyncio.to_thread(jc.model_install, ref)
+    if data is None:
+        return fail(f"模型安装失败：{jc.last_error or '未知错误'}")
+    return ok(data)
+
+
+@router.get("/javdb/cli-update")
+async def api_javdb_cli_update() -> Any:
+    """只检查 CLI 自身是否有新版本，不自动安装。"""
+    jc = javdb.get_client()
+    data = await asyncio.to_thread(jc.cli_update_check)
+    if data is None:
+        return fail(f"检查更新失败：{jc.last_error or '未知错误'}")
+    return ok(data)
+
+
+@router.get("/javdb/accounts")
+async def api_javdb_accounts() -> Any:
+    """只读列出 CLI 已登录账号（不返回任何 token）。"""
+    jc = javdb.get_client()
+    data = await asyncio.to_thread(jc.auth_accounts)
+    if data is None:
+        return fail(f"账号列表读取失败：{jc.last_error or '未知错误'}")
+    return ok(data)
 
 
 @router.get("/tags")
@@ -1648,16 +2132,17 @@ async def api_tags() -> Dict[str, Any]:
 
 
 @router.get("/tag-search")
-async def api_tag_search(tag: str = "", page: int = 1) -> Dict[str, Any]:
+async def api_tag_search(tag: str = "", page: int = 1, kind: str = "censored") -> Dict[str, Any]:
     """
-    按类别标签搜影片（真·标签搜索）。tag 形如「c2:158」。
+    按类别标签搜影片（真·标签搜索）。tag 形如「c2:158」，kind 叠加分类
+    （censored/uncensored/fc2/western，默认 censored）。
     返回与 /search 同构的 movies，供搜索页结果网格复用。
     """
     tag_id = str(tag or "").strip()
     if not tag_id:
         return fail("缺少标签参数", {"movies": []})
     jc = javdb.get_client()
-    data = await asyncio.to_thread(jc.tag_search, tag_id, page)
+    data = await asyncio.to_thread(jc.tag_search, tag_id, page, kind)
     if data is None:
         return fail(f"标签搜索失败：{jc.last_error or '站点超时或标签无效'}", {"movies": []})
     # 一次读入 num2thumb，整页海报地址都先走本地缓存
@@ -1672,7 +2157,7 @@ async def api_tag_search(tag: str = "", page: int = 1) -> Dict[str, Any]:
         _mark_downloaded(movies)
     except Exception:
         logger.warning("[tag-search] 补下载状态失败", exc_info=True)
-    return ok({"movies": movies, "tag": tag_id, "page": page})
+    return ok({"movies": movies, "tag": tag_id, "page": page, "kind": data.get("kind") or kind})
 
 
 # ---------------------------------------------------------------- PT 广场
@@ -1899,6 +2384,33 @@ async def api_downloads_retry(body: Dict[str, Any] = Body(...)) -> Dict[str, Any
     return ok(res, "已重新推送" if res.get("ok") else "推送失败，稍后自动重试")
 
 
+# ---------------------------------------------------------------------------
+# 磁力 tracker 补全（2026-12-20）
+#   javdb 页面给的磁力只有 xt=btih + dn，没有 &tr=。qB 拿到后只靠 DHT 找 peer，
+#   很多冷门片连不上、一直卡在「元数据下载」。推给 qB 前补一组公共 tracker，
+#   DHT + tracker 双通道，命中率明显提高。已有 tracker 的磁链不重复加。
+# ---------------------------------------------------------------------------
+_PUBLIC_TRACKERS = (
+    "udp://tracker.opentrackr.org:1337/announce",
+    "udp://open.stealth.si:80/announce",
+    "udp://tracker.torrent.eu.org:451/announce",
+    "udp://tracker.theoks.net:6969/announce",
+    "udp://exodus.desync.com:6969/announce",
+    "wss://tracker.openwebtorrent.com",
+)
+
+
+def _magnet_with_trackers(magnet: str) -> str:
+    """给没有 tracker 的磁力补公共 tracker；已有则原样返回。"""
+    magnet = str(magnet or "").strip()
+    if not magnet.startswith("magnet:?"):
+        return magnet
+    if re.search(r"[?&]tr=", magnet, re.I):
+        return magnet
+    sep = "&" if "?" in magnet else "?"
+    return magnet + sep + "&".join(f"tr={quote(t, safe='')}" for t in _PUBLIC_TRACKERS)
+
+
 @router.post("/magnet/download")
 async def api_magnet_download(body: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     """
@@ -1920,6 +2432,8 @@ async def api_magnet_download(body: Dict[str, Any] = Body(...)) -> Dict[str, Any
         return fail("缺少磁力链接")
     if not magnet.startswith("magnet:?"):
         return fail("磁力链接格式不对")
+    # javdb 磁力不带 tracker，补公共 tracker 让 qB 能找到 peer（DHT + tracker 双通道）
+    magnet = _magnet_with_trackers(magnet)
 
     title = str(body.get("title") or "").strip()
     number = str(body.get("number") or "").strip()
@@ -2500,6 +3014,69 @@ async def api_logs(limit: int = 1000) -> Dict[str, Any]:
     return ok({"lines": out, "total": len(out), "file": str(log_file)})
 
 
+def _fill_sub_terminal_fields(
+    db: Any, entries: List[Dict[str, Any]]
+) -> None:
+    """
+    批量给订阅/快照补 downloaded / dl_state / in_library（原地改）。
+
+    一次查 downloads、一次查 media_item 只读缓存，避免逐条订阅 N+1。
+    entries: [{"row": 订阅dict, "items": [快照dict, ...]}, ...]
+    """
+    from ..services.pt_square import _mark_downloaded
+    from ..services import library_link
+
+    groups: List[Dict[str, Any]] = []
+    raws: List[str] = []
+    for entry in entries or []:
+        row = entry.get("row") or {}
+        kw = str(row.get("keyword") or "").strip()
+        probe = {"number": kw}
+        entry["_probe"] = probe
+        groups.append(probe)
+        if kw:
+            raws.append(kw)
+        for it in entry.get("items") or []:
+            if not isinstance(it, dict):
+                continue
+            groups.append(it)
+            num = str(it.get("number") or "").strip()
+            if num:
+                raws.append(num)
+
+    try:
+        _mark_downloaded(groups)
+    except Exception:
+        logger.debug("批量补下载状态失败", exc_info=True)
+
+    lib_map: Dict[str, Dict[str, Any]] = {}
+    if raws:
+        try:
+            lib_map = library_link.get_cached_status(raws) or {}
+        except Exception:
+            logger.debug("批量读入库缓存失败", exc_info=True)
+            lib_map = {}
+
+    def _in_lib(raw: Any) -> bool:
+        if not raw:
+            return False
+        try:
+            key = library_link._norm_code(raw)
+            return bool((lib_map.get(key) or {}).get("in_library"))
+        except Exception:
+            return False
+
+    for entry in entries or []:
+        probe = entry.pop("_probe", {}) or {}
+        row = entry.get("row") or {}
+        row["downloaded"] = bool(probe.get("downloaded"))
+        row["dl_state"] = str(probe.get("dl_state") or "")
+        row["in_library"] = _in_lib(row.get("keyword") or "")
+        for it in entry.get("items") or []:
+            if isinstance(it, dict):
+                it["in_library"] = _in_lib(it.get("number") or "")
+
+
 @router.get("/subs")
 async def api_subs() -> Dict[str, Any]:
     """
@@ -2510,13 +3087,13 @@ async def api_subs() -> Dict[str, Any]:
     它兼容老的纯 ID 数组格式。
     """
     from ..runtime import db
-    from ..services.pt_square import _mark_downloaded
 
     subs = db.list_subs()
     # 老快照里可能存的是裸图床地址（浏览器直连 403），读出来时统一补代理
     from ..services import sub_scheduler as sub_mod
 
     out = []
+    entries = []
     for s in subs:
         payload = db.get_sub_payload(s)
         row = dict(s)
@@ -2525,19 +3102,12 @@ async def api_subs() -> Dict[str, Any]:
         for it in items:
             if isinstance(it, dict) and it.get("cover"):
                 it["cover"] = sub_mod.proxy_cover_url(it["cover"], it.get("number") or "")
-        # 命中快照按下载台账补 downloaded / dl_state，供前端按下载状态分组
-        _mark_downloaded(items)
-        # 订阅自身按 keyword 匹配下载台账，标记该订阅是否已下载完成
-        kw = str(row.get("keyword") or "").strip()
-        row["downloaded"] = False
-        if kw:
-            probe = [{"number": kw}]
-            _mark_downloaded(probe)
-            row["downloaded"] = bool(probe[0].get("downloaded"))
         row["items"] = items
         row["new_count"] = int(s.get("new_count") or 0)
         out.append(row)
+        entries.append({"row": row, "items": items})
 
+    _fill_sub_terminal_fields(db, entries)
     return ok({"subs": out, "categories": db.get_categories()})
 
 
@@ -2580,6 +3150,7 @@ async def api_subs_add(body: Dict[str, Any]) -> Any:
         return fail("添加失败")
     sub = dict(row)
     existed = bool(sub.pop("existed", False))
+    _fill_sub_terminal_fields(db, [{"row": sub, "items": []}])
     msg = f"{kw} 已订阅过" if existed else f"已订阅 {kw}"
     return ok({"sub": sub, "existed": existed}, msg)
 
@@ -2770,6 +3341,19 @@ async def api_subs_auto(body: Dict[str, Any]) -> Dict[str, Any]:
     return ok({"id": sid, "auto": auto}, "已开启定时检查" if auto else "已关闭定时检查")
 
 
+@router.post("/subs/mark-read")
+async def api_subs_mark_read(body: Dict[str, Any]) -> Dict[str, Any]:
+    """新命中已读：只把该订阅的 new_count 清零，不推进检查计数/快照/时间。"""
+    from ..runtime import db
+
+    sid = str(body.get("id") or "").strip()
+    if not sid:
+        return fail("缺少订阅 id")
+    if not db.mark_sub_read(sid):
+        return fail("订阅不存在")
+    return ok({"id": sid, "new_count": 0}, "已读")
+
+
 @router.post("/subs/check")
 async def api_subs_check(body: Dict[str, Any]) -> Dict[str, Any]:
     """
@@ -2781,27 +3365,39 @@ async def api_subs_check(body: Dict[str, Any]) -> Dict[str, Any]:
     from ..runtime import db, sub_scheduler
 
     sid = str(body.get("id") or "").strip()
+    force = bool(body.get("force"))
 
     if sid:
         row = db.query_one("SELECT * FROM sub WHERE id = ?", (sid,))
         if not row:
             return fail("订阅不存在")
         # 检查是同步网络调用（逐站点 urllib），丢线程池且走运行时单例的串行入口
-        res = await asyncio.to_thread(sub_scheduler.check_sub, sid)
+        res = await asyncio.to_thread(sub_scheduler.check_sub, sid, force=force)
         if not res.get("ok"):
             err = res.get("error") or "搜索失败"
             if err == "订阅不存在":
                 return fail("订阅不存在")
             return fail(f"检查失败：{err}")
-        return ok(
-            {
-                "id": sid,
-                "total": res.get("total") or 0,
-                "new": len(res.get("new_ids") or []),
-                "first": bool(res.get("first")),
-            },
-            f"{row.get('keyword')}：命中 {res.get('total') or 0} 条",
-        )
+        kw = row.get("keyword") or ""
+        skipped = bool(res.get("skipped"))
+        reason = str(res.get("reason") or "") if skipped else ""
+        payload = {
+            "id": sid,
+            "total": res.get("total") or 0,
+            "new": len(res.get("new_ids") or []),
+            "first": bool(res.get("first")),
+            "skipped": skipped,
+            "reason": reason,
+            "auto_queued": bool(res.get("auto_queued")),
+        }
+        if skipped:
+            reason_text = {
+                "downloaded": "已下载，跳过检查",
+                "in_library": "已入库，跳过检查",
+                "active": "正在下载，跳过检查",
+            }.get(reason, "已处理，跳过检查")
+            return ok(payload, f"{kw}：{reason_text}")
+        return ok(payload, f"{kw}：命中 {res.get('total') or 0} 条")
 
     # 全部检查
     try:
@@ -3056,7 +3652,8 @@ async def api_scrape_get() -> Dict[str, Any]:
     except Exception:
         tr_info = {
             "enabled": False, "provider": "", "provider_name": "",
-            "model": "", "configured": False, "ready": False,
+            "model": "", "configured": False, "available_today": False,
+            "remaining": 0, "ready": False,
             "reason": "标题翻译状态读取失败",
         }
     return ok(
@@ -3376,7 +3973,12 @@ async def api_translate_title(payload: Dict[str, Any] = Body(...)) -> Dict[str, 
         return fail("缺少待翻译文本")
 
     no_cache = bool((payload or {}).get("no_cache"))
-    result = await asyncio.to_thread(title_translate.translate_title, text, not no_cache)
+    force = bool((payload or {}).get("force"))
+    result = await asyncio.to_thread(
+        lambda: title_translate.translate_title(
+            text, use_cache=not no_cache, force=force
+        )
+    )
     if not result.get("ok"):
         return fail(result.get("error") or "翻译失败")
     return ok(result)

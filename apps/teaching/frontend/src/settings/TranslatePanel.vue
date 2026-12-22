@@ -45,13 +45,26 @@ const usage = ref(null)
 const usagePct = computed(() => {
   const u = usage.value
   if (!u || !u.limit) return 0
+  if (u.exhausted) return 100
   return Math.min(100, Math.round((Number(u.chars || 0) / Number(u.limit)) * 100))
+})
+
+/** 已用尽的邮箱数 / 配置的邮箱数（额度主口径：邮箱桶，不是字符数） */
+const exhaustedSummary = computed(() => {
+  const u = usage.value
+  if (!u) return ''
+  const items = (u.items || []).filter((it) => !it.unconfigured)
+  if (!items.length) return ''
+  const used = items.filter((it) => it.exhausted).length
+  return `${used}/${items.length}`
 })
 
 /** 邮箱列表里每条的占比（用于「今日用量」每行小进度条） */
 function itemPct(it) {
   if (!it || !it.limit) return 0
-  return Math.min(100, Math.round((Number(it.chars || 0) / Number(it.limit)) * 100))
+  if (it.exhausted) return 100
+  const used = Number(it.used ?? it.chars ?? 0)
+  return Math.min(100, Math.round((used / Number(it.limit)) * 100))
 }
 
 onMounted(load)
@@ -235,11 +248,11 @@ async function test() {
 
     <template v-else>
       <section class="sec">
-        <div class="sec-title">标题翻译</div>
+        <div class="sec-title" data-anchor="translate">标题翻译</div>
 
         <div class="card">
           <label class="switch-row">
-            <input v-model="form.enabled" type="checkbox" />
+            <input v-model="form.enabled" type="checkbox" class="sw" />
             <span class="switch-text">
               <span class="switch-label">启用翻译</span>
               <span class="switch-hint">关闭后详情页的「译成中文」按钮不可用</span>
@@ -248,14 +261,12 @@ async function test() {
         </div>
 
         <div class="note">
-          详情页标题是 javdb 的日文原名（javdb 没有中文译名）。
-          开启后打开详情会自动翻成中文，不需要手动点；<br />
-          译文按原文缓存，同一部片再看不用重翻。
+          自动把详情页的日文原名译成中文，译文按原文缓存，同一部片不用重翻。
         </div>
       </section>
 
       <section class="sec">
-        <div class="sec-title">翻译来源</div>
+        <div class="sec-title" data-anchor="translate-provider">翻译来源</div>
 
         <div class="card">
           <div class="prov-list">
@@ -263,49 +274,51 @@ async function test() {
               <input v-model="form.provider" type="radio" value="mymemory" />
               <span class="prov-text">
                 <span class="prov-name">MyMemory 免费翻译 <em class="prov-tag free">无需注册</em></span>
-                <span class="prov-hint">免费使用，不填邮箱每天约 5000 字；填邮箱每个每天 5 万字，可加多个邮箱轮流用。</span>
+                <span class="prov-hint">免费，不填邮箱约 5000 字/天；填邮箱每个 5 万字/天，可加多个轮流用。</span>
               </span>
             </label>
             <label class="prov-opt" :class="{ on: form.provider === 'baidu' }">
               <input v-model="form.provider" type="radio" value="baidu" />
               <span class="prov-text">
                 <span class="prov-name">百度翻译 <em class="prov-tag free">免费额度</em></span>
-                <span class="prov-hint">国内直连稳定；需注册后手动填 APP ID 与密钥，标准版免费。</span>
+                <span class="prov-hint">国内直连稳定；需填 APP ID 与密钥，标准版免费。</span>
               </span>
             </label>
             <label class="prov-opt" :class="{ on: form.provider === 'llm' }">
               <input v-model="form.provider" type="radio" value="llm" />
               <span class="prov-text">
                 <span class="prov-name">自定义接口（OpenAI 兼容）</span>
-                <span class="prov-hint">本机网关或其它大模型接口，按原有方式配置。</span>
+                <span class="prov-hint">本机网关或其它兼容接口，按原有方式配置。</span>
               </span>
             </label>
           </div>
 
           <div v-if="form.provider === 'mymemory' && usage" class="usage-row">
             <div class="usage-head">
-              <span>今日已翻译 {{ usage.chars }} 字</span>
-              <span>免费额度 {{ usage.limit }} 字</span>
+              <span>今日已用尽 {{ exhaustedSummary || usage.exhausted_count || 0 }} 个邮箱额度</span>
+              <span>累计翻译 {{ usage.chars }} 字</span>
             </div>
             <div class="usage-track"><span class="usage-fill" :style="{ width: usagePct + '%' }"></span></div>
             <div v-if="usage.items && usage.items.length" class="usage-items">
               <div v-for="(it, i) in usage.items" :key="i" class="usage-item">
                 <div class="usage-item-head">
-                  <span class="usage-item-name">{{ it.email || '不填邮箱（匿名）' }}</span>
-                  <span class="usage-item-num">{{ it.chars }} / {{ it.limit }}</span>
+                  <span class="usage-item-name">{{ it.email || '不填邮箱（匿名）' }}{{ it.unconfigured ? '（未配置）' : '' }}</span>
+                  <span class="usage-item-num">
+                    {{ it.used !== undefined ? it.used : it.chars }} / {{ it.limit }}<template v-if="it.exhausted"> · 今日额度已用尽</template>
+                  </span>
                 </div>
                 <div class="usage-track is-thin">
                   <span class="usage-fill" :style="{ width: itemPct(it) + '%' }"></span>
                 </div>
               </div>
             </div>
-            <span class="usage-hint">按 MyMemory 的口径统计：提交给接口的原文字符数，每个邮箱单独计，每天自动清零。</span>
+            <span class="usage-hint">按字符数统计，每个邮箱每天 5 万字；额度按北京时间早 8 点重置（MyMemory 按 UTC 日结算）。</span>
           </div>
         </div>
       </section>
 
       <section class="sec">
-        <div class="sec-title">接口</div>
+        <div class="sec-title" data-anchor="translate-api">接口</div>
 
         <div class="card">
           <template v-if="form.provider === 'mymemory'">
@@ -330,7 +343,7 @@ async function test() {
                 @click="addEmail"
               >＋ 添加邮箱</button>
               <span class="field-hint">
-                每个邮箱每天 5 万字，按从上到下的顺序用，前一个用完自动换下一个；不填就按匿名每天 5000 字。
+                每个邮箱 5 万字/天，按顺序使用；不填按匿名 5000 字/天。
               </span>
               <a class="prov-link" href="https://mymemory.translated.net/" target="_blank" rel="noopener noreferrer">
                 打开 MyMemory 官网 ↗
@@ -356,7 +369,7 @@ async function test() {
                 spellcheck="false"
               />
               <span class="field-hint">
-                打开上面的网址 → 选择「通用文本翻译」开通 → 创建应用后在「开发者信息」查看 APP ID 和密钥，回来手动填写并保存。
+                打开网址 → 开通「通用文本翻译」→ 创建应用获取 APP ID 和密钥，回来填写保存。
               </span>
             </div>
 
@@ -389,7 +402,7 @@ async function test() {
                 spellcheck="false"
               />
               <span class="field-hint">
-                兼容 OpenAI 的 /v1 地址，填到 /v1，不要带 /chat/completions。
+                填兼容 OpenAI 的 /v1 地址，不要带 /chat/completions。
               </span>
             </div>
 
@@ -405,7 +418,7 @@ async function test() {
                 spellcheck="false"
               />
               <span class="field-hint">
-                建议用快模型（main-fast 实测 1-3 秒/条）。带思考的模型会慢很多。
+                建议用快模型（main-fast 约 1-3 秒/条），带思考会慢很多。
               </span>
             </div>
 
@@ -421,7 +434,7 @@ async function test() {
                 spellcheck="false"
               />
               <span class="field-hint">
-                加密存在本地数据库，界面只显示掩码。本机网关若不校验 key 可留空。
+                加密存本地，只显示掩码；本机网关不校验可留空。
               </span>
               <button v-if="hasKey" class="btn-clear" @click="clearKey">清除已保存的 Key</button>
             </div>
@@ -433,7 +446,7 @@ async function test() {
           </div>
 
           <div class="field">
-            <button class="btn-test" :disabled="testing || !canTest" @click="test">
+            <button class="btn btn-secondary test-btn" :disabled="testing || !canTest" @click="test">
               {{ testing ? '测试中…' : '测试翻译' }}
             </button>
             <div v-if="testResult" class="test-result" :class="testResult.ok ? 'is-ok' : 'is-err'">
@@ -454,46 +467,41 @@ async function test() {
 
 <style scoped>
 .panel {
-  padding-bottom: 20px;
+  padding: 4px 0 24px;
 }
 
 .sec {
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
-.sec-title {
-  padding: 0 2px 5px;
-  font-size: var(--fs-footnote);
-  font-weight: 600;
-  color: var(--tx-3);
-}
-
 .card {
   background: var(--bg-2);
+  border: 1px solid var(--bd);
   border-radius: var(--r-l);
   overflow: hidden;
-  padding: 4px 0;
 }
 
+/* 开关行：文字在左、全局 .sw 在右（row-reverse 把 DOM 里的 input 放到右侧） */
 .switch-row {
   display: flex;
+  flex-direction: row-reverse;
+  justify-content: space-between;
   align-items: center;
-  gap: 10px;
-  min-height: 42px;
-  padding: 9px 14px;
-  font-size: var(--fs-body);
-  color: var(--tx-1);
+  gap: 12px;
+  min-height: var(--row-h);
+  padding: 10px 14px;
   cursor: pointer;
 }
-.switch-row input {
-  width: 20px;
-  height: 20px;
-  accent-color: var(--ac);
-  flex: none;
-}
 .switch-text {
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
+}
+.switch-label {
+  font-size: var(--fs-subhead);
+  font-weight: 500;
+  color: var(--tx-1);
 }
 .switch-hint {
   font-size: var(--fs-caption2);
@@ -508,21 +516,25 @@ async function test() {
   display: flex;
   align-items: flex-start;
   gap: 10px;
+  min-height: var(--row-h);
   padding: 11px 14px;
   border-bottom: 1px solid var(--bd);
   cursor: pointer;
+  box-sizing: border-box;
+  transition: background var(--t-fast) var(--ease);
 }
 .prov-opt:last-child {
   border-bottom: none;
 }
+/* 选中态与全局 .chip.active / 分段按钮同一套：ac-dim + verd */
 .prov-opt.on {
-  background: var(--bg-1);
+  background: var(--ac-dim);
 }
 .prov-opt input {
   width: 18px;
   height: 18px;
-  margin-top: 1px;
-  accent-color: var(--ac);
+  margin-top: 2px;
+  accent-color: var(--verd);
   flex: none;
 }
 .prov-text {
@@ -536,7 +548,7 @@ async function test() {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  font-size: var(--fs-body);
+  font-size: var(--fs-subhead);
   font-weight: 600;
   color: var(--tx-1);
 }
@@ -545,9 +557,9 @@ async function test() {
   font-size: var(--fs-caption2);
   font-weight: 600;
   padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--ac-soft, rgba(0, 122, 255, 0.12));
-  color: var(--ac);
+  border-radius: var(--r-s);
+  background: var(--ac-dim);
+  color: var(--verd);
 }
 .prov-hint {
   font-size: var(--fs-caption2);
@@ -570,16 +582,16 @@ async function test() {
   color: var(--tx-2);
 }
 .usage-track {
-  height: 6px;
-  border-radius: 999px;
-  background: var(--bd-soft, var(--bd));
+  height: var(--bar-h-lg);
+  border-radius: var(--r-s);
+  background: var(--bg-3);
   overflow: hidden;
 }
 .usage-fill {
   display: block;
   height: 100%;
-  border-radius: 999px;
-  background: var(--ac);
+  border-radius: var(--r-s);
+  background: var(--verd);
 }
 .usage-items {
   display: flex;
@@ -610,7 +622,7 @@ async function test() {
   font-variant-numeric: tabular-nums;
 }
 .usage-track.is-thin {
-  height: 4px;
+  height: var(--bar-h);
 }
 .usage-hint {
   font-size: var(--fs-caption2);
@@ -628,29 +640,41 @@ async function test() {
   min-width: 0;
 }
 .mail-del {
+  position: relative;
   flex: none;
-  min-height: var(--touch-min, 44px);
-  padding: 0 10px;
+  min-height: var(--touch-secondary);
+  padding: 0 12px;
+  border: 1px solid var(--bd-2);
   font-size: var(--fs-footnote);
-  color: var(--tx-3);
+  color: var(--tx-2);
   background: transparent;
-  border-radius: var(--r-m);
+  border-radius: var(--r-s);
+  cursor: pointer;
 }
 .mail-add {
   align-self: flex-start;
-  min-height: var(--touch-min, 44px);
-  padding: 0 2px;
+  position: relative;
+  min-height: var(--touch-secondary);
+  padding: 0 12px;
+  border: 1px dashed var(--bd-2);
+  border-radius: var(--r-s);
   font-size: var(--fs-footnote);
-  font-weight: 600;
-  color: var(--ac);
+  font-weight: 500;
+  color: var(--tx-2);
   background: transparent;
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.mail-add:hover {
+  border-color: var(--verd);
+  color: var(--tx-1);
 }
 
 .field {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 9px 14px;
+  padding: 12px 14px;
   border-bottom: 1px solid var(--bd);
 }
 .field:last-child {
@@ -668,21 +692,23 @@ async function test() {
   font-weight: 500;
   color: var(--tx-2);
 }
+/* 对齐全局 .input：44px、6px 圆角、发丝边、聚焦金边 + 提亮底 */
 .inp {
   width: 100%;
-  min-height: var(--touch-min, 44px);
-  padding: 0 12px;
+  min-height: var(--touch-min);
+  padding: 0 13px;
   border-radius: var(--r-m);
   border: 1px solid var(--bd);
-  background: var(--bg-1);
+  background: var(--bg-2);
   color: var(--tx-1);
-  font-size: var(--fs-body);
+  font-size: var(--fs-subhead);
   box-sizing: border-box;
   transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
 .inp:focus {
   outline: none;
-  border-color: var(--ac);
+  border-color: var(--verd);
+  background: var(--bg-3);
 }
 .field-hint {
   font-size: var(--fs-caption2);
@@ -690,36 +716,37 @@ async function test() {
   line-height: 1.45;
 }
 
+/* 外链文字按钮：中性次要色，金色只给选中态 */
 .prov-link {
+  position: relative; /* ::after 命中区(inset:-6px)的定位基准；缺失会让伪元素相对远祖撑出全屏命中区、吞掉整页滑动 */
   align-self: flex-start;
-  font-size: var(--fs-caption2);
-  font-weight: 600;
-  color: var(--ac);
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-secondary);
+  font-size: var(--fs-caption1);
+  font-weight: 500;
+  color: var(--tx-2);
   text-decoration: none;
-  padding: 4px 0;
+  padding: 0;
 }
 .prov-link:hover {
+  color: var(--tx-1);
   text-decoration: underline;
 }
 
 .btn-clear {
+  position: relative;
   align-self: flex-start;
+  min-height: var(--touch-secondary);
   padding: 0;
-  font-size: var(--fs-caption2);
-  color: var(--danger, #ff453a);
+  font-size: var(--fs-caption1);
+  color: var(--err);
   background: transparent;
+  cursor: pointer;
 }
 
-.btn-test {
-  min-height: var(--touch-min, 44px);
-  border-radius: var(--r-m);
-  background: var(--bg-3);
-  color: var(--ac);
-  font-size: var(--fs-body);
-  font-weight: 600;
-}
-.btn-test:disabled {
-  opacity: 0.4;
+.test-btn {
+  align-self: flex-start;
 }
 
 .test-result {
@@ -731,16 +758,28 @@ async function test() {
   color: var(--ok);
 }
 .test-result.is-err {
-  color: var(--danger, #ff453a);
+  color: var(--err);
   word-break: break-all;
 }
 
 .note {
   margin-top: 10px;
-  padding: 0 4px;
-  font-size: var(--fs-caption2);
+  padding: 0 2px;
+  font-size: var(--fs-caption1);
   color: var(--tx-4);
-  line-height: 1.5;
+  line-height: 1.55;
+}
+
+@media (pointer: coarse) {
+  /* 紧凑视觉 + 伪元素扩命中区，不撑大行高 */
+  .mail-del::after,
+  .mail-add::after,
+  .prov-link::after,
+  .btn-clear::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+  }
 }
 
 .save-bar {

@@ -34,22 +34,18 @@
  *    Esc / 系统返回都让路，不再用 DOM 选择器嗅探确认框。
  */
 import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import RulePanel from './RulePanel.vue'
-import SitesPanel from './SitesPanel.vue'
-import DownloaderPanel from './DownloaderPanel.vue'
-import ScrapePanel from './ScrapePanel.vue'
-import LibraryPanel from './LibraryPanel.vue'
-import CachePanel from './CachePanel.vue'
-import BtPanel from './BtPanel.vue'
-import ProxyPanel from './ProxyPanel.vue'
-import GeneralPanel from './GeneralPanel.vue'
-import TranslatePanel from './TranslatePanel.vue'
+import DownloadSettingsPanel from './DownloadSettingsPanel.vue'
+import ScrapeSettingsPanel from './ScrapeSettingsPanel.vue'
+import LibrarySettingsPanel from './LibrarySettingsPanel.vue'
+import TranslateSettingsPanel from './TranslateSettingsPanel.vue'
+import DataSourcePanel from './DataSourcePanel.vue'
+import SystemPanel from './SystemPanel.vue'
 import { hasDirtyPanels } from './useDirty'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 
 const props = defineProps({
   /**
-   * 直接打开的面板 key（rule / downloader / sites / ... 见 PANELS）。
+   * 直接打开的面板 key（download / scrape / library / translate / sites / system 见 PANELS）。
    * 空或未知值回退到第一个面板。
    */
   initial: { type: String, default: '' },
@@ -59,20 +55,16 @@ const emit = defineEmits(['close'])
 
 /** 面板 key → 组件与标题 */
 const PANELS = {
-  rule: { comp: RulePanel, title: '订阅规则' },
-  downloader: { comp: DownloaderPanel, title: '下载配置' },
-  scrape: { comp: ScrapePanel, title: '刮削设置' },
-  library: { comp: LibraryPanel, title: '媒体库关联' },
-  sites: { comp: SitesPanel, title: 'PT 站点' },
-  bt: { comp: BtPanel, title: 'BT 资源' },
-  proxy: { comp: ProxyPanel, title: '代理设置' },
-  general: { comp: GeneralPanel, title: '运行状态' },
-  translate: { comp: TranslatePanel, title: '标题翻译' },
-  cache: { comp: CachePanel, title: '缓存管理' },
+  download: { comp: DownloadSettingsPanel, title: '下载设置' },
+  scrape: { comp: ScrapeSettingsPanel, title: '刮削设置' },
+  library: { comp: LibrarySettingsPanel, title: '媒体库关联' },
+  translate: { comp: TranslateSettingsPanel, title: '标题翻译' },
+  sites: { comp: DataSourcePanel, title: '数据源' },
+  system: { comp: SystemPanel, title: '系统' },
 }
 
 /** 兜底面板：传空或未知 key 时打开它 */
-const FALLBACK_PANEL = 'rule'
+const FALLBACK_PANEL = 'download'
 
 function resolvePanel(init) {
   return PANELS[init] ? init : FALLBACK_PANEL
@@ -90,6 +82,7 @@ const switchIsBack = ref(false)
 
 function doOpenPanel(key, isBack = false) {
   if (!PANELS[key] || key === panelKey.value) return
+  navDir.value = isBack ? 'back' : 'forward'
   if (isBack) {
     previousPanel.value = ''
   } else {
@@ -126,10 +119,10 @@ function onCancelSwitch() {
 }
 
 /**
- * 导航方向：进入面板恒为 forward（设置总览 → 面板）。
- * 保留 navDir 用于驱动入场横滑类名，返回直接关闭、没有反向层级。
+ * 导航方向：首开由外层卡片入场动画承担，不再叠一层横滑；
+ * 面板内进入为 forward，返回上一面板为 back。
  */
-const navDir = ref('forward')
+const navDir = ref('')
 
 /** 当前页标题 */
 const title = computed(() => PANELS[panelKey.value]?.title || '设置')
@@ -152,8 +145,7 @@ function back() {
       return
     }
     const prev = previousPanel.value
-    previousPanel.value = ''
-    panelKey.value = prev
+    doOpenPanel(prev, true)
     return
   }
   requestClose()
@@ -421,11 +413,18 @@ onBeforeUnmount(() => {
   max-width: 40%;
   height: 44px;
   padding: 0 8px 0 4px;
-  color: var(--ac);
+  color: var(--tx-2);
   font-size: var(--fs-body);
   background: transparent;
   -webkit-tap-highlight-color: transparent;
-  transition: opacity var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+  transition: opacity var(--t-fast) var(--ease), background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+.nav-left:hover {
+  color: var(--tx-1);
+}
+.nav-left:focus-visible {
+  color: var(--verd);
 }
 .nav-left:active {
   opacity: 0.5;
@@ -459,13 +458,20 @@ onBeforeUnmount(() => {
   min-width: 76px;
   height: 44px;
   padding: 0 8px;
-  color: var(--ac);
+  color: var(--tx-2);
   font-size: var(--fs-body);
   font-weight: 600;
   background: transparent;
   text-align: right;
   -webkit-tap-highlight-color: transparent;
-  transition: opacity var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+  transition: opacity var(--t-fast) var(--ease), background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+.nav-right:hover {
+  color: var(--tx-1);
+}
+.nav-right:focus-visible {
+  color: var(--verd);
 }
 .nav-right:active {
   opacity: 0.5;
@@ -477,17 +483,17 @@ onBeforeUnmount(() => {
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
-  padding: 12px;
+  padding: 12px 16px; /* 与各视图 .view 的 12px 16px 内容节奏一致 */
   padding-bottom: calc(20px + env(safe-area-inset-bottom));
 }
 
 /* 二级导航：进入/返回按方向轻微横滑淡入，回答用户的「进」与「退」 */
 @media (prefers-reduced-motion: no-preference) {
   .nav-body.nav-forward > * {
-    animation: settings-nav-forward 0.22s var(--ease-out) both;
+    animation: settings-nav-forward var(--t-view) var(--ease-out) both;
   }
   .nav-body.nav-back > * {
-    animation: settings-nav-back 0.22s var(--ease-out) both;
+    animation: settings-nav-back var(--t-view) var(--ease-out) both;
   }
 }
 @keyframes settings-nav-forward {

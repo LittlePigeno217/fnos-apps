@@ -11,6 +11,7 @@ import { ref, computed } from 'vue'
 import { api } from '../api'
 import { toast } from '../store'
 import { queueMissing } from './coverQueue'
+import { ensureSubBadges } from './useSubBadges'
 
 /** 墙面状态页签值：全部 / 订阅中（还没下载好）/ 已订阅（已下载完成）。 */
 export const TAB_ALL = 'all'
@@ -36,6 +37,26 @@ export const PER_ROUND = [
 /** 卡片所属状态页签：已下载完成 → 已订阅，其余 → 订阅中。 */
 export function tabOf(card) {
   return card?.downloaded ? TAB_DONE : TAB_ACTIVE
+}
+
+const TERMINAL_LABEL = {
+  downloaded: '已下载',
+  in_library: '已入库',
+  active: '正在下载',
+}
+
+/** 订阅是否已处于终态（已下载 / 已入库 / 下载处理中），用于拦截新增后的自动检查。 */
+function terminalReason(s) {
+  if (!s) return ''
+  if (s.in_library) return 'in_library'
+  if (s.downloaded) return 'downloaded'
+  const st = String(s.dl_state || '')
+  if (['queued', 'pushing', 'downloading', 'paused'].includes(st)) return 'active'
+  return ''
+}
+
+function terminalLabel(reason) {
+  return TERMINAL_LABEL[String(reason || '')] || '已处理'
 }
 
 /** 按订阅列表构造卡片墙数据（一张卡 = 一个番号，可附带多个来源）。 */
@@ -71,6 +92,7 @@ function buildCards(list) {
           isNew: false,
           sources: [kw],
           downloaded: subDownloaded,
+          in_library: !!s.in_library,
           last_check: lastCheck,
           hit: lastHit,
           statusText,
@@ -92,6 +114,7 @@ function buildCards(list) {
           empty: false,
           sources: [kw],
           downloaded: !!it.downloaded,
+          in_library: !!it.in_library,
           isNew,
         })
         continue
@@ -102,6 +125,7 @@ function buildCards(list) {
       prev.is_uncensored = prev.is_uncensored || !!it.is_uncensored
       prev.isNew = prev.isNew || isNew
       prev.downloaded = prev.downloaded || !!it.downloaded
+      prev.in_library = prev.in_library || !!it.in_library
       if (kw && !prev.sources.includes(kw)) prev.sources.push(kw)
       // 做种多的当主展示（保留已合并的来源与下载状态）
       if (Number(it.seeders || 0) > Number(prev.seeders || 0)) {
@@ -109,6 +133,7 @@ function buildCards(list) {
         const src = prev.sources
         const nw = prev.isNew
         const dl = prev.downloaded || !!it.downloaded
+        const inLib = prev.in_library || !!it.in_library
         map.set(num, {
           ...it,
           number: num,
@@ -117,6 +142,7 @@ function buildCards(list) {
           is_uncensored: prev.is_uncensored || !!it.is_uncensored,
           sources: src,
           downloaded: dl,
+          in_library: inLib,
           isNew: nw,
           empty: false,
         })
@@ -129,8 +155,9 @@ function buildCards(list) {
   for (const p of pending) {
     const hit = map.get(p.number)
     if (hit) {
-      // 同番号已有快照卡：任一来源已下载完成即算已订阅
+      // 同番号已有快照卡：任一来源已下载完成 / 已入库都算已处理
       if (p.downloaded) hit.downloaded = true
+      if (p.in_library) hit.in_library = true
     } else {
       extra.push(p)
     }
@@ -218,7 +245,9 @@ export function useSubs() {
       const r = await api.checkSub(id)
       const total = Number(r?.total || 0)
       const added = Number(r?.new || 0)
-      if (total === 0) {
+      if (r?.skipped) {
+        toast(`${kw}：${terminalLabel(r.reason)}，跳过检查`, 'info')
+      } else if (total === 0) {
         toast(`${kw}：暂时没找到种子`, 'info')
       } else if (added > 0) {
         toast(`${kw}：找到 ${total} 条种子，${added} 条新资源`, 'ok', 4000)
@@ -314,6 +343,7 @@ export function useSubs() {
     busy.value = true
     try {
       const r = await api.addSub(kw, '')
+      void ensureSubBadges(true)
       const existed = !!r?.existed
       let sub = r?.sub || null
       if (existed) {
@@ -325,10 +355,15 @@ export function useSubs() {
         }
         // 重复添加不弹 toast，由界面层展示行内提示 +「查看订阅」入口
       } else {
-        toast(`已订阅 ${kw}，正在检查…`, 'ok')
+        const reason = terminalReason(sub)
+        if (reason) {
+          toast(`已订阅 ${kw}：${terminalLabel(reason)}，不自动检查`, 'info', 4000)
+        } else {
+          toast(`已订阅 ${kw}，正在检查…`, 'ok')
+        }
       }
       await load()
-      if (!existed && sub?.id) enqueueAutoCheck(sub.id, kw)
+      if (!existed && sub?.id && !terminalReason(sub)) enqueueAutoCheck(sub.id, kw)
       return { ok: true, existed, sub }
     } catch (e) {
       toast(e.message || '添加失败', 'err')
@@ -343,6 +378,7 @@ export function useSubs() {
     busy.value = true
     try {
       await api.delSub(s.id)
+      void ensureSubBadges(true)
       toast(`已删除 ${s.keyword || ''}`, 'ok')
       await load()
       return true
@@ -376,10 +412,13 @@ export function useSubs() {
     checking.value = true
     setCheckingId(s.id, true)
     try {
-      const r = await api.checkSub(s.id)
+      // 单条手动检查：显式重检终态订阅（force=true）
+      const r = await api.checkSub(s.id, true)
       const total = Number(r?.total || 0)
       const added = Number(r?.new || 0)
-      if (added > 0) {
+      if (r?.skipped) {
+        toast(`${kw}：${terminalLabel(r.reason)}，跳过检查`, 'info')
+      } else if (added > 0) {
         toast(`${kw}：发现 ${added} 条新资源`, 'ok', 4000)
       } else if (total === 0) {
         toast(`${kw}：没有找到结果`, 'info')
@@ -405,14 +444,18 @@ export function useSubs() {
     try {
       const r = await api.checkSubs()
       const checked = Number(r?.checked || 0)
+      const skipped = Number(r?.skipped || 0)
       if (checked === 0 && r?.reason) {
         toast(String(r.reason), 'info', 4000)
+      } else if (checked === 0 && skipped > 0) {
+        toast(`没有需要检查的订阅，跳过 ${skipped} 个已处理订阅`, 'info', 4000)
       } else {
         const hit = Number(r?.hit || 0)
         const fresh = Number(r?.new || 0)
         toast(
           `检查了 ${checked} 个，${hit} 个有结果` +
-            (fresh ? `，${fresh} 个有新资源` : ''),
+            (fresh ? `，${fresh} 个有新资源` : '') +
+            (skipped ? `，跳过 ${skipped} 个已处理订阅` : ''),
           hit ? 'ok' : 'info',
           4000,
         )
@@ -424,6 +467,20 @@ export function useSubs() {
       return false
     } finally {
       checking.value = false
+    }
+  }
+
+  /** 新命中已读：只清展示角标（new_count），不动快照与 ids 去重基线。 */
+  async function markRead(id) {
+    if (!id) return false
+    const s = subs.value.find((x) => x.id === id)
+    if (s && Number(s.new_count || 0) <= 0) return false
+    try {
+      await api.markSubRead(id)
+      if (s) s.new_count = 0
+      return true
+    } catch (e) {
+      return false
     }
   }
 
@@ -465,6 +522,7 @@ export function useSubs() {
           'ok',
         )
       } else if (action === 'delete') {
+        void ensureSubBadges(true)
         toast(`已删除 ${affected} 个订阅`, 'ok')
       }
       await load()
@@ -508,6 +566,7 @@ export function useSubs() {
     toggleAuto,
     checkOne,
     checkAll,
+    markRead,
     updateSub,
     batchSubs,
     tabOf,

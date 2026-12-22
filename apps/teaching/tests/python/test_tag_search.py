@@ -52,6 +52,20 @@ class TagIdValidationTests(unittest.TestCase):
             javdb_web.tag_search("c3:106", page=1)
         doc.assert_called_once_with("/tags", c3=106)
 
+    def test_tag_search_kind_selects_category_path(self):
+        for kind, expect_path, expect_kind in [
+            ("censored", "/tags", "censored"),
+            ("uncensored", "/tags/uncensored", "uncensored"),
+            ("fc2", "/tags/fc2", "fc2"),
+            ("western", "/tags/western", "western"),
+            ("bogus", "/tags", "censored"),
+        ]:
+            with mock.patch.object(javdb_web, "_doc", return_value=object()) as doc, \
+                 mock.patch.object(javdb_web, "_movies", return_value=[{"number": "X"}]):
+                data = javdb_web.tag_search("c2:158", page=1, kind=kind)
+            doc.assert_called_once_with(expect_path, c2=158)
+            self.assertEqual(data["kind"], expect_kind)
+
     def test_tag_search_no_movies_returns_none(self):
         with mock.patch.object(javdb_web, "_doc", return_value=object()), \
              mock.patch.object(javdb_web, "_movies", return_value=[]):
@@ -122,6 +136,20 @@ class ClientWrapperTests(unittest.TestCase):
     def test_tag_search_rejects_bad_id(self):
         c = javdb.JavDBClient()
         self.assertIsNone(c.tag_search("not:a:valid:id"))
+
+    def test_tag_search_kind_separates_cache(self):
+        c = javdb.JavDBClient()
+        a = {"movies": [{"number": "A-001"}], "tag": "c2:158", "kind": "censored"}
+        b = {"movies": [{"number": "B-001"}], "tag": "c2:158", "kind": "uncensored"}
+        with mock.patch.object(c, "_try_web", return_value=True), \
+             mock.patch.object(javdb_web, "tag_search", side_effect=[a, b]) as ts:
+            r1 = c.tag_search("c2:158", 1, "censored")
+            r2 = c.tag_search("c2:158", 1, "uncensored")
+            r3 = c.tag_search("c2:158", 1, "censored")
+            self.assertEqual(ts.call_count, 2)
+        self.assertEqual(r1["movies"][0]["number"], "A-001")
+        self.assertEqual(r2["movies"][0]["number"], "B-001")
+        self.assertEqual(r3["movies"][0]["number"], "A-001")
 
     def test_tag_search_uses_web_when_available(self):
         c = javdb.JavDBClient()

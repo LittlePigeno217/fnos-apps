@@ -29,11 +29,14 @@
   color-scheme: dark;
 
   /* ---------- 层级（z-index）：统一在这里，避免「弹窗被盖住」 ---------- */
+  --z-base: 1;
+  --z-raise: 2;
   --z-sticky: 100;
   --z-overlay: 200;
   --z-sheet: 210;
   --z-fullscreen: 300;
   --z-popup: 400;
+  --z-lightbox: 500;
   --z-toast: 9999;
 
   /* ---------- 色板（6 个命名色） ---------- */
@@ -138,6 +141,10 @@
   --tabbar-h: 56px;
   --touch-min: 44px;
   --touch-secondary: 32px;     /* 次级可点目标最小高度（桌面紧凑档） */
+  --row-h: 52px;               /* 常规设置/列表行高 */
+  --row-h-lg: 60px;            /* 大行（可带副说明）行高 */
+  --bar-h: 4px;                /* 细进度条 */
+  --bar-h-lg: 8px;             /* 大进度条 */
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-t: env(safe-area-inset-top, 0px);
   /* 内容限宽：随视口放宽，宽屏不再空两大片；封顶避免超大屏拉伸过度。仅在 ≥1024 的 .app-main/.topbar 使用 */
@@ -534,7 +541,7 @@ img {
 }
 @media (prefers-reduced-motion: no-preference) {
   .tab-item.active::after {
-    animation: tab-mark 0.24s var(--ease-out) both;
+    animation: tab-mark var(--t-view) var(--ease-out) both;
   }
 }
 @keyframes tab-mark {
@@ -624,7 +631,7 @@ img {
 }
 .scroll-y::-webkit-scrollbar-thumb {
   background: var(--bd-2);
-  border-radius: 3px;
+  border-radius: var(--r-s);
 }
 
 /* 卡片：档案条目 —— 发丝边框，不用投影；主卡片统一 10px 圆角 */
@@ -680,6 +687,14 @@ img {
   backdrop-filter: saturate(140%) blur(16px);
   -webkit-backdrop-filter: saturate(140%) blur(16px);
   border-bottom: 1px solid var(--bd);
+}
+/* 玻璃层兜底：不支持 backdrop-filter 的 WebView 用实色底，避免滚动内容透出 */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .tabbar,
+  .topbar,
+  .sticky-bar {
+    background: var(--bg-1);
+  }
 }
 
 /* ---------- 按钮 ---------- */
@@ -774,6 +789,16 @@ img {
   border-color: var(--err-line);
 }
 
+/* 次要填充按钮：次要但需要明确「可点」的动作（如测试连接） */
+.btn-secondary {
+  background: var(--bg-3);
+  border-color: var(--bd-2);
+  color: var(--tx-1);
+}
+.btn-secondary:active {
+  background: var(--bg-4);
+}
+
 .btn-sm {
   height: var(--touch-secondary);
   min-height: var(--touch-secondary);
@@ -812,6 +837,8 @@ img {
   font-size: var(--fs-subhead);
   white-space: nowrap;
   cursor: pointer;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
 }
 .dir-browse:active {
   background: var(--bg-3);
@@ -843,9 +870,15 @@ img {
   border-color: var(--verd);
   background: var(--bg-3);
 }
+/* 搜索框等需要 48px 的输入变体 */
+.input-lg {
+  height: 48px;
+  min-height: 48px;
+}
 
 /* ---------- 分段 chip ---------- */
 .chip {
+  position: relative;
   height: var(--touch-secondary);
   min-height: var(--touch-secondary);
   padding: 0 12px;
@@ -865,7 +898,17 @@ img {
 .chip:active {
   color: var(--tx-2);
 }
-.chip.active {
+/* 选中态唯一语义：金边 + 淡金底 + 金字（形态仍按控件类型：
+   筛选芯片矩形 --r-s，可关闭标签/按钮胶囊 --r-full）。金色不用于普通动作。 */
+.chip.active,
+.more-entry.active,
+.tag-entry.active,
+.tchip.active,
+.av-fav.is-on,
+.pf-tag.is-on,
+.pk-kind.on,
+.pk-add.on,
+.result-tab.active {
   background: var(--ac-dim);
   border-color: var(--ac-line);
   color: var(--verd);
@@ -920,6 +963,39 @@ img {
   background: var(--warn-dim);
 }
 
+/* ---------- 分区标题 ---------- */
+.sec-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px 8px;
+  font-size: var(--fs-footnote);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--tx-3);
+}
+.sec-title::before {
+  content: "";
+  flex: none;
+  width: 3px;
+  height: 13px;
+  border-radius: 1px;
+  background: var(--verd);
+}
+.sec-title::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--bd);
+}
+.sub-title {
+  padding: 0 2px;
+  font-size: var(--fs-footnote);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--tx-2);
+}
+
 /* ---------- 空态：给下一步动作 ---------- */
 .empty {
   display: flex;
@@ -947,6 +1023,14 @@ img {
   max-width: 34ch;
   line-height: 1.65;
 }
+/* 嵌在面板/弹窗里的小空态：更紧的内边距与小一号标题 */
+.empty-compact {
+  padding: 28px 16px;
+  gap: 8px;
+}
+.empty-compact .empty-title {
+  font-size: var(--fs-subhead);
+}
 
 /* ---------- 加载 ---------- */
 .spinner {
@@ -955,7 +1039,7 @@ img {
   border: 2px solid var(--bd-2);
   border-top-color: var(--verd);
   border-radius: 50%;
-  animation: spin 0.75s linear infinite;
+  animation: spin 0.7s linear infinite;
   flex: none;
 }
 .spinner-sm {
@@ -1071,7 +1155,7 @@ img {
   text-align: center;
 }
 .toast.is-leaving {
-  animation: toast-out 0.2s var(--ease-in) both;
+  animation: toast-out var(--t-fast) var(--ease-in) both;
   pointer-events: none;
 }
 .toast.ok,
@@ -1118,56 +1202,56 @@ img {
      也吃同一条动画，节奏一致。 */
   .app-main.is-swapping > .view,
   .app-main.is-swapping > :not(.sr-only) {
-    animation: view-in 0.18s var(--ease-out) both;
+    animation: view-in var(--t-fast) var(--ease-out) both;
   }
 
   /* 弹层遮罩：淡入；抽屉离场时同步淡出 */
   .sheet-mask {
-    animation: lb-fade 0.22s var(--ease) both;
+    animation: lb-fade var(--t-view) var(--ease) both;
   }
   .sheet-mask.is-leaving {
-    animation: lb-fade-out 0.26s var(--ease) both;
+    animation: lb-fade-out var(--t-view) var(--ease) both;
   }
 
   /* 底部抽屉：从下滑入；.is-leaving 时原路滑出 */
   .sheet {
-    animation: sheet-up 0.3s var(--ease-ios) both;
+    animation: sheet-up var(--t-mid) var(--ease-ios) both;
   }
   .sheet.is-leaving {
-    animation: sheet-down 0.26s var(--ease-ios) both;
+    animation: sheet-down var(--t-view) var(--ease-ios) both;
   }
   .sheet.is-full {
-    animation: lb-pop 0.28s var(--ease-ios) both;
+    animation: lb-pop var(--t-mid) var(--ease-ios) both;
   }
   .sheet.is-full.is-leaving {
-    animation: lb-pop-out 0.24s var(--ease-in) both;
+    animation: lb-pop-out var(--t-view) var(--ease-in) both;
   }
 
   /* 设置全屏页：卡片轻微上浮；关闭原路退回
      （打开动画由 .sheet-full:not(.settings-sheet-leave) 承担，
       不再保留从未挂载的 .settings-sheet-enter 选择器） */
   .sheet-full:not(.settings-sheet-leave) .sheet-card {
-    animation: settings-card-in 0.28s var(--ease-ios) both;
+    animation: settings-card-in var(--t-mid) var(--ease-ios) both;
   }
   .settings-sheet-leave {
-    animation: settings-fade-out 0.24s var(--ease) both;
+    animation: settings-fade-out var(--t-view) var(--ease) both;
   }
   .settings-sheet-leave .sheet-card {
-    animation: settings-card-out 0.24s var(--ease-in) both;
+    animation: settings-card-out var(--t-view) var(--ease-in) both;
   }
 
   /* 灯箱：淡入 + 图片轻微放大；关闭淡出缩小 */
   .lb {
-    animation: lb-fade 0.24s var(--ease) both;
+    animation: lb-fade var(--t-view) var(--ease) both;
   }
   .lb .lb-stage {
-    animation: lb-stage-in 0.26s var(--ease-ios) both;
+    animation: lb-stage-in var(--t-view) var(--ease-ios) both;
   }
   .lb.is-leaving {
-    animation: lb-fade-out 0.2s var(--ease-in) both;
+    animation: lb-fade-out var(--t-fast) var(--ease-in) both;
   }
   .lb.is-leaving .lb-stage {
-    animation: lb-stage-out 0.22s var(--ease-in) both;
+    animation: lb-stage-out var(--t-fast) var(--ease-in) both;
   }
 }
 
@@ -1291,7 +1375,7 @@ img {
 .sheet-handle {
   width: 32px;
   height: 3px;
-  border-radius: 2px;
+  border-radius: var(--r-full);
   background: var(--bd-2);
   margin: 8px auto 2px;
   flex-shrink: 0;
@@ -1325,6 +1409,11 @@ img {
   min-height: var(--touch-min);
   border: 1px solid var(--bd-2);
   border-radius: var(--r-m);
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+.sheet-close:active {
+  background: var(--bg-2);
 }
 
 .sheet-body {
@@ -1405,7 +1494,7 @@ img {
     max-height: 86dvh;
     border: 1px solid var(--bd-2);
     border-radius: var(--r-xl);
-    animation: modal-in 0.26s var(--ease-out);
+    animation: modal-in var(--t-view) var(--ease-out);
   }
   .sheet-handle {
     display: none;
@@ -1556,6 +1645,156 @@ img {
     --ac-dim-strong: rgba(138, 106, 30, 0.7);
     --ac-line: rgba(138, 106, 30, 0.75);
   }
+}
+
+/* ============================================================================
+   下载 / 订阅管理抽屉共享结构（.mng-*）
+   列表、勾选与底部批量条两处共用；布局差异留在各自组件内。
+   ============================================================================ */
+.mng-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+/* 管理抽屉顶部操作区：主内容（搜索框/计数）占满 + 批量按钮靠右，两页共用同一结构 */
+.mng-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mng-toolbar > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.mng-select-btn {
+  flex: none;
+}
+.mng-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-m);
+  background: var(--bg-2);
+  overflow: hidden;
+}
+.mng-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  flex-wrap: wrap;
+  transition: background var(--t-fast) var(--ease);
+}
+.mng-row + .mng-row {
+  border-top: 1px solid var(--bd);
+}
+.mng-row.selected {
+  background: var(--ac-dim);
+}
+.mng-main {
+  flex: 1 1 150px;
+  min-width: 0;
+  min-height: var(--touch-min);
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.mng-main:focus-visible {
+  outline: 2px solid var(--verd);
+  outline-offset: 2px;
+  border-radius: var(--r-s);
+}
+.mng-kw {
+  font-family: var(--font-code);
+  font-size: var(--fs-subhead);
+  font-weight: 600;
+  color: var(--tx-1);
+  word-break: break-all;
+}
+.mng-check {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  border: 1px solid var(--bd-2);
+  border-radius: var(--r-s);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--fs-caption1);
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.mng-row.selected .mng-check {
+  background: var(--verd);
+  border-color: var(--verd);
+}
+.mng-right {
+  flex: none;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.mng-batch-bar {
+  position: sticky;
+  bottom: calc(-1 * (20px + var(--safe-b)));
+  z-index: var(--z-sheet);
+  margin: 4px -16px calc(-20px - var(--safe-b));
+  padding: 10px 16px calc(10px + var(--safe-b));
+  background: var(--bg-1);
+  border-top: 1px solid var(--bd-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mng-batch-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mng-batch-count {
+  font-size: var(--fs-footnote);
+  font-weight: 600;
+  color: var(--tx-1);
+  font-variant-numeric: tabular-nums;
+}
+.mng-batch-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.mng-batch-actions .btn {
+  flex: 1 1 auto;
+  padding: 0 10px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mng-view {
+    animation: mng-list-in var(--t-fast) var(--ease-out) both;
+  }
+  .mng-batch-bar {
+    animation: mng-batch-in var(--t-fast) var(--ease-out) both;
+  }
+}
+@keyframes mng-list-in {
+  from { opacity: 0; transform: translateX(-10px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes mng-batch-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 /* ============================================================================

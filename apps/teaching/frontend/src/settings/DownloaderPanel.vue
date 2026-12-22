@@ -165,17 +165,17 @@ async function test(d) {
 
     <template v-else>
       <!-- 头部：数量/默认状态与新增入口同一行，主次分明 -->
-      <div class="head">
+      <div class="head" data-anchor="downloaders">
         <div class="head-info">
           <span>共 {{ list.length }} 个下载器</span>
           <span v-if="defaultOne" class="stat-on">默认：{{ defaultOne.name }}</span>
           <span v-else class="stat-warn">未设默认</span>
         </div>
-        <button class="add-btn" @click="openCreate">+ 新增下载器</button>
+        <button class="btn btn-primary" @click="openCreate">+ 新增下载器</button>
       </div>
 
-      <div v-if="!list.length" class="empty">
-        <span>还没有下载器，添加一个就能把种子推送进去。</span>
+      <div v-if="!list.length" class="empty empty-compact">
+        <p class="empty-desc">还没有下载器，添加一个就能把种子推送进去。</p>
         <button class="btn btn-ghost" @click="openCreate">+ 新增下载器</button>
       </div>
 
@@ -200,14 +200,14 @@ async function test(d) {
             <button
               class="mini-btn"
               :disabled="testing[d.id]"
-              :title="`测 ${d.name} 能否连上`"
-              :aria-label="`测 ${d.name} 能否连上`"
+              :title="`测试连接：${d.name}`"
+              :aria-label="`测试 ${d.name} 的连接`"
               @pointerdown.stop
               @pointerup.stop
               @click.stop="test(d)"
             >
-              <span v-if="testing[d.id]" class="spin-xs" />
-              {{ testing[d.id] ? '连接中' : '测连接' }}
+              <span v-if="testing[d.id]" class="spinner spinner-sm" />
+              {{ testing[d.id] ? '测试中' : '测试连接' }}
             </button>
             <button
               class="mini-btn is-danger"
@@ -222,13 +222,13 @@ async function test(d) {
       </div>
 
       <div class="note">
-        密码加密存储，这里只显示是否已配置。「测连接」会真的登录一次，核对地址、账号和密码。
+        密码加密存储，只显示是否已配置；「测试连接」会实际登录一次核对配置。
       </div>
 
       <!-- 下载设置（搜索范围 / BT 兜底 / 投递目标）合并进下载器配置 -->
       <section class="merged-rule">
-        <div class="merged-title">下载偏好</div>
-        <p class="merged-hint">下面的选择对所有下载器生效。</p>
+        <div class="sec-title">下载偏好</div>
+        <p class="merged-hint">以下偏好对所有下载器生效。</p>
         <DownloadPanel />
       </section>
     </template>
@@ -255,7 +255,7 @@ async function test(d) {
         <label class="field">
           <span class="field-label">WebUI 地址</span>
           <input v-model="form.host" class="input" placeholder="http://192.168.1.100:8085" />
-          <span class="field-hint">填下载器网页管理界面的地址，要带 http://</span>
+          <span class="field-hint">填网页管理地址，要带 http://</span>
         </label>
 
         <label class="field">
@@ -280,11 +280,11 @@ async function test(d) {
 
         <div class="switches">
           <label class="switch-row">
-            <input v-model="form.is_default" type="checkbox" />
+            <input v-model="form.is_default" type="checkbox" class="sw" />
             <span>设为默认（没指定时用这个）</span>
           </label>
           <label class="switch-row">
-            <input v-model="form.enabled" type="checkbox" />
+            <input v-model="form.enabled" type="checkbox" class="sw" />
             <span>启用这个下载器</span>
           </label>
         </div>
@@ -293,7 +293,7 @@ async function test(d) {
       <div class="sheet-actions">
         <button class="btn btn-ghost" @click="showEdit = false">取消</button>
         <button class="btn btn-primary" :disabled="saving" @click="save">
-          <span v-if="saving" class="dl-spin" />
+          <span v-if="saving" class="spinner spinner-sm" />
           {{ saving ? '保存中…' : '保存设置' }}
         </button>
       </div>
@@ -340,39 +340,12 @@ async function test(d) {
   font-weight: 600;
 }
 .stat-warn {
-  color: var(--warn, #ff9f0a);
+  color: var(--lamp);
   font-weight: 600;
 }
-.add-btn {
-  flex: none;
-  min-height: 36px;
-  padding: 0 14px;
-  border-radius: var(--r-m);
-  border: 1px solid var(--ac);
-  background: var(--ac-dim);
-  color: var(--ac);
-  font-size: var(--fs-caption1);
-  font-weight: 600;
-  white-space: nowrap;
-}
-.add-btn:hover {
-  background: var(--ac);
-  color: var(--ink);
-}
-
-.empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  padding: 30px 16px;
-  text-align: center;
-  color: var(--tx-4);
-  font-size: var(--fs-footnote);
-}
-
 .card {
   background: var(--bg-2);
+  border: 1px solid var(--bd);
   border-radius: var(--r-l);
   overflow: hidden;
 }
@@ -401,7 +374,7 @@ async function test(d) {
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: var(--fs-body);
+  font-size: var(--fs-subhead);
   font-weight: 600;
   color: var(--tx-1);
   flex-wrap: wrap;
@@ -410,10 +383,10 @@ async function test(d) {
 .dl-type {
   font-size: var(--fs-caption2);
   font-weight: 500;
-  color: var(--ac-2);
-  background: var(--ac-dim);
+  color: var(--tx-3);
+  background: var(--bg-3);
   padding: 1px 6px;
-  border-radius: var(--r-full);
+  border-radius: var(--r-s);
   white-space: nowrap;
 }
 
@@ -431,30 +404,37 @@ async function test(d) {
   margin-top: 3px;
   flex-wrap: wrap;
 }
+/* 徽标与全站 .badge 同款（17px 高、小圆角、11px 600），语义色走全局 token */
 .badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 17px;
   font-size: var(--fs-caption2);
-  padding: 1px 6px;
-  border-radius: var(--r-full);
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 0 6px;
+  border-radius: var(--r-s);
+  white-space: nowrap;
 }
 .badge-ok {
   color: var(--ok);
-  background: rgba(48, 209, 88, 0.14);
+  background: var(--ok-dim);
 }
 .badge-warn {
-  color: var(--warn, #ff9f0a);
-  background: rgba(255, 159, 10, 0.14);
+  color: var(--lamp);
+  background: var(--lamp-dim);
 }
 .badge-def {
-  color: var(--ac-2);
-  background: var(--ac-dim);
+  color: var(--tx-2);
+  background: var(--bg-3);
 }
 .badge-off {
   color: var(--tx-4);
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--bg-3);
 }
 .badge-user {
   color: var(--tx-3);
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--bg-3);
 }
 
 .dl-actions {
@@ -464,51 +444,42 @@ async function test(d) {
   flex: none;
   align-self: center;
 }
+/* 次要操作：对齐全站 .btn-sm / .btn-ghost（32px、发丝边、透明底），coarse 用 ::after 扩命中 */
 .mini-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
   min-width: 48px;
   min-height: 32px;
-  padding: 0 8px;
+  padding: 0 10px;
   border-radius: var(--r-s);
-  font-size: var(--fs-caption2);
-  border: 1px solid var(--bd);
+  font-size: var(--fs-caption1);
+  font-weight: 500;
+  border: 1px solid var(--bd-2);
   background: transparent;
-  color: var(--tx-3);
+  color: var(--tx-2);
   white-space: nowrap;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.mini-btn:active {
+  background: var(--bg-3);
 }
 .mini-btn.is-danger {
   color: var(--err);
-  border-color: rgba(255, 69, 58, 0.3);
+  border-color: var(--err-line);
 }
 .mini-btn:disabled {
   opacity: 0.6;
 }
 
-.spin-xs {
-  width: 9px;
-  height: 9px;
-  border: 1.2px solid currentColor;
-  border-top-color: transparent;
-  border-radius: 50%;
-  animation: sp 0.7s linear infinite;
-}
-@keyframes sp {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .note {
   margin-top: 10px;
-  padding: 8px 12px;
-  border-radius: var(--r-m);
-  background: var(--bg-2);
+  padding: 0 2px;
   font-size: var(--fs-caption1);
   line-height: 1.55;
-  color: var(--tx-3);
+  color: var(--tx-4);
 }
 .note b {
   color: var(--tx-2);
@@ -525,13 +496,15 @@ async function test(d) {
   gap: 5px;
 }
 .field-label {
-  font-size: var(--fs-caption1);
-  color: var(--tx-3);
+  font-size: var(--fs-footnote);
+  font-weight: 500;
+  color: var(--tx-2);
 }
+/* 对齐全局 .input：44px、6px 圆角、发丝边、聚焦金边 + 提亮底 */
 .input {
   width: 100%;
-  min-height: var(--touch-min, 44px);
-  padding: 0 12px;
+  min-height: var(--touch-min);
+  padding: 0 13px;
   border-radius: var(--r-m);
   border: 1px solid var(--bd);
   background: var(--bg-2);
@@ -542,7 +515,8 @@ async function test(d) {
 }
 .input:focus {
   outline: none;
-  border-color: var(--ac);
+  border-color: var(--verd);
+  background: var(--bg-3);
 }
 
 .secret-wrap {
@@ -555,14 +529,17 @@ async function test(d) {
 }
 .eye {
   flex: none;
-  padding: 0 10px;
-  min-height: var(--touch-min, 44px);
+  padding: 0 12px;
+  min-height: var(--touch-min);
   border-radius: var(--r-m);
-  border: 1px solid var(--bd);
+  border: 1px solid var(--bd-2);
   background: transparent;
-  color: var(--tx-3);
+  color: var(--tx-2);
   font-size: var(--fs-caption1);
   white-space: nowrap;
+}
+.eye:active {
+  background: var(--bg-3);
 }
 
 .switches {
@@ -571,16 +548,17 @@ async function test(d) {
   gap: 10px;
   padding-top: 4px;
 }
+/* 开关行：文字在左、全局 .sw 在右（row-reverse 把 DOM 里的 input 放到右侧） */
 .switch-row {
   display: flex;
+  flex-direction: row-reverse;
+  justify-content: space-between;
   align-items: center;
-  gap: 8px;
-  font-size: var(--fs-callout);
-  color: var(--tx-2);
-}
-.switch-row input {
-  width: 18px;
-  height: 18px;
+  gap: 10px;
+  min-height: var(--touch-min);
+  font-size: var(--fs-footnote);
+  color: var(--tx-1);
+  cursor: pointer;
 }
 
 .sheet-actions {
@@ -590,46 +568,26 @@ async function test(d) {
 }
 .sheet-actions .btn {
   flex: 1;
-  min-height: var(--touch-min, 44px);
+  min-height: var(--touch-min);
 }
 
-.dl-spin {
-  width: 11px;
-  height: 11px;
-  flex: none;
-  border: 1.5px solid currentColor;
-  border-top-color: transparent;
-  border-radius: 50%;
-  animation: sp 0.7s linear infinite;
-}
-
-/* 下载设置合并区：与下载器列表同页，独立分区标题 */
+/* 下载设置合并区：标题复用全局 .sec-title */
 .merged-rule {
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px solid var(--bd);
-}
-.merged-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-  font-size: var(--fs-caption1);
-  font-weight: 600;
-  color: var(--tx-3);
-}
-.merged-title::before {
-  content: "";
-  flex: none;
-  width: 3px;
-  height: 12px;
-  border-radius: 2px;
-  background: var(--ac);
+  margin-top: 22px;
 }
 
-/* 触屏：新增与行内操作按钮放大到 44px，桌面保持紧凑 */
+/* 触屏：视觉保持紧凑，命中区用 ::after 扩到 44px */
 @media (pointer: coarse) {
-  .add-btn, .mini-btn { min-height: var(--touch-min, 44px); box-sizing: border-box; }
+  .mini-btn::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: var(--touch-min);
+    transform: translateY(-50%);
+  }
+  .mini-btn::after { left: -4px; right: -4px; }
 }
 
 .field-hint {

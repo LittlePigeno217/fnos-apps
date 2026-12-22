@@ -489,12 +489,6 @@ async function doClearDeleted() {
 
 <style scoped>
 /* ---------- 工具栏 ---------- */
-.mng-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
 .mng-count {
   font-size: var(--fs-caption1);
   color: var(--tx-3);

@@ -17,7 +17,16 @@
  *   · #acts       右下悬浮操作组（演员页 / 订阅页 / 下载页）
  *   · eager / priority      首屏加载策略（订阅页始终 eager，避免 WebView 不触发懒加载）
  */
-import { computed, ref, useSlots, watch } from 'vue'
+import {
+  computed,
+  ref,
+  useSlots,
+  watch,
+  onMounted,
+  onActivated,
+  onDeactivated,
+  onBeforeUnmount,
+} from 'vue'
 import { dlMeta, dlDisabled } from '../dlState'
 import { imgUrl } from '../api'
 import { posterTitle, ensurePosterTitles } from '../composables/posterTitle'
@@ -88,6 +97,80 @@ const { prefetchEl } = useDetailPrefetch(
   () => mid.value,
 )
 
+// 标题懒翻译：卡片进入视口附近才触发这一条的 ensurePosterTitles，
+// 不再在列表整批加载时把所有日文标题一次发出去；根元素同一个 ref 同时喂给
+// useDetailPrefetch 和这里的观察器，卸载时自动断开避免泄漏。
+let transObserver = null
+let transEl = null
+let transVisible = false
+
+// 已入库的片用媒体库中文标题展示，无需再为背后日文原字段发翻译请求（省额度）
+function hasLibraryTitle() {
+  return !!(props.useLibraryTitle && number.value && libraryTitleFor(number.value))
+}
+
+function triggerCardTranslate() {
+  if (!transVisible || hasLibraryTitle()) return
+  void ensurePosterTitles([props.movie])
+}
+
+function setCardEl(node) {
+  prefetchEl(node)
+  const next = node || null
+  if (next === transEl) return
+  if (transObserver && transEl) transObserver.unobserve(transEl)
+  transEl = next
+  if (transObserver && transEl) transObserver.observe(transEl)
+}
+
+function inViewportNear(node) {
+  if (!node || typeof node.getBoundingClientRect !== 'function') return false
+  const r = node.getBoundingClientRect()
+  const vh = window.innerHeight || document.documentElement?.clientHeight || 0
+  return r.bottom >= -200 && r.top <= vh + 200
+}
+
+onMounted(() => {
+  if (typeof IntersectionObserver === 'undefined') {
+    // 兜底：不支持视口观察的老 WebView 仍按原逻辑立即翻译
+    transVisible = true
+    triggerCardTranslate()
+    return
+  }
+  transObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (entry.target !== transEl) continue
+        transVisible = entry.isIntersecting
+        if (transVisible) triggerCardTranslate()
+      }
+    },
+    { rootMargin: '200px 0px', threshold: 0.01 },
+  )
+  if (transEl) transObserver.observe(transEl)
+})
+
+onActivated(() => {
+  // KeepAlive 切回来时元素可能已经在视口里，但观察器不一定会重新回调
+  if (inViewportNear(transEl)) {
+    transVisible = true
+    triggerCardTranslate()
+  }
+})
+
+onDeactivated(() => {
+  transVisible = false
+})
+
+onBeforeUnmount(() => {
+  if (transObserver) {
+    transObserver.disconnect()
+    transObserver = null
+  }
+  transEl = null
+  transVisible = false
+})
+
 /** 原始封面：显式 cover 优先，未传时回落条目自带字段；统一在组件内走 imgUrl 代理 */
 const cover = computed(() =>
   imgUrl(props.cover || props.movie.cover || props.movie.thumb || ''),
@@ -109,9 +192,8 @@ const displayTitle = computed(() => {
 watch(
   () => props.movie,
   (m) => {
-    void ensurePosterTitles([m])
+    if (m && transVisible && !hasLibraryTitle()) void ensurePosterTitles([m])
   },
-  { immediate: true },
 )
 watch(cover, () => {
   imgFailed.value = false
@@ -152,12 +234,12 @@ const hitLabel = computed(
 <template>
   <!--
     整卡点击层与下载按钮是同级 <button>，不能嵌套（HTML 规范禁止按钮里再放按钮，
-    读屏与键盘焦点会不可预测）。点击层铺满整卡（z-index:2），下载按钮/操作组绝对定位右下（z-index:4）。
-    封面容器不设 z-index：让封面内角标（z-index:3/4）能盖过整卡点击层。
+    读屏与键盘焦点会不可预测）。点击层铺满整卡（局部层级 1），下载按钮/操作组绝对定位右下（局部 4）。
+    卡片用 isolation 隔离出独立层叠上下文，封面内角标（局部 2/3）盖在点击层之上。
   -->
   <component
     :is="tag"
-    :ref="prefetchEl"
+    :ref="setCardEl"
     class="pcard poster-card"
     :class="{ 'has-dl': showDownload, 'has-foot': hasFoot }"
   >
@@ -232,7 +314,7 @@ const hitLabel = computed(
       :aria-label="dl.hint || '下载'"
       @click="emit('download', movie)"
     >
-      <span v-if="dlState === 'busy'" class="pcard-dl-spin" />
+      <span v-if="dlState === 'busy'" class="spinner spinner-sm" />
       <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
         <path d="M12 3v12m0 0l-4-4m4 4l4-4" stroke-linecap="round" stroke-linejoin="round" />
         <path d="M4 17v3h16v-3" stroke-linecap="round" stroke-linejoin="round" />
@@ -242,11 +324,16 @@ const hitLabel = computed(
 </template>
 
 <style scoped>
-/* 整卡点击层：铺满卡片，作为独立按钮盖在封面上 */
+/* 独立层叠上下文：卡内局部层级（1/2/3/4）不外溢盖住吸顶栏与弹层 */
+.pcard.poster-card {
+  isolation: isolate;
+}
+
+/* 整卡点击层：铺满卡片，作为独立按钮盖在封面上，位于卡内最底层 */
 .pcard-hit {
   position: absolute;
   inset: 0;
-  z-index: 2;
+  z-index: var(--z-base);
   display: block;
   width: 100%;
   min-height: 0;
@@ -269,37 +356,20 @@ const hitLabel = computed(
 }
 
 .pcard-cover {
-  /* 不设 z-index：让封面内的角标（z-index 3/4）能盖过整卡点击层（z-index 2） */
-  transition: opacity var(--t-fast);
+  /* 不设 z-index：让封面内的角标（局部 2/3）能盖过整卡点击层（局部 1） */
+  transition: opacity var(--t-fast) var(--ease);
 }
 
 .pcard-cover img {
   opacity: 0;
-  transition: opacity 0.24s var(--ease);
+  transition: opacity var(--t-view) var(--ease-out);
 }
 .pcard-cover img.loaded {
   opacity: 1;
 }
 
-.pcard-dl-spin {
-  width: 9px;
-  height: 9px;
-  flex: none;
-  border: 1.5px solid currentColor;
+.poster-dl .spinner {
+  border-color: currentColor;
   border-top-color: transparent;
-  border-radius: 50%;
-  animation: pcard-dl-rotate 0.7s linear infinite;
-}
-
-@keyframes pcard-dl-rotate {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .pcard-dl-spin {
-    animation-duration: 2s;
-  }
 }
 </style>

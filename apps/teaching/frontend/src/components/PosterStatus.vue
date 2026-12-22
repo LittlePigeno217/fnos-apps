@@ -15,14 +15,14 @@ const props = defineProps({
   number: { type: String, default: '' },
 })
 
-const { statusFor, ensureNumbers } = useLibraryBadges()
+const { statusFor, ensureNumbers, epoch } = useLibraryBadges()
 const lib = computed(() => (props.number ? statusFor(props.number) : null))
-const inLib = computed(() => !!(lib.value && lib.value.in_library))
 const sub = computed(() => (props.number ? subFor(props.number) : null))
+const inLib = computed(() => !!(lib.value && lib.value.in_library) || !!sub.value?.in_library)
 
 watch(
-  () => props.number,
-  (n) => {
+  () => [props.number, epoch.value],
+  ([n]) => {
     if (!n) return
     ensureNumbers([n])
     void ensureSubBadges()

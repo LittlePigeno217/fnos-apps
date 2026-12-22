@@ -493,6 +493,23 @@ def _truncate_utf8(text: str, max_bytes: int) -> str:
     return raw[:max_bytes].decode("utf-8", errors="ignore").rstrip(" .")
 
 
+def _clip_overlong_desc(text: str, limit: int) -> str:
+    """超长简介按标点截到 limit 字左右：优先在句末标点断，找不到就硬截。
+
+    只用于明显过长的简介（调用方判定 >1500 字），常规简介保持完整。
+    """
+    s = str(text or "")
+    if len(s) <= limit:
+        return s
+    head = s[:limit]
+    # 在最后 40% 区间找句末标点/换行断点，尽量不切断句子
+    floor = int(limit * 0.6)
+    for i in range(len(head) - 1, floor, -1):
+        if head[i] in "。！？!?；;…\n":
+            return head[: i + 1].strip()
+    return head.rstrip()
+
+
 def _strip_code_prefix(title: str, code: str) -> str:
     """
     从标题里去掉开头的番号，留下真正的片名部分。
@@ -1010,6 +1027,8 @@ class Scraper:
 
     def __init__(self, db=None):
         self.db = db
+        # 最近一次 _translate 的失败原因，供 scrape_one 写入 translate_warning
+        self._last_translate_error = ""
 
     # ---------------------------------------------------------------- 取数
 
@@ -1098,37 +1117,61 @@ class Scraper:
         if not conf.get("translate", True):
             return "", ""
 
+        self._last_translate_error = ""
         title_zh = ""
         plot_zh = ""
 
         try:
             from . import title_translate
 
+            # 源数据自带可用中文标题（不含假名）直接采用，不再花额度自动翻译
+            movie_title_zh = str(movie.get("title_zh") or "").strip()
+            if movie_title_zh and title_translate.has_kana(movie_title_zh):
+                movie_title_zh = ""
+
             info = title_translate.ready_info()
             if not info.get("ready"):
+                self._last_translate_error = str(info.get("reason") or "标题翻译不可用")
                 logger.info(f"[刮削] 跳过翻译：{info.get('reason') or '标题翻译不可用'}")
-                return "", ""
+                return movie_title_zh, ""
 
-            raw_title = str(movie.get("title") or "").strip()
-            if raw_title and code:
-                stripped = _strip_code_prefix(raw_title, code)
-                # 标题只有番号时不翻译（番号永远保持原样）
-                if not stripped or stripped.upper() == safe_name(code).upper():
-                    raw_title = ""
-                else:
-                    raw_title = stripped
-            if raw_title:
-                r = title_translate.translate_title(raw_title)
-                if r.get("ok") and r.get("zh"):
-                    title_zh = str(r["zh"]).strip()
+            if movie_title_zh:
+                title_zh = movie_title_zh
+            else:
+                raw_title = str(movie.get("title") or "").strip()
+                if raw_title and code:
+                    stripped = _strip_code_prefix(raw_title, code)
+                    # 标题只有番号时不翻译（番号永远保持原样）
+                    if not stripped or stripped.upper() == safe_name(code).upper():
+                        raw_title = ""
+                    else:
+                        raw_title = stripped
+                raw_title = title_translate.normalize_translate_source(raw_title)
+                # 无假名的标题（纯中文/英文）直接跳过，不送上游
+                if raw_title and title_translate.has_kana(raw_title):
+                    r = title_translate.translate_title(raw_title)
+                    if r.get("ok") and r.get("zh"):
+                        title_zh = str(r["zh"]).strip()
+                    elif r.get("error") and not self._last_translate_error:
+                        self._last_translate_error = str(r["error"])
 
             raw_desc = str(movie.get("description") or "")
-            if raw_desc and len(raw_desc) > 10:
-                r = title_translate.translate_title(raw_desc)
+            # 简介已经是中文（无假名）不翻；中日混杂含假名仍翻。
+            # 超长简介（>1500 字）按标点截到 ~1000 字再翻：常规简介保持完整（NFO 完整度优先），
+            # 只防极端长文本一次吃掉太多免费额度。
+            if raw_desc and len(raw_desc) > 10 and title_translate.has_kana(raw_desc):
+                if len(raw_desc) > 1500:
+                    raw_desc = _clip_overlong_desc(raw_desc, 1000)
+                r = title_translate.translate_title(
+                    title_translate.normalize_translate_source(raw_desc)
+                )
                 if r.get("ok") and r.get("zh"):
                     plot_zh = str(r["zh"]).strip()
+                elif r.get("error") and not self._last_translate_error:
+                    self._last_translate_error = str(r["error"])
 
         except Exception as e:
+            self._last_translate_error = f"翻译失败：{e}"
             logger.warning(f"[刮削] 翻译失败：{e}")
 
         return title_zh, plot_zh
@@ -1360,6 +1403,8 @@ class Scraper:
                     result["translate_warning"] = str(
                         ti.get("reason") or "标题翻译不可用"
                     )
+                elif self._last_translate_error:
+                    result["translate_warning"] = self._last_translate_error
             except Exception:
                 pass
 

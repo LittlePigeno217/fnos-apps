@@ -32,9 +32,11 @@ PT 广场服务：跨站浏览成人区最新发布，按番号聚合成「一�
 """
 
 import logging
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..clients import browse as browse_client
@@ -413,6 +415,24 @@ def _fill_by_dmm(groups: List[Dict[str, Any]], limit: int = 40) -> int:
     return filled
 
 
+def _created_at_key(value: Any) -> str:
+    """把种子 created_at 规整成可字典序比较的 'YYYY-MM-DD HH:MM:SS'；脏数据返回空串。"""
+    if value is None:
+        return ""
+    if isinstance(value, datetime):
+        return value.strftime("%Y-%m-%d %H:%M:%S")
+    s = str(value).strip()
+    if not s:
+        return ""
+    s = s.replace("T", " ").split(".")[0].split("+")[0].strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(s, fmt).strftime("%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            continue
+    return ""
+
+
 def _group_by_number(rows: List[Dict[str, Any]], rule: Dict[str, Any]) -> List[Dict[str, Any]]:
     """
     按番号聚合种子。
@@ -455,11 +475,15 @@ def _group_by_number(rows: List[Dict[str, Any]], rule: Dict[str, Any]) -> List[D
                 "total_size": 0,
                 "has_number": bool(num),
                 "cover": "",
+                "latest_created_at": "",
             }
             groups[key] = g
             order.append(key)
 
         g["torrents"].append(it)
+        ca = _created_at_key(it.get("created_at"))
+        if ca > g["latest_created_at"]:
+            g["latest_created_at"] = ca
 
         # 组封面：取组内第一条有 cover_hint 的
         if not g["cover"] and cover_hint:
@@ -540,8 +564,8 @@ def _group_by_number(rows: List[Dict[str, Any]], rule: Dict[str, Any]) -> List[D
                     break
         out.append(g)
 
-    # 有番号的排前面，其次按最高分
-    out.sort(key=lambda x: (x["has_number"], x["score"]), reverse=True)
+    # 按最新发布时间倒序，对齐网页 /browse/adult 首页
+    out.sort(key=lambda x: x.get("latest_created_at") or "", reverse=True)
     return out
 
 
@@ -678,6 +702,102 @@ def fetch(
     )
 
 
+#: 欧美英文站名关键词（标题/描述命中即排除整组）
+_WESTERN_SITE_KEYWORDS = (
+    "bellesablinddate",
+    "bellesa",
+    "mommysgirl",
+    "metartx",
+    "metart",
+    "squeeze",
+    "karups",
+    "blacked",
+    "tushy",
+    "vixen",
+    "realitykings",
+    "brazzers",
+    "bangbros",
+    "naughtyamerica",
+    "teamskeet",
+    "fakings",
+    "onlyfans",
+)
+
+#: gay 关键词（单词边界 / 明确中文词，保守过滤避免误杀）
+_GAY_RE = re.compile(
+    r"(?i)(?:\bgay\b|\bgayman\b|\bgaysex\b|\btwinks?\b|\bbear\b|男同|同志|\bgv\b)"
+)
+
+#: 欧美番号形如 英文名-年份（CHAD-2026 / PARKER-2026）
+_WESTERN_NUMBER_RE = re.compile(r"^([A-Za-z]+)-(\d{4})$")
+_CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
+
+#: 不属于欧美、但可能撞上 4 位年份形态的 JAV 前缀
+_JAV_NUMBER_PREFIXES = {"HEYZO", "FC2", "SIRO", "GANA", "TOKYO", "TOKYOHOT"}
+
+
+def _is_western_number(num: str) -> bool:
+    """判断番号是否为「英文名-年份」形态（仅 2020-2035 且非 JAV 已知前缀）。"""
+    m = _WESTERN_NUMBER_RE.match(str(num or "").strip().upper())
+    if not m:
+        return False
+    prefix, year_s = m.group(1), m.group(2)
+    year = int(year_s)
+    if year < 2020 or year > 2035:
+        return False
+    known = getattr(recognize, "_KNOWN_PREFIX", set())
+    if prefix in known or prefix in _JAV_NUMBER_PREFIXES:
+        return False
+    return True
+
+
+def _group_is_western_or_gay(g: Dict[str, Any]) -> bool:
+    """组是否属于欧美区或 gay 内容。
+
+    判定依据（满足任一即排除）：
+    1. 标题/描述含欧美英文站名关键词；
+    2. 标题/描述命中 gay 关键词；
+    3. 番号是「英文名-4位年份」且标题完全无 CJK（JAV 英文标题也常无中文，
+       所以必须同时看番号形态，且排除 JAV 已知前缀）。
+    """
+    texts: List[str] = []
+    numbers: List[str] = []
+    for src in [g] + list(g.get("torrents") or []):
+        if not isinstance(src, dict):
+            continue
+        for key in ("title", "description"):
+            val = src.get(key)
+            if val:
+                texts.append(str(val))
+        best = src.get("best")
+        if isinstance(best, dict) and best.get("title"):
+            texts.append(str(best["title"]))
+        if src.get("number"):
+            numbers.append(str(src["number"]))
+        parsed = src.get("parsed") or {}
+        if isinstance(parsed, dict) and parsed.get("number"):
+            numbers.append(str(parsed["number"]))
+
+    blob = " ".join(texts)
+    low = blob.lower()
+    if any(k in low for k in _WESTERN_SITE_KEYWORDS):
+        return True
+    if _GAY_RE.search(blob):
+        return True
+
+    has_cjk = bool(_CJK_RE.search(blob))
+    if not has_cjk:
+        for n in numbers:
+            if _is_western_number(n):
+                return True
+    return False
+
+
+def _drop_western_gay(groups: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """广场内容无条件排除欧美/gay 区。"""
+    return [g for g in groups if not _group_is_western_or_gay(g)]
+
+
 def _filter_groups(
     groups: List[Dict[str, Any]],
     *,
@@ -725,6 +845,9 @@ def _filter_groups(
             if not any(bool((t.get("parsed") or {}).get("is_uncensored")) for t in torrents):
                 kept.append(g)
         out = kept
+
+    # 欧美 / gay 内容无条件排除（所有分类、所有筛选口径一致）
+    out = _drop_western_gay(out)
 
     # 再按开关过滤（属性维度）
     if not (free_only or cnsub_only or res4k or ai_only):
@@ -837,6 +960,7 @@ def _backfill_filtered(
         extra_pages += 1
         page_groups = _group_by_number(rows, rule)
         _mark_downloaded(page_groups)
+        page_groups = _drop_western_gay(page_groups)
         added = 0
         for g in page_groups:
             if not g.get("free"):
@@ -1038,6 +1162,13 @@ def _do_fetch(
     # ⚠️ 2026-12-13 修：原来这层被 `if free_only or cnsub_only...` 包着，
     #    kind 筛选时根本不进来 —— 于是「无码」只靠站点侧过滤（肉丝不支持，
     #    100 条全量混入）。现在无条件调用，kind 由 _filter_groups 内部处理。
+    # 广场无条件排除欧美 / gay 内容（所有 kind 与筛选都生效）
+    before_region = len(groups)
+    groups = _drop_western_gay(groups)
+    dropped_region = before_region - len(groups)
+    if dropped_region:
+        messages.append(f"已排除欧美/gay {dropped_region} 条")
+
     before = len(groups)
     groups = _filter_groups(
         groups,
@@ -1140,19 +1271,18 @@ def _do_fetch(
     if cover_budget > 0:
         _fill_by_dmm(groups, limit=cover_budget * 2)
 
-    # ④ 组排序 —— 之前**完全没有**这一步，组顺序取决于哪个站点的
-    #    并发请求先返回，同一份数据两次刷新顺序都不一样，看起来像「乱序」。
+    # ④ 组排序 —— 对齐 M-Team /browse/adult 首页：按最新发布时间倒序。
     #
-    #    有番号的组：按组内最优种的做种数降序（资源可用性优先）
-    #    无番号的（合集包）：排最后，按体积降序
-    def _gkey(g: Dict[str, Any]) -> tuple:
-        b = g.get("best") or {}
-        has = 1 if g.get("has_number") else 0
-        seeds = int(b.get("seeders") or g.get("max_seeders") or 0)
-        size = int(g.get("total_size") or 0)
-        return (-has, -seeds, -size)
-
-    groups.sort(key=_gkey)
+    #    有番号的组排前面（否则欧美无番号合集包会顶到最前，不是首页的 JAV），
+    #    组内再按组内最新 created_at 倒序 —— 让 JUR-057 / MIMK-284 这类
+    #    最新发布的番号排在最前，和网页首页一致。
+    #    两次稳定排序：第一次按时间倒序，第二次按「有番号优先」分组，
+    #    组内保持第一次的时间倒序。时间字符串 'YYYY-MM-DD HH:MM:SS' 字典序即时间序。
+    groups.sort(
+        key=lambda g: str(g.get("latest_created_at") or ""),
+        reverse=True,
+    )
+    groups.sort(key=lambda g: 0 if g.get("has_number") else 1)
 
     # limit 截断：搜索场景必须生效，否则前端「显示 40 条」是假的
     total_groups = len(groups)

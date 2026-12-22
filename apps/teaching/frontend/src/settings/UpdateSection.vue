@@ -294,12 +294,10 @@ onUnmounted(() => { pollAlive = false })
 
 <template>
   <section class="update" aria-label="功能热更">
-    <p class="group-title">
-      <span class="gt-mark" aria-hidden="true"></span>
-      <span class="gt-name">功能热更</span>
+    <div class="sec-title">
+      <span>功能热更</span>
       <span v-if="hasUpdate" class="upd-badge" title="发现新版本">有更新</span>
-      <span class="gt-line" aria-hidden="true"></span>
-    </p>
+    </div>
     <div class="update-card">
       <div class="row">
         <span class="row-label">当前功能版本</span>
@@ -325,21 +323,21 @@ onUnmounted(() => { pollAlive = false })
         <button
           v-if="hasNotes"
           type="button"
-          class="upd-btn upd-btn-ghost"
+          class="btn btn-ghost btn-sm"
           @click="openNotes()"
         >查看更新内容</button>
       </div>
 
       <div class="row upd-actions">
         <button
-          class="upd-btn"
+          class="btn btn-ghost"
           :disabled="!!updBusy"
           @click="checkUpdate()"
         >
           {{ updBusy === 'check' ? '检查中…' : '检查更新' }}
         </button>
         <button
-          class="upd-btn upd-btn-primary"
+          class="btn btn-primary"
           :class="{ 'has-update': hasUpdate }"
           :disabled="!!updBusy || !canApply"
           :title="applyTitle"
@@ -360,7 +358,7 @@ onUnmounted(() => { pollAlive = false })
       <div v-if="pending" class="row upd-msg upd-msg-warning">
         代码已更新，但自动重启未完成（v{{ pending.version || '?' }}）。
         <button
-          class="upd-btn"
+          class="btn btn-ghost"
           :disabled="!!updBusy"
           @click="retryRestart"
         >
@@ -429,50 +427,29 @@ onUnmounted(() => { pollAlive = false })
 .update {
   margin-top: 20px;
 }
-.group-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 0 8px; /* 与设置页分组标题统一（含节奏与字号） */
-}
-.gt-mark {
-  width: 3px;
-  height: 13px;
-  border-radius: 1px;
-  background: var(--verd);
-  flex: none;
-}
-.gt-name {
-  font-size: var(--fs-footnote);
-  color: var(--tx-3);
-  letter-spacing: 0.04em;
-  white-space: nowrap;
-}
-.gt-line {
-  flex: 1;
-  height: 1px;
-  background: var(--bd);
-}
+/* 有更新 = 待办提醒，用琥珀语义色（与全站 lamp 语义一致），不用错误红 */
 .upd-badge {
   padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--err);
-  color: #fff;
-  font-size: var(--fs-caption2, 10px);
+  border-radius: var(--r-full);
+  background: var(--lamp-dim);
+  color: var(--lamp);
+  font-size: var(--fs-caption2);
   font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
 }
 .update-card {
   background: var(--bg-2);
   border: 1px solid var(--bd);
-  border-radius: var(--r-m);
+  border-radius: var(--r-l);
   overflow: hidden;
 }
 .row {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 44px; /* 与设置页 .row 触控标准一致 */
-  padding: 9px 14px;
+  min-height: var(--row-h);
+  padding: 10px 14px;
   border-bottom: 1px solid var(--bd);
   font-size: var(--fs-subhead);
 }
@@ -496,32 +473,8 @@ onUnmounted(() => { pollAlive = false })
 .upd-actions {
   gap: 8px;
 }
-.upd-btn {
+.upd-actions .btn {
   flex: 1;
-  min-height: 44px;
-  padding: 0 12px;
-  border-radius: var(--r-s);
-  border: 1px solid var(--bd);
-  background: var(--bg-3);
-  color: var(--tx-1);
-  font-size: var(--fs-footnote);
-  font-weight: 600;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
-    color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
-}
-.upd-btn:disabled {
-  opacity: 0.45;
-}
-.upd-btn-primary {
-  border-color: transparent;
-  background: var(--ac);
-  color: #fff;
-}
-.upd-btn.has-update {
-  background: var(--err);
-  color: #fff;
 }
 .upd-dot {
   display: inline-block;
@@ -529,7 +482,7 @@ onUnmounted(() => { pollAlive = false })
   height: 7px;
   margin-right: 7px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--lamp);
   vertical-align: middle;
 }
 .upd-msg {
@@ -542,7 +495,7 @@ onUnmounted(() => { pollAlive = false })
 .upd-msg-warning {
   color: var(--lamp);
 }
-.upd-msg-warning .upd-btn {
+.upd-msg-warning .btn {
   margin-left: 6px;
 }
 
@@ -554,6 +507,9 @@ onUnmounted(() => { pollAlive = false })
 .upd-banner-info {
   flex: 1;
   min-width: 0;
+}
+.upd-banner .btn {
+  flex: none;
 }
 .upd-banner-title {
   font-size: var(--fs-subhead);
@@ -570,12 +526,6 @@ onUnmounted(() => { pollAlive = false })
   overflow-wrap: anywhere;
   word-break: break-word;
 }
-.upd-btn.upd-btn-ghost {
-  flex: none;
-  min-height: 36px;
-  padding: 0 10px;
-  font-size: var(--fs-caption1);
-}
 
 /* 查看当前版本更新内容（离线读取本机清单） */
 .upd-links {
@@ -585,11 +535,11 @@ onUnmounted(() => { pollAlive = false })
   border: none;
   background: transparent;
   padding: 0;
-  color: var(--ac);
+  color: var(--verd);
   font-size: var(--fs-footnote);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
-  transition: color var(--t-fast) var(--ease);
+  transition: color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
 }
 .upd-link:active {
   opacity: 0.7;
@@ -628,7 +578,7 @@ onUnmounted(() => { pollAlive = false })
   font-family: var(--font-code);
   font-size: var(--fs-caption1);
   font-weight: 700;
-  color: var(--ac);
+  color: var(--verd);
 }
 .cf-ver-title {
   font-size: var(--fs-caption1);
@@ -638,7 +588,7 @@ onUnmounted(() => { pollAlive = false })
 }
 .cf-ver-sum {
   margin: 3px 0 0;
-  font-size: var(--fs-caption2, 11px);
+  font-size: var(--fs-caption2);
   line-height: 1.5;
   color: var(--tx-3);
   overflow-wrap: anywhere;
@@ -653,7 +603,7 @@ onUnmounted(() => { pollAlive = false })
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  font-size: var(--fs-caption2, 11px);
+  font-size: var(--fs-caption2);
   line-height: 1.55;
   color: var(--tx-2);
 }
@@ -688,7 +638,8 @@ onUnmounted(() => { pollAlive = false })
 }
 .cf-more {
   margin: 8px 0 0;
-  font-size: var(--fs-caption2, 11px);
+  font-size: var(--fs-caption2);
   color: var(--tx-4);
 }
+
 </style>

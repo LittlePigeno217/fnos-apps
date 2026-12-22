@@ -14,25 +14,26 @@
 import { ref, computed, watch, nextTick, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
 import { api } from '../api'
 import { pushBackLayer, popBackLayer } from '../composables/mobileBack'
-import { posterTitle, ensurePosterTitles } from '../composables/posterTitle'
+import { posterTitle, syncPosterTitleScope } from '../composables/posterTitle'
 import { posterBadgeItems, posterPromo } from '../composables/posterBadges'
 import { toast } from '../store'
 import TorrentDetail from '../components/TorrentDetail.vue'
-import TagCloud from '../components/TagCloud.vue'
+import { syncStuckOnActivate, resolveStuckState } from '../composables/stickyStuck'
+import FilterBar from '../components/FilterBar.vue'
+import TagEntry from '../components/TagEntry.vue'
+import TagFilter from '../components/TagFilter.vue'
 import PosterCard from '../components/PosterCard.vue'
 import PickDialog from '../components/PickDialog.vue'
 import { queueMissing, covers as fillCovers, resetCoverQueue } from '../composables/coverQueue'
+import { ensureNumbers } from '../composables/useLibraryBadges'
+import { dlRevision } from '../dlState'
 
 const emit = defineEmits(['open'])
 
 const items = ref([])
 const sites = ref([])
-/** 题材筛选（javdb 题材标签，后端按最近题材影片番号筛 PT 行） */
-const tags = ref([])
-const tagsLoading = ref(false)
-const tagsError = ref('')
-const tagsLoaded = ref(false)
-let tagsSeq = 0
+/** 题材筛选（javdb 题材标签，后端按最近题材影片番号筛 PT 行）：标签状态由 TagFilter 模组维护 */
+const tagFilterRef = ref(null)
 const tagBrowserOpen = ref(false)
 const tagFilter = ref('')
 /**
@@ -64,21 +65,47 @@ const total = ref(0)
 const isStale = ref(false)
 const staleAge = ref(0)
 
+/** 数据过期提示改成浮动 toast：发现 stale 时弹一次，几秒自动消失、不占布局。
+ *  同一批旧数据短期内只提示一次，避免切筛选/翻页反复弹。 */
+let lastStaleToastAt = 0
+watch(isStale, (v) => {
+  if (!v) return
+  const now = Date.now()
+  if (now - lastStaleToastAt < 15000) return
+  lastStaleToastAt = now
+  toast(`数据${fmtAge(staleAge.value)}，点右上角刷新抓最新`, 'warn', 3200)
+})
+
 /** 与发现页一致的滑动悬浮吸顶：下滑过顶栏后玻璃底悬浮 */
 const barStuck = ref(false)
 let scrollEl = null
 let lastScrollTop = 0
 let lastScrollTs = 0
+let scrollTrailTimer = null
 
 function onMainScroll() {
   if (!scrollEl) return
   const now = Date.now()
-  if (now - lastScrollTs < 50) return // 时间节流
+  if (now - lastScrollTs < 50) {
+    // 节流窗口内的滚动不能丢：惯性滚动最后一条常被节流吞掉，安排一次尾随补判
+    if (!scrollTrailTimer) {
+      scrollTrailTimer = setTimeout(() => {
+        scrollTrailTimer = null
+        applyMainScroll()
+      }, 50)
+    }
+    return
+  }
   lastScrollTs = now
+  applyMainScroll()
+}
+
+function applyMainScroll() {
+  if (!scrollEl) return
   const top = scrollEl.scrollTop
-  const delta = top - lastScrollTop
-  if (delta > 6 && top > 60) barStuck.value = true
-  else if (delta < -6 && top < 20) barStuck.value = false
+  // 吸顶按当前位置重判（和切页同步同一口径）：过顶吸顶、回顶解除、中间保持
+  const state = resolveStuckState(top)
+  if (state !== null) barStuck.value = state
   lastScrollTop = top
   // 滚到最底（距底 <240px）：自动加载下一页
   if (scrollEl.scrollHeight - top - scrollEl.clientHeight < 240) loadMore()
@@ -96,6 +123,7 @@ function scrollToTop() {
 /** 滚动监听只在视图激活时挂载：KeepAlive 下切走栏目不会 unmount，
     隐藏的广场页不能再跟着别的页面滚到底而自动翻页 */
 let scrollBound = false
+let viewActive = false
 function bindScroll() {
   if (!scrollEl) scrollEl = document.querySelector('.app-main')
   if (!scrollEl || scrollBound) return
@@ -108,49 +136,37 @@ function unbindScroll() {
   if (!scrollBound) return
   scrollBound = false
   scrollEl?.removeEventListener('scroll', onMainScroll)
-}
-
-onMounted(() => {
-  void loadTags()
-  ensure()
-})
-onActivated(() => {
-  bindScroll()
-  nextTick(() => {
-    if (scrollEl) lastScrollTop = scrollEl.scrollTop
-  })
-})
-onDeactivated(unbindScroll)
-onUnmounted(() => {
-  unbindScroll()
-  scrollEl = null
-})
-
-async function loadTags(force = false) {
-  if (tagsLoading.value) return
-  if (tagsLoaded.value && !force) return
-  const token = ++tagsSeq
-  tagsLoading.value = true
-  tagsError.value = ''
-  try {
-    const d = await api.tags()
-    if (token !== tagsSeq) return
-    tags.value = Array.isArray(d?.tags) ? d.tags : []
-    tagsLoaded.value = true
-  } catch (e) {
-    if (token !== tagsSeq) return
-    tags.value = []
-    tagsLoaded.value = false
-    tagsError.value = e?.message || '读取失败'
-  } finally {
-    if (token === tagsSeq) tagsLoading.value = false
+  if (scrollTrailTimer) {
+    clearTimeout(scrollTrailTimer)
+    scrollTrailTimer = null
   }
 }
 
-const tagCloudNote = computed(() => {
-  if (tagsLoading.value) return '正在读取标签…'
-  if (tagsError.value) return '标签读取失败'
-  return `按题材筛选，共 ${tags.value.length} 个标签`
+onMounted(() => {
+  ensure()
+})
+onActivated(() => {
+  viewActive = true
+  bindScroll()
+  nextTick(() => {
+    syncStuckOnActivate(scrollEl, barStuck, (top) => {
+      lastScrollTop = top
+    })
+  })
+  // 切回来时刷新入库角标 + 下载状态（不动列表、页码和滚动位置）
+  ensureNumbers(
+    items.value.map((g) => g.number).filter(Boolean),
+    true,
+  )
+  void refreshStatesQuiet()
+})
+onDeactivated(() => {
+  viewActive = false
+  unbindScroll()
+})
+onUnmounted(() => {
+  unbindScroll()
+  scrollEl = null
 })
 
 /** 缓存键：所有筛选位都要在内，否则切换筛选会命中别的筛选的数据 */
@@ -170,11 +186,24 @@ function cacheKey() {
 /** 筛选组合变化时换 key，让整批入场过渡重新触发（翻页追加不动 key） */
 const viewKey = computed(() => cacheKey())
 
-const KINDS = [
+const TABS = [
   { k: 'all', label: '全部' },
   { k: 'censored', label: '有码' },
   { k: 'uncensored', label: '无码' },
+  { k: 'cnsub', label: '中字' },
+  { k: 'res4k', label: '4K' },
+  { k: 'free', label: '免费' },
+  { k: 'ai', label: 'AI破解' },
 ]
+
+/** 当前激活的类型 tab：七个 tab 互斥高亮（kind 或某个属性 flag） */
+const activeTab = computed(() => {
+  if (aiOnly.value) return 'ai'
+  if (cnsubOnly.value) return 'cnsub'
+  if (res4k.value) return 'res4k'
+  if (freeOnly.value) return 'free'
+  return kind.value
+})
 
 /** 同番号合并（只用于「加载更多」把新一页并入已有卡片） */
 function mergeSquareItems(current, incoming) {
@@ -298,6 +327,65 @@ async function fetchPage(targetPage, fresh, append) {
   }
 }
 
+/**
+ * 切回栏目时的静默刷新：用后端缓存快照（fresh=0）把第一页的下载状态合并回现有卡片。
+ * 不替换列表、不改页码、不打断滚动位置；新片仍由刷新按钮主动抓。
+ */
+let stateRefreshAt = 0
+async function refreshStatesQuiet() {
+  if (!items.value.length || loading.value || loadingMore.value || refreshing.value) return
+  if (Date.now() - stateRefreshAt < 1500) return
+  stateRefreshAt = Date.now()
+  const targetKey = cacheKey()
+  try {
+    const d = await api.ptSquare({
+      page: 1,
+      kind: kind.value,
+      keyword: keyword.value,
+      sites: siteFilter.value === 'all' ? '' : siteFilter.value,
+      tag: tagFilter.value || '',
+      fresh: 0,
+      aiOnly: aiOnly.value ? 1 : 0,
+      freeOnly: freeOnly.value ? 1 : 0,
+      cnsubOnly: cnsubOnly.value ? 1 : 0,
+      res4k: res4k.value ? 1 : 0,
+      limit: PAGE_SIZE,
+    })
+    if (cacheKey() !== targetKey) return
+    const list = d.items || []
+    if (!list.length) return
+
+    const byNum = new Map()
+    for (const g of list) {
+      if (g.number) byNum.set(String(g.number), g)
+    }
+    const merged = items.value.map((g) => {
+      const f = byNum.get(String(g.number || ''))
+      if (!f) return g
+      return { ...g, dl_state: f.dl_state || '', downloaded: !!f.downloaded }
+    })
+    items.value = merged
+    // 清掉会话内「已提交」标记，让后端台账态生效（下载页暂停/删除后这里要跟着变）
+    if (submitted.value.size) submitted.value = new Set()
+
+    const hit = cache.get(`${CACHE_VER}|${targetKey}`)
+    if (hit) {
+      const freshByNum = new Map(merged.map((g) => [String(g.number || ''), g]))
+      cache.set(`${CACHE_VER}|${targetKey}`, {
+        ...hit,
+        items: hit.items.map((g) => freshByNum.get(String(g.number || '')) || g),
+      })
+    }
+  } catch {
+    /* 静默刷新失败不影响已有列表 */
+  }
+}
+
+// 详情页弹层压在本页上时不会触发 onActivated，推完下载后据此静默合并状态
+watch(dlRevision, () => {
+  if (viewActive) void refreshStatesQuiet()
+})
+
 /** 进入页面：有数据就什么都不做，只有没数据时才发请求。 */
 function ensure() {
   if (items.value.length) return
@@ -318,15 +406,6 @@ function loadMore() {
   void load(false)
 }
 
-/**
- * 统一切换某个筛选位。
- *
- * ⚠️ 参数必须是**字符串键名**，不能传 ref ——
- *    Vue 模板里 ref 会被自动解包成 boolean，
- *    `toggleFlag(cnsubOnly)` 传进去的是 false 而不是 ref，静默失败。
- */
-const FLAGS = { aiOnly, freeOnly, cnsubOnly, res4k }
-
 /** 从缓存快照恢复整套列表状态（页码 / 是否还有更多 / 总数 / 过期提示 / 站点） */
 function applyCached(hit) {
   items.value = hit.items.slice()
@@ -343,16 +422,26 @@ function applyCached(hit) {
   }
 }
 
-function toggleFlag(key) {
-  const r = FLAGS[key]
-  if (!r) return
-  r.value = !r.value
-  resetListForFilterChange()
-}
-
-function switchKind(k) {
-  if (kind.value === k) return
-  kind.value = k
+/**
+ * 七个类型 tab 互斥切换：
+ *   all/censored/uncensored 走 kind；
+ *   cnsub/res4k/free/ai 走对应 flag，同时把 kind 归到 all、其余 flag 关掉。
+ */
+function switchTab(k) {
+  if (activeTab.value === k) return
+  if (k === 'all' || k === 'censored' || k === 'uncensored') {
+    kind.value = k
+    cnsubOnly.value = false
+    res4k.value = false
+    freeOnly.value = false
+    aiOnly.value = false
+  } else {
+    kind.value = 'all'
+    cnsubOnly.value = k === 'cnsub'
+    res4k.value = k === 'res4k'
+    freeOnly.value = k === 'free'
+    aiOnly.value = k === 'ai'
+  }
   resetListForFilterChange()
 }
 
@@ -371,7 +460,7 @@ async function doRefresh() {
   const pagesLoaded = Math.max(1, page.value)
 
   refreshing.value = true
-  toast('正在抓取站点…', 'info', 2000)
+  toast('正在刷新…', 'info', 2000)
   try {
     await fetchPage(1, true, false)
     if (error.value) return
@@ -537,8 +626,9 @@ const filteredItems = computed(() => {
   )
 })
 
-/** 列表变化（换页/换筛选）后补翻日文标题 */
-watch(filteredItems, (list) => { void ensurePosterTitles(list) }, { immediate: true })
+/** 列表变化（换页/换筛选）后同步标题翻译范围：取消不在新列表里的排队请求，
+ *  不整批预翻；具体每条由 PosterCard 进入视口时懒触发 */
+watch(filteredItems, (list) => { syncPosterTitleScope(list || []) }, { immediate: true })
 
 
 /** 站点筛选后的总数：未筛站点时优先用后端 total（缓存恢复后仍准），筛站点时按本地命中数 */
@@ -576,23 +666,21 @@ function switchSite(name) {
 }
 
 const tagFilterName = computed(
-  () => tags.value.find((t) => t.id === tagFilter.value)?.name || tagFilter.value,
+  () =>
+    (tagFilterRef.value?.state?.tags || []).find((t) => t.id === tagFilter.value)?.name ||
+    tagFilter.value,
 )
 
 function toggleTagBrowser() {
-  if (tagBrowserOpen.value) {
-    // 收起：只关题材云，不清已选题材的筛选结果
-    tagBrowserOpen.value = false
-    return
-  }
-  // 再次打开题材云：清空已选题材（列表回未筛选），云里无选中项
+  tagBrowserOpen.value = !tagBrowserOpen.value
+}
+
+/** 打开题材云：清空已选题材（列表回未筛选），云里无选中项；不关更多筛选抽屉 */
+function onTagOpen() {
   if (tagFilter.value) {
     tagFilter.value = ''
     resetListForFilterChange()
   }
-  tagBrowserOpen.value = true
-  // 上次读取失败（或还没读过）时，打开题材云顺手重试
-  if (!tagsLoaded.value && !tagsLoading.value) void loadTags()
 }
 
 /** 选一个题材：收起题材云，按该题材重新筛当前 PT 列表 */
@@ -609,7 +697,7 @@ function clearTagFilter() {
   resetListForFilterChange()
 }
 
-/** 题材筛选的下钻层：系统返回先退筛选/题材云，再退栏目 */
+/** 题材筛选的下钻层：系统返回先退题材云/题材筛选，再退栏目 */
 let filterLayerId = null
 function filterBack() {
   filterLayerId = null
@@ -655,158 +743,80 @@ function clearFilters() {
 
 <template>
   <div class="view">
-    <!-- 筛选：与发现页同款骨架（sticky 吸顶 + 玻璃悬浮），第一行类型、第二行筛选 -->
-    <div class="filters" :class="{ stuck: barStuck, 'sticky-bar': barStuck }">
-      <div class="filters-inner">
-        <div class="filters-row" role="group" aria-label="影片分类">
-          <span class="dim-tag">类型</span>
-          <button
-            v-for="k in KINDS"
-            :key="k.k"
-            class="chip"
-            type="button"
-            :class="{ active: kind === k.k }"
-            :aria-pressed="kind === k.k"
-            @click="switchKind(k.k)"
-          >
-            {{ k.label }}
-          </button>
-        </div>
-        <span class="filters-break" aria-hidden="true"></span>
-        <div class="filters-row" role="group" aria-label="筛选条件">
-          <span class="dim-tag">筛选</span>
-          <button
-            class="chip"
-            type="button"
-            :class="{ active: aiOnly }"
-            :aria-pressed="aiOnly"
-            @click="toggleFlag('aiOnly')"
-          >
-            AI破解
-          </button>
-          <button
-            class="chip"
-            type="button"
-            :class="{ active: cnsubOnly }"
-            :aria-pressed="cnsubOnly"
-            @click="toggleFlag('cnsubOnly')"
-          >
-            中字
-          </button>
-          <button
-            class="chip"
-            type="button"
-            :class="{ active: res4k }"
-            :aria-pressed="res4k"
-            @click="toggleFlag('res4k')"
-          >
-            4K
-          </button>
-          <button
-            class="chip"
-            type="button"
-            :class="{ active: freeOnly }"
-            :aria-pressed="freeOnly"
-            @click="toggleFlag('freeOnly')"
-          >
-            免费
-          </button>
-          <span class="filters-sep" aria-hidden="true"></span>
-          <span class="dim-tag">站点</span>
-          <button
-            v-for="s in sites"
-            :key="s.name"
-            class="chip"
-            type="button"
-            :class="{ active: siteFilter === s.name }"
-            :aria-pressed="siteFilter === s.name"
-            @click="switchSite(s.name)"
-          >
-            {{ s.name }}
-          </button>
-          <button
-            v-if="sites.length > 1"
-            class="chip"
-            type="button"
-            :class="{ active: siteFilter === 'all' }"
-            :aria-pressed="siteFilter === 'all'"
-            @click="switchSite('all')"
-          >
-            全部 {{ sites.length }} 站
-          </button>
-        </div>
-        <!-- 过期提示：琥珀底小块，跟随筛选栏吸顶 -->
-        <p v-if="isStale" class="stale-bar" role="status">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <circle cx="12" cy="12" r="9" />
-            <path d="M12 7v5l3 2" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-          数据{{ fmtAge(staleAge) }}，点右上角刷新抓最新
-        </p>
+    <!-- 筛选：与发现页同款骨架（FilterBar 共用），类型 tab 一眼切换 -->
+    <FilterBar
+      :stuck="barStuck"
+      tag-placement="bar"
+      type-row-full
+      :reloading="refreshing"
+      :reload-disabled="loading"
+      reload-label="刷新列表"
+      reload-busy-label="正在刷新"
+      @reload="doRefresh"
+    >
+      <div class="filters-row site-row" role="group" aria-label="站点筛选">
+        <span class="dim-tag">站点</span>
+        <button
+          class="chip"
+          type="button"
+          :class="{ active: siteFilter === 'all' }"
+          :aria-pressed="siteFilter === 'all'"
+          @click="switchSite('all')"
+        >
+          全部
+        </button>
+        <button
+          v-for="s in sites"
+          :key="s.name"
+          class="chip"
+          type="button"
+          :class="{ active: siteFilter === s.name }"
+          :aria-pressed="siteFilter === s.name"
+          @click="switchSite(s.name)"
+        >
+          {{ s.name }}
+        </button>
       </div>
-      <button
-        class="tag-entry"
-        :class="{ active: tagBrowserOpen || !!tagFilter }"
-        type="button"
-        :title="
-          tagBrowserOpen
-            ? '收起题材'
-            : tagsError
-              ? '标签读取失败，点击重试'
-              : tagsLoading
-                ? '正在读取标签…'
-                : '按题材筛选（' + tags.length + ' 个标签）'
-        "
-        :aria-expanded="tagBrowserOpen"
-        @click="toggleTagBrowser"
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L4 14V4h10l6.6 6.6a2 2 0 0 1 0 2.8z" stroke-linecap="round" stroke-linejoin="round" />
-          <path d="M9 9h.01" stroke-linecap="round" />
-        </svg>
-        <span>{{ tagBrowserOpen ? '收起' : '题材' }}</span>
-      </button>
-      <button
-        class="reload"
-        :class="{ spinning: refreshing }"
-        type="button"
-        :disabled="loading || refreshing"
-        :aria-label="refreshing ? '正在抓取站点' : '刷新列表'"
-        @click="doRefresh"
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <path d="M20 11a8 8 0 1 0-2.3 5.7" stroke-linecap="round" />
-          <path d="M20 4v7h-7" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-      </button>
-    </div>
+      <span class="filters-break" aria-hidden="true"></span>
+      <div class="filters-row type-row" role="group" aria-label="影片分类">
+        <span class="dim-tag">类型</span>
+        <button
+          v-for="t in TABS"
+          :key="t.k"
+          class="chip"
+          type="button"
+          :class="{ active: activeTab === t.k }"
+          :aria-pressed="activeTab === t.k"
+          @click="switchTab(t.k)"
+        >
+          {{ t.label }}
+        </button>
+      </div>
+      <template #tag>
+        <TagEntry
+          :open="tagBrowserOpen"
+          :active="!!tagFilter"
+          :state="tagFilterRef?.state"
+          @toggle="toggleTagBrowser"
+        />
+      </template>
+    </FilterBar>
 
     <!-- 题材云：选一个题材来筛当前列表 -->
-    <template v-if="tagBrowserOpen">
-      <div class="tag-head">
-        <button class="btn btn-sm btn-ghost" type="button" @click="tagBrowserOpen = false">← 返回</button>
-        <p class="view-note">{{ tagCloudNote }}</p>
-      </div>
-      <div v-if="tagsLoading" class="loading-row" aria-live="polite">
-        <span class="spinner"></span>
-        <span>读取标签…</span>
-      </div>
-      <div v-else-if="tagsError" class="errbar">
-        <span>标签读取失败：{{ tagsError }}</span>
-        <button class="btn btn-sm btn-ghost" type="button" @click="loadTags(true)">重试</button>
-      </div>
-      <div v-else-if="!tags.length" class="empty">
-        <p class="empty-title">暂无题材标签</p>
-        <p class="empty-desc">标签列表为空，可以稍后重试。</p>
-      </div>
-      <TagCloud v-else :tags="tags" :active="tagFilter" @pick="(t) => switchTag(t.id)" />
-    </template>
+    <TagFilter
+      ref="tagFilterRef"
+      v-model:open="tagBrowserOpen"
+      :active="tagFilter"
+      note="按题材筛选"
+      back-label="关闭"
+      @open="onTagOpen"
+      @pick="(t) => switchTag(t.id)"
+    />
 
-    <!-- 列表（可选已选题材） -->
-    <template v-else>
+    <!-- 列表（题材云为浮窗，不隐藏列表；已选题材时在列表上方显示筛选说明） -->
     <!-- 已选题材：返回按钮 + 题材名；收起题材云不会清掉这里的筛选 -->
     <div v-if="tagFilter" class="tag-head">
-      <button class="btn btn-sm btn-ghost" type="button" @click="clearTagFilter">← 返回</button>
+      <button class="btn btn-sm btn-ghost" type="button" @click="clearTagFilter">返回</button>
       <p class="view-note">题材：{{ tagFilterName }}</p>
     </div>
 
@@ -826,7 +836,7 @@ function clearFilters() {
     <div v-else-if="isEmpty" class="empty">
       <p class="empty-title">暂无最新发布</p>
       <p class="empty-desc">
-        {{ messages.join('；') || '各站暂时没有新发布，点右上角刷新再试。' }}
+        {{ messages.join('；') || '各站暂时没有新发布，点右上角刷新按钮再试。' }}
       </p>
       <button v-if="anyFilter" class="btn btn-ghost" type="button" @click="clearFilters">清空筛选</button>
     </div>
@@ -867,12 +877,11 @@ function clearFilters() {
         :disabled="loadingMore"
         @click="loadMore"
       >
-        <span v-if="loadingMore" class="foot-spin" />
+        <span v-if="loadingMore" class="spinner spinner-sm" />
         {{ loadingMore ? '加载中…' : '加载更多' }}
       </button>
       <span v-else class="foot-end">已到底部</span>
     </div>
-    </template>
 
     <!-- 种子详情面板 -->
     <TorrentDetail
@@ -897,169 +906,6 @@ function clearFilters() {
   padding: 12px 16px 32px;
 }
 
-/* 筛选栏：与发现页同款骨架（sticky 吸顶 + 玻璃悬浮 + 维度前缀） */
-.filters {
-  position: sticky;
-  top: var(--safe-t);
-  z-index: var(--z-sticky);
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin-block: 0 12px;
-  padding-block: 4px;
-  border-bottom: 1px solid transparent;
-  transition: padding 0.22s var(--ease-out),
-    background-color 0.24s var(--ease-out),
-    border-bottom-color 0.24s var(--ease-out);
-}
-/* 吸顶态：玻璃底 + 通栏留白由全局 .sticky-bar 提供（安全区 / --view-pad 统一）。
-   .sticky-bar 的底色/描边在这里关掉，由 .filters 自己按状态过渡，避免吸顶瞬间硬切。 */
-.filters.sticky-bar {
-  background: transparent;
-  border-bottom-color: transparent;
-}
-.filters.stuck {
-  padding-block: 8px;
-  background-color: var(--glass-1);
-  border-bottom-color: var(--bd);
-}
-@media (prefers-reduced-motion: reduce) {
-  .filters { transition: none; }
-}
-.filters-inner {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  overflow: hidden;
-  padding-left: 13px; /* 与各页卡片内文字左边界对齐（统一内容起点） */
-  transition: opacity var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out);
-}
-/* 组间分隔竖线：宽屏两组并列时显示；窄屏换行布局不显示 */
-.filters-break {
-  flex: none;
-  align-self: center;
-  width: 1px;
-  height: 16px;
-  background: var(--bd-2);
-}
-@media (max-width: 899px) {
-  .filters-break { display: none; }
-  /* 手机端筛选栏按钮收小一档，减少占用高度 */
-  .filters .chip {
-    height: 34px;
-    min-height: 34px;
-    padding: 0 9px;
-    font-size: var(--fs-caption1);
-  }
-  .filters .tag-entry {
-    height: 34px;
-    min-height: 34px;
-    padding: 0 8px;
-  }
-  .filters .reload {
-    width: 34px;
-    min-width: 34px;
-    height: 34px;
-    min-height: 34px;
-  }
-  /* 吸顶时只有筛选内容横滑；题材/刷新固定在右侧不随滚动走 */
-  .filters.stuck {
-    align-items: center;
-    overflow: visible;
-  }
-  .filters.stuck .filters-inner {
-    flex: 1;
-    min-width: 0;
-    width: auto;
-    max-width: none;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
-  }
-  .filters.stuck .filters-inner::-webkit-scrollbar { display: none; }
-  .filters.stuck .filters-row {
-    flex: none;
-    overflow: visible;
-    max-width: none;
-  }
-  .filters.stuck .tag-entry,
-  .filters.stuck .reload {
-    flex: none;
-    align-self: center;
-  }
-}
-/* 吸顶瞬间从两行切到单行时给内容一个轻微收拢，减少布局跳变感 */
-@media (max-width: 899px) and (prefers-reduced-motion: no-preference) {
-  .filters.stuck .filters-inner {
-    animation: filters-settle 0.24s var(--ease-out) both;
-  }
-}
-@keyframes filters-settle {
-  from { opacity: 0.78; transform: translateY(-4px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-.filters-row {
-  display: flex;
-  flex: 0 1 auto; /* 允许收缩到容器宽，再横向滚动（flex:none 会撑出去被父级 overflow:hidden 裁掉） */
-  min-width: 0;
-  max-width: 100%;
-  gap: 8px; /* 触控目标间距 ≥8px（WCAG 准则） */
-  align-items: center;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.filters-row::-webkit-scrollbar { display: none; }
-.filters-sep {
-  flex: none;
-  width: 1px;
-  height: 14px;
-  background: var(--bd-2);
-  margin: 0 2px;
-}
-.dim-tag {
-  flex: none;
-  font-size: var(--fs-caption1);
-  color: var(--tx-4);
-  font-weight: 600;
-}
-
-/* 刷新按钮：与发现页同一套外观 */
-/* 「题材」入口按钮：金边胶囊，与刷新并排 */
-.tag-entry {
-  flex: none;
-  align-self: flex-start;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  height: 32px;
-  min-height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--ac);
-  border-radius: var(--r-full);
-  background: var(--ac-dim);
-  color: var(--ac);
-  font-size: var(--fs-caption1);
-  font-weight: 600;
-  cursor: pointer;
-  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
-}
-.tag-entry:hover,
-.tag-entry.active {
-  background: var(--ac);
-  color: var(--ink);
-}
-.tag-entry svg {
-  width: 14px;
-  height: 14px;
-}
-@media (prefers-reduced-motion: reduce) {
-  .tag-entry { transition: none; }
-}
 /* 题材头行：返回 + 说明 */
 .tag-head {
   display: flex;
@@ -1073,99 +919,13 @@ function clearFilters() {
   font-size: var(--fs-caption1);
   color: var(--tx-4);
 }
-/* 题材云：全量题材标签，流式排布 */
-.tag-cloud {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 4px 0 16px;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .tag-cloud {
-    animation: pt-fade-in var(--t-fast) var(--ease-out) both;
-  }
-  .tag-head {
-    animation: pt-fade-in var(--t-fast) var(--ease-out) both;
-  }
-  .reload:active {
-    transform: scale(0.94);
-  }
-}
-@keyframes pt-fade-in {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-.tag-cloud-chip {
-  padding: 7px 14px;
-  font-size: var(--fs-subhead);
-}
-
-.reload {
-  flex: none;
-  width: 32px;
-  height: 32px;
-  min-height: 32px;
-  margin-left: auto;
-  border-radius: var(--r-s);
-  border: 1px solid var(--bd);
-  background: transparent;
-  color: var(--tx-3);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease),
-    border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
-}
-.reload svg {
-  width: 15px;
-  height: 15px;
-}
-.reload:active {
-  color: var(--tx-1);
-}
-.reload:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-.reload.spinning {
-  animation: reload-spin 0.9s linear infinite;
-  color: var(--verd);
-}
-@keyframes reload-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .reload.spinning {
-    animation-duration: 2.5s;
-  }
-}
-
-/* 缓存提示：琥珀底小块，跟随筛选栏吸顶 */
-.stale-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  padding: 6px 10px;
-  border-radius: var(--r-m);
-  background: var(--warn-dim);
-  border: 1px solid rgba(217, 138, 61, 0.28);
-  color: var(--warn);
-  font-size: var(--fs-caption1);
-}
-.stale-bar svg {
-  width: 13px;
-  height: 13px;
-  flex: none;
-}
-
 /* ================= 海报网格 ================= */
 /* 列数/间距统一用全局 .archive-grid（P2-2），这里只保留整批入场动画 */
-.pt-grid {
-  /* 一次编排好的入场：整批淡入，不逐卡动 */
-  animation: grid-in var(--t-view) var(--ease-out) both;
+@media (prefers-reduced-motion: no-preference) {
+  .pt-grid {
+    /* 一次编排好的入场：整批淡入，不逐卡动 */
+    animation: grid-in var(--t-view) var(--ease-out) both;
+  }
 }
 @keyframes grid-in {
   from {
@@ -1192,20 +952,6 @@ function clearFilters() {
   gap: 7px;
   min-width: 140px;
 }
-.foot-spin {
-  width: 13px;
-  height: 13px;
-  border: 2px solid currentColor;
-  border-top-color: transparent;
-  border-radius: 50%;
-  animation: foot-rotate 0.7s linear infinite;
-  flex: none;
-}
-@keyframes foot-rotate {
-  to {
-    transform: rotate(360deg);
-  }
-}
 .foot-end {
   font-size: var(--fs-caption1);
   color: var(--tx-4);
@@ -1213,19 +959,6 @@ function clearFilters() {
 
 /* 列数断点统一走全局 .archive-grid（P2-2） */
 
-@media (pointer: coarse) {
-  /* 与发现页一致：题材/刷新在触屏同为 44px 高，刷新为 44×44，像素级对齐 */
-  .tag-entry,
-  .reload {
-    height: var(--touch-min);
-    min-height: var(--touch-min);
-    box-sizing: border-box;
-  }
-  .reload {
-    width: var(--touch-min);
-    min-width: var(--touch-min);
-  }
-}
 
 /* 列数断点统一走全局 .archive-grid（P2-2） */
 </style>

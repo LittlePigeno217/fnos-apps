@@ -79,8 +79,9 @@ UA = (
 
 #: 网页抓取最小间隔（秒）。cli 是 2.2s，网页必须更慢 —— 见模块头「限速」。
 WEB_MIN_INTERVAL = 4.0
-#: 每天最多抓多少次。超了当天不再抓，宁可少补几张图，不可被封 IP。
-WEB_DAILY_BUDGET = 300
+#: 每天最多抓多少次。超了当天不再抓；间隔限速 + 封号冷却仍在，别再往上调。
+#: 2026-12-21：300 → 500（用户反馈 300 不够一天用；适度上调，靠 4s 间隔控风险）。
+WEB_DAILY_BUDGET = 500
 
 #: 验证码有效期（秒）。官网自己也是 5 分钟。
 CAPTCHA_TTL = 300
@@ -1176,15 +1177,25 @@ def tag_list() -> Dict[str, Any]:
     return {"tags": fallback, "source": "builtin"}
 
 
-def tag_search(tag_id: str, page: int = 1) -> Optional[Dict[str, Any]]:
+def _normalize_kind(kind: str) -> str:
+    """分类 kind 规范化：非法值兜底 censored。"""
+    k = str(kind or "censored").strip().lower()
+    return k if k in _CATEGORY_KINDS else "censored"
+
+
+def tag_search(tag_id: str, page: int = 1, kind: str = "censored") -> Optional[Dict[str, Any]]:
     """
     按类别标签抓影片（真·标签搜索）。tag_id 形如「c2:158」= /tags?c2=158。
+    kind 决定分类路径（有码 /tags、无码 /tags/uncensored、欧美 /tags/western、
+    FC2 /tags/fc2），题材参数叠加在路径上；非法 kind 兜底 censored。
     分页用官网 page 参数；列表结构与榜单/搜索同构，复用 _movies 解析。
     """
     parsed = _parse_tag_id(tag_id)
     if not parsed:
         return None
     group, val = parsed
+    k = _normalize_kind(kind)
+    path = _CATEGORY_KINDS[k]
     # 官网标签 ID 是纯数字，转 int 让参数规范化（httpx/urllib 编码一致）
     params = {group: int(val)}
     try:
@@ -1193,11 +1204,11 @@ def tag_search(tag_id: str, page: int = 1) -> Optional[Dict[str, Any]]:
         pg = 1
     if pg > 1:
         params["page"] = pg
-    soup = _doc("/tags", **params)
+    soup = _doc(path, **params)
     movies = _movies(soup)
     if not movies:
         return None
-    return {"movies": movies, "source": "web", "tag": tag_id, "page": pg}
+    return {"movies": movies, "source": "web", "tag": tag_id, "page": pg, "kind": k}
 
 
 def actors_rank() -> Optional[Dict[str, Any]]:

@@ -14,7 +14,6 @@ import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { store, bootstrap, toasts, toast, isErrorToast } from './store'
 import { handleBackNavigation, pushBackLayer, popBackLayer } from './composables/mobileBack'
 import { openTagSearch } from './composables/tagIntent'
-import { saveSectionScroll, restoreSectionScroll } from './sectionScroll'
 import { api, setToken, apiUrl, setUnauthorizedHandler } from './api'
 import DiscoverView from './views/DiscoverView.vue'
 import PtSquareView from './views/PtSquareView.vue'
@@ -221,14 +220,42 @@ function tabFromHash() {
   const k = location.hash.replace(/^#\/?/, '').split('?')[0]
   return TABS.some((t) => t.k === k) ? k : ''
 }
+/* ---------- 前端热更新：切回应用 / 切页签时比对服务端 UI 指纹，变了就自动刷新 ---------- */
+let uiHashBase = ''
+
+async function checkUiUpdate() {
+  try {
+    const d = await api.uiVersion()
+    const h = d && d.hash ? String(d.hash) : ''
+    if (!h) return
+    if (!uiHashBase) {
+      uiHashBase = h
+      return
+    }
+    if (h !== uiHashBase) window.location.reload()
+  } catch {
+    /* 网络/鉴权失败忽略：下次切回或切页签再试 */
+  }
+}
+
+function onVisibilityChange() {
+  if (document.visibilityState === 'visible') void checkUiUpdate()
+}
+function onWindowFocus() {
+  void checkUiUpdate()
+}
+
 function switchTab(k) {
   if (tab.value === k) return
-  saveSectionScroll(tab.value, mainEl.value)
   tab.value = k
   if (location.hash !== '#' + k) history.replaceState(null, '', '#' + k)
+  // 点页签切换后一律回顶（不再记住/恢复各栏目滚动位置）
   nextTick(() => {
-    restoreSectionScroll(k, mainEl.value)
+    if (mainEl.value) mainEl.value.scrollTop = 0
+    window.scrollTo(0, 0)
   })
+  // 切页签时顺手比对一下前端包指纹：服务端已更新则自动刷新页面
+  void checkUiUpdate()
   // 栏目切换的短暂过渡：用定时器摘掉类，不依赖 rAF。
   // 先摘类再下一拍挂上，快速连点多个 Tab 也能重新触发入场动画。
   const seq = ++swapSeq
@@ -385,10 +412,16 @@ onMounted(async () => {
       store.authed = false
     }
   }
+  // 前端热更新检测：记下基线指纹；切回应用（visibility/focus）时再比对
+  void checkUiUpdate()
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  window.addEventListener('focus', onWindowFocus)
 })
 
 onUnmounted(() => {
   window.removeEventListener('popstate', onPopState)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  window.removeEventListener('focus', onWindowFocus)
   swapSeq++
   if (swapTimer) {
     clearTimeout(swapTimer)
@@ -530,7 +563,7 @@ onUnmounted(() => {
 .skip-link {
   position: absolute;
   left: 12px;
-  top: -60px;
+  top: calc(12px + var(--safe-t));
   z-index: var(--z-toast);
   padding: 10px 16px;
   background: var(--paper);
@@ -538,10 +571,11 @@ onUnmounted(() => {
   font-size: var(--fs-footnote);
   font-weight: 600;
   border-radius: var(--r-m);
-  transition: top var(--t-fast);
+  transform: translateY(calc(-100% - 24px - var(--safe-t)));
+  transition: transform var(--t-fast) var(--ease);
 }
 .skip-link:focus {
-  top: calc(12px + var(--safe-t));
+  transform: translateY(0);
 }
 
 /* ---------- 登录 ---------- */
@@ -606,7 +640,7 @@ onUnmounted(() => {
 }
 
 .login-input {
-  height: 46px;
+  height: var(--touch-min);
 }
 
 .login-err {
@@ -622,7 +656,7 @@ onUnmounted(() => {
 }
 
 .login-btn {
-  height: 46px;
+  height: var(--touch-min);
   margin-top: 14px;
   font-size: var(--fs-subhead);
 }

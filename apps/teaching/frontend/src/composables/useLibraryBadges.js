@@ -48,6 +48,8 @@ const inflight = new Set()
 const queue = new Set()
 let flushTimer = 0
 let flushing = false
+/** 缓存失效版本号：清空重取后 +1，海报徽标监听它重新登记番号 */
+export const statusEpoch = ref(0)
 
 const libraryConfig = ref(null)
 let configPromise = null
@@ -55,15 +57,18 @@ let configPromise = null
 /**
  * 把当前页可见番号登记进批量队列。
  * 同一 key 已在缓存或请求中则跳过，不产生重复请求。
+ * force=true 时忽略本地缓存重新向后端要一次（后端缓存优先，开销小），
+ * 用于切回列表页 / 详情页打开时刷新入库状态。
  */
-export function ensureNumbers(numbers) {
+export function ensureNumbers(numbers, force = false) {
   const list = Array.isArray(numbers) ? numbers : [numbers]
   let added = false
   for (const n of list) {
     const raw = String(n ?? '').trim()
     if (!raw) continue
     const key = normalizeNumber(raw)
-    if (!key || key in statusMap || inflight.has(key)) continue
+    if (!key || inflight.has(key)) continue
+    if (!force && key in statusMap) continue
     inflight.add(key)
     queue.add(raw)
     added = true
@@ -145,6 +150,8 @@ export async function refreshStatus(number, refresh = true) {
   const raw = String(number ?? '').trim()
   const key = normalizeNumber(raw)
   if (!key) return null
+  // 该番号已在批量队列/请求中时直接让那次请求落缓存，避免同一番号并发两次
+  if (inflight.has(key)) return statusMap[key] || null
   try {
     const d = await api.libraryStatus([raw], refresh)
     const statuses = d?.statuses || {}
@@ -161,6 +168,17 @@ export function setStatus(number, status) {
   const key = normalizeNumber(number)
   if (!key || !status) return
   statusMap[key] = status
+}
+
+/**
+ * 清空入库状态与配置缓存（设置页保存媒体库配置后调用）。
+ * 已挂载的海报徽标监听 statusEpoch，清空后会自动重新拉一遍。
+ */
+export function invalidateLibraryBadges() {
+  for (const k of Object.keys(statusMap)) delete statusMap[k]
+  libraryConfig.value = null
+  configPromise = null
+  statusEpoch.value += 1
 }
 
 /** 读取媒体库配置（含 use_emby_poster），全局只拉一次。 */
@@ -190,6 +208,8 @@ export function useLibraryBadges() {
     ensureNumbers,
     refreshStatus,
     setStatus,
+    invalidate: invalidateLibraryBadges,
+    epoch: statusEpoch,
     config: libraryConfig,
     loadConfig: loadLibraryConfig,
   }

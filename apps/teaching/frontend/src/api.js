@@ -104,6 +104,12 @@ async function req(path, { method = 'GET', body, params, timeout = 90000 } = {})
   if (params) {
     const sp = new URLSearchParams()
     for (const [k, v] of Object.entries(params)) {
+      if (Array.isArray(v)) {
+        for (const item of v) {
+          if (item !== undefined && item !== null && item !== '') sp.append(k, String(item))
+        }
+        continue
+      }
       if (v !== undefined && v !== null && v !== '') sp.append(k, String(v))
     }
     const s = sp.toString()
@@ -216,6 +222,8 @@ async function req(path, { method = 'GET', body, params, timeout = 90000 } = {})
 export const api = {
   // 首屏
   bootstrap: () => req('/bootstrap'),
+  /** 前端包指纹：切回应用 / 切页签时比对，变了就自动刷新拿新前端 */
+  uiVersion: () => req('/ui-version'),
   javdbLogin: (username, password) =>
     req('/javdb/login', { method: 'POST', body: { username, password }, timeout: 60000 }),
   // 2026-12-15：javdb-cli 的 App 协议已被服务端封禁（AppVersion 硬编码 1.9.28），
@@ -227,15 +235,36 @@ export const api = {
       body: { username, password, captchaKey, code },
       timeout: 90000,
     }),
+  // 网页登录成功后顺带登录 CLI 备用通道（本地 OCR，最坏需十几秒到两分钟）
+  javdbCliLogin: (username, password) =>
+    req('/javdb/cli-login', {
+      method: 'POST',
+      body: { username, password },
+      timeout: 120000,
+    }),
   javdbLogout: () => req('/javdb/logout', { method: 'POST' }),
   javdbClearBan: () => req('/javdb/clear-ban', { method: 'POST' }),
 
   // 榜单 / 演员 / 搜索
   rankings: (period = 'week', kind = 'censored') =>
     req('/rankings', { params: { period, kind } }),
-  /** 发现页分类最新（可分页）：kind=censored/uncensored/fc2/western/anime，page 从 1 起 */
-  discover: (kind = 'censored', page = 1) =>
-    req('/discover', { params: { kind, page } }),
+  /**
+   * 发现页分类最新（可分页）：kind=censored/uncensored/western/fc2，page 从 1 起。
+   * filters 全部可选（year/month/has_magnets/sort/main/order/tag）；
+   * main/tag 为数组可重复传参；不传筛选时请求与旧版一致。
+   */
+  discover: (kind = 'censored', page = 1, filters = {}) => {
+    const f = filters || {}
+    const params = { kind, page }
+    if (f.year) params.year = String(f.year)
+    if (Number(f.month) > 0) params.month = Number(f.month)
+    if (f.has_magnets) params.has_magnets = 'true'
+    if (f.sort) params.sort = f.sort
+    if (Array.isArray(f.main) && f.main.length) params.main = f.main
+    if (f.order) params.order = f.order
+    if (Array.isArray(f.tag) && f.tag.length) params.tag = f.tag
+    return req('/discover', { params })
+  },
   actors: (page = 1, kind = 'censored') =>
     req('/actors', { params: { page, kind } }),
   /** 当前用户已授权给本应用的目录（只列已授权，不扫盘）。 */
@@ -245,11 +274,86 @@ export const api = {
   favDel: (name) => req(`/favs?name=${encodeURIComponent(name)}`, { method: 'DELETE' }),
   actor: (name, page = 1, limit = 30, tag = '', jid = '') =>
     req('/actor', { params: { name, page, limit, tag, jid } }),
-  search: (keyword) => req('/search', { params: { keyword } }),
+  /**
+   * 搜索番号。filters 全部可选（type/zone/cnsub/hd/min_size/sort/page）；
+   * 不传筛选时请求与旧版一致。
+   */
+  search: (keyword, filters = {}) => {
+    const f = filters || {}
+    const params = { keyword }
+    if (f.type) params.type = f.type
+    if (f.zone) params.zone = f.zone
+    if (f.cnsub) params.cnsub = 'true'
+    if (f.hd) params.hd = 'true'
+    if (f.min_size) params.min_size = f.min_size
+    if (f.sort) params.sort = f.sort
+    if (Number(f.page) > 1) params.page = Number(f.page)
+    return req('/search', { params })
+  },
+  /** 影片评论（命令行通道，按需分页）。 */
+  comments: (number, page = 1, limit = 20, id = '') =>
+    req('/comments', {
+      params: id ? { id, page, limit } : { number, page, limit },
+    }),
+  javdbEntity: (kind, ref, opts = {}) => {
+    const o = opts || {}
+    const params = { kind, ref }
+    if (Number(o.page) > 1) params.page = Number(o.page)
+    if (o.limit) params.limit = Number(o.limit)
+    if (o.zone) params.zone = o.zone
+    if (o.sort) params.sort = o.sort
+    if (o.order) params.order = o.order
+    if (o.has_magnets) params.has_magnets = 'true'
+    return req('/javdb/entity', { params })
+  },
+  javdbCollections: (kind = 'makers') => req('/javdb/collections', { params: { kind } }),
+  javdbTop250: (opts = {}) => {
+    const o = opts || {}
+    const params = {}
+    if (Number(o.page) > 1) params.page = Number(o.page)
+    if (o.limit) params.limit = Number(o.limit)
+    if (o.zone) params.zone = o.zone
+    if (o.year) params.year = o.year
+    if (Number(o.start_from) > 1) params.start_from = Number(o.start_from)
+    if (o.ignore_watched) params.ignore_watched = 'true'
+    if (o.has_magnets) params.has_magnets = 'true'
+    return req('/javdb/top250', { params })
+  },
+  javdbPersonal: (kind = 'want', hasMagnets = false) =>
+    req('/javdb/personal', {
+      params: { kind, ...(hasMagnets ? { has_magnets: 'true' } : {}) },
+    }),
+  javdbLists: (page = 1, limit = 20, sortBy = '') =>
+    req('/javdb/lists', {
+      params: { page, limit, ...(sortBy ? { sort_by: sortBy } : {}) },
+    }),
+  javdbListShow: (ref) => req('/javdb/lists/show', { params: { ref } }),
+  javdbListsSearch: (keyword, page = 1, limit = 20, zone = 'all') =>
+    req('/javdb/lists/search', { params: { keyword, page, limit, zone } }),
+  javdbListsRelated: (number, page = 1, limit = 20, useId = false) =>
+    req('/javdb/lists/related', {
+      params: { number, page, limit, ...(useId ? { use_id: 'true' } : {}) },
+    }),
+  javdbAssets: (number, type = '', selector = '') =>
+    req('/javdb/assets', {
+      params: { number, ...(type ? { type } : {}), ...(selector ? { selector } : {}) },
+    }),
+  javdbImageSearch: (image, filename = '') =>
+    req('/javdb/image-search', {
+      method: 'POST',
+      body: { image, filename },
+      timeout: 120000,
+    }),
+  javdbModels: () => req('/javdb/models'),
+  javdbModelInstall: (ref) =>
+    req('/javdb/models/install', { method: 'POST', body: { ref }, timeout: 180000 }),
+  javdbCliUpdate: () => req('/javdb/cli-update', { timeout: 60000 }),
+  javdbAccounts: () => req('/javdb/accounts'),
   /** 类别标签清单（搜索页热门标签入口）。 */
   tags: () => req('/tags'),
-  /** 按类别标签搜影片。tag 形如「c2:158」。 */
-  tagSearch: (tag, page = 1) => req('/tag-search', { params: { tag, page } }),
+  /** 按类别标签搜影片（叠加 kind 分类）。tag 形如「c2:158」。 */
+  tagSearch: (tag, page = 1, kind = 'censored') =>
+    req('/tag-search', { params: { tag, page, kind } }),
   detail: (number, mid = '', withMagnets = false) =>
     req('/detail', {
       params: { number, mid, with_magnets: withMagnets ? 'true' : '' },
@@ -333,11 +437,6 @@ export const api = {
   // 13 个渠道一个都发不出去。后端 /api/notify 接口保留（配置仍可存），
   // 只是前端不再暴露入口。
 
-  // 设置：BT 源
-  btSources: () => req('/bt-sources'),
-  saveBtSources: (sources) => req('/bt-sources', { method: 'POST', body: { sources } }),
-  testBtSource: (source) => req('/bt-sources/test', { method: 'POST', body: { source } }),
-
   // 系统
   check: () => req('/check'),
 
@@ -365,7 +464,8 @@ export const api = {
   delSubCategory: (name) => req('/subs/category/del', { method: 'POST', body: { name } }),
   delSub: (id) => req('/subs/del', { method: 'POST', body: { id } }),
   setSubAuto: (id, auto) => req('/subs/auto', { method: 'POST', body: { id, auto } }),
-  checkSub: (id) => req('/subs/check', { method: 'POST', body: { id } }),
+  markSubRead: (id) => req('/subs/mark-read', { method: 'POST', body: { id } }),
+  checkSub: (id, force = false) => req('/subs/check', { method: 'POST', body: { id, force: !!force } }),
   checkSubs: () => req('/subs/check', { method: 'POST', body: {} }),
   subsStatus: () => req('/subs/status'),
   saveSubsConf: (patch) => req('/subs/conf', { method: 'POST', body: patch }),
@@ -425,11 +525,24 @@ export const api = {
 
   // 标题翻译（日译中）
   translateCfg: () => req('/translate'),
-  saveTranslateCfg: (cfg) => req('/translate', { method: 'POST', body: cfg }),
+  saveTranslateCfg: async (cfg) => {
+    const d = await req('/translate', { method: 'POST', body: cfg })
+    // 通知海报标题翻译队列刷新配置缓存（开关/额度变化后立即生效）
+    try {
+      window.dispatchEvent(new CustomEvent('teaching:translate-cfg-changed'))
+    } catch {
+      /* 非浏览器环境忽略 */
+    }
+    return d
+  },
   testTranslate: (cfg) => req('/translate/test', { method: 'POST', body: cfg, timeout: 60000 }),
   /** 翻译单个片名（详情页「译」按钮）。命中缓存时秒回。 */
-  translateTitle: (text, noCache = false) =>
-    req('/translate/title', { method: 'POST', body: { text, no_cache: noCache }, timeout: 60000 }),
+  translateTitle: (text, noCache = false, force = false) =>
+    req('/translate/title', {
+      method: 'POST',
+      body: { text, no_cache: noCache, force },
+      timeout: 60000,
+    }),
   siteCreate: (body) => req('/sites', { method: 'POST', body }),
   siteUpdate: (id, body) => req(`/sites/${id}`, { method: 'PUT', body }),
   siteDelete: (id) => req(`/sites/${id}`, { method: 'DELETE' }),

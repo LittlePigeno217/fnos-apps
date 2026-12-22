@@ -293,9 +293,9 @@ function submit(t) {
         </button>
       </div>
 
-      <div v-if="!rows.length" :key="'pk-empty-' + filter" class="pk-empty">
-        <div class="pk-empty-title">{{ emptyTitle }}</div>
-        <div class="pk-empty-desc">{{ emptyDesc }}</div>
+      <div v-if="!rows.length" :key="'pk-empty-' + filter" class="empty empty-compact">
+        <div class="empty-title">{{ emptyTitle }}</div>
+        <div class="empty-desc">{{ emptyDesc }}</div>
       </div>
 
       <div v-else :key="'pk-list-' + filter" class="pk-list">
@@ -379,7 +379,7 @@ function submit(t) {
 .pk-title {
   order: -1;
   flex: none;
-  font-size: var(--fs-headline, 1.06rem);
+  font-size: var(--fs-headline);
   font-weight: 700;
 }
 
@@ -446,7 +446,7 @@ function submit(t) {
   align-items: center;
   gap: 6px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--r-full);
   background: var(--bg-2);
   color: var(--tx-2);
   font-family: inherit;
@@ -475,27 +475,6 @@ function submit(t) {
 .pk-tab:focus-visible {
   outline: 2px solid var(--verd);
   outline-offset: 2px;
-}
-
-/* ---------- 空结果：给下一步方向 ---------- */
-.pk-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 36px 12px 28px;
-  text-align: center;
-}
-.pk-empty-title {
-  font-size: var(--fs-subhead);
-  font-weight: 600;
-  color: var(--tx-2);
-}
-.pk-empty-desc {
-  max-width: 30ch;
-  font-size: var(--fs-caption1);
-  line-height: 1.6;
-  color: var(--tx-3);
 }
 
 /* ---------- 资源卡：标题 → 来源/规格/促销 → 体积/做种 ---------- */
@@ -694,7 +673,7 @@ function submit(t) {
   flex: 1 1 40px;
   min-width: 28px;
   max-width: 140px;
-  height: 4px;
+  height: var(--bar-h);
   border-radius: var(--r-full);
   background: var(--bg-4);
   overflow: hidden;
@@ -752,19 +731,12 @@ function submit(t) {
   .pk-tab:active {
     transform: scale(0.96);
   }
-  .pk-list,
-  .pk-empty {
+  .pk-list {
     animation: pk-in var(--t-fast) var(--ease-out) both;
   }
 }
 @keyframes pk-in {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .pk-btn .spinner {
-    animation-duration: 2s;
-  }
 }
 </style>

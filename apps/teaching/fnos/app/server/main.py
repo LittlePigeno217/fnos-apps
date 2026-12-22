@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import hmac
 import json
 import logging
@@ -408,6 +409,30 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
                 "python": platform.python_version(),
             }
         )
+
+    _ui_ver: dict = {"key": None, "hash": ""}
+
+    @app.get("/api/ui-version")
+    async def ui_version():
+        """前端包指纹（www/index.html 内容 sha256 前 16 位）。
+
+        前端在切回应用 / 切页签时比对，发现变了就自动刷新页面拿新前端。
+        按 (mtime, size) 缓存，文件没变不重复读盘。
+        """
+        target = ui_path / "index.html"
+        try:
+            st = target.stat()
+        except OSError:
+            return ok({"hash": ""})
+        key = (st.st_mtime_ns, st.st_size)
+        if _ui_ver["key"] != key:
+            try:
+                h = hashlib.sha256(target.read_bytes()).hexdigest()[:16]
+            except OSError:
+                return ok({"hash": ""})
+            _ui_ver["key"] = key
+            _ui_ver["hash"] = h
+        return ok({"hash": _ui_ver["hash"]})
 
     @app.get("/api/auth/verify")
     async def auth_verify(request: Request):

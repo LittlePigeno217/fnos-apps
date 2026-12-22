@@ -81,7 +81,7 @@ async function test() {
 
     <template v-else>
       <section class="sec">
-        <div class="sec-title">代理设置</div>
+        <div class="sec-title" data-anchor="proxy">代理设置</div>
 
         <div class="card">
           <div class="field">
@@ -96,7 +96,7 @@ async function test() {
               spellcheck="false"
             />
             <span class="field-hint">
-              支持 http:// 和 socks5:// 两种。填到端口，不带路径。
+              支持 http / socks5，填到端口，不带路径。
             </span>
           </div>
 
@@ -112,13 +112,13 @@ async function test() {
               spellcheck="false"
             />
             <span class="field-hint">
-              多个地址用逗号分隔，这些请求直接连，不走代理。
+              逗号分隔，这些地址直连不走代理。
             </span>
           </div>
 
           <div class="field">
-            <button class="btn-test" :disabled="testing || !form.url" @click="test">
-              {{ testing ? '连接中…' : '测试代理' }}
+            <button class="btn btn-secondary test-btn" :disabled="testing || !form.url" @click="test">
+              {{ testing ? '测试中' : '测试连接' }}
             </button>
             <div
               v-if="testResult"
@@ -131,8 +131,7 @@ async function test() {
         </div>
 
         <div class="note">
-          这里只提供代理地址，不会让所有站点都走代理。<br />
-          哪个站需要，去「PT 站点」里给它勾上「走代理访问」。
+          这里只提供代理地址；哪个站要走，去「PT 站点」给它勾上「走代理访问」。
         </div>
       </section>
 
@@ -147,66 +146,24 @@ async function test() {
 
 <style scoped>
 .panel {
-  padding-bottom: 20px;
+  padding: 4px 0 24px;
 }
 
 .sec {
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
-.sec-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 2px 6px;
-  font-size: var(--fs-caption1);
-  font-weight: 600;
-  color: var(--tx-3);
-}
-.sec-title::before {
-  content: "";
-  flex: none;
-  width: 3px;
-  height: 12px;
-  border-radius: 2px;
-  background: var(--ac);
-}
-.sec-title::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--bd);
-}
-
 .card {
   background: var(--bg-2);
+  border: 1px solid var(--bd);
   border-radius: var(--r-l);
   overflow: hidden;
-  padding: 4px 0;
-}
-
-.switch-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 42px;
-  padding: 9px 14px;
-  border-bottom: 1px solid var(--bd);
-  font-size: var(--fs-body);
-  color: var(--tx-1);
-  cursor: pointer;
-}
-.switch-row input {
-  width: 20px;
-  height: 20px;
-  accent-color: var(--ac);
-  flex: none;
 }
 
 .field {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 9px 14px;
+  padding: 12px 14px;
   border-bottom: 1px solid var(--bd);
 }
 .field:last-child {
@@ -217,21 +174,23 @@ async function test() {
   font-weight: 500;
   color: var(--tx-2);
 }
+/* 对齐全局 .input：44px、6px 圆角、发丝边、聚焦金边 + 提亮底 */
 .inp {
   width: 100%;
-  min-height: var(--touch-min, 44px);
-  padding: 0 12px;
+  min-height: var(--touch-min);
+  padding: 0 13px;
   border-radius: var(--r-m);
   border: 1px solid var(--bd);
-  background: var(--bg-1);
+  background: var(--bg-2);
   color: var(--tx-1);
-  font-size: var(--fs-body);
+  font-size: var(--fs-subhead);
   box-sizing: border-box;
   transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
 .inp:focus {
   outline: none;
-  border-color: var(--ac);
+  border-color: var(--verd);
+  background: var(--bg-3);
 }
 .field-hint {
   font-size: var(--fs-caption2);
@@ -239,36 +198,29 @@ async function test() {
   line-height: 1.45;
 }
 
-.btn-test {
-  min-height: var(--touch-min, 44px);
-  border-radius: var(--r-m);
-  background: var(--bg-3);
-  color: var(--ac);
-  font-size: var(--fs-body);
-  font-weight: 600;
-}
-.btn-test:disabled {
-  opacity: 0.4;
+.test-btn {
+  align-self: flex-start;
 }
 
 .test-result {
   margin-top: 8px;
   font-size: var(--fs-footnote);
+  line-height: 1.45;
 }
 .test-result.is-ok {
   color: var(--ok);
 }
 .test-result.is-err {
-  color: var(--danger, #ff453a);
+  color: var(--err);
   word-break: break-all;
 }
 
 .note {
   margin-top: 10px;
-  padding: 0 4px;
-  font-size: var(--fs-caption2);
+  padding: 0 2px;
+  font-size: var(--fs-caption1);
   color: var(--tx-4);
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
 .save-bar {

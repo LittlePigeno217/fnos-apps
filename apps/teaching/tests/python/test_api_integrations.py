@@ -300,6 +300,224 @@ class ApiIntegrationTests(TempDirMixin):
         self.assertEqual(resp.status_code, 200)
         self.assertFalse(resp.json()["data"]["scrape"]["hasProxy"])
 
+    # ── 订阅链路：终态字段与跳过检查 ─────────────────────────────────────
+
+    def _add_sub(self, keyword):
+        resp = self.client.post(
+            f"{PREFIX}/api/subs/add", headers=AUTH, json={"keyword": keyword}
+        )
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertTrue(body.get("success"), body)
+        return body["data"]["sub"]
+
+    def test_subs_list_batches_download_and_library_fields(self):
+        from backend import runtime
+        from backend.services import library_link
+
+        db = runtime.db
+        self._add_sub("TERM-001")
+        self._add_sub("LIB-002")
+        db.execute(
+            "INSERT INTO downloads (key, number, state) VALUES (?,?,?)",
+            ("TERM001", "TERM-001", "completed"),
+        )
+        archive = os.path.join(self.tmp, "archive", "LIB-002")
+        os.makedirs(archive)
+        self.assertTrue(library_link.mark_archived("LIB-002", archive, "入库片", db=db))
+
+        resp = self.client.get(f"{PREFIX}/api/subs", headers=AUTH)
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertTrue(body.get("success"), body)
+        by_kw = {s["keyword"]: s for s in body["data"]["subs"]}
+        term = by_kw["TERM-001"]
+        self.assertTrue(term["downloaded"])
+        self.assertEqual(term["dl_state"], "completed")
+        self.assertFalse(term["in_library"])
+        lib = by_kw["LIB-002"]
+        self.assertFalse(lib["downloaded"])
+        self.assertEqual(lib["dl_state"], "")
+        self.assertTrue(lib["in_library"])
+
+    def test_subs_add_returns_terminal_fields(self):
+        from backend import runtime
+        from backend.services import library_link
+
+        runtime.db.execute(
+            "INSERT INTO downloads (key, number, state) VALUES (?,?,?)",
+            ("TERM003", "TERM-003", "completed"),
+        )
+        term = self._add_sub("TERM-003")
+        self.assertTrue(term["downloaded"])
+        self.assertEqual(term["dl_state"], "completed")
+        self.assertFalse(term["in_library"])
+
+        archive = os.path.join(self.tmp, "archive", "LIB-004")
+        os.makedirs(archive)
+        self.assertTrue(
+            library_link.mark_archived("LIB-004", archive, db=runtime.db)
+        )
+        lib = self._add_sub("LIB-004")
+        self.assertFalse(lib["downloaded"])
+        self.assertTrue(lib["in_library"])
+
+    def test_subs_mark_read_clears_new_count_only(self):
+        from backend import runtime
+
+        sub = self._add_sub("READ-001")
+        db = runtime.db
+        db.touch_sub(
+            sub["id"],
+            hits=2,
+            new_count=2,
+            items=[{"number": "READ-001", "title": "已读测试"}],
+            ids=["mt:1"],
+            meta={"first_check_done": True},
+        )
+        before = db.query_one("SELECT * FROM sub WHERE id = ?", (sub["id"],))
+        self.assertEqual(int(before["new_count"]), 2)
+
+        resp = self.client.post(
+            f"{PREFIX}/api/subs/mark-read", headers=AUTH, json={"id": sub["id"]}
+        )
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertTrue(body.get("success"), body)
+        self.assertEqual(body["data"]["new_count"], 0)
+
+        after = db.query_one("SELECT * FROM sub WHERE id = ?", (sub["id"],))
+        self.assertEqual(int(after["new_count"]), 0)
+        for field in (
+            "check_count",
+            "hits",
+            "last_hit",
+            "last_check",
+            "payload_json",
+            "updated_at",
+        ):
+            self.assertEqual(after[field], before[field], field)
+        # 快照 ids 原样保留，下一轮检查仍按差集算新命中
+        self.assertEqual(db.get_sub_payload(after).get("ids"), ["mt:1"])
+
+        missing = self.client.post(
+            f"{PREFIX}/api/subs/mark-read", headers=AUTH, json={"id": "no-such-id"}
+        )
+        self.assertEqual(missing.status_code, 200)
+        self.assertFalse(missing.json().get("success"))
+
+        empty = self.client.post(
+            f"{PREFIX}/api/subs/mark-read", headers=AUTH, json={}
+        )
+        self.assertEqual(empty.status_code, 200)
+        self.assertFalse(empty.json().get("success"))
+
+    def test_subs_check_skips_terminal_sub_without_searching(self):
+        from backend import runtime
+
+        sub = self._add_sub("DONE-001")
+        runtime.db.execute(
+            "INSERT INTO downloads (key, number, state) VALUES (?,?,?)",
+            ("DONE001", "DONE-001", "completed"),
+        )
+        with mock.patch.object(
+            runtime.sub_scheduler, "_check_one",
+            side_effect=AssertionError("终态订阅不应发起搜索"),
+        ):
+            resp = self.client.post(
+                f"{PREFIX}/api/subs/check",
+                headers=AUTH,
+                json={"id": sub["id"]},
+            )
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertTrue(body.get("success"), body)
+        data = body["data"]
+        self.assertTrue(data["skipped"])
+        self.assertEqual(data["reason"], "downloaded")
+        self.assertEqual(data["new"], 0)
+        self.assertFalse(data["auto_queued"])
+        self.assertIn("跳过检查", body["message"])
+
+    def test_subs_check_forwards_force_and_returns_auto_queued(self):
+        from backend import runtime
+
+        sub = self._add_sub("FORCE-001")
+        with mock.patch.object(
+            runtime.sub_scheduler,
+            "check_sub",
+            return_value={
+                "ok": True,
+                "total": 2,
+                "new_ids": ["1", "2"],
+                "first": False,
+                "skipped": False,
+                "auto_queued": True,
+            },
+        ) as check_sub:
+            resp = self.client.post(
+                f"{PREFIX}/api/subs/check",
+                headers=AUTH,
+                json={"id": sub["id"], "force": True},
+            )
+        check_sub.assert_called_once_with(sub["id"], force=True)
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()["data"]
+        self.assertEqual(data["new"], 2)
+        self.assertTrue(data["auto_queued"])
+        self.assertFalse(data["skipped"])
+
+        with mock.patch.object(
+            runtime.sub_scheduler,
+            "check_once",
+            return_value={
+                "checked": 1,
+                "hit": 0,
+                "new": 0,
+                "skipped": 3,
+                "auto_queued": 0,
+            },
+        ) as check_once:
+            resp2 = self.client.post(
+                f"{PREFIX}/api/subs/check", headers=AUTH, json={}
+            )
+        check_once.assert_called_once_with(force=True)
+        self.assertEqual(resp2.status_code, 200)
+        self.assertEqual(resp2.json()["data"]["skipped"], 3)
+
+    def test_subs_delete_and_batch_delete_clear_auto_tokens(self):
+        from backend import runtime
+
+        db = runtime.db
+        one = self._add_sub("DEL-001")
+        two = self._add_sub("DEL-002")
+        db.kv_set(
+            "sub_auto_queued",
+            {
+                one["id"]: ["tok-1"],
+                two["id"]: ["tok-2"],
+                "keep": ["tok-k"],
+            },
+        )
+        resp = self.client.post(
+            f"{PREFIX}/api/subs/del", headers=AUTH, json={"id": one["id"]}
+        )
+        self.assertTrue(resp.json().get("success"), resp.text)
+        tokens = db.kv_get("sub_auto_queued") or {}
+        self.assertNotIn(one["id"], tokens)
+        self.assertIn(two["id"], tokens)
+        self.assertIn("keep", tokens)
+
+        resp2 = self.client.post(
+            f"{PREFIX}/api/subs/batch",
+            headers=AUTH,
+            json={"ids": [two["id"]], "action": "delete"},
+        )
+        self.assertTrue(resp2.json().get("success"), resp2.text)
+        tokens2 = db.kv_get("sub_auto_queued") or {}
+        self.assertNotIn(two["id"], tokens2)
+        self.assertIn("keep", tokens2)
+
     # ── 鉴权 ─────────────────────────────────────────────────────────────
 
     def test_new_routes_require_auth(self):

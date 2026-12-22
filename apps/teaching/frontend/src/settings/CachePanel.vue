@@ -106,11 +106,11 @@ const barTone = computed(() => {
   return ''
 })
 
-/** 条宽：占用 > 0 时最少给 2%，让「几乎空」也能看见一点；百分比文字仍显示真实值 */
-const barWidth = computed(() => {
+/** 条宽比例：占用 > 0 时最少给 2%，让「几乎空」也能看见一点；百分比文字仍显示真实值 */
+const barScale = computed(() => {
   const p = Math.max(Number(status.value.used_pct) || 0, 0)
   const shown = p > 0 ? Math.max(p, 2) : 0
-  return `${Math.min(shown, 100).toFixed(1)}%`
+  return Math.min(shown, 100) / 100
 })
 
 /** 缓存路径按用途标注：把后端给的完整路径整理成「用途 + 路径」清单 */
@@ -231,7 +231,7 @@ onMounted(load)
     <template v-else>
       <!-- 占用情况 -->
       <section class="sec">
-        <div class="sec-title">缓存占用</div>
+        <div class="sec-title" data-anchor="cache-usage">缓存占用</div>
 
         <div class="card">
           <div class="usage">
@@ -240,7 +240,7 @@ onMounted(load)
               <span class="usage-limit">/ {{ status.limit_text }}</span>
             </div>
             <div class="bar">
-              <div class="bar-fill" :class="barTone" :style="{ width: barWidth }"></div>
+              <div class="bar-fill" :class="barTone" :style="{ transform: 'scaleX(' + barScale + ')' }"></div>
             </div>
             <div class="usage-pct">{{ status.used_pct }}% 已用</div>
           </div>
@@ -273,7 +273,7 @@ onMounted(load)
 
       <!-- 设置 -->
       <section class="sec">
-        <div class="sec-title">设置</div>
+        <div class="sec-title" data-anchor="cache-settings">缓存设置</div>
 
         <div class="card">
           <div class="field">
@@ -303,7 +303,7 @@ onMounted(load)
               </div>
             </div>
             <span class="field-hint">
-              留空用应用自带文件夹（{{ defaultCacheRoot }}）；换文件夹保存后缓存自动搬过去。
+              留空用应用自带目录；换目录保存后自动搬迁。
             </span>
           </div>
 
@@ -322,7 +322,7 @@ onMounted(load)
               <span class="input-unit">GB</span>
             </div>
             <span class="field-hint">
-              超了自动删最旧的（每天凌晨清一次）。
+              超了每天凌晨自动删最旧。
             </span>
           </div>
         </div>
@@ -336,7 +336,7 @@ onMounted(load)
 
       <!-- 清理 -->
       <section class="sec">
-        <div class="sec-title">清理</div>
+        <div class="sec-title" data-anchor="cache-clean">清理</div>
 
         <div class="card">
           <button class="row-btn" :disabled="!!busy" @click="doClean">
@@ -393,42 +393,19 @@ onMounted(load)
 }
 
 .sec {
-  margin-bottom: 12px;
-}
-
-.sec-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 2px 6px;
-  font-size: var(--fs-caption1);
-  font-weight: 600;
-  color: var(--tx-3);
-}
-.sec-title::before {
-  content: "";
-  flex: none;
-  width: 3px;
-  height: 12px;
-  border-radius: 2px;
-  background: var(--ac);
-}
-.sec-title::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--bd);
+  margin-bottom: 16px;
 }
 
 .card {
   background: var(--bg-2);
+  border: 1px solid var(--bd);
   border-radius: var(--r-l);
   overflow: hidden;
 }
 
 /* ---- 占用条 ---- */
 .usage {
-  padding: 9px 14px;
+  padding: 12px 14px;
 }
 
 .usage-head {
@@ -439,7 +416,7 @@ onMounted(load)
 }
 
 .usage-size {
-  font-size: 24px;
+  font-size: var(--fs-title1);
   font-weight: 600;
   color: var(--tx-1);
   font-variant-numeric: tabular-nums;
@@ -451,16 +428,18 @@ onMounted(load)
 }
 
 .bar {
-  height: 8px;
-  border-radius: 4px;
+  height: var(--bar-h-lg);
+  border-radius: var(--r-full);
   background: var(--bg-3);
   overflow: hidden;
 }
 
 .bar-fill {
+  width: 100%;
   height: 100%;
-  border-radius: 4px;
   background: var(--verd);
+  transform-origin: left center;
+  transform: scaleX(0);
 }
 /* 占用 >= 80% 变琥珀，>= 95% 变朱（阈值见 barTone） */
 .bar-fill.is-warn {
@@ -473,7 +452,7 @@ onMounted(load)
 
 @media (prefers-reduced-motion: no-preference) {
   .bar-fill {
-    transition: width var(--t-mid) var(--ease-out);
+    transition: transform var(--t-mid) var(--ease-out);
   }
 }
 
@@ -485,7 +464,7 @@ onMounted(load)
 
 /* ---- 缓存路径清单 ---- */
 .path-block {
-  padding: 9px 14px;
+  padding: 12px 14px;
   border-top: 1px solid var(--bd);
 }
 
@@ -539,14 +518,17 @@ onMounted(load)
 .row-static {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 9px 14px;
+  gap: 12px;
+  min-height: var(--row-h);
+  padding: 10px 14px;
   border-top: 1px solid var(--bd);
+  box-sizing: border-box;
 }
 
 .row-label {
   flex: none;
-  font-size: var(--fs-body);
+  font-size: var(--fs-subhead);
+  font-weight: 500;
   color: var(--tx-1);
 }
 
@@ -554,7 +536,7 @@ onMounted(load)
   flex: 1;
   min-width: 0;
   text-align: right;
-  font-size: var(--fs-footnote);
+  font-size: var(--fs-caption1);
   color: var(--tx-4);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -563,14 +545,19 @@ onMounted(load)
 
 /* ---- 字段 ---- */
 .field {
-  padding: 9px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--bd);
+}
+.field:first-child {
+  border-top: none;
 }
 
 .field-label {
   display: block;
   margin-bottom: 8px;
   font-size: var(--fs-footnote);
-  color: var(--tx-3);
+  font-weight: 500;
+  color: var(--tx-2);
 }
 
 .input-row {
@@ -579,25 +566,30 @@ onMounted(load)
   gap: 8px;
 }
 
+/* 对齐全局 .input：44px、6px 圆角、发丝边、聚焦金边 + 提亮底 */
 .input {
   flex: 1;
   min-width: 0;
-  padding: 10px 12px;
+  min-height: var(--touch-min);
+  padding: 0 13px;
   border: 1px solid var(--bd);
   border-radius: var(--r-m);
-  background: var(--bg-1);
+  background: var(--bg-2);
   color: var(--tx-1);
-  font-size: var(--fs-body);
+  font-size: var(--fs-subhead);
   font-variant-numeric: tabular-nums;
+  box-sizing: border-box;
   transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
 
 .input:focus {
+  outline: none;
   border-color: var(--verd);
+  background: var(--bg-3);
 }
 .input:focus-visible {
   outline: 2px solid var(--verd);
-  outline-offset: 2px;
+  outline-offset: 1px;
 }
 
 .input-unit {
@@ -624,14 +616,16 @@ onMounted(load)
 .row-btn {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
-  padding: 9px 14px;
+  min-height: var(--row-h);
+  padding: 10px 14px;
   border: none;
   border-bottom: 1px solid var(--bd);
   background: transparent;
   text-align: left;
   cursor: pointer;
+  transition: background var(--t-fast) var(--ease);
 }
 
 .row-btn:last-child {
@@ -656,11 +650,15 @@ onMounted(load)
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
+  font-size: var(--fs-subhead);
+  font-weight: 500;
+  color: var(--tx-1);
 }
 
 .row-hint {
   font-size: var(--fs-caption2);
+  font-weight: 400;
   color: var(--tx-4);
   line-height: 1.4;
 }
@@ -673,39 +671,25 @@ onMounted(load)
   opacity: 0.6;
 }
 
+/* 迁移提示：信息态用 --info 语义，不占强调金 */
 .mig-bar {
   display: flex;
   align-items: center;
   gap: 8px;
   margin: 8px 2px 0;
-  padding: 8px 12px;
-  border-radius: var(--r-m);
-  background: var(--ac-dim);
+  padding: 9px 12px;
+  border-left: 2px solid var(--info-line);
+  border-radius: var(--r-s);
+  background: var(--info-dim);
   color: var(--tx-2);
-  font-size: var(--fs-caption2);
+  font-size: var(--fs-caption1);
   line-height: 1.5;
 }
 
 .note {
-  margin: 8px 2px 0;
-  font-size: var(--fs-caption2);
+  margin: 10px 2px 0;
+  font-size: var(--fs-caption1);
   color: var(--tx-4);
-  line-height: 1.6;
-}
-
-.spinner {
-  display: inline-block;
-  width: 14px;
-  height: 14px;
-  border: 2px solid var(--tx-4);
-  border-top-color: transparent;
-  border-radius: 50%;
-  animation: spin 0.7s linear infinite;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
+  line-height: 1.55;
 }
 </style>

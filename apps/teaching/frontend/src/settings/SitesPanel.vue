@@ -333,7 +333,7 @@ async function toggleActive(s) {
     <div v-if="loading" class="loading-row"><span class="spinner"></span></div>
 
     <template v-else>
-      <div class="sec-title">PT 站点</div>
+      <div class="sec-title" data-anchor="sites">PT 站点</div>
 
       <div class="stat-bar">
         <span>共 {{ sites.length }} 个站点</span>
@@ -342,11 +342,11 @@ async function toggleActive(s) {
 
       <div class="toolbar">
         <input v-model="keyword" class="search" placeholder="搜索站点名或域名" />
-        <button class="add-btn" @click="openCreate">+ 新增站点</button>
+        <button class="btn btn-primary add-btn" @click="openCreate">+ 新增站点</button>
       </div>
 
-      <div v-if="!filtered.length" class="empty">
-        <span>{{ sites.length ? '没有匹配的站点，换个关键词试试' : '还没有站点，添加一个就能开始搜索。' }}</span>
+      <div v-if="!filtered.length" class="empty empty-compact">
+        <p class="empty-desc">{{ sites.length ? '没有匹配的站点，换个关键词试试' : '还没有站点，添加一个就能开始搜索。' }}</p>
         <button v-if="!sites.length" class="btn btn-ghost" @click="openCreate">+ 新增站点</button>
       </div>
 
@@ -410,8 +410,7 @@ async function toggleActive(s) {
       </div>
 
       <div class="note">
-        凭证（Cookie / API Key）加密存储，这里只显示是否已配置。<br />
-        新增站点从内置站点里选，地址自动填好；点一行可编辑，凭证留空表示不改。
+        凭证加密存储，只显示是否已配置；点一行可编辑，凭证留空表示不改。
       </div>
     </template>
 
@@ -423,7 +422,7 @@ async function toggleActive(s) {
     >
       <div class="form">
         <!-- ===== 基本信息 ===== -->
-        <div class="fgroup">基本信息</div>
+        <div class="sec-title fgroup">基本信息</div>
 
         <!-- 新增：只能从内置站点地址里选，选中后名称/域名/访问地址自动填好并锁定 -->
         <template v-if="!editing">
@@ -445,7 +444,7 @@ async function toggleActive(s) {
                 <span v-if="addedNames.has(p.name)" class="site-pick-tag">已添加</span>
               </button>
             </div>
-            <span class="hint">只能选内置站点地址，名称和地址自动填好，不能改。</span>
+            <span class="hint">只能选内置地址，名称和地址自动填好。</span>
           </div>
 
           <label class="field">
@@ -511,7 +510,7 @@ async function toggleActive(s) {
         -->
 
         <!-- ===== 凭证 ===== -->
-        <div class="fgroup">凭证</div>
+        <div class="sec-title fgroup">凭证</div>
 
         <label class="field">
           <span class="field-label">API Key</span>
@@ -561,7 +560,7 @@ async function toggleActive(s) {
         </label>
 
         <!-- ===== 访问设置 ===== -->
-        <div class="fgroup">访问设置</div>
+        <div class="sec-title fgroup">访问设置</div>
 
         <div class="switches">
           <!--
@@ -570,11 +569,11 @@ async function toggleActive(s) {
             后端无对应逻辑，勾了也不影响任何行为。
           -->
           <label class="switch-row">
-            <input v-model="form.active" type="checkbox" />
+            <input v-model="form.active" type="checkbox" class="sw" />
             <span>启用这个站</span>
           </label>
           <label class="switch-row">
-            <input v-model="form.proxy" type="checkbox" />
+            <input v-model="form.proxy" type="checkbox" class="sw" />
             <span>这个站走代理</span>
           </label>
           <div v-if="form.proxy" class="field field-nested">
@@ -589,7 +588,7 @@ async function toggleActive(s) {
               spellcheck="false"
             />
             <span class="field-hint">
-              留空就用「网络代理」里填的地址。只有这个站要走另一条线时才填。
+              留空用全局代理；只有这个站走另一条线时才填。
             </span>
           </div>
         </div>
@@ -611,7 +610,7 @@ async function toggleActive(s) {
       <div class="sheet-actions">
         <button class="btn btn-ghost" @click="showEdit = false">取消</button>
         <button class="btn btn-primary" :disabled="saving" @click="save">
-          <span v-if="saving" class="dl-spin" />
+          <span v-if="saving" class="spinner spinner-sm" />
           {{ saving ? '保存中…' : '保存设置' }}
         </button>
       </div>
@@ -638,35 +637,11 @@ async function toggleActive(s) {
   padding: 4px 0 24px;
 }
 
-.sec-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 2px 6px;
-  font-size: var(--fs-caption1);
-  font-weight: 600;
-  color: var(--tx-3);
-}
-.sec-title::before {
-  content: "";
-  flex: none;
-  width: 3px;
-  height: 12px;
-  border-radius: 2px;
-  background: var(--ac);
-}
-.sec-title::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--bd);
-}
-
 .stat-bar {
   display: flex;
   justify-content: space-between;
-  padding: 0 4px 10px;
-  font-size: var(--fs-footnote);
+  padding: 0 2px 10px;
+  font-size: var(--fs-caption1);
   color: var(--tx-3);
 }
 .stat-on {
@@ -679,43 +654,32 @@ async function toggleActive(s) {
   gap: 8px;
   margin-bottom: 10px;
 }
+/* 对齐全局 .input：44px、6px 圆角、发丝边、聚焦金边 + 提亮底 */
 .search {
   flex: 1;
-  min-height: 42px;
-  padding: 10px 13px;
+  min-width: 0;
+  min-height: var(--touch-min);
+  padding: 0 13px;
   border-radius: var(--r-m);
   background: var(--bg-2);
   color: var(--tx-1);
-  font-size: var(--fs-callout);
-  border: 1px solid transparent;
+  font-size: var(--fs-subhead);
+  border: 1px solid var(--bd);
   box-sizing: border-box;
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
 .search:focus {
-  border-color: var(--ac);
+  border-color: var(--verd);
+  background: var(--bg-3);
   outline: none;
 }
 .add-btn {
   flex: none;
-  min-height: 42px;
-  padding: 0 14px;
-  border-radius: var(--r-m);
-  background: var(--ac);
-  color: #fff;
-  font-size: var(--fs-callout);
-  font-weight: 600;
-  border: none;
-  white-space: nowrap;
-}
-
-.empty {
-  padding: 28px 16px;
-  text-align: center;
-  color: var(--tx-4);
-  font-size: var(--fs-footnote);
 }
 
 .card {
   background: var(--bg-2);
+  border: 1px solid var(--bd);
   border-radius: var(--r-l);
   overflow: hidden;
 }
@@ -723,9 +687,11 @@ async function toggleActive(s) {
 .site-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 9px 14px;
+  gap: 12px;
+  min-height: var(--row-h);
+  padding: 10px 14px;
   border-bottom: 1px solid var(--bd);
+  box-sizing: border-box;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   touch-action: pan-y;
@@ -735,13 +701,13 @@ async function toggleActive(s) {
   border-bottom: none;
 }
 .site-row:active {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--bg-3);
 }
 .site-row.is-off {
   opacity: 0.55;
 }
 
-/* 状态点 */
+/* 状态点：与设置总览 / 刮削状态同一套 8px + 光晕 */
 .dot {
   flex: none;
   width: 8px;
@@ -751,10 +717,11 @@ async function toggleActive(s) {
 }
 .dot-on {
   background: var(--ok);
-  box-shadow: 0 0 0 3px rgba(48, 209, 88, 0.16);
+  box-shadow: 0 0 0 3px var(--ok-dim);
 }
 .dot-off {
   background: var(--tx-4);
+  box-shadow: 0 0 0 3px var(--bg-3);
 }
 
 .site-main {
@@ -774,8 +741,8 @@ async function toggleActive(s) {
 }
 
 .site-name {
-  font-size: var(--fs-body);
-  font-weight: 600;
+  font-size: var(--fs-subhead);
+  font-weight: 500;
   color: var(--tx-1);
   white-space: nowrap;
   overflow: hidden;
@@ -783,19 +750,20 @@ async function toggleActive(s) {
   max-width: 100%;
 }
 
+/* 站点标签：与全局 .badge 同构（r-s / 11px / 600） */
 .site-tag {
   flex: none;
   font-size: var(--fs-caption2);
-  font-weight: 500;
-  color: var(--ac-2);
+  font-weight: 600;
+  color: var(--verd);
   background: var(--ac-dim);
   padding: 1px 6px;
-  border-radius: var(--r-full);
+  border-radius: var(--r-s);
   white-space: nowrap;
 }
 .site-tag.tag-dim {
   color: var(--tx-3);
-  background: rgba(255, 255, 255, 0.07);
+  background: var(--bg-3);
 }
 
 .site-sub {
@@ -823,7 +791,7 @@ async function toggleActive(s) {
 }
 .cred-no {
   flex: none;
-  color: var(--warn, #ff9f0a);
+  color: var(--lamp);
 }
 
 .site-actions {
@@ -833,41 +801,43 @@ async function toggleActive(s) {
 }
 
 .mini-btn {
+  position: relative;
   min-width: 46px;
-  min-height: 32px;
-  padding: 0 8px;
+  min-height: var(--touch-secondary);
+  padding: 0 10px;
   border-radius: var(--r-s);
-  font-size: var(--fs-caption2);
+  font-size: var(--fs-caption1);
+  font-weight: 500;
   border: 1px solid var(--bd);
   background: transparent;
-  color: var(--tx-3);
+  color: var(--tx-2);
   white-space: nowrap;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
 }
 .mini-btn:active {
-  background: rgba(255, 255, 255, 0.07);
+  background: var(--bg-3);
 }
 .mini-btn.is-on {
   color: var(--ok);
-  border-color: rgba(48, 209, 88, 0.35);
+  border-color: var(--ok-line);
 }
 .mini-btn.is-off {
   color: var(--tx-4);
 }
 .mini-btn.is-danger {
   color: var(--err);
-  border-color: rgba(255, 69, 58, 0.3);
+  border-color: var(--err-line);
 }
 
 .note {
-  margin-top: 14px;
-  padding: 11px 13px;
-  border-radius: var(--r-m);
-  background: var(--bg-2);
+  margin-top: 10px;
+  padding: 0 2px;
   font-size: var(--fs-caption1);
   line-height: 1.55;
-  color: var(--tx-3);
+  color: var(--tx-4);
 }
 .note b {
   color: var(--tx-2);
@@ -885,28 +855,28 @@ async function toggleActive(s) {
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
-  min-height: var(--touch-min, 44px);
-  padding: 9px 12px;
+  min-height: var(--touch-min);
+  padding: 10px 12px;
   border-radius: var(--r-m);
   border: 1px solid var(--bd);
-  background: var(--bg-2);
+  background: var(--bg-1);
   text-align: left;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
 .site-pick-btn.on {
-  border-color: var(--ac);
+  border-color: var(--ac-line);
   background: var(--ac-dim);
 }
 .site-pick-name {
-  font-size: var(--fs-body);
+  font-size: var(--fs-subhead);
   font-weight: 600;
   color: var(--tx-1);
 }
 .site-pick-domain {
   font-size: var(--fs-caption2);
-  color: var(--tx-3);
+  color: var(--tx-4);
 }
 .site-pick-tag {
   position: absolute;
@@ -931,9 +901,16 @@ async function toggleActive(s) {
   flex-direction: column;
   gap: 5px;
 }
+.field-nested {
+  padding: 10px 12px;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-m);
+  background: var(--bg-1);
+}
 .field-label {
-  font-size: var(--fs-caption1);
-  color: var(--tx-3);
+  font-size: var(--fs-footnote);
+  font-weight: 500;
+  color: var(--tx-2);
 }
 .req {
   color: var(--err);
@@ -950,14 +927,10 @@ async function toggleActive(s) {
   line-height: 1.4;
 }
 
-/* 分组标题 */
+/* 分组标题：复用全局 .sec-title 的金条/发丝线几何，仅保留弹窗内间距 */
 .fgroup {
-  margin-top: 6px;
-  padding: 8px 2px 2px;
-  font-size: var(--fs-caption1);
-  font-weight: 600;
-  color: var(--tx-3);
-  letter-spacing: 0.02em;
+  margin-top: 8px;
+  padding: 6px 0 2px;
 }
 .fgroup:first-child {
   margin-top: 0;
@@ -971,21 +944,24 @@ async function toggleActive(s) {
  * .row2    两列行   —— 优先级已移除，超时改成独占一行，无引用
  * 保留在注释里说明来历，避免以后有人照着旧代码又加回来。
  */
-.input {
+.input,
+.inp {
   width: 100%;
-  min-height: var(--touch-min, 44px);
-  padding: 0 12px;
+  min-height: var(--touch-min);
+  padding: 0 13px;
   border-radius: var(--r-m);
   border: 1px solid var(--bd);
   background: var(--bg-2);
   color: var(--tx-1);
-  font-size: var(--fs-body);
+  font-size: var(--fs-subhead);
   box-sizing: border-box;
   transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
-.input:focus {
+.input:focus,
+.inp:focus {
   outline: none;
-  border-color: var(--ac);
+  border-color: var(--verd);
+  background: var(--bg-3);
 }
 
 .secret-wrap {
@@ -998,14 +974,16 @@ async function toggleActive(s) {
 }
 .eye {
   flex: none;
-  padding: 0 10px;
-  min-height: var(--touch-min, 44px);
+  padding: 0 12px;
+  min-height: var(--touch-min);
   border-radius: var(--r-m);
-  border: 1px solid var(--bd);
+  border: 1px solid var(--bd-2);
   background: transparent;
-  color: var(--tx-3);
+  color: var(--tx-2);
   font-size: var(--fs-caption1);
+  font-weight: 500;
   white-space: nowrap;
+  cursor: pointer;
 }
 
 .switches {
@@ -1014,16 +992,19 @@ async function toggleActive(s) {
   gap: 10px;
   padding-top: 4px;
 }
+/* 开关行：文字在左、全局 .sw 在右（row-reverse 把 DOM 里的 input 放到右侧） */
 .switch-row {
   display: flex;
+  flex-direction: row-reverse;
+  justify-content: space-between;
   align-items: center;
-  gap: 8px;
-  font-size: var(--fs-callout);
-  color: var(--tx-2);
-}
-.switch-row input {
-  width: 18px;
-  height: 18px;
+  gap: 12px;
+  min-height: var(--row-h);
+  padding: 10px 14px;
+  box-sizing: border-box;
+  font-size: var(--fs-footnote);
+  color: var(--tx-1);
+  cursor: pointer;
 }
 
 .sheet-actions {
@@ -1033,26 +1014,15 @@ async function toggleActive(s) {
 }
 .sheet-actions .btn {
   flex: 1;
-  min-height: var(--touch-min, 44px);
+  min-height: var(--touch-min);
 }
 
-.dl-spin {
-  width: 11px;
-  height: 11px;
-  flex: none;
-  border: 1.5px solid currentColor;
-  border-top-color: transparent;
-  border-radius: 50%;
-  animation: dl-rotate 0.7s linear infinite;
-}
-@keyframes dl-rotate {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-/* 触屏：行内开关/删除按钮放大到 44px */
+/* 触屏：紧凑视觉 + 伪元素扩命中区，不撑肥列表行 */
 @media (pointer: coarse) {
-  .mini-btn, .add-btn, .empty .btn { min-height: var(--touch-min); box-sizing: border-box; }
+  .mini-btn::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+  }
 }
 </style>

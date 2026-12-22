@@ -16,6 +16,17 @@
  *   pt_square.py::_mark_downloaded() 按番号归一化匹配后透传
  */
 
+import { ref } from 'vue'
+
+/**
+ * 下载台账修订号：详情页弹层压在列表上时，列表不会触发 onActivated，
+ * 推送下载成功后自增一次，活跃列表据此静默合并最新 dl_state。
+ */
+export const dlRevision = ref(0)
+export function bumpDlRevision() {
+  dlRevision.value += 1
+}
+
 /**
  * 状态 → 展示配置。
  *
@@ -101,4 +112,70 @@ export function dlMeta(state) {
  */
 export function dlDisabled(state) {
   return !dlMeta(state).canDownload
+}
+
+/* ---------------------------------------------------------------
+ * 下载任务状态归一 / 进度 / 速度格式化（下载页与详情页共用）
+ * --------------------------------------------------------------- */
+
+/** 进行中状态集合（下载中 / 排队 / 推送中 / 暂停，同归「下载中」Tab） */
+export const ACTIVE_STATES = ['downloading', 'queued', 'pushing', 'paused']
+
+/**
+ * 统一状态归一（filtered / counts / stateLabel / stateClass / 按钮判断共用）：
+ * - finished 标记或 completed 状态 → 'completed'
+ * - error → 'failed'（以前 error 不会进「失败」Tab，计数也漏掉）
+ */
+export function normalizeState(x) {
+  const s = String(x?.state || '')
+  if (s === 'deleted') return 'deleted'
+  if (x?.finished || s === 'completed' || s === 'finished') return 'completed'
+  if (s === 'error') return 'failed'
+  return s
+}
+
+/** 进度百分比。未完成最高 99，避免四舍五入成 100% 的错觉。 */
+export function pct(it) {
+  const ns = normalizeState(it)
+  if (ns === 'completed') return 100
+  const p = Number(it?.last_progress ?? it?.progress ?? 0)
+  if (!isFinite(p) || p <= 0) return 0
+  const v = Math.floor(p * 100)
+  return Math.min(v, ns === 'completed' ? 100 : 99)
+}
+
+/** 可暂停：下载中 / 排队 / 推送中 */
+export function canPauseTask(it) {
+  return ['downloading', 'queued', 'pushing'].includes(normalizeState(it))
+}
+
+/** 可继续：已暂停 */
+export function canResumeTask(it) {
+  return normalizeState(it) === 'paused'
+}
+
+/** 字节 → GB/MB（下载页卡片与详情页进度条同一口径） */
+export function fmtSize(b) {
+  if (!b) return '—'
+  const gb = b / 1024 ** 3
+  if (gb >= 1) return gb.toFixed(2) + ' GB'
+  return (b / 1024 ** 2).toFixed(0) + ' MB'
+}
+
+/** 实时速度（字节/秒 → 可读文本）。空值/非数字/≤0 当 0。 */
+export function fmtSpeed(v) {
+  const n = Number(v)
+  if (!isFinite(n) || n <= 0) return '0 B/s'
+  if (n < 1024) return Math.round(n) + ' B/s'
+  const kb = n / 1024
+  if (kb < 1024) return kb.toFixed(1) + ' KB/s'
+  return (kb / 1024).toFixed(1) + ' MB/s'
+}
+
+/** 同一行里用的紧凑速度：3.4M/s、0B/s，完整可读版本仍走 fmtSpeed */
+export function fmtSpeedShort(v) {
+  return fmtSpeed(v)
+    .replace(' KB/s', 'K/s')
+    .replace(' MB/s', 'M/s')
+    .replace(' B/s', 'B/s')
 }

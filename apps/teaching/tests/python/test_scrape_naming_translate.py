@@ -462,18 +462,23 @@ class ScrapeTranslateTests(unittest.TestCase):
     def test_code_prefix_stripped_before_translate(self):
         calls = []
 
-        def fake_translate(text, use_cache=True):
+        def fake_translate(text, use_cache=True, force=False):
             calls.append(text)
-            return {"ok": True, "zh": "中文片名" if text == "片名" else "中文简介"}
+            return {"ok": True, "zh": "中文片名" if text == "テスト題名" else "中文简介"}
 
         with mock.patch.object(title_translate, "ready_info", return_value={"ready": True}), \
                 mock.patch.object(title_translate, "translate_title", side_effect=fake_translate):
             title_zh, plot_zh = self.scraper._translate(
-                {"title": "SSIS-334 片名", "description": "这是一段超过十个字的原始简介内容"}, self.conf, "SSIS-334",
+                {
+                    "title": "SSIS-334 テスト題名",
+                    "description": "これは十日以上ある日本語の紹介文です",
+                },
+                self.conf,
+                "SSIS-334",
             )
         self.assertEqual(title_zh, "中文片名")
         self.assertEqual(plot_zh, "中文简介")
-        self.assertEqual(calls[0], "片名")
+        self.assertEqual(calls[0], "テスト題名")
         for c in calls:
             self.assertNotIn("SSIS-334", c)
 
@@ -485,26 +490,88 @@ class ScrapeTranslateTests(unittest.TestCase):
             tt.assert_not_called()
 
     def test_translate_failure_falls_back_to_original(self):
-        movie = {"title": "SSIS-334 片名", "description": "这是一段超过十个字的原始简介内容"}
+        movie = {"title": "SSIS-334 テスト題名", "description": "これは十日以上ある日本語の紹介文です"}
         with mock.patch.object(title_translate, "ready_info", return_value={"ready": True}), \
                 mock.patch.object(title_translate, "translate_title", return_value={"ok": False, "error": "限流"}):
             self.assertEqual(self.scraper._translate(movie, self.conf, "SSIS-334"), ("", ""))
+        # 失败原因保留给 scrape_one 写入 translate_warning
+        self.assertEqual(self.scraper._last_translate_error, "限流")
         # 结果为空时命名自动回退原名（由 _naming_title 保证）
         self.assertEqual(
             scrape.render_naming_template("{code} {title}", "SSIS-334", movie, self.conf, ""),
-            "SSIS-334 片名",
+            "SSIS-334 テスト題名",
         )
+
+    def test_prefers_movie_title_zh_without_translating_title(self):
+        calls = []
+
+        def fake_translate(text, use_cache=True, force=False):
+            calls.append(text)
+            return {"ok": True, "zh": "中文简介"}
+
+        movie = {
+            "title": "SSIS-334 テスト題名",
+            "title_zh": "自带中文片名",
+            "description": "这是一段中文简介内容",
+        }
+        with mock.patch.object(title_translate, "ready_info", return_value={"ready": True}), \
+                mock.patch.object(title_translate, "translate_title", side_effect=fake_translate):
+            title_zh, plot_zh = self.scraper._translate(movie, self.conf, "SSIS-334")
+        self.assertEqual(title_zh, "自带中文片名")
+        self.assertEqual(plot_zh, "")
+        self.assertEqual(calls, [])
+
+    def test_chinese_title_and_desc_skipped_without_kana(self):
+        movie = {"title": "SSIS-334 中文片名", "description": "这是一段超过十个字的原始中文简介内容"}
+        with mock.patch.object(title_translate, "ready_info", return_value={"ready": True}), \
+                mock.patch.object(title_translate, "translate_title") as tt:
+            self.assertEqual(self.scraper._translate(movie, self.conf, "SSIS-334"), ("", ""))
+            tt.assert_not_called()
 
 
 class ReadyInfoTests(unittest.TestCase):
     """标题翻译状态：刮削面板据此显示是否可用。"""
 
+    def setUp(self):
+        self._fake_db = mock.Mock()
+        self._fake_db.get_setting.return_value = None
+        self._dbp = mock.patch.object(title_translate, "_db", return_value=self._fake_db)
+        self._dbp.start()
+
+    def tearDown(self):
+        self._dbp.stop()
+
     def test_mymemory_default_ready(self):
         info = title_translate.ready_info({"enabled": True, "provider": "mymemory"})
         self.assertTrue(info["ready"])
         self.assertTrue(info["configured"])
+        self.assertTrue(info["available_today"])
+        self.assertEqual(info["remaining"], 5000)
         self.assertEqual(info["provider_name"], "MyMemory")
         self.assertEqual(info["reason"], "")
+
+    def test_mymemory_quota_exhausted_not_ready(self):
+        today = title_translate._usage_day()
+        self._fake_db.get_setting.return_value = {
+            "day": today,
+            "chars": 100000,
+            "buckets": {
+                "a@example.com": {"used": 50000, "exhausted": True},
+                "b@example.com": {"used": 50000, "exhausted": True},
+            },
+        }
+        info = title_translate.ready_info(
+            {
+                "enabled": True,
+                "provider": "mymemory",
+                "mymemory_emails": ["a@example.com", "b@example.com"],
+            }
+        )
+        self.assertTrue(info["configured"])
+        self.assertFalse(info["available_today"])
+        self.assertEqual(info["remaining"], 0)
+        self.assertFalse(info["ready"])
+        self.assertIn("今日免费额度已用完", info["reason"])
 
     def test_disabled_reason(self):
         info = title_translate.ready_info({"enabled": False, "provider": "mymemory"})

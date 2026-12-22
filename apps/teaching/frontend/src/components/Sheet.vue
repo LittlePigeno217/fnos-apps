@@ -350,14 +350,14 @@ onUnmounted(() => {
    离场原路滑出。只在允许动效时启用。 */
 @media (prefers-reduced-motion: no-preference) {
   .sheet-panel {
-    animation: sheet-slide-up 0.3s var(--ease-ios);
+    animation: sheet-slide-up var(--t-mid) var(--ease-ios);
     transition: transform var(--t-fast) var(--ease-ios);
   }
   .sheet-panel.is-dragging {
     transition: none;
   }
   .sheet.is-leaving .sheet-panel {
-    animation: sheet-slide-down 0.26s var(--ease-ios) both;
+    animation: sheet-slide-down var(--t-view) var(--ease-ios) both;
     transition: none;
   }
 }
@@ -408,17 +408,17 @@ onUnmounted(() => {
 
 @media (prefers-reduced-motion: no-preference) and (min-width: 768px) {
   .sheet-panel {
-    animation: sheet-modal-in 0.26s var(--ease-out);
+    animation: sheet-modal-in var(--t-view) var(--ease-out);
     transition: none;
   }
   .sheet.is-leaving .sheet-panel {
-    animation: sheet-modal-out 0.22s var(--ease-in) both;
+    animation: sheet-modal-out var(--t-fast) var(--ease-in) both;
   }
   .sheet.is-full .sheet-panel {
-    animation: sheet-pop-in 0.28s var(--ease-ios);
+    animation: sheet-pop-in var(--t-mid) var(--ease-ios);
   }
   .sheet.is-full.is-leaving .sheet-panel {
-    animation: sheet-pop-out 0.24s var(--ease-in) both;
+    animation: sheet-pop-out var(--t-view) var(--ease-in) both;
   }
 }
 

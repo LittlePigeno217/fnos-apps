@@ -1,0 +1,365 @@
+<script setup>
+/**
+ * 分类栏共用骨架（发现页 / 广场共用）。
+ *
+ * 默认插槽放各页差异化的筛选 rows（发现页：浏览 + 类型；广场：站点 + 类型）；
+ * #tag 放题材入口（tagPlacement='bar' 时渲染在栏内，'drawer' 时由父页放进 #more 抽屉）；
+ * #more 为「更多筛选」抽屉内容。
+ */
+const props = defineProps({
+  stuck: { type: Boolean, default: false },
+  tagPlacement: { type: String, default: 'bar' },
+  showMore: { type: Boolean, default: false },
+  /** 是否显示刷新按钮（下载页自带轮询，不需要手动刷新） */
+  showReload: { type: Boolean, default: true },
+  moreActive: { type: Boolean, default: false },
+  moreOpen: { type: Boolean, default: false },
+  reloading: { type: Boolean, default: false },
+  reloadDisabled: { type: Boolean, default: false },
+  reloadLabel: { type: String, default: '刷新列表' },
+  reloadBusyLabel: { type: String, default: '正在刷新' },
+  /** 让最后一行分类铺满整行（如广场的类型行，tab 多需占满宽度） */
+  typeRowFull: { type: Boolean, default: false },
+})
+const emit = defineEmits(['toggle-more', 'reload'])
+</script>
+
+<template>
+  <div class="filters" :class="{ stuck, 'sticky-bar': stuck }">
+    <div class="filters-inner" :class="{ 'type-row-full': typeRowFull }">
+      <slot />
+    </div>
+    <slot v-if="tagPlacement === 'bar'" name="tag" />
+    <button
+      v-if="showMore"
+      class="more-entry"
+      :class="{ active: moreActive }"
+      type="button"
+      :aria-expanded="moreOpen"
+      aria-label="更多筛选"
+      @click="emit('toggle-more')"
+    >
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M4 6h16M7 12h10M10 18h4" stroke-linecap="round" />
+      </svg>
+      <span>{{ moreOpen ? '收起' : '更多筛选' }}</span>
+    </button>
+    <button
+      v-if="showReload"
+      class="reload"
+      :class="{ spinning: reloading }"
+      type="button"
+      :disabled="reloading || reloadDisabled"
+      :aria-label="reloading ? reloadBusyLabel : reloadLabel"
+      :title="reloading ? reloadBusyLabel : reloadLabel"
+      @click="emit('reload')"
+    >
+      <span v-if="reloading" class="spinner spinner-sm" aria-hidden="true" />
+      <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M20 11a8 8 0 1 0 -2.3 5.7" stroke-linecap="round" />
+        <path d="M20 4v7h-7" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+    </button>
+  </div>
+
+  <div v-if="moreOpen" class="more-panel">
+    <slot name="more" />
+  </div>
+</template>
+
+<style scoped>
+/* ---------- 筛选栏骨架：下滑悬浮吸顶 ---------- */
+.filters {
+  position: sticky;
+  /* 锚点：更多筛选按钮 absolute 悬浮在此 */
+  top: var(--safe-t);
+  z-index: var(--z-sticky);
+  isolation: isolate; /* 独立层叠上下文：吸顶时永远压在海报之上，不被卡片角标盖住 */
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-block: 0 12px;
+  padding-block: 4px;
+  /* 与页面同色实底：sticky 在 scrollTop ~12 就生效，而 stuck 要 >60 才触发；
+     这中间几十像素会「已粘住但没背景」，海报滚过来透出看起来像重叠 */
+  background-color: var(--ink);
+  border-bottom: 1px solid transparent;
+  transition: padding var(--t-view) var(--ease-out),
+    background-color var(--t-view) var(--ease-out),
+    border-bottom-color var(--t-view) var(--ease-out);
+}
+.filters.sticky-bar {
+  background: transparent;
+  border-bottom-color: transparent;
+}
+.filters.stuck {
+  padding-block: 8px;
+  /* 实底（不透明）：fnOS WebView 可能不支持 backdrop-filter，用实底防止滚动的海报透出 */
+  background-color: var(--bg-1);
+  border-bottom-color: var(--bd);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);
+}
+@media (prefers-reduced-motion: reduce) {
+  .filters { transition: none; }
+}
+.filters-inner {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+  padding-left: 13px;
+  transition: opacity var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out);
+}
+
+/* 插槽内容（各页 rows / 分隔 / 维度标签）：祖先带本组件 scope 属性，用 :deep 命中 */
+:deep(.filters-row) {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  gap: 8px;
+  align-items: center;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+:deep(.filters-row::-webkit-scrollbar) { display: none; }
+/* 最后一行分类铺满整行并换行（广场类型行 tab 多） */
+.filters-inner.type-row-full :deep(.filters-row:last-of-type) {
+  flex: 1 1 100%;
+  width: 100%;
+}
+.filters-inner.type-row-full :deep(.filters-break) {
+  display: none;
+}
+:deep(.filters-row > *) {
+  scroll-snap-align: start;
+}
+:deep(.filters-break) {
+  flex: none;
+  align-self: center;
+  width: 1px;
+  height: 16px;
+  background: var(--bd-2);
+}
+:deep(.dim-tag) {
+  flex: none;
+  font-size: var(--fs-caption1);
+  color: var(--tx-4);
+  font-weight: 600;
+}
+
+@media (max-width: 899px) {
+  :deep(.filters-break) { display: none; }
+  /* 手机端筛选栏按钮收小一档，减少占用高度 */
+  .filters :deep(.chip) {
+    height: 34px;
+    min-height: 34px;
+    padding: 0 9px;
+    font-size: var(--fs-caption1);
+  }
+  .filters .more-entry {
+    height: 34px;
+    min-height: 34px;
+    padding: 0 8px;
+  }
+  .filters .reload {
+    width: 34px;
+    min-width: 34px;
+    height: 34px;
+    min-height: 34px;
+  }
+}
+/* 吸顶合并：任何屏宽下，下滑悬浮态把分类栏压成一行横滑，回顶自动恢复两行。
+   题材/更多/刷新固定在右侧不随滚动走。放在 media 外，桌面端同样生效。 */
+.filters.stuck {
+  align-items: center;
+  overflow: visible;
+}
+.filters.stuck .filters-inner {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  max-width: none;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
+}
+.filters.stuck .filters-inner::-webkit-scrollbar { display: none; }
+.filters.stuck :deep(.filters-row) {
+  flex: none;
+  overflow: visible;
+  max-width: none;
+}
+/* 吸顶时覆盖「类型行铺满」规则，让两行并排成一行横滑 */
+.filters.stuck .filters-inner.type-row-full :deep(.filters-row:last-of-type) {
+  flex: none;
+  width: auto;
+}
+.filters.stuck :deep(.filters-break) { display: none; }
+.filters.stuck :deep(.tag-entry),
+.filters.stuck .more-entry,
+.filters.stuck .reload {
+  flex: none;
+  align-self: center;
+}
+/* 吸顶瞬间从两行切到单行时给内容一个轻微收拢，减少布局跳变感 */
+@media (max-width: 899px) and (prefers-reduced-motion: no-preference) {
+  .filters.stuck .filters-inner {
+    animation: filters-settle var(--t-view) var(--ease-out) both;
+  }
+}
+@keyframes filters-settle {
+  from { transform: translateY(-4px); }
+  to { transform: translateY(0); }
+}
+
+/* ---------- 「更多筛选」入口按钮 ---------- */
+.more-entry {
+  /* 悬浮在第一行右侧：不占 flex 位，分类行可铺满整页宽 */
+  position: absolute;
+  top: 4px;
+  right: 0;
+  z-index: 2;
+  flex: none;
+  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-s);
+  background: transparent;
+  color: var(--tx-2);
+  font-size: var(--fs-caption1);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease);
+}
+.more-entry:hover {
+  background: var(--bg-3);
+  border-color: var(--bd-2);
+  color: var(--tx-1);
+}
+.more-entry.active {
+  background: var(--ac-dim);
+  border-color: var(--ac-line);
+  color: var(--verd);
+  font-weight: 600;
+}
+.more-entry svg {
+  width: 14px;
+  height: 14px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .more-entry { transition: none; }
+}
+
+/* ---------- 更多筛选抽屉 ---------- */
+.more-panel {
+  /* 高于 .filters（z-sticky=100，含悬浮的更多按钮 z=2）：吸顶滚动时面板从按钮下方穿过，避免重叠 */
+  position: relative;
+  z-index: 101;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: -4px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-m);
+  background: var(--glass-1);
+}
+.more-panel :deep(.filters-row) {
+  flex: none;
+  width: 100%;
+  flex-wrap: wrap;
+  overflow-x: auto;
+}
+
+/* ---------- 刷新按钮 ---------- */
+.reload {
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  border-radius: var(--r-s);
+  border: 1px solid var(--bd);
+  background: transparent;
+  color: var(--tx-3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+.reload svg {
+  width: 15px;
+  height: 15px;
+}
+.reload:active {
+  color: var(--tx-1);
+}
+.reload:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.reload.spinning {
+  color: var(--verd);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .reload:active {
+    transform: scale(0.94);
+  }
+}
+@media (pointer: coarse) {
+  /* 触屏命中区 44px：视觉高度保持 34px，容器留出隐形余量避免 overflow 裁掉伪元素 */
+  .filters-inner,
+  :deep(.filters-row) {
+    padding-block: 5px;
+    margin-block: -5px;
+  }
+  .filters :deep(.chip)::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 100%;
+    min-width: var(--touch-min);
+    height: var(--touch-min);
+    transform: translate(-50%, -50%);
+  }
+  .reload {
+    height: var(--touch-min);
+    min-height: var(--touch-min);
+    width: var(--touch-min);
+    min-width: var(--touch-min);
+    box-sizing: border-box;
+  }
+  .more-entry {
+    height: var(--touch-min);
+    min-height: var(--touch-min);
+    box-sizing: border-box;
+  }
+  .reload::after,
+  .more-entry::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 100%;
+    min-width: var(--touch-min);
+    height: var(--touch-min);
+    transform: translate(-50%, -50%);
+  }
+}
+</style>

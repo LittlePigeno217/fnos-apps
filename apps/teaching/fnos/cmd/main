@@ -53,8 +53,9 @@ if [ -z "$PY_BIN" ]; then
   PY_BIN="$(find_python 2>/dev/null)" || PY_BIN=""
 fi
 
-# JavDB 当前 App API 返回 UpgradeRequired；默认网页优先，cli 仅作兜底
-export JAVDB_WEB_MODE="${JAVDB_WEB_MODE:-1}"
+# JavDB 通道优先级（2026-12-22 用户定稿）：CLI 主线，网页兜底。
+# JAVDB_WEB_MODE=only  仍可应急强制只用网页；=1 强制网页优先；默认 0 = CLI 主线。
+export JAVDB_WEB_MODE="${JAVDB_WEB_MODE:-0}"
 
 # JavDB CLI（可选）：二进制放持久化数据目录，升级/重装不会被清掉
 JAVDB_BIN_PATH="$VAR_DIR/bin/javdb"

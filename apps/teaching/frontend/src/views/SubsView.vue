@@ -1,21 +1,24 @@
 <script setup>
 /**
- * 订阅 — 番号卡片墙 + 状态页签（全部 / 订阅中 / 已订阅）+ 定时检查。
+ * 订阅 — 番号卡片墙 + 状态页签（全部 / 下载中 / 已完成）+ 定时检查。
  *
  * 设计约定（用户明确要求过）：
  *   · 订阅了就一定要出现在墙上，不管有没有种子（无种子出占位卡）
  *   · 卡片下面只显示番号 + 种子数，不显示体积/做种
  *   · 不显示顶部统计
- * 状态分组只看是否下载完成：订阅中＝还没下好，已订阅＝已下载完成。
+ * 状态分组只看是否下载完成：下载中＝还没下好，已完成＝已下载完成。
  * 卡片/封面/详情复用广场那套：coverQueue 串行补图 + emit('open') → 详情抽屉。
  */
-import { ref, computed, onMounted, onActivated, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, onActivated, onDeactivated, onUnmounted, nextTick, watch } from 'vue'
 import { api } from '../api'
-import { ensurePosterTitles } from '../composables/posterTitle'
+import { syncPosterTitleScope } from '../composables/posterTitle'
 import { posterBadgeItems, posterPromo } from '../composables/posterBadges'
+import { syncStuckOnActivate, resolveStuckState } from '../composables/stickyStuck'
+import FilterBar from '../components/FilterBar.vue'
 import PickDialog from '../components/PickDialog.vue'
 import PosterCard from '../components/PosterCard.vue'
 import { covers as fillCovers } from '../composables/coverQueue'
+import { ensureNumbers } from '../composables/useLibraryBadges'
 import { confirmDialog } from '../components/confirm'
 import { toast } from '../store'
 import {
@@ -53,6 +56,7 @@ const {
   checkAll,
   updateSub,
   batchSubs,
+  markRead,
 } = useSubs()
 
 const showSched = ref(false)
@@ -61,6 +65,59 @@ const manageOpenId = ref('')
 
 /** 墙面临时来源筛选（从订阅详情「在墙上查看」回来） */
 const wallSource = ref('')
+
+/** 与发现页一致的滑动悬浮吸顶状态 */
+const subsStuck = ref(false)
+let scrollEl = null
+let lastScrollTop = 0
+let lastScrollTs = 0
+let scrollTrailTimer = null
+
+function onMainScroll() {
+  if (!scrollEl) return
+  const now = Date.now()
+  if (now - lastScrollTs < 50) {
+    // 节流窗口内的滚动不能丢：惯性滚动最后一条常被节流吞掉，安排一次尾随补判
+    if (!scrollTrailTimer) {
+      scrollTrailTimer = setTimeout(() => {
+        scrollTrailTimer = null
+        applyMainScroll()
+      }, 50)
+    }
+    return
+  }
+  lastScrollTs = now
+  applyMainScroll()
+}
+
+function applyMainScroll() {
+  if (!scrollEl) return
+  const top = scrollEl.scrollTop
+  const state = resolveStuckState(top)
+  if (state !== null) subsStuck.value = state
+  lastScrollTop = top
+}
+
+/** 滚动监听只在视图激活时挂到 .app-main 上 */
+let scrollBound = false
+let viewActive = false
+function bindScroll() {
+  if (!scrollEl) scrollEl = document.querySelector('.app-main')
+  if (!scrollEl || scrollBound) return
+  scrollBound = true
+  lastScrollTop = scrollEl.scrollTop
+  lastScrollTs = 0
+  scrollEl.addEventListener('scroll', onMainScroll, { passive: true })
+}
+function unbindScroll() {
+  if (!scrollBound) return
+  scrollBound = false
+  scrollEl?.removeEventListener('scroll', onMainScroll)
+  if (scrollTrailTimer) {
+    clearTimeout(scrollTrailTimer)
+    scrollTrailTimer = null
+  }
+}
 
 /** 封面：快照自带 → 补图队列（与广场同口径） */
 function coverOf(c) {
@@ -73,7 +130,7 @@ function coverOf(c) {
 
 const emptyCopy = computed(() => {
   if (activeTab.value === TAB_ACTIVE) {
-    return { title: '没有还在追的订阅', desc: '订阅的番号都下载完成了，去「已订阅」看看。' }
+    return { title: '没有还在追的订阅', desc: '订阅的番号都下载完成了，去「已完成」看看。' }
   }
   if (activeTab.value === TAB_DONE) {
     return { title: '还没有下载完成的订阅', desc: '番号下载完成后会自动归到这里。' }
@@ -93,7 +150,7 @@ const displayCards = computed(() => {
   return cards.value.filter((c) => Array.isArray(c.sources) && c.sources.includes(src))
 })
 
-watch(displayCards, (list) => { void ensurePosterTitles(list || []) }, { immediate: true })
+watch(displayCards, (list) => { syncPosterTitleScope(list || []) }, { immediate: true })
 
 function clearWallSource() {
   wallSource.value = ''
@@ -116,12 +173,14 @@ function openSubDetail(c) {
   const kw = String(c?.number || '').trim()
   const s = subs.value.find((x) => String(x.keyword || '').trim() === kw)
   if (!s) return
+  void markRead(s.id)
   manageOpenId.value = s.id
   showManage.value = true
 }
 
 /** 卡片底部状态文案：下载状态优先于「N 个种子」，手动下载后能立刻看出来。 */
 function specOf(c) {
+  if (c?.in_library) return '已入库'
   if (c?.empty) return c.statusText
   const st = String(c?.dl_state || '')
   if (st === 'downloading' || st === 'queued' || st === 'pushing') return '下载中'
@@ -220,6 +279,8 @@ async function onPickDownload(t, group) {
     }
     pickRowState.value = { ...pickRowState.value, [k]: 'done' }
     toast(r?.message || `已推送：${num}`, 'ok')
+    // 推完下载刷新一次订阅状态，卡片上的下载/暂停状态跟着变
+    void load()
   } catch (e) {
     const next = { ...pickRowState.value }
     delete next[k]
@@ -251,6 +312,9 @@ async function onUnsubCard(c) {
 }
 
 function openMovie(c) {
+  const kw = String(c?.number || '').trim()
+  const s = kw && subs.value.find((x) => String(x.keyword || '').trim() === kw)
+  if (s) void markRead(s.id)
   emit('open', {
     number: c.number,
     id: '',
@@ -286,15 +350,35 @@ watch(showManage, (v) => {
 onMounted(load)
 // KeepAlive 缓存：切回订阅页时重新拉一次，用户在别处手动下载后状态能跟着更新
 onActivated(() => {
+  viewActive = true
+  bindScroll()
+  nextTick(() => {
+    syncStuckOnActivate(scrollEl, subsStuck, (top) => {
+      lastScrollTop = top
+    })
+  })
   void load()
+  // 海报「已入库」角标重新向后端要一次（后端缓存优先，开销小）
+  ensureNumbers(
+    displayCards.value.map((c) => c.number),
+    true,
+  )
+})
+onDeactivated(() => {
+  viewActive = false
+  unbindScroll()
+})
+onUnmounted(() => {
+  unbindScroll()
+  scrollEl = null
 })
 </script>
 
 <template>
   <div class="subs">
-    <!-- 顶部一行：状态页签 + 订阅设置 / 管理入口 -->
-    <div class="top-row">
-      <nav class="status-bar" aria-label="按下载状态筛选订阅">
+    <!-- 顶部：状态页签 + 订阅设置 / 管理入口（共用吸顶筛选栏） -->
+    <FilterBar :stuck="subsStuck" :show-reload="false">
+      <div class="filters-row" role="group" aria-label="按下载状态筛选订阅">
         <button
           class="chip"
           :class="{ active: activeTab === TAB_ALL }"
@@ -309,24 +393,24 @@ onActivated(() => {
           class="chip"
           :class="{ active: activeTab === TAB_ACTIVE }"
           type="button"
-          aria-label="订阅中：还没下载好"
+          aria-label="下载中：还没下载好"
           :aria-pressed="activeTab === TAB_ACTIVE"
           @click="activeTab = TAB_ACTIVE"
         >
-          订阅中
+          下载中
         </button>
         <button
           class="chip"
           :class="{ active: activeTab === TAB_DONE }"
           type="button"
-          aria-label="已订阅：已下载完成"
+          aria-label="已完成：已下载完成"
           :aria-pressed="activeTab === TAB_DONE"
           @click="activeTab = TAB_DONE"
         >
-          已订阅
+          已完成
         </button>
-      </nav>
-      <div class="top-actions">
+      </div>
+      <template #tag>
         <button
           class="head-icon"
           type="button"
@@ -341,8 +425,10 @@ onActivated(() => {
         <button class="btn btn-ghost btn-sm manage-btn" type="button" @click="openManage">
           管理 {{ subs.length }}
         </button>
-      </div>
-    </div>
+      </template>
+    </FilterBar>
+
+    <p class="subs-note">下载中＝订阅后还没下载好；已完成＝已下载完成；已入库＝媒体库里已有。</p>
 
     <!-- 检查进行中：无论从哪打开弹层，墙面都保持可见反馈 -->
     <div v-if="checking" class="checking-bar" role="status">
@@ -502,27 +588,23 @@ onActivated(() => {
 .subs {
   padding: 12px 16px 32px;
 }
-
-/* ---------- 顶部一行：状态页签 + 设置 / 管理 ---------- */
-.top-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-.top-actions {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.subs-note {
+  margin: 0 0 10px;
+  padding: 0 2px;
+  font-size: var(--fs-caption1);
+  color: var(--tx-4);
+  line-height: 1.5;
 }
 
 /* ---------- 右上角订阅设置按钮 ---------- */
 .head-icon {
   position: relative;
   flex: none;
+  align-self: center;
   width: var(--touch-secondary);
   height: var(--touch-secondary);
+  /* 全局 button 有 min-height:44，会把图标撑成 32x44；这里和 FilterBar 刷新按钮同为 32 */
+  min-height: var(--touch-secondary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -552,23 +634,38 @@ onActivated(() => {
   outline-offset: 2px;
   border-radius: var(--r-s);
 }
-
-/* ---------- 状态页签条 ---------- */
-.status-bar {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  padding: 2px 0;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
+.manage-btn {
+  position: relative;
+  align-self: center;
+  /* 与 FilterBar 刷新按钮同尺寸：桌面 32px（不跟 .btn-sm 的 coarse 44px 走） */
+  height: var(--touch-secondary);
+  min-height: var(--touch-secondary);
 }
-.status-bar::-webkit-scrollbar {
-  display: none;
+@media (max-width: 899px) {
+  /* 手机端筛选栏按钮统一 34px（对齐 FilterBar 的 .reload / .chip） */
+  .head-icon {
+    width: 34px;
+    height: 34px;
+    min-height: 34px;
+  }
+  .manage-btn {
+    height: 34px;
+    min-height: 34px;
+    padding: 0 10px;
+    font-size: var(--fs-caption1);
+  }
 }
-.status-bar .chip {
-  flex: none;
+@media (pointer: coarse) {
+  .manage-btn::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 100%;
+    min-width: var(--touch-min);
+    height: var(--touch-min);
+    transform: translate(-50%, -50%);
+  }
 }
 
 /* ---------- 检查中状态条 ---------- */
@@ -604,10 +701,6 @@ onActivated(() => {
   align-items: center;
   justify-content: center;
   gap: 8px;
-}
-
-.subs .empty {
-  padding: 48px 16px;
 }
 
 /* 卡片墙整批进场：切状态页签/来源筛选时柔和接上 */

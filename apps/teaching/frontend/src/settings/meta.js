@@ -24,15 +24,16 @@ export const GROUPS = [
     title: '下载',
     items: [
       {
-        k: 'rule',
-        label: '订阅规则',
-        icon: 'slider',
-      },
-      {
-        k: 'downloader',
-        label: '下载配置',
+        k: 'download',
+        label: '下载设置',
         icon: 'download',
       },
+    ],
+  },
+  {
+    slug: 'g-scrape',
+    title: '刮削',
+    items: [
       {
         k: 'scrape',
         label: '刮削设置',
@@ -41,7 +42,12 @@ export const GROUPS = [
       {
         k: 'library',
         label: '媒体库关联',
-        icon: 'film',
+        icon: 'library',
+      },
+      {
+        k: 'translate',
+        label: '标题翻译',
+        icon: 'language',
       },
     ],
   },
@@ -51,18 +57,8 @@ export const GROUPS = [
     items: [
       {
         k: 'sites',
-        label: 'PT 站点',
+        label: '数据源',
         icon: 'server',
-      },
-      {
-        k: 'bt',
-        label: 'BT 资源',
-        icon: 'link',
-      },
-      {
-        k: 'proxy',
-        label: '代理设置',
-        icon: 'link',
       },
     ],
   },
@@ -71,19 +67,9 @@ export const GROUPS = [
     title: '系统',
     items: [
       {
-        k: 'general',
-        label: '运行状态',
+        k: 'system',
+        label: '系统',
         icon: 'gear',
-      },
-      {
-        k: 'translate',
-        label: '标题翻译',
-        icon: 'text',
-      },
-      {
-        k: 'cache',
-        label: '缓存管理',
-        icon: 'slider',
       },
     ],
   },

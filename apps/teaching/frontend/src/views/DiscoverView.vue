@@ -13,14 +13,21 @@ import { tagIntent } from '../composables/tagIntent'
 import { posterBadgeItems, posterPromo } from '../composables/posterBadges'
 import { toast } from '../store'
 import PosterCard from '../components/PosterCard.vue'
-import TagCloud from '../components/TagCloud.vue'
+import { syncStuckOnActivate, resolveStuckState } from '../composables/stickyStuck'
+import FilterBar from '../components/FilterBar.vue'
+import TagFilter from '../components/TagFilter.vue'
 import PickDialog from '../components/PickDialog.vue'
-import { dlDisabled } from '../dlState'
+import JavdbMyListsSheet from '../components/JavdbMyListsSheet.vue'
+import { dlDisabled, dlRevision } from '../dlState'
+import { ensureNumbers } from '../composables/useLibraryBadges'
 
 const emit = defineEmits(['open'])
 
-const period = ref('latest') // 'latest' 分类最新（可分页）；'day'/'week'/'month' 榜单（固定 60 部）
-const kind = ref('censored')
+const period = ref('latest') // 'latest' 分类最新（可分页）；'day'/'week'/'month'/'top250' 榜单
+/** 我的片单（只读）：想看/看过/最近浏览 + 用户清单 */
+const myListsOpen = ref(false)
+/** CLI 默认分区（取消有码/无码/FC2/欧美 4 分区后固定按默认有码浏览） */
+const KIND = 'censored'
 const movies = ref([])
 const loading = ref(false)
 const loadingMore = ref(false)
@@ -29,18 +36,22 @@ const page = ref(1)
 const hasMore = ref(false)
 const reloading = ref(false)
 const filtersStuck = ref(false) // 滑动时悬浮吸顶状态
+/** 更多筛选抽屉：低频筛选（年份/月份/资源/主分类/方向/标签）收进抽屉，常驻只留浏览/排序/分类 */
+const moreOpen = ref(false)
+const moreActive = computed(() => !!(filters.value.year || filters.value.month || filters.value.has_magnets || filters.value.main.length || filters.value.order || filters.value.tag.length))
 let scrollEl = null
 let lastScrollTop = 0
 let lastScrollTs = 0
+let scrollTrailTimer = null
 
-/** 题材标签（来源 /tags）：从分类栏移出，经「按题材」入口进入标签云浏览 */
-const tags = ref([])
-const tagsLoading = ref(false)
-const tagsError = ref('')
-const tagsLoaded = ref(false)
-let tagsSeq = 0
-/** 标签云是否打开：true 时内容区显示全量标签，替代分类列表 */
+/** 题材筛选共用模组（标签云 / 标签读取状态 / 题材入口） */
+const tagFilterRef = ref(null)
+/** 标签云浮层是否打开（TagFilter 弹窗，按 tagGroup 过滤分组） */
 const tagBrowserOpen = ref(false)
+/** 标签浮层当前分组过滤（空串=全部分组） */
+const tagGroup = ref('')
+/** 分类 chip 的悬浮选项面板：当前展开的分组名（空串=收起） */
+const catPopOpen = ref('')
 /** 当前标签浏览态：非空时页面显示该标签的影片网格，优先于标签云 */
 const activeTag = ref('')
 const tagPage = ref(1)
@@ -51,41 +62,8 @@ const tagResults = ref([])
 
 const tagHasMore = ref(true)
 
-async function loadTags(force = false) {
-  if (tagsLoading.value) return
-  if (tagsLoaded.value && !force) return
-  const token = ++tagsSeq
-  tagsLoading.value = true
-  tagsError.value = ''
-  try {
-    const d = await api.tags()
-    if (token !== tagsSeq) return
-    tags.value = Array.isArray(d?.tags) ? d.tags : []
-    tagsLoaded.value = true
-  } catch (e) {
-    if (token !== tagsSeq) return
-    tags.value = []
-    tagsLoaded.value = false
-    tagsError.value = e?.message || '读取失败'
-  } finally {
-    if (token === tagsSeq) tagsLoading.value = false
-  }
-}
-
-const tagCloudNote = computed(() => {
-  if (tagsLoading.value) return '正在读取标签…'
-  if (tagsError.value) return '标签读取失败'
-  return `按题材浏览，共 ${tags.value.length} 个标签`
-})
-
-/** 按题材按钮：展开标签云 / 收起只关云（不清已选题材的结果） */
-function toggleTagBrowser() {
-  if (tagBrowserOpen.value) {
-    // 收起：只关掉题材云；已选中的题材（activeTag）内容保留
-    tagBrowserOpen.value = false
-    return
-  }
-  // 打开标签云：重置标签浏览态（云可见需先退出已选题材内容）
+/** 打开标签云：重置标签浏览态（云可见需先退出已选题材内容） */
+function onTagOpen() {
   tagSeq += 1
   activeTag.value = ''
   tagPage.value = 1
@@ -93,10 +71,70 @@ function toggleTagBrowser() {
   tagError.value = ''
   tagLoading.value = false
   tagLoadingMore.value = false
-  tagBrowserOpen.value = true
   scrollToTop()
-  // 上次读取失败（或还没读过）时，打开标签云顺手重试
-  if (!tagsLoaded.value && !tagsLoading.value) void loadTags()
+}
+
+/** 按题材按钮：展开标签云 / 收起只关云（不清已选题材的结果） */
+function toggleTagBrowser() {
+  // 收起：只关掉题材云；已选中的题材（activeTag）内容保留
+  if (!tagBrowserOpen.value) tagGroup.value = ''
+  tagBrowserOpen.value = !tagBrowserOpen.value
+}
+
+/** CLI 标签分组（按 /api/tags 返回顺序去重，用于顶部分组导航） */
+const tagGroups = computed(() => {
+  const list = tagFilterRef.value?.state?.tags || []
+  const out = []
+  const idx = new Map()
+  for (const t of list) {
+    const name = t?.group || '其他'
+    // CLI v0.9.1 的「月份」分组数据异常（id 是 12/11/…、名称却是内容标签，实测 --tag 也报错）；
+    // 月份筛选已有专门的 chip 行，这里隐藏该分组避免误导。
+    if (name === '月份') continue
+    if (!idx.has(name)) {
+      idx.set(name, out.length)
+      out.push({ name, count: 0 })
+    }
+    out[idx.get(name)].count += 1
+  }
+  return out
+})
+
+/** 点分组 chip：打开标签浮层并只显示该分组标签 */
+function openTagGroup(name) {
+  // 悬浮选项面板：再点同一分组收起；换分组直接切换内容
+  if (catPopOpen.value === name) {
+    catPopOpen.value = ''
+    return
+  }
+  catPopOpen.value = name
+  tagGroup.value = name
+  if (!tagFilterRef.value?.state?.tagsLoaded) void tagFilterRef.value?.loadTags?.()
+}
+
+
+/** 分组 chip 的选中回显文案：该组已有选择时显示所选内容 */
+function groupSelectedLabel(group) {
+  if (group === '年份') return filters.value.year || ''
+  if (group === '月份') return filters.value.month ? `${Number(filters.value.month)}月` : ''
+  if (group === '基本') {
+    if (!filters.value.main.length) return ''
+    const map = { p: '可播放', m: '可下載', c: '含字幕', s: '單體影片', i: '含預覽圖', v: '含預覽視頻' }
+    return filters.value.main.map((v) => map[v] || v).join('+')
+  }
+  // 内容标签组：本组已选标签名（多选拼接，最多 2 个 + 计数）
+  const picked = (filters.value.tag || [])
+    .map((id) => (tagFilterRef.value?.state?.tags || []).find((x) => x.id === id))
+    .filter((t) => t && (t.group || '其他') === group)
+  if (!picked.length) return ''
+  const names = picked.map((t) => t.name)
+  return names.length <= 2 ? names.join('+') : `${names[0]}+${names[1]} 等${names.length}个`
+}
+
+/** 悬浮面板点选：复用 onTagPick 路由，然后收起面板 */
+function onCatPick(t) {
+  onTagPick(t)
+  catPopOpen.value = ''
 }
 
 let tagSeq = 0
@@ -127,12 +165,14 @@ async function doTagSearch(tagId, page = 1) {
   if (first) {
     scrollToTop()
     tagLoading.value = true
+    tagLoadingMore.value = false
   } else {
     tagLoadingMore.value = true
   }
   tagError.value = ''
   try {
-    const d = await api.tagSearch(tagId, page)
+    // 分区固定走 CLI 默认 censored，题材标签列表本身是最新发布
+    const d = await api.tagSearch(tagId, page, KIND)
     if (token !== tagSeq) return
     const movies = d.movies || []
     tagResults.value = first ? movies : tagResults.value.concat(movies)
@@ -198,23 +238,34 @@ watch([tagBrowserOpen, activeTag], () => {
 })
 
 const activeTagName = computed(
-  () => tags.value.find((t) => t.id === activeTag.value)?.name || activeTag.value,
+  () =>
+    (tagFilterRef.value?.state?.tags || []).find((t) => t.id === activeTag.value)?.name ||
+    activeTag.value,
 )
 
 function onMainScroll() {
   if (!scrollEl) return
   const now = Date.now()
-  if (now - lastScrollTs < 50) return // 时间节流，不依赖 rAF（后台标签页 rAF 会暂停）
-  lastScrollTs = now
-  const top = scrollEl.scrollTop
-  const delta = top - lastScrollTop
-  if (delta > 6 && top > 60) {
-    // 下滑：进入悬浮态
-    filtersStuck.value = true
-  } else if (delta < -6 && top < 20) {
-    // 回顶部：解除悬浮
-    filtersStuck.value = false
+  if (now - lastScrollTs < 50) {
+    // 节流窗口内的滚动不能丢：惯性滚动最后一条常被节流吞掉，安排一次尾随补判
+    if (!scrollTrailTimer) {
+      scrollTrailTimer = setTimeout(() => {
+        scrollTrailTimer = null
+        applyMainScroll()
+      }, 50)
+    }
+    return
   }
+  lastScrollTs = now
+  applyMainScroll()
+}
+
+function applyMainScroll() {
+  if (!scrollEl) return
+  const top = scrollEl.scrollTop
+  // 吸顶按当前位置重判（和切页同步同一口径）：过顶吸顶、回顶解除、中间保持
+  const state = resolveStuckState(top)
+  if (state !== null) filtersStuck.value = state
   lastScrollTop = top
   // 滚到最底（距底 <240px）：按当前所在列表自动加载下一页
   if (scrollEl.scrollHeight - top - scrollEl.clientHeight < 240) {
@@ -232,6 +283,7 @@ function onMainScroll() {
  * 隐藏的发现页会在别的页面滚到底时偷偷自动翻页。
  */
 let scrollBound = false
+let viewActive = false
 function bindScroll() {
   if (!scrollEl) scrollEl = document.querySelector('.app-main')
   if (!scrollEl || scrollBound) return
@@ -244,31 +296,39 @@ function unbindScroll() {
   if (!scrollBound) return
   scrollBound = false
   scrollEl?.removeEventListener('scroll', onMainScroll)
+  if (scrollTrailTimer) {
+    clearTimeout(scrollTrailTimer)
+    scrollTrailTimer = null
+  }
 }
 
 onMounted(() => {
-  void loadTags()
   ensure()
 })
 onActivated(() => {
+  viewActive = true
   bindScroll()
-  // App 在 nextTick 里恢复栏目的滚动位置，再同步一次基准避免误判方向
+  // App 在 nextTick 里恢复栏目的滚动位置（rAF 落地）：同步基准并按当前位置重判吸顶态
   nextTick(() => {
-    if (scrollEl) lastScrollTop = scrollEl.scrollTop
+    syncStuckOnActivate(scrollEl, filtersStuck, (top) => {
+      lastScrollTop = top
+    })
   })
+  // 切回来时刷新入库角标 + 下载状态（不动列表、页码和滚动位置）
+  ensureNumbers(
+    movies.value.map((m) => m.number).filter(Boolean),
+    true,
+  )
+  void refreshStatesQuiet()
 })
-onDeactivated(unbindScroll)
+onDeactivated(() => {
+  viewActive = false
+  unbindScroll()
+})
 onUnmounted(() => {
   unbindScroll()
   scrollEl = null
 })
-
-const KINDS = [
-  { k: 'censored', label: '有码' },
-  { k: 'uncensored', label: '无码' },
-  { k: 'fc2', label: 'FC2' },
-  { k: 'western', label: '欧美' },
-]
 
 /** 第一行「浏览」：最新（分类列表，可分页）/ 日榜·周榜·月榜（榜单，源站固定 60 部无翻页） */
 const PERIODS = [
@@ -276,14 +336,103 @@ const PERIODS = [
   { k: 'day', label: '日榜' },
   { k: 'week', label: '周榜' },
   { k: 'month', label: '月榜' },
+  { k: 'top250', label: 'TOP250' },
 ]
 
 const isRank = computed(() => period.value !== 'latest')
 
+/** 发现页筛选（仅「最新」分类列表生效）：默认全空，请求与旧版完全一致 */
+const BROWSE_SORTS = [
+  { v: '', l: '默认' },
+  { v: 'hit', l: '热度' },
+  { v: 'release', l: '最新' },
+  { v: 'score', l: '评分' },
+  { v: 'update', l: '更新' },
+  { v: 'want_watch_count', l: '想看' },
+  { v: 'watched_count', l: '看过' },
+]
+const FILTER_YEARS = (() => {
+  const now = new Date().getFullYear()
+  const out = [{ v: '', l: '全部' }]
+  for (let y = now; y >= now - 4; y--) out.push({ v: String(y), l: String(y) })
+  return out
+})()
+const FILTER_MONTHS = [
+  { v: 0, l: '全部' },
+  ...Array.from({ length: 12 }, (_, i) => ({ v: i + 1, l: `${i + 1}月` })),
+]
+const BROWSE_MAINS = [
+  { v: 'p', l: '可播放' },
+  { v: 'm', l: '可下載' },
+  { v: 'c', l: '含字幕' },
+  { v: 's', l: '單體影片' },
+  { v: 'i', l: '含預覽圖' },
+  { v: 'v', l: '含預覽視頻' },
+]
+const BROWSE_ORDERS = [
+  { v: '', l: '默认' },
+  { v: 'desc', l: '降序' },
+  { v: 'asc', l: '升序' },
+]
+/** 主分类基本标签 id（不进内容标签筛选，--tag 用内容标签） */
+const MAIN_TAG_IDS = new Set(['p', 'z', 'k', 'm', 'c', 's', 'i', 'v'])
+function makeFilters() {
+  return { year: '', month: 0, has_magnets: false, sort: '', main: [], order: '', tag: [] }
+}
+const filters = ref(makeFilters())
+function filterSig(f = filters.value) {
+  const main = [...(f.main || [])].sort().join(',')
+  const tag = [...(f.tag || [])].sort().join(',')
+  return `${f.year || ''}:${Number(f.month) || 0}:${f.has_magnets ? 1 : 0}:${f.sort || ''}:${main}:${f.order || ''}:${tag}`
+}
+function cacheKeyFor(k, f = filters.value) {
+  return `${k}|${filterSig(f)}`
+}
+
+/** 内容标签筛选（多选）：复用题材云同一份 /api/tags 标签数据 */
+const tagPickOpen = ref(false)
+const tagPickQ = ref('')
+const contentTags = computed(() => {
+  const list = tagFilterRef.value?.state?.tags || []
+  return list.filter((t) => t && t.id && !MAIN_TAG_IDS.has(String(t.id)))
+})
+const selectedTags = computed(() => {
+  const ids = filters.value.tag || []
+  const byId = new Map(contentTags.value.map((t) => [t.id, t]))
+  return ids.map((id) => byId.get(id) || { id, name: id })
+})
+const tagPickGroups = computed(() => {
+  const kw = tagPickQ.value.trim().toLowerCase()
+  const out = []
+  const idx = new Map()
+  for (const t of contentTags.value) {
+    if (kw && !String(t.name || '').toLowerCase().includes(kw)) continue
+    const g = t.group || '其他'
+    if (!idx.has(g)) {
+      idx.set(g, out.length)
+      out.push({ name: g, tags: [] })
+    }
+    out[idx.get(g)].tags.push(t)
+  }
+  return out
+})
+function toggleTagPicker() {
+  tagPickOpen.value = !tagPickOpen.value
+  if (tagPickOpen.value) {
+    tagPickQ.value = ''
+    if (!tagFilterRef.value?.state?.tagsLoaded) void tagFilterRef.value?.loadTags?.()
+  }
+}
+function toggleMultiFilter(key, val) {
+  const cur = Array.isArray(filters.value[key]) ? filters.value[key] : []
+  const next = cur.includes(val) ? cur.filter((x) => x !== val) : [...cur, val]
+  patchFilters({ [key]: next })
+}
+
 /** 榜单缓存：key `${period}:${kind}`（源站不分页，一次 60 部） */
 const rankCache = new Map()
 
-const cache = new Map() // kind -> { items, page, hasMore } 分类最新首屏缓存
+const cache = new Map() // `kind|筛选签名` -> { items, page, hasMore } 分类最新首屏缓存
 
 let seq = 0
 
@@ -306,7 +455,10 @@ async function fetchRank(targetPeriod, targetKind, force = false) {
   hasMore.value = false
   error.value = ''
   try {
-    const d = await api.rankings(targetPeriod, targetKind)
+    const d =
+      targetPeriod === 'top250'
+        ? await api.javdbTop250({ page: 1, limit: 40 })
+        : await api.rankings(targetPeriod, targetKind)
     if (token !== seq) return
     movies.value = d.movies || []
     rankCache.set(key, movies.value)
@@ -325,12 +477,14 @@ async function fetchRank(targetPeriod, targetKind, force = false) {
  */
 async function fetchPage(targetKind, targetPage, append) {
   const token = ++seq
+  const f = { ...filters.value }
+  const ck = cacheKeyFor(targetKind, f)
   if (append) loadingMore.value = true
   else loading.value = true
   if (!append) error.value = ''
 
   try {
-    const d = await api.discover(targetKind, targetPage)
+    const d = await api.discover(targetKind, targetPage, f)
     if (token !== seq) return
 
     const list = d.movies || []
@@ -342,7 +496,7 @@ async function fetchPage(targetKind, targetPage, append) {
     }
     page.value = Number(d.page) || targetPage
     hasMore.value = !!d.has_more
-    cache.set(targetKind, { items: movies.value.slice(), page: page.value, hasMore: hasMore.value })
+    cache.set(ck, { items: movies.value.slice(), page: page.value, hasMore: hasMore.value })
   } catch (e) {
     if (token !== seq) return
     if (append) {
@@ -358,16 +512,91 @@ async function fetchPage(targetKind, targetPage, append) {
   }
 }
 
+/**
+ * 切回栏目时的静默刷新：只把第一页最新的下载状态合并回现有卡片。
+ * 不替换列表、不改页码、不打断滚动位置；新片仍由刷新按钮主动拉。
+ * 下载页暂停/重试/删除后切回来，卡片角标才能跟着变。
+ */
+let stateRefreshAt = 0
+async function refreshStatesQuiet() {
+  if (!movies.value.length || loading.value || loadingMore.value || reloading.value) return
+  if (Date.now() - stateRefreshAt < 1500) return
+  stateRefreshAt = Date.now()
+  const targetPeriod = period.value
+  const f = { ...filters.value }
+  const targetSig = filterSig(f)
+  const ck = cacheKeyFor(KIND, f)
+  const rank = targetPeriod !== 'latest'
+  try {
+    const d = rank
+      ? targetPeriod === 'top250'
+        ? await api.javdbTop250({ page: 1, limit: 40 })
+        : await api.rankings(targetPeriod, KIND)
+      : await api.discover(KIND, 1, f)
+    if (
+      period.value !== targetPeriod ||
+      filterSig() !== targetSig
+    ) {
+      return
+    }
+    const list = d.movies || []
+    if (!list.length) return
+
+    const byKey = new Map()
+    for (const m of list) {
+      if (m.id) byKey.set(String(m.id), m)
+      if (m.number) byKey.set(String(m.number), m)
+    }
+    const merged = movies.value.map((m) => {
+      const f = byKey.get(String(m.id || '')) || byKey.get(String(m.number || ''))
+      if (!f) return m
+      return { ...m, dl_state: f.dl_state || '', downloaded: !!f.downloaded }
+    })
+    movies.value = merged
+
+    // 同步清掉这些番号的前端临时态（busy 提交中除外），让后端台账态生效
+    const freshNums = new Set(list.map((m) => String(m.number || '')).filter(Boolean))
+    const nextLocal = { ...dlState.value }
+    let changed = false
+    for (const k of Object.keys(nextLocal)) {
+      if (nextLocal[k] === 'busy' || !freshNums.has(k)) continue
+      delete nextLocal[k]
+      changed = true
+    }
+    if (changed) dlState.value = nextLocal
+
+    if (rank) {
+      rankCache.set(`${targetPeriod}:${KIND}`, merged)
+    } else {
+      const hit = cache.get(ck)
+      if (hit) {
+        const freshByNum = new Map(merged.map((m) => [String(m.number || ''), m]))
+        cache.set(ck, {
+          ...hit,
+          items: hit.items.map((m) => freshByNum.get(String(m.number || '')) || m),
+        })
+      }
+    }
+  } catch {
+    /* 静默刷新失败不影响已有列表 */
+  }
+}
+
+// 详情页弹层压在本页上时不会触发 onActivated，推完下载后据此静默合并状态
+watch(dlRevision, () => {
+  if (viewActive) void refreshStatesQuiet()
+})
+
 /** 首次进入：有数据就什么都不做 */
 function ensure() {
   if (movies.value.length || loading.value) return
-  void fetchPage(kind.value, 1, false)
+  void fetchPage(KIND, 1, false)
 }
 
 /** 切回「最新」：有缓存秒回，没有就抓第一页 */
 function restoreLatest() {
   error.value = ''
-  const hit = cache.get(kind.value)
+  const hit = cache.get(cacheKeyFor(KIND))
   if (hit) {
     movies.value = hit.items.slice()
     page.value = hit.page
@@ -376,32 +605,99 @@ function restoreLatest() {
     movies.value = []
     page.value = 1
     hasMore.value = false
-    void fetchPage(kind.value, 1, false)
+    void fetchPage(KIND, 1, false)
   }
-}
-
-function switchKind(k) {
-  if (kind.value === k) return
-  kind.value = k
-  if (isRank.value) void fetchRank(period.value, k)
-  else restoreLatest()
 }
 
 function switchPeriod(p) {
   if (period.value === p) return
   period.value = p
-  if (isRank.value) void fetchRank(p, kind.value)
-  else restoreLatest()
+  if (isRank.value) {
+    tagPickOpen.value = false
+    void fetchRank(p, KIND)
+  } else restoreLatest()
+}
+
+/** 改筛选：回到第 1 页重新加载（筛选仅作用于「最新」分类列表） */
+function patchFilters(patch) {
+  filters.value = { ...filters.value, ...patch }
+  if (isRank.value) return
+  scrollToTop()
+  void fetchPage(KIND, 1, false)
+}
+
+function setFilter(key, val) {
+  patchFilters({ [key]: val })
+}
+
+/** 「基本」组可映射到 CLI --main 白名单的标签 id；z 映射为 p+c，k 无对应（浮层已隐藏） */
+const MAIN_PICK_IDS = new Set(['p', 'm', 'c', 's', 'i', 'v'])
+const MAIN_PICK_ALIAS = { z: ['p', 'c'] }
+
+/** 年份/月份/基本组标签统一落到 filters 筛选：关闭浮层、切回最新（榜单不带筛选）、刷新列表 */
+function routeFilterPatch(patch) {
+  tagBrowserOpen.value = false
+  if (isRank.value) period.value = 'latest'
+  patchFilters(patch)
+}
+
+/** 「基本」组标签 toggle 进 main 多选；返回 false 表示该标签无 CLI 参数对应 */
+function toggleMainTag(id) {
+  const cur = Array.isArray(filters.value.main) ? filters.value.main : []
+  if (id === 'z') {
+    const both = cur.includes('p') && cur.includes('c')
+    const next = both
+      ? cur.filter((x) => x !== 'p' && x !== 'c')
+      : Array.from(new Set([...cur, ...MAIN_PICK_ALIAS.z]))
+    routeFilterPatch({ main: next })
+    return true
+  }
+  if (!MAIN_PICK_IDS.has(id)) return false
+  const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]
+  routeFilterPatch({ main: next })
+  return true
+}
+
+/** 标签浮层点选路由：年份/月份/基本走 CLI 筛选参数，其它组仍走题材浏览（--tag） */
+function onTagPick(t) {
+  const id = String(t?.id || '')
+  const name = String(t?.name || '').trim()
+  const group = t?.group || tagGroup.value || '其他'
+  if (group === '年份') {
+    if (/^\d{4}$/.test(name)) {
+      routeFilterPatch({ year: String(filters.value.year || '') === name ? '' : name })
+    } else {
+      tagBrowserOpen.value = false
+    }
+    return
+  }
+  if (group === '月份') {
+    const hit = name.match(/\d{1,2}/)
+    const month = hit ? Number(hit[0]) : 0
+    if (month >= 1 && month <= 12) {
+      routeFilterPatch({ month: (Number(filters.value.month) || 0) === month ? 0 : month })
+    } else {
+      tagBrowserOpen.value = false
+    }
+    return
+  }
+  if (group === '基本') {
+    if (!toggleMainTag(id)) tagBrowserOpen.value = false
+    return
+  }
+  // 内容标签组：多选 toggle（与主分类一致），列表随筛选刷新
+  toggleMultiFilter('tag', id)
+  catPopOpen.value = ''
 }
 
 function loadMore() {
   if (isRank.value || !hasMore.value || loading.value || loadingMore.value) return
-  void fetchPage(kind.value, page.value + 1, true)
+  void fetchPage(KIND, page.value + 1, true)
 }
 
 function retry() {
-  if (isRank.value) void fetchRank(period.value, kind.value)
-  else void fetchPage(kind.value, 1, false)
+  if (isRank.value) void fetchRank(period.value, KIND)
+  else void fetchPage(KIND, 1, false)
 }
 
 async function reload() {
@@ -409,10 +705,10 @@ async function reload() {
   const before = new Set(movies.value.map((m) => String(m.number || '')))
 
   reloading.value = true
-  toast('正在重新抓取…', 'info', 1600)
+  toast('正在刷新…', 'info', 1600)
   try {
-    if (isRank.value) await fetchRank(period.value, kind.value, true)
-    else await fetchPage(kind.value, 1, false)
+    if (isRank.value) await fetchRank(period.value, KIND, true)
+    else await fetchPage(KIND, 1, false)
     if (error.value) return
     // 明确告诉用户有没有新内容 —— 刷新后数据没变不等于按钮坏了
     const fresh = movies.value.filter((m) => !before.has(String(m.number || ''))).length
@@ -580,80 +876,289 @@ onMounted(() => ensure())
 <template>
   <div class="view">
     <!-- 筛选：第一行「浏览」（最新/日榜/周榜/月榜）、第二行「类型」；下滑悬浮吸顶收成一行 -->
-    <div class="filters" :class="{ stuck: filtersStuck, 'sticky-bar': filtersStuck }">
-      <div class="filters-inner">
-        <div class="filters-row period-row" role="group" aria-label="浏览方式">
-          <span class="dim-tag">浏览</span>
-          <button
-            v-for="p in PERIODS"
-            :key="p.k"
-            type="button"
-            class="chip"
-            :class="{ active: period === p.k }"
-            :aria-pressed="period === p.k"
-            @click="switchPeriod(p.k)"
-          >
-            {{ p.label }}
-          </button>
-        </div>
-        <span class="filters-break" aria-hidden="true"></span>
-        <div class="filters-row type-row" role="group" aria-label="影片分类">
-          <span class="dim-tag">类型</span>
-          <button
-            v-for="k in KINDS"
-            :key="k.k"
-            type="button"
-            class="chip"
-            :class="{ active: kind === k.k }"
-            :aria-pressed="kind === k.k"
-            @click="switchKind(k.k)"
-          >
-            {{ k.label }}
-          </button>
+    <FilterBar
+      :stuck="filtersStuck"
+      type-row-full
+      :show-reload="false"
+      show-more
+      :more-open="moreOpen"
+      :more-active="moreActive"
+      @toggle-more="moreOpen = !moreOpen"
+    >
+      <div class="filters-row period-row" role="group" aria-label="浏览方式">
+        <span class="dim-tag">浏览</span>
+        <button
+          v-for="p in PERIODS"
+          :key="p.k"
+          type="button"
+          class="chip"
+          :class="{ active: period === p.k }"
+          :aria-pressed="period === p.k"
+          @click="switchPeriod(p.k)"
+        >
+          {{ p.label }}
+        </button>
+        <button
+          type="button"
+          class="chip my-lists-chip"
+          aria-haspopup="dialog"
+          @click="myListsOpen = true"
+        >
+          我的片单
+        </button>
+      </div>
+        <div class="filters-row" role="group" aria-label="排序方式">
+            <span class="dim-tag">排序</span>
+            <button
+              v-for="s in BROWSE_SORTS"
+              :key="'sort-' + s.v"
+              type="button"
+              class="chip"
+              :class="{ active: filters.sort === s.v }"
+              :aria-pressed="filters.sort === s.v"
+              @click="setFilter('sort', s.v)"
+            >
+              {{ s.l }}
+            </button>
+          </div>
+      <template #more>
+        <div class="filters-row" role="group" aria-label="年份">
+          <span class="dim-tag">年份</span>
+            <button
+              v-for="y in FILTER_YEARS"
+              :key="'year-' + y.v"
+              type="button"
+              class="chip"
+              :class="{ active: filters.year === y.v }"
+              :aria-pressed="filters.year === y.v"
+              @click="setFilter('year', y.v)"
+            >
+              {{ y.l }}
+            </button>
+          </div>
+          <div class="filters-row" role="group" aria-label="月份">
+            <span class="dim-tag">月份</span>
+            <button
+              v-for="m in FILTER_MONTHS"
+              :key="'month-' + m.v"
+              type="button"
+              class="chip"
+              :class="{ active: Number(filters.month) === m.v }"
+              :aria-pressed="Number(filters.month) === m.v"
+              @click="setFilter('month', m.v)"
+            >
+              {{ m.l }}
+            </button>
+          </div>
+          <div class="filters-row" role="group" aria-label="是否有磁力">
+            <span class="dim-tag">资源</span>
+            <button
+              type="button"
+              class="chip"
+              :class="{ active: filters.has_magnets }"
+              :aria-pressed="filters.has_magnets"
+              @click="setFilter('has_magnets', !filters.has_magnets)"
+            >
+              有磁力
+            </button>
+          </div>
+            <div class="filters-row" role="group" aria-label="主分类">
+            <span class="dim-tag">主分类</span>
+            <button
+              v-for="mv in BROWSE_MAINS"
+              :key="'main-' + mv.v"
+              type="button"
+              class="chip"
+              :class="{ active: filters.main.includes(mv.v) }"
+              :aria-pressed="filters.main.includes(mv.v)"
+              @click="toggleMultiFilter('main', mv.v)"
+            >
+              {{ mv.l }}
+            </button>
+          </div>
+          <div class="filters-row" role="group" aria-label="排序方向">
+            <span class="dim-tag">方向</span>
+            <button
+              v-for="o in BROWSE_ORDERS"
+              :key="'order-' + o.v"
+              type="button"
+              class="chip"
+              :class="{ active: filters.order === o.v }"
+              :aria-pressed="filters.order === o.v"
+              @click="setFilter('order', o.v)"
+            >
+              {{ o.l }}
+            </button>
+          </div>
+          <div class="filters-row" role="group" aria-label="内容标签">
+            <span class="dim-tag">标签</span>
+            <button
+              type="button"
+              class="chip"
+              :class="{ active: tagPickOpen }"
+              :aria-expanded="tagPickOpen"
+              @click="toggleTagPicker"
+            >
+              {{ filters.tag.length ? `已选 ${filters.tag.length} 个` : '选择标签' }}
+            </button>
+            <button
+              v-for="t in selectedTags"
+              :key="'tag-sel-' + t.id"
+              type="button"
+              class="chip active"
+              :aria-pressed="true"
+              @click="toggleMultiFilter('tag', t.id)"
+            >
+              {{ t.name }} ×
+            </button>
+            <button
+              v-if="filters.tag.length"
+              type="button"
+              class="chip"
+              @click="setFilter('tag', [])"
+            >
+              清空
+            </button>
+          </div>
+      </template>
+      <span class="filters-break" aria-hidden="true"></span>
+      <div class="filters-row type-row" role="group" aria-label="标签分类">
+        <span class="dim-tag">分类</span>
+        <button
+          v-for="g in tagGroups"
+          :key="'grp-' + g.name"
+          type="button"
+          class="chip"
+          :class="{ active: catPopOpen === g.name || groupSelectedLabel(g.name) }"
+          :aria-pressed="catPopOpen === g.name"
+          :aria-expanded="catPopOpen === g.name"
+          @click="openTagGroup(g.name)"
+        >
+          {{ groupSelectedLabel(g.name) || g.name }}
+        </button>
+        <button
+          v-if="!tagGroups.length && tagFilterRef?.state?.tagsError"
+          type="button"
+          class="chip"
+          @click="tagFilterRef?.loadTags?.(true)"
+        >
+          重试标签
+        </button>
+      </div>
+    </FilterBar>
+
+
+    <!-- 分类悬浮选项面板：点分组 chip 展开该组标签，选中后 chip 回显 -->
+    <Teleport to="body">
+      <div v-if="catPopOpen" class="cat-pop-mask" @click.self="catPopOpen = ''">
+        <div class="cat-pop" role="menu" :aria-label="`${catPopOpen} 选项`">
+          <div class="cat-pop-head">
+            <span class="cat-pop-title">{{ catPopOpen }}</span>
+            <button class="cat-pop-close" type="button" @click="catPopOpen = ''">收起</button>
+          </div>
+          <div class="cat-pop-body">
+            <button
+              v-for="t in (tagFilterRef?.state?.tags || []).filter((x) => (x.group || '其他') === catPopOpen)"
+              :key="'catpop-' + t.id"
+              type="button"
+              class="chip"
+              :class="{ active: filters.year === t.name || Number(filters.month) === Number(String(t.name).match(/\\d{1,2}/)?.[0]) || filters.main.includes(t.id) || filters.tag.includes(t.id) }"
+              @click="onCatPick(t)"
+            >
+              {{ t.name }}
+            </button>
+          </div>
         </div>
       </div>
-      <button
-        class="tag-entry"
-        :class="{ active: tagBrowserOpen || !!activeTag }"
-        type="button"
-        :title="
-          tagBrowserOpen
-            ? '收起题材'
-            : tagsError
-              ? '标签读取失败，点击重试'
-              : tagsLoading
-                ? '正在读取标签…'
-                : '按题材筛选（' + tags.length + ' 个标签）'
-        "
-        :aria-expanded="tagBrowserOpen"
-        @click="toggleTagBrowser"
+    </Teleport>
+
+    <!-- 题材云（按题材入口，未选中题材） -->
+    <TagFilter
+      ref="tagFilterRef"
+      v-model:open="tagBrowserOpen"
+      :active="activeTag"
+      :group="tagGroup"
+      note="按题材浏览"
+      back-label="关闭"
+      @open="onTagOpen"
+      @pick="onTagPick"
+    />
+
+    <!-- 内容标签多选浮层（发现页筛选 --tag） -->
+    <Teleport to="body">
+      <div
+        v-if="!isRank && tagPickOpen"
+        class="tagpick-mask"
+        @click.self="tagPickOpen = false"
       >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L4 14V4h10l6.6 6.6a2 2 0 0 1 0 2.8z" stroke-linecap="round" stroke-linejoin="round" />
-          <path d="M9 9h.01" stroke-linecap="round" />
-        </svg>
-        <span>{{ tagBrowserOpen ? '收起' : '题材' }}</span>
-      </button>
-      <button
-        class="reload"
-        :class="{ spinning: reloading }"
-        type="button"
-        :disabled="reloading || loading"
-        :aria-label="reloading ? '正在重新抓取' : '重新抓取列表'"
-        @click="reload"
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <path d="M20 11a8 8 0 1 0-2.3 5.7" stroke-linecap="round" />
-          <path d="M20 4v7h-7" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-      </button>
-    </div>
+        <div
+          class="tagpick-panel"
+          role="dialog"
+          aria-modal="true"
+          aria-label="内容标签"
+        >
+          <div class="tagpick-head">
+            <span class="tagpick-title">内容标签</span>
+            <button class="btn btn-sm btn-ghost" type="button" @click="tagPickOpen = false">完成</button>
+          </div>
+          <div class="tagpick-search">
+            <input
+              v-model="tagPickQ"
+              class="input"
+              type="search"
+              placeholder="搜标签，如 女教師 / 制服"
+              enterkeyhint="search"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+            />
+          </div>
+          <div class="tagpick-body">
+            <div v-if="!contentTags.length" class="empty empty-compact">
+              <p class="empty-title">暂无可用标签</p>
+            </div>
+            <div v-else-if="!tagPickGroups.length" class="empty empty-compact">
+              <p class="empty-title">没有匹配的标签</p>
+            </div>
+            <template v-else>
+              <section v-for="g in tagPickGroups" :key="g.name" class="tagpick-sec">
+                <p class="tagpick-sec-name">{{ g.name }} · {{ g.tags.length }}</p>
+                <div class="tagpick-chips">
+                  <button
+                    v-for="t in g.tags"
+                    :key="'pick-tag-' + t.id"
+                    type="button"
+                    class="chip"
+                    :class="{ active: filters.tag.includes(t.id) }"
+                    :aria-pressed="filters.tag.includes(t.id)"
+                    @click="toggleMultiFilter('tag', t.id)"
+                  >
+                    {{ t.name }}
+                  </button>
+                </div>
+              </section>
+            </template>
+          </div>
+          <div class="tagpick-foot">
+            <button
+              class="btn btn-sm btn-ghost"
+              type="button"
+              :disabled="!filters.tag.length"
+              @click="setFilter('tag', [])"
+            >
+              清空
+            </button>
+            <button class="btn btn-sm" type="button" @click="tagPickOpen = false">完成</button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
 
     <!-- 标签浏览态（已选中某个题材）：返回按钮 + 影片网格 -->
     <template v-if="activeTag">
       <div class="tag-head">
-        <button class="btn btn-sm btn-ghost" type="button" @click="backToRank">← 返回</button>
-        <p class="view-note">{{ activeTagName }}，共 {{ tagResults.length }} 部</p>
+        <button class="btn btn-sm btn-ghost" type="button" @click="backToRank">返回</button>
+        <p class="view-note">最新 · {{ activeTagName }}，共 {{ tagResults.length }} 部</p>
       </div>
       <div v-if="tagLoading && !tagResults.length" class="grid archive-grid" aria-busy="true" aria-label="正在加载标签影片">
         <div v-for="i in 8" :key="i" class="skel-card">
@@ -695,35 +1200,8 @@ onMounted(() => ensure())
       </div>
     </template>
 
-    <!-- 标签云（按题材入口，未选中题材）：返回列表 + 全量标签 -->
-    <template v-else-if="tagBrowserOpen">
-      <div class="tag-head">
-        <button class="btn btn-sm btn-ghost" type="button" @click="closeTagBrowser">← 返回列表</button>
-        <p class="view-note">{{ tagCloudNote }}</p>
-      </div>
-      <div v-if="tagsLoading" class="loading-row" aria-live="polite">
-        <span class="spinner"></span>
-        <span>读取标签…</span>
-      </div>
-      <div v-else-if="tagsError" class="errbar">
-        <span>标签读取失败：{{ tagsError }}</span>
-        <button class="btn btn-sm btn-ghost" type="button" @click="loadTags(true)">重试</button>
-      </div>
-      <div v-else-if="!tags.length" class="empty">
-        <p class="empty-title">暂无题材标签</p>
-        <p class="empty-desc">标签列表为空，可以稍后重试。</p>
-      </div>
-      <TagCloud
-        v-else
-        :key="'cloud-' + tags.length"
-        :tags="tags"
-        :active="activeTag"
-        @pick="(t) => doTagSearch(t.id)"
-      />
-    </template>
-
-    <!-- 分类列表现态 -->
-    <template v-else>
+    <!-- 分类列表现态（已选题材结果时隐藏；题材云为浮窗，不隐藏列表） -->
+    <template v-if="!activeTag">
       <!-- 加载骨架 -->
       <div v-if="loading && !movies.length" class="grid archive-grid" aria-busy="true" aria-label="正在加载列表">
         <div v-for="i in 8" :key="i" class="skel-card">
@@ -740,10 +1218,10 @@ onMounted(() => ensure())
 
       <div v-else-if="!movies.length" class="empty">
         <p class="empty-title">这个分类暂无数据</p>
-        <p class="empty-desc">换个分类看看；也可以点右上角重新抓取一次。</p>
+        <p class="empty-desc">换个分类看看；也可以点右上角刷新按钮再试。</p>
       </div>
 
-      <div v-else :key="period + ':' + kind" class="grid archive-grid">
+      <div v-else :key="period" class="grid archive-grid">
         <PosterCard
           v-for="(m, i) in movies"
           :key="m.id || m.number"
@@ -770,6 +1248,9 @@ onMounted(() => ensure())
       </div>
     </template>
 
+    <!-- 我的片单：只读 -->
+    <JavdbMyListsSheet v-model="myListsOpen" @open="emit('open', $event)" />
+
     <!-- 多磁力选种弹层 -->
     <PickDialog
       v-model="pickOpen"
@@ -783,211 +1264,6 @@ onMounted(() => ensure())
 <style scoped>
 .view {
   padding: 12px 16px 32px;
-}
-
-/* ---------- 筛选：类型行；下滑悬浮吸顶 ---------- */
-.filters {
-  position: sticky;
-  top: var(--safe-t);
-  z-index: var(--z-sticky);
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin-block: 0 12px;
-  padding-block: 4px;
-  border-bottom: 1px solid transparent;
-  transition: padding 0.22s var(--ease-out),
-    background-color 0.24s var(--ease-out),
-    border-bottom-color 0.24s var(--ease-out);
-}
-/* 吸顶态：玻璃底 + 通栏留白由全局 .sticky-bar 提供（安全区 / --view-pad 统一）。
-   .sticky-bar 的底色/描边在这里关掉，由 .filters 自己按状态过渡，避免吸顶瞬间硬切。 */
-.filters.sticky-bar {
-  background: transparent;
-  border-bottom-color: transparent;
-}
-.filters.stuck {
-  padding-block: 8px;
-  background-color: var(--glass-1);
-  border-bottom-color: var(--bd);
-}
-@media (prefers-reduced-motion: reduce) {
-  .filters { transition: none; }
-}
-.filters-inner {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  overflow: hidden;
-  padding-left: 13px; /* 与各页卡片内文字左边界对齐（统一内容起点） */
-  transition: opacity var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out);
-}
-.filters-row {
-  display: flex;
-  flex: 0 1 auto; /* 允许收缩到容器宽再横向滚动（flex:none 会撑出去被父级 overflow:hidden 裁掉） */
-  min-width: 0;
-  max-width: 100%;
-  gap: 8px; /* 触控目标间距 ≥8px（WCAG 准则） */
-  align-items: center;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.filters-row::-webkit-scrollbar { display: none; }
-/* 组间分隔竖线：宽屏两组并列时显示；窄屏换行布局不显示 */
-.filters-break {
-  flex: none;
-  align-self: center;
-  width: 1px;
-  height: 16px;
-  background: var(--bd-2);
-}
-@media (max-width: 899px) {
-  .filters-break { display: none; }
-  /* 手机端筛选栏按钮收小一档，减少占用高度 */
-  .filters .chip {
-    height: 34px;
-    min-height: 34px;
-    padding: 0 9px;
-    font-size: var(--fs-caption1);
-  }
-  .filters .tag-entry {
-    height: 34px;
-    min-height: 34px;
-    padding: 0 8px;
-  }
-  .filters .reload {
-    width: 34px;
-    height: 34px;
-    min-height: 34px;
-  }
-  /* 吸顶时只有筛选内容横滑；题材/刷新固定在右侧不随滚动走 */
-  .filters.stuck {
-    align-items: center;
-    overflow: visible;
-  }
-  .filters.stuck .filters-inner {
-    flex: 1;
-    min-width: 0;
-    width: auto;
-    max-width: none;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
-  }
-  .filters.stuck .filters-inner::-webkit-scrollbar { display: none; }
-  .filters.stuck .filters-row {
-    flex: none;
-    overflow: visible;
-    max-width: none;
-  }
-  .filters.stuck .tag-entry,
-  .filters.stuck .reload {
-    flex: none;
-    align-self: center;
-  }
-}
-/* 吸顶瞬间从两行切到单行时给内容一个轻微收拢，减少布局跳变感 */
-@media (max-width: 899px) and (prefers-reduced-motion: no-preference) {
-  .filters.stuck .filters-inner {
-    animation: filters-settle 0.24s var(--ease-out) both;
-  }
-}
-@keyframes filters-settle {
-  from { opacity: 0.78; transform: translateY(-4px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-.filters-row > * {
-  scroll-snap-align: start;
-}
-/* 类型行：窄屏横向滚动 */
-.filters-row.type-row {
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.filters-row.type-row::-webkit-scrollbar { display: none; }
-/* 收起态的维度标签 + 分隔 */
-.dim-tag {
-  flex: none;
-  font-size: var(--fs-caption1);
-  color: var(--tx-4);
-  font-weight: 600;
-}
-/* 「按题材」入口按钮：金边胶囊，与刷新并排 */
-.tag-entry {
-  flex: none;
-  align-self: flex-start; /* 与刷新按钮同贴顶对齐，避免两按钮高低错开 */
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  height: 32px;
-  min-height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--ac);
-  border-radius: var(--r-full);
-  background: var(--ac-dim);
-  color: var(--ac);
-  font-size: var(--fs-caption1);
-  font-weight: 600;
-  cursor: pointer;
-  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
-}
-.tag-entry:hover,
-.tag-entry.active {
-  background: var(--ac);
-  color: var(--ink);
-}
-.tag-entry svg {
-  width: 14px;
-  height: 14px;
-}
-@media (prefers-reduced-motion: reduce) {
-  .tag-entry { transition: none; }
-}
-
-.reload {
-  flex: none;
-  width: 32px;
-  height: 32px;
-  min-height: 32px;
-  border-radius: var(--r-s);
-  border: 1px solid var(--bd);
-  background: transparent;
-  color: var(--tx-3);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease),
-    border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
-}
-.reload svg {
-  width: 15px;
-  height: 15px;
-}
-.reload:active {
-  color: var(--tx-1);
-}
-.reload:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-.reload.spinning {
-  animation: reload-spin 0.9s linear infinite;
-  color: var(--verd);
-}
-@keyframes reload-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .reload.spinning {
-    animation-duration: 2.5s;
-  }
 }
 
 /* 当前榜单说明：一行小字，交代上下文 */
@@ -1018,26 +1294,13 @@ onMounted(() => ensure())
   font-size: var(--fs-caption1);
   color: var(--tx-4);
 }
-/* 标签云：全量题材标签，流式排布 */
-.tag-cloud {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 4px 0 16px;
-}
 /* 列表/标签云整批进场：切分类、切题材时柔和接上，不逐卡乱动 */
 @media (prefers-reduced-motion: no-preference) {
   .grid {
     animation: discover-in var(--t-view) var(--ease-out) both;
   }
-  .tag-cloud {
-    animation: discover-in var(--t-fast) var(--ease-out) both;
-  }
   .tag-head {
     animation: discover-fade var(--t-fast) var(--ease-out) both;
-  }
-  .reload:active {
-    transform: scale(0.94);
   }
 }
 @keyframes discover-in {
@@ -1048,12 +1311,87 @@ onMounted(() => ensure())
   from { opacity: 0; }
   to { opacity: 1; }
 }
-.tag-cloud-chip {
-  padding: 7px 14px;
-  font-size: var(--fs-subhead);
-}
 
 /* 网格列数/间距统一用全局 .archive-grid（P2-2），这里不再重复断点 */
+
+/* ---------- 内容标签多选浮层 ---------- */
+.tagpick-mask {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-popup) + 30);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(20px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(20px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  box-sizing: border-box;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+.tagpick-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: min(92vw, 520px);
+  max-height: 80vh;
+  max-height: min(80vh, 80dvh);
+  background: var(--bg-1);
+  border: 1px solid var(--bd-2);
+  border-radius: var(--r-xl);
+  overflow: hidden;
+  box-shadow: var(--sh-3);
+}
+.tagpick-head,
+.tagpick-foot {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+}
+.tagpick-head {
+  border-bottom: 1px solid var(--bd);
+}
+.tagpick-foot {
+  border-top: 1px solid var(--bd);
+}
+.tagpick-title {
+  font-size: var(--fs-title3);
+  font-weight: 600;
+  color: var(--tx-1);
+}
+.tagpick-search {
+  flex: 0 0 auto;
+  padding: 10px 16px 0;
+}
+.tagpick-search .input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.tagpick-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 12px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.tagpick-sec-name {
+  margin: 0 0 8px;
+  font-size: var(--fs-caption1);
+  font-weight: 600;
+  color: var(--tx-4);
+}
+.tagpick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 
 /* ---------- 骨架 ---------- */
 .skel-card {
@@ -1067,22 +1405,55 @@ onMounted(() => ensure())
 }
 .skel-line {
   height: 10px;
-  border-radius: 2px;
+  border-radius: var(--r-s);
 }
 .skel-line.short {
   width: 55%;
 }
 
-
-@media (pointer: coarse) {
-  /* 舒适型：触屏命中区直接 44px，与分类栏胶囊一致 */
-  .tag-entry,
-  .reload {
-    height: 44px;
-    min-height: 44px;
-  }
-  .reload {
-    width: 44px;
-  }
+/* ---------- 分类悬浮选项面板 ---------- */
+.cat-pop-mask {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-sticky) + 1);
+  background: rgba(0, 0, 0, 0.28);
 }
+.cat-pop {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: var(--safe-t);
+  margin: 0;
+  padding: 12px 16px calc(16px + env(safe-area-inset-bottom));
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--bd);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.3);
+}
+.cat-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.cat-pop-title {
+  font-size: var(--fs-footnote);
+  font-weight: 600;
+  color: var(--tx-1);
+}
+.cat-pop-close {
+  border: none;
+  background: transparent;
+  color: var(--tx-2);
+  font-size: var(--fs-footnote);
+  padding: 4px 8px;
+  cursor: pointer;
+}
+.cat-pop-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
 </style>

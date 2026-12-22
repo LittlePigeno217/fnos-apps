@@ -52,7 +52,6 @@ export const store = reactive({
   // 设置页要显示的摘要状态
   sites: [],
   downloaders: [],
-  btSources: [],
   // ⚠️ 2026-12-10 notify 摘要已移除（通知推送面板整个删掉了）
 
   actorsCache: null,
@@ -125,16 +124,6 @@ export async function loadSettingsSummary() {
     }),
     api.downloadersManage().then((d) => {
       store.downloaders = d.downloaders || d.items || []
-    }),
-    /*
-     * BT 源摘要。
-     *
-     * ⚠️ 之前分组页写死 `bt: '未配置'`，是移植时留的占位符 ——
-     *    用户明明配了 4 个 Prowlarr 源，设置里还是显示「未配置」，
-     *    看着像配置没生效，其实是展示层根本没读数据。
-     */
-    api.btSources().then((d) => {
-      store.btSources = d.sources || []
     }),
   ]
   await Promise.allSettled(tasks)

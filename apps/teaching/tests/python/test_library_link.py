@@ -370,6 +370,109 @@ class LibraryLinkTests(TempDirMixin):
         forced2 = self._status(["SNIS-778"], refresh=1)
         self.assertFalse(forced2["data"]["statuses"]["SNIS778"]["in_library"])
 
+    # ── archive write-back / cached status ──────────────────────────────
+
+    def test_mark_archived_and_cached_status_until_file_removed(self):
+        import shutil
+
+        import backend.runtime as runtime
+
+        db = runtime.db
+        before = library_link.get_cached_status(["SNIS-901"], db=db)
+        self.assertFalse(before["SNIS901"]["in_library"])
+
+        archive = os.path.join(self.tmp, "archive", "SNIS-901")
+        _write(os.path.join(archive, "SNIS-901.mp4"))
+        self.assertTrue(
+            library_link.mark_archived("SNIS-901", archive, "归档标题", db=db)
+        )
+        row = db.query_one(
+            "SELECT * FROM media_item WHERE item_key=?", ("SNIS901",)
+        )
+        self.assertIsNotNone(row)
+        self.assertEqual(row["in_library"], 1)
+        self.assertEqual(row["manual"], 0)
+        self.assertEqual(row["provider"], "folder")
+        self.assertEqual(row["matched_by"], "archive")
+        self.assertEqual(row["path"], archive)
+        self.assertEqual(row["title"], "归档标题")
+
+        cached = library_link.get_cached_status(["snis 901"], db=db)["SNIS901"]
+        self.assertTrue(cached["in_library"])
+        self.assertEqual(cached["provider"], "folder")
+        self.assertEqual(cached["path"], archive)
+
+        # 文件被手工删除：轻量存在性校验回收，不再算已入库
+        shutil.rmtree(archive)
+        gone = library_link.get_cached_status(["SNIS-901"], db=db)["SNIS901"]
+        self.assertFalse(gone["in_library"])
+
+        self.assertFalse(library_link.mark_archived("", archive, db=db))
+        self.assertFalse(library_link.mark_archived("SNIS-901", "", db=db))
+
+    def test_mark_archived_never_overrides_manual_link_or_unlink(self):
+        import backend.runtime as runtime
+
+        db = runtime.db
+        link = self.client.post(
+            f"{PREFIX}/api/library/link",
+            headers=AUTH,
+            json={"number": "SNIS-902", "provider": "emby", "item_id": "manual-902"},
+        )
+        self.assertTrue(link.json()["success"], link.text)
+        archive = os.path.join(self.tmp, "archive", "SNIS-902")
+        os.makedirs(archive, exist_ok=True)
+        self.assertFalse(library_link.mark_archived("SNIS-902", archive, db=db))
+        cached = library_link.get_cached_status(["SNIS-902"], db=db)["SNIS902"]
+        self.assertEqual(cached["provider"], "emby")
+        self.assertEqual(cached["item_id"], "manual-902")
+        self.assertEqual(cached["matched_by"], "manual")
+
+        first = self._status(["SNIS-903"])
+        self.assertTrue(first["success"], first)
+        unlink = self.client.post(
+            f"{PREFIX}/api/library/unlink",
+            headers=AUTH,
+            json={"number": "SNIS-903"},
+        )
+        self.assertTrue(unlink.json()["success"], unlink.text)
+        archive2 = os.path.join(self.tmp, "archive", "SNIS-903")
+        os.makedirs(archive2, exist_ok=True)
+        self.assertFalse(library_link.mark_archived("SNIS-903", archive2, db=db))
+        cached2 = library_link.get_cached_status(["SNIS-903"], db=db)["SNIS903"]
+        self.assertFalse(cached2["in_library"])
+
+    def test_cached_status_does_not_scan_folders_or_query_providers(self):
+        import backend.runtime as runtime
+
+        base = self._start_emby()
+        media = os.path.join(self.tmp, "cached_media")
+        _write(os.path.join(media, "SNIS-904", "SNIS-904.mp4"))
+        self._save_conf(
+            {
+                "enabled": True,
+                "providers": ["folder", "emby"],
+                "folders": [media],
+                "emby_url": base,
+                "emby_api_key": _EmbyHandler.secret,
+            }
+        )
+        before = len(_EmbyHandler.records)
+        statuses = library_link.get_cached_status(
+            ["SNIS-904", "SNIS-888"], db=runtime.db
+        )
+        self.assertFalse(statuses["SNIS904"]["in_library"])
+        self.assertFalse(statuses["SNIS888"]["in_library"])
+        self.assertEqual(len(_EmbyHandler.records), before)
+
+        # 常规 get_status 扫描/查询后才落缓存
+        body = self._status(["SNIS-904"])
+        self.assertTrue(body["data"]["statuses"]["SNIS904"]["in_library"])
+        before = len(_EmbyHandler.records)
+        cached = library_link.get_cached_status(["SNIS-904"], db=runtime.db)
+        self.assertTrue(cached["SNIS904"]["in_library"])
+        self.assertEqual(len(_EmbyHandler.records), before)
+
     def test_library_link_error_envelope(self):
         resp = self.client.post(
             f"{PREFIX}/api/library/link", headers=AUTH, json={"number": ""}

@@ -14,6 +14,8 @@ import { computed, ref } from 'vue'
 
 const props = defineProps({
   tags: { type: Array, default: () => [] },
+  /** 只显示该 CLI 分组标签（空串=全部分组） */
+  group: { type: String, default: '' },
   /** 当前选中的标签 id（选中态高亮） */
   active: { type: String, default: '' },
 })
@@ -24,14 +26,21 @@ const q = ref('')
 /** 去掉首尾空白后的小写关键词 */
 const kw = computed(() => q.value.trim().toLowerCase())
 
-const hotTags = computed(() => props.tags.filter((t) => t && t.hot))
+/** 当前分组范围（空 group 为全部标签） */
+const scopeTags = computed(() => {
+  if (!props.group) return props.tags
+  return props.tags.filter((t) => t && (t.group || '其他') === props.group)
+})
 
-/** 非热门标签按 group 归组，保留后端给的先后顺序 */
+const hotTags = computed(() => (props.group ? [] : scopeTags.value.filter((t) => t && t.hot)))
+
+/** 非热门标签按 group 归组，保留后端给的先后顺序；指定分组时保留该组全部标签 */
 const groups = computed(() => {
   const out = []
   const idx = new Map()
-  for (const t of props.tags) {
-    if (!t || t.hot) continue
+  for (const t of scopeTags.value) {
+    if (!t) continue
+    if (!props.group && t.hot) continue
     const name = t.group || '其他'
     if (!idx.has(name)) {
       idx.set(name, out.length)
@@ -42,10 +51,10 @@ const groups = computed(() => {
   return out
 })
 
-/** 搜索结果：热门排前，其余按原顺序 */
+/** 搜索结果：热门排前，其余按原顺序（仅当前分组范围内） */
 const matched = computed(() => {
   if (!kw.value) return []
-  const hit = props.tags.filter((t) => t && String(t.name || '').toLowerCase().includes(kw.value))
+  const hit = scopeTags.value.filter((t) => t && String(t.name || '').toLowerCase().includes(kw.value))
   return hit.sort((a, b) => Number(!!b.hot) - Number(!!a.hot))
 })
 
@@ -63,7 +72,7 @@ function pick(t) {
       </svg>
       <input
         v-model="q"
-        class="tag-search-inp"
+        class="input tag-search-inp"
         type="search"
         placeholder="搜题材，如 女教師 / 制服"
         enterkeyhint="search"
@@ -77,7 +86,7 @@ function pick(t) {
     <!-- 搜索结果 -->
     <template v-if="kw">
       <div v-if="matched.length" class="tag-sec">
-        <div class="tag-sec-head">
+        <div class="sec-title tag-sec-head">
           <span>搜索</span>
           <span class="tag-sec-num">{{ matched.length }}</span>
         </div>
@@ -92,16 +101,20 @@ function pick(t) {
           >{{ t.name }}</button>
         </div>
       </div>
-      <div v-else class="tag-empty">
-        <p class="tag-empty-title">没有匹配的题材</p>
-        <button class="tag-empty-btn" type="button" @click="q = ''">清空搜索</button>
+      <div v-else class="empty empty-compact">
+        <p class="empty-title">没有匹配的题材</p>
+        <button class="btn btn-sm btn-ghost" type="button" @click="q = ''">清空搜索</button>
       </div>
     </template>
 
     <!-- 全部题材：热门 + 分组 -->
     <template v-else>
+      <div v-if="!scopeTags.length" class="empty empty-compact">
+        <p class="empty-title">该分组暂无题材</p>
+      </div>
+      <template v-else>
       <section v-if="hotTags.length" class="tag-sec">
-        <div class="tag-sec-head">
+        <div class="sec-title tag-sec-head">
           <span>热门</span>
           <span class="tag-sec-num">{{ hotTags.length }}</span>
         </div>
@@ -118,7 +131,7 @@ function pick(t) {
       </section>
 
       <section v-for="g in groups" :key="g.name" class="tag-sec">
-        <div class="tag-sec-head">
+        <div class="sec-title tag-sec-head">
           <span>{{ g.name }}</span>
           <span class="tag-sec-num">{{ g.tags.length }}</span>
         </div>
@@ -133,6 +146,7 @@ function pick(t) {
           >{{ t.name }}</button>
         </div>
       </section>
+      </template>
     </template>
   </div>
 </template>
@@ -145,7 +159,7 @@ function pick(t) {
   padding: 4px 0 18px;
 }
 
-/* 搜索框：贴着内容宽度，圆角胶囊，图标在左 */
+/* 搜索框：走全局 .input 规格（44px / 6px 圆角 / 金聚焦），两侧留出图标位 */
 .tag-search {
   position: relative;
   display: flex;
@@ -161,23 +175,10 @@ function pick(t) {
 }
 .tag-search-inp {
   width: 100%;
-  min-height: var(--touch-min, 44px);
   padding: 0 38px 0 36px;
-  border-radius: var(--r-full);
-  border: 1px solid var(--bd);
-  background: var(--bg-2);
-  color: var(--tx-1);
-  font-size: var(--fs-subhead);
   box-sizing: border-box;
   -webkit-appearance: none;
   appearance: none;
-}
-.tag-search-inp::placeholder {
-  color: var(--tx-4);
-}
-.tag-search-inp:focus {
-  outline: none;
-  border-color: var(--ac);
 }
 .tag-search-inp::-webkit-search-cancel-button {
   display: none;
@@ -188,11 +189,16 @@ function pick(t) {
   width: 32px;
   height: 32px;
   min-height: 0;
-  border-radius: 999px;
+  border-radius: var(--r-full);
   color: var(--tx-3);
-  font-size: 18px;
+  font-size: var(--fs-title3);
   line-height: 1;
   background: transparent;
+}
+.tag-search-clear::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
 }
 
 .tag-sec {
@@ -201,13 +207,8 @@ function pick(t) {
   gap: 8px;
 }
 .tag-sec-head {
-  display: flex;
   align-items: baseline;
   gap: 6px;
-  padding: 0 2px;
-  font-size: var(--fs-footnote);
-  font-weight: 600;
-  color: var(--tx-2);
 }
 .tag-sec-num {
   font-size: var(--fs-caption2);
@@ -229,7 +230,7 @@ function pick(t) {
   justify-content: center;
   min-height: 32px;
   padding: 0 12px;
-  border-radius: var(--r-full);
+  border-radius: var(--r-s);
   border: 1px solid var(--bd);
   background: var(--bg-2);
   color: var(--tx-1);
@@ -254,11 +255,12 @@ function pick(t) {
   font-weight: 600;
 }
 
-/* 选中态 */
+/* 选中态：金边 + 淡金底 + 金字（与全局选中语义一致，不做实心金块） */
 .tchip.active {
-  background: var(--ac);
-  border-color: var(--ac);
-  color: var(--ink);
+  background: var(--ac-dim);
+  border-color: var(--ac-line);
+  color: var(--verd);
+  font-weight: 600;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -278,24 +280,4 @@ function pick(t) {
   }
 }
 
-.tag-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 28px 0;
-}
-.tag-empty-title {
-  margin: 0;
-  font-size: var(--fs-footnote);
-  color: var(--tx-3);
-}
-.tag-empty-btn {
-  min-height: 36px;
-  padding: 0 14px;
-  font-size: var(--fs-footnote);
-  font-weight: 600;
-  color: var(--ac);
-  background: transparent;
-}
 </style>

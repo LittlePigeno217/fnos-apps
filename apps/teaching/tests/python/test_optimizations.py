@@ -364,18 +364,19 @@ class SettingsViewPolishTests(unittest.TestCase):
 
     def test_empty_summaries_show_real_state(self):
         src = (Path(__file__).resolve().parents[2] / "frontend/src/views/SettingsView.vue").read_text(encoding="utf-8")
-        self.assertIn("proxy: proxyCfg.value.url ? '已配置' : '未配置'", src)
+        self.assertIn("const proxyText = proxyCfg.value.url ? '代理已配置' : '代理未配置'", src)
         self.assertIn("translateCfg.value.has_api_key", src)
-        self.assertIn("'已关闭'", src)
-        self.assertIn("cache: '可用'", src)
+        self.assertIn("'翻译关闭'", src)
+        self.assertIn("system: javdbText", src)
 
     def test_panels_tone_by_real_config(self):
         # 每个设置项状态灯按实际配置判：可用=ok(绿)，没填/失败=err(红)
         src = (Path(__file__).resolve().parents[2] / "frontend/src/views/SettingsView.vue").read_text(encoding="utf-8")
         self.assertIn("proxyCfg", src)  # proxy 配置为判色单独拉取
         self.assertIn("translateCfg", src)
-        for key in ("rule", "download", "downloader", "scrape", "sites", "bt", "proxy", "general", "translate", "cache"):
+        for key in ("download", "scrape", "library", "translate", "sites", "system"):
             self.assertIn(f"{key}: ", src)
+        self.assertNotIn("bt: ", src)  # BT 资源面板已删除
         self.assertIn("tone-err", src)  # 红色档存在
         self.assertNotIn("const stateless = new Set(", src)  # 旧的"一律中性"逻辑已移除
 
@@ -391,26 +392,24 @@ class SettingsLayoutTests(unittest.TestCase):
     def setUp(self):
         self.settings = (Path(__file__).resolve().parents[2] / "frontend/src/views/SettingsView.vue").read_text(encoding="utf-8")
 
-    def test_overview_split_into_stats_and_status(self):
-        self.assertIn('class="stat-strip"', self.settings)
-        self.assertIn('class="status-strip"', self.settings)
-        # 三个数字用统计条，不再有旧的 4 等分 grid
-        self.assertNotIn("grid-template-columns: repeat(4", self.settings)
-        self.assertIn("grid-template-columns: repeat(3, minmax(0, 1fr))", self.settings)
+    def test_overview_removed_from_settings_home(self):
+        # 用户要求删掉设置页头上的运行状态卡片（数字统计 + JavDB 状态）
+        self.assertNotIn("class=\"stat-strip\"", self.settings)
+        self.assertNotIn("class=\"status-strip\"", self.settings)
+        self.assertNotIn("aria-label=\"运行状态\"", self.settings)
+        self.assertNotIn(".overview {", self.settings)
 
-    def test_javdb_tone_three_states(self):
-        self.assertIn("const javdbTone = computed(", self.settings)
-        self.assertIn("'is-ok'", self.settings)
-        self.assertIn("'is-warn'", self.settings)
-        self.assertIn("'is-off'", self.settings)
+    def test_javdb_status_removed_from_settings_home(self):
+        self.assertNotIn("const javdbTone = computed(", self.settings)
+        self.assertNotIn("const javdbLabel = computed(", self.settings)
+        self.assertNotIn("status-mark", self.settings)
 
     def test_group_titles_have_index_marker(self):
-        # 分组标题用竖条 marker + 发丝线，形成档案索引层级
-        self.assertIn('class="gt-mark"', self.settings)
-        self.assertIn('class="gt-name"', self.settings)
-        self.assertIn('class="gt-line"', self.settings)
-        # 分组标题是 v-for 模板（1 处）+ 账户区（1 处）共 2 处静态标记，运行时展开为 3 组
-        self.assertGreaterEqual(self.settings.count('class="gt-mark"'), 2)
+        # 分组标题复用全局 .sec-title 的金条+发丝线几何（B3 统一后不再有 gt-mark 等私有类）
+        self.assertIn('class="sec-title group-title"', self.settings)
+        css = (Path(__file__).resolve().parents[2] / "frontend/src/styles/app.css").read_text(encoding="utf-8")
+        self.assertIn(".sec-title::before", css)
+        self.assertIn(".sec-title::after", css)
 
     def test_account_section_has_title(self):
         self.assertIn(">账户<", self.settings)
@@ -426,8 +425,10 @@ class UpdateSectionQuietTests(unittest.TestCase):
         self.assertIn("if (quiet) quietBusy.value = false", src)
         # 静默分支不再设置主按钮的 check 状态
         self.assertIn("else {\n    updBusy.value = 'check'", src)
-        # 触控目标达标
-        self.assertIn("min-height: 44px", src)
+        # 触控目标达标：按钮走全局 .btn（min-height 44px 在 app.css 定义，B6 统一后不再局部写死）
+        self.assertIn('class="btn btn-primary"', src)
+        css = (Path(__file__).resolve().parents[2] / "frontend/src/styles/app.css").read_text(encoding="utf-8")
+        self.assertIn("min-height: var(--touch-min)", css)
 
 
 class SettingsSheetTouchTests(unittest.TestCase):
@@ -469,28 +470,36 @@ class SettingsSheetTouchTests(unittest.TestCase):
 
     def test_sticky_filter_scrolls_as_one_row(self):
         """吸顶时只有筛选内容横滑，题材/刷新固定在右侧；手机按钮统一收小。"""
-        base = Path(__file__).resolve().parents[2] / "frontend/src/views"
+        base = Path(__file__).resolve().parents[2] / "frontend/src"
+        # 两页共用 FilterBar 骨架，样式收敛到组件里；视图只负责传 stuck 并放 rows
+        comp = (base / "components/FilterBar.vue").read_text(encoding="utf-8")
+        # 缩进可能随规则移出 media 变化，用正则匹配不依赖空格数
+        m = re.search(r"\.filters\.stuck \{\s*align-items: center;", comp)
+        self.assertIsNotNone(m, "缺少吸顶合并规则 .filters.stuck{align-items:center}")
+        marker = m.group(0)
+        block = comp[m.start():]
+        inner_at = block.index(".filters.stuck .filters-inner")
+        self.assertIn("overflow: visible", block[:inner_at])
+        self.assertNotIn("overflow-x: auto", block[:inner_at])
+        inner = block[inner_at:inner_at + 500]
+        self.assertIn("overflow-x: auto", inner)
+        self.assertIn("overflow-y: hidden", inner)
+        self.assertIn("flex: 1", inner)
+        self.assertIn("min-width: 0", inner)
+        self.assertIn(".filters.stuck :deep(.filters-row)", block[inner_at:inner_at + 900])
+        self.assertIn("align-self: center", block[inner_at:inner_at + 900])
+        mobile = comp[comp.index("@media (max-width: 899px)"):]
+        self.assertIn(".filters :deep(.chip)", mobile[:900])
+        self.assertIn("height: 34px", mobile[:900])
+        self.assertIn(".filters .reload", mobile[:1400])
+        self.assertIn("width: 34px", mobile[:1400])
+        tag_entry = (base / "components/TagEntry.vue").read_text(encoding="utf-8")
+        self.assertIn(".filters .tag-entry", tag_entry)
+        self.assertIn("height: 34px", tag_entry)
         for name in ("PtSquareView.vue", "DiscoverView.vue"):
-            src = (base / name).read_text(encoding="utf-8")
-            marker = ".filters.stuck {\n    align-items: center;"
-            self.assertIn(marker, src)
-            block = src[src.index(marker):]
-            inner_at = block.index(".filters.stuck .filters-inner")
-            self.assertIn("overflow: visible", block[:inner_at])
-            self.assertNotIn("overflow-x: auto", block[:inner_at])
-            inner = block[inner_at:inner_at + 500]
-            self.assertIn("overflow-x: auto", inner)
-            self.assertIn("overflow-y: hidden", inner)
-            self.assertIn("flex: 1", inner)
-            self.assertIn("min-width: 0", inner)
-            self.assertIn(".filters.stuck .filters-row", block[inner_at:inner_at + 900])
-            self.assertIn("align-self: center", block[inner_at:inner_at + 900])
-            mobile = src[src.index("@media (max-width: 899px)"):]
-            self.assertIn(".filters .chip", mobile[:900])
-            self.assertIn("height: 34px", mobile[:900])
-            self.assertIn(".filters .tag-entry", mobile[:1200])
-            self.assertIn(".filters .reload", mobile[:1400])
-            self.assertIn("width: 34px", mobile[:1400])
+            src = (base / "views" / name).read_text(encoding="utf-8")
+            self.assertIn("<FilterBar", src)
+            self.assertNotIn(".filters.stuck {", src)
 
     def test_logs_page_with_export(self):
         """设置页「运行日志」入口已按用户要求删除（面板文件一并移除）。"""
@@ -507,44 +516,75 @@ class SettingsSheetTouchTests(unittest.TestCase):
         src = (base / "views/SettingsView.vue").read_text(encoding="utf-8")
         self.assertNotIn("group-sub", src)
         self.assertNotIn("row-desc", src)
-        self.assertIn("${ruleName} · ${ruleLines.length} 条", src)
-        self.assertIn("自动补封面和 NFO", src)
-        self.assertIn("JavDB 登录与刮削状态", src)
+        self.assertIn("${ruleName} · ${dls.length", src)
+        self.assertIn("scrape: scrapeText", src)
+        self.assertIn("library: libraryText", src)
+        self.assertIn("translate: translateText", src)
+        self.assertNotIn("class=\"status-strip\"", src)
+        self.assertNotIn("javdbLabel", src)
         self.assertNotIn("    download: [", src)
 
     def test_settings_names_normalized(self):
         """设置项名称统一为四字（PT/BT 保留缩写），不再显示说明。"""
         base = Path(__file__).resolve().parents[2] / "frontend/src/settings"
         meta = (base / "meta.js").read_text(encoding="utf-8")
-        for name in ("订阅规则", "下载配置", "刮削设置", "PT 站点", "BT 资源",
-                     "代理设置", "运行状态", "标题翻译", "缓存管理"):
+        for name in ("下载设置", "刮削设置", "媒体库关联", "标题翻译", "数据源", "系统"):
             self.assertIn(f"label: '{name}'", meta)
-        # 「运行日志」与「关于应用」入口已按用户要求删除
+        self.assertNotIn("label: '刮削与媒体库'", meta)
+        for name in ("订阅规则", "下载配置", "PT 站点",
+                     "代理设置", "运行状态", "缓存管理"):
+            self.assertNotIn(f"label: '{name}'", meta)
+        # 「运行日志」「关于应用」入口已按用户要求删除；「BT 资源」设置面板整个删除
         self.assertNotIn("label: '运行日志'", meta)
         self.assertNotIn("label: '关于应用'", meta)
+        self.assertNotIn("label: 'BT 资源'", meta)
+        self.assertFalse((base / "BtPanel.vue").exists())
         self.assertNotIn("subtitle:", meta)
         self.assertNotIn("desc:", meta)
-        group = (base / "GroupPage.vue").read_text(encoding="utf-8")
-        self.assertNotIn("row-desc", group)
-        self.assertNotIn("group.subtitle", group)
+        # GroupPage 是未被引用的死组件，C3 已删除
+        self.assertFalse((base / "GroupPage.vue").exists())
         sheet = (base / "SettingsSheet.vue").read_text(encoding="utf-8")
-        self.assertIn("title: '下载配置'", sheet)
+        self.assertIn("title: '下载设置'", sheet)
         self.assertIn('@click="requestClose">完成</button>', sheet)
 
     def test_segment_buttons_have_coarse_touch_fallback(self):
         base = Path(__file__).resolve().parents[2] / "frontend/src/settings"
-        for name in ("RulePanel.vue", "DownloadPanel.vue", "BtPanel.vue", "ScrapePanel.vue"):
+        for name in ("RulePanel.vue", "DownloadPanel.vue", "ScrapePanel.vue"):
             src = (base / name).read_text(encoding="utf-8")
             self.assertIn("@media (pointer: coarse)", src, name)
             self.assertIn("var(--touch-min)", src, name)
+
+    def test_settings_subpanel_section_anchors(self):
+        """六个设置子页面顶部都有分区锚点导航，点击直达对应配置区。"""
+        base = Path(__file__).resolve().parents[2] / "frontend/src/settings"
+        nav = (base / "SectionNav.vue").read_text(encoding="utf-8")
+        self.assertIn("position: sticky", nav)
+        self.assertIn("querySelectorAll('.sec-title, .merged-title')", nav)
+        self.assertIn("scrollTo", nav)
+        self.assertIn("data-anchor=\"downloaders\"", (base / "DownloaderPanel.vue").read_text(encoding="utf-8"))
+        for name in (
+            "DownloadSettingsPanel.vue",
+            "ScrapeSettingsPanel.vue",
+            "LibrarySettingsPanel.vue",
+            "TranslateSettingsPanel.vue",
+            "DataSourcePanel.vue",
+            "SystemPanel.vue",
+        ):
+            src = (base / name).read_text(encoding="utf-8")
+            self.assertIn("import SectionNav from './SectionNav.vue'", src, name)
+            self.assertIn("<SectionNav :sections=\"sections\" />", src, name)
+            self.assertIn("const sections = [", src, name)
 
     def test_download_settings_merged_into_downloader_panel(self):
         """下载设置配置项并入下载器面板：独立入口移除，组件内嵌。"""
         base = Path(__file__).resolve().parents[2] / "frontend/src/settings"
         meta = (base / "meta.js").read_text(encoding="utf-8")
-        self.assertNotIn("k: 'download'", meta)
+        self.assertIn("k: 'download'", meta)
         sheet = (base / "SettingsSheet.vue").read_text(encoding="utf-8")
         self.assertNotIn("download: { comp: DownloadPanel", sheet)
+        merged_dl = (base / "DownloadSettingsPanel.vue").read_text(encoding="utf-8")
+        self.assertIn("import RulePanel from './RulePanel.vue'", merged_dl)
+        self.assertIn("import DownloaderPanel from './DownloaderPanel.vue'", merged_dl)
         downloader = (base / "DownloaderPanel.vue").read_text(encoding="utf-8")
         self.assertIn("import DownloadPanel from './DownloadPanel.vue'", downloader)
         self.assertIn("<DownloadPanel />", downloader)
@@ -582,13 +622,13 @@ class SettingsSheetTouchTests(unittest.TestCase):
         self.assertNotIn("只要免费种子", ui)
         self.assertNotIn("v-model=\"form.onlyFree\"", ui)
         sheet = (base / "frontend/src/settings/SettingsSheet.vue").read_text(encoding="utf-8")
-        self.assertIn("title: '订阅规则'", sheet)
+        self.assertIn("title: '下载设置'", sheet)
 
     def test_rule_copy_and_rows_match_behavior(self):
         """订阅规则文案与横排行按功能重写。"""
         base = Path(__file__).resolve().parents[2] / "frontend/src/settings"
         rule = (base / "RulePanel.vue").read_text(encoding="utf-8")
-        for text in ("挑片优先级", "点条件依次切换要、不要、取消", "规则只用于 PT 站种子", "找到候选后", "每天最多下载"):
+        for text in ("挑片优先级", "点条件依次切换要 / 不要 / 取消", "仅用于 PT 种子", "找到候选后", "每天最多下载"):
             self.assertIn(text, rule)
         self.assertIn("setting-card", rule)
         self.assertIn(".token-chip {", rule)
@@ -598,10 +638,11 @@ class SettingsSheetTouchTests(unittest.TestCase):
         self.assertIn("label: '直接下载'", meta)
 
     def test_sites_bt_proxy_layout_and_copy(self):
-        """PT 站点 / BT 资源 / 网络代理：标题语言与文案按功能重写。"""
+        """PT 站点 / 网络代理：标题语言与文案按功能重写。"""
         base = Path(__file__).resolve().parents[2] / "frontend/src/settings"
         sites = (base / "SitesPanel.vue").read_text(encoding="utf-8")
-        self.assertIn('<div class="sec-title">PT 站点</div>', sites)
+        self.assertIn('data-anchor="sites"', sites)
+        self.assertIn("PT 站点", sites)
         self.assertIn("{{ s.active ? '停用' : '启用' }}", sites)
         self.assertIn("添加一个就能开始搜索", sites)
         # 新增站点只能从内置站点地址里选（馒头 / Rousi），选中后名称和地址自动填好并锁定
@@ -609,47 +650,37 @@ class SettingsSheetTouchTests(unittest.TestCase):
         self.assertIn("pickPreset", sites)
         self.assertIn("kp.m-team.cc", sites)
         self.assertIn("rousi.pro", sites)
-        self.assertIn("只能选内置站点地址", sites)
-        self.assertIn(".sec-title::before", sites)
+        self.assertIn("只能选内置地址，名称和地址自动填好", sites)
+        css = (base / "../styles/app.css").read_text(encoding="utf-8")
+        self.assertIn(".sec-title::before", css)
         self.assertIn("@media (pointer: coarse)", sites)
-        bt = (base / "BtPanel.vue").read_text(encoding="utf-8")
-        self.assertIn('<div class="sec-title">BT 资源</div>', bt)
-        self.assertIn("搜索顺序", bt)
-        self.assertIn("点 ↑↓ 会按排列重新编号", bt)
-        self.assertIn("测试这个源", bt)
-        self.assertIn("@media (pointer: coarse)", bt)
         proxy = (base / "ProxyPanel.vue").read_text(encoding="utf-8")
-        self.assertIn('<div class="sec-title">代理设置</div>', proxy)
-        self.assertIn("测试代理", proxy)
-        self.assertIn(".sec-title::after", proxy)
+        self.assertIn('data-anchor="proxy"', proxy)
+        self.assertIn("代理设置", proxy)
+        self.assertIn("测试连接", proxy)
+        self.assertIn('class="sec-title"', proxy)
 
     def test_scrape_layout_and_copy_match_behavior(self):
         """刮削页：状态与主操作置顶、标题语言统一、文案按功能重写。"""
         base = Path(__file__).resolve().parents[2] / "frontend/src/settings"
         src = (base / "ScrapePanel.vue").read_text(encoding="utf-8")
-        self.assertLess(
-            src.index('<div class="sec-title">运行状态</div>'),
-            src.index('<div class="sec-title">刮削设置</div>'),
-        )
-        self.assertLess(
-            src.index('<div class="sec-title">运行状态</div>'),
-            src.index('<div class="sec-title">任务范围</div>'),
-        )
+        # 标题标签现在带 data-anchor 属性，按「>标题</div>」定位分区顺序
+        def at(title):
+            return src.index(">" + title + "</div>")
+
+        self.assertLess(at("运行状态"), at("刮削设置"))
+        self.assertLess(at("运行状态"), at("任务范围"))
         for text in (
             "现在检查", "重新处理全部", "只处理：本项目推送到下载器的任务", "资料来源",
             "试一个番号", "命名方案", "命名预览", "命名模板", "去设置标题翻译",
             "过盾服务也走代理", "启用 MissAV 备用源", "下载目录",
         ):
             self.assertIn(text, src)
-        self.assertLess(
-            src.index('<div class="sec-title">命名方案</div>'),
-            src.index('<div class="sec-title">标题翻译</div>'),
-        )
-        self.assertLess(
-            src.index('<div class="sec-title">标题翻译</div>'),
-            src.index('<div class="sec-title">资料来源</div>'),
-        )
+        self.assertLess(at("命名方案"), at("标题翻译"))
+        self.assertLess(at("标题翻译"), at("资料来源"))
         self.assertIn("emit('open-panel', 'translate')", src)
+        self.assertIn("emit('open-panel', 'sites')", src)
+        self.assertNotIn("emit('open-panel', 'proxy')", src)
         self.assertIn("form.fs_use_proxy", src)
         self.assertIn("v-model=\"form.naming_template\"", src)
         self.assertIn('placeholder="{actor}/{code} {title}"', src)
@@ -658,7 +689,8 @@ class SettingsSheetTouchTests(unittest.TestCase):
         self.assertIn('min="10" max="86400"', src)
         self.assertIn("['javbus', 'javdb', 'avsox', 'avmoo']", src)
         self.assertNotIn("'javbus']", src)
-        self.assertIn(".sec-title::before", src)
+        css = (base / "../styles/app.css").read_text(encoding="utf-8")
+        self.assertIn(".sec-title::before", css)
         coarse = src[src.index("@media (pointer: coarse)"):]
         self.assertIn(".rec-forget", coarse)
         self.assertIn(".link-btn", coarse)
@@ -667,12 +699,12 @@ class SettingsSheetTouchTests(unittest.TestCase):
         """下载器页文案按功能重写：连接测试、全局偏好、BT 选项。"""
         base = Path(__file__).resolve().parents[2] / "frontend/src/settings"
         downloader = (base / "DownloaderPanel.vue").read_text(encoding="utf-8")
-        self.assertIn("测连接", downloader)
-        self.assertIn("下面的选择对所有下载器生效", downloader)
-        self.assertIn("核对地址、账号和密码", downloader)
+        self.assertIn("测试连接", downloader)
+        self.assertIn("以下偏好对所有下载器生效", downloader)
+        self.assertIn("核对配置", downloader)
         merged = (base / "DownloadPanel.vue").read_text(encoding="utf-8")
         self.assertIn("下载到哪", merged)
-        self.assertIn("「默认」就是上面标为默认的那个", merged)
+        self.assertIn("不选就用默认下载器", merged)
         meta = (base / "meta.js").read_text(encoding="utf-8")
         self.assertIn("label: '不搜 BT'", meta)
         self.assertIn("label: 'PT 没找到再搜'", meta)
@@ -771,14 +803,16 @@ class CacheExplanationTests(unittest.TestCase):
         self.assertNotIn("删掉图片和元数据缓存，下次浏览会重新下载", self.settings_view)
         self.assertNotIn("cleanCache", self.settings_view)
         # 缓存面板保留容量治理说明（大白话重写版）
-        self.assertIn("自动删最旧的", self.cache)
+        self.assertIn("自动删最旧", self.cache)
         self.assertIn("清理不影响影片记录和账号", self.cache)
 
     def test_general_panel_labels_cache_correctly(self):
-        # 不再笼统叫"图片缓存"，并指向完整缓存面板
-        self.assertIn("缓存占用", self.general)
-        self.assertIn("淘汰最旧的图片和刮削中间文件", self.general)
-        self.assertIn("设置 → 缓存", self.general)
+        # 布局精简：GeneralPanel 只管 JavDB 登录态，不再重复缓存区；
+        # 缓存占用/容量/清理统一归 CachePanel，避免两处重复。
+        self.assertIn("JavDB 登录态", self.general)
+        self.assertNotIn("cleanCache", self.general)
+        self.assertIn("缓存占用", self.cache)
+        self.assertIn("自动删最旧", self.cache)
 
     def test_cache_panel_has_structured_path_list(self):
         self.assertIn("pathItems", self.cache)
@@ -794,7 +828,7 @@ class CacheExplanationTests(unittest.TestCase):
         # 合并后只有一个缓存文件夹：封面/剧照/长图/详情都在一处，可改路径（自动搬迁）、可恢复默认
         self.assertIn("缓存文件夹", self.cache)
         self.assertIn("恢复默认", self.cache)
-        self.assertIn("缓存自动搬过去", self.cache)
+        self.assertIn("换目录保存后自动搬迁", self.cache)
 
 
 class MobileBackNavigationTests(unittest.TestCase):
@@ -885,6 +919,46 @@ class MobileBackNavigationTests(unittest.TestCase):
         self.assertIn("export function openTagSearch", intent)
         self.assertIn("watch(tagIntent", discover)
         self.assertIn("doTagSearch(v.id)", discover)
+
+    def test_discover_uses_cli_tag_group_navigation(self):
+        """发现页分类导航改走 CLI 标签分组，分区固定为 censored。"""
+        root = Path(__file__).resolve().parents[2] / "frontend/src"
+        discover = (root / "views/DiscoverView.vue").read_text(encoding="utf-8")
+        tag_filter = (root / "components/TagFilter.vue").read_text(encoding="utf-8")
+        tag_cloud = (root / "components/TagCloud.vue").read_text(encoding="utf-8")
+        self.assertNotIn("const KINDS", discover)
+        self.assertNotIn("switchKind", discover)
+        self.assertIn("const KIND = 'censored'", discover)
+        self.assertIn("const tagGroups = computed", discover)
+        self.assertIn("function openTagGroup(name)", discover)
+        self.assertIn(':group="tagGroup"', discover)
+        self.assertIn("group: { type: String, default: '' }", tag_filter)
+        self.assertIn("const filteredTags = computed", tag_filter)
+        self.assertIn("const scopeTags = computed", tag_cloud)
+
+    def test_discover_tag_group_routes_to_cli_filter_params(self):
+        """年份/月份/基本组标签路由到 filters（year/month/main），其它组仍走 doTagSearch。"""
+        root = Path(__file__).resolve().parents[2] / "frontend/src"
+        discover = (root / "views/DiscoverView.vue").read_text(encoding="utf-8")
+        tag_filter = (root / "components/TagFilter.vue").read_text(encoding="utf-8")
+        self.assertIn('@pick="onTagPick"', discover)
+        self.assertNotIn("@pick=\"(t) => doTagSearch(t.id)\"", discover)
+        self.assertIn("function onTagPick(t)", discover)
+        body = discover.split("function onTagPick(t)", 1)[1].split("\n}", 1)[0]
+        for branch in ("group === '年份'", "group === '月份'", "group === '基本'"):
+            self.assertIn(branch, body)
+        self.assertLess(body.index(branch), body.index("toggleMultiFilter('tag', id)"))
+        # 年份/月份落到 filters.year/month，并支持再次点击取消
+        self.assertIn("routeFilterPatch({ year: String(filters.value.year || '') === name ? '' : name })", discover)
+        self.assertIn("routeFilterPatch({ month: (Number(filters.value.month) || 0) === month ? 0 : month })", discover)
+        # 基本组落到 filters.main 多选（toggle），z 映射 p+c，k 无对应
+        self.assertIn("const MAIN_PICK_IDS = new Set(['p', 'm', 'c', 's', 'i', 'v'])", discover)
+        self.assertIn("const MAIN_PICK_ALIAS = { z: ['p', 'c'] }", discover)
+        self.assertIn("cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]", discover)
+        # 浮层「基本」组隐藏 z/k，并传入过滤后的标签
+        self.assertIn("HIDDEN_TAG_IDS = new Set(['z', 'k'])", tag_filter)
+        self.assertIn("=== '基本'", tag_filter)
+        self.assertIn(':tags="filteredTags"', tag_filter)
 
     def test_mobile_transitions_are_restrained(self):
         """过渡只用 CSS keyframes + setTimeout 兜底，不依赖 rAF（嵌入式窗口可能不产帧）。"""

@@ -1,18 +1,16 @@
 <script setup>
 /**
- * JavDB 与运行 — 登录态、代理、缓存。
+ * JavDB 与运行 — 登录态与独立代理开关。
  *
- * 契约：/api/bootstrap 的 javdb 字段 + /api/cache/clean
+ * 契约：/api/bootstrap 的 javdb 字段。缓存占用/容量/清理已统一归 CachePanel。
  */
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { api, imgUrl } from '../api'
 import { store, toast } from '../store'
 
 const emit = defineEmits(['back'])
 const loading = ref(true)
 const auth = ref({ ok: false, message: '' })
-const cacheSize = ref('—')
-const cleaning = ref(false)
 const javdbProxy = ref(false)
 const proxyUrl = ref('')
 
@@ -20,14 +18,12 @@ onMounted(load)
 
 async function load() {
   loading.value = true
-  stopCachePoll()
-  cacheTries = 0
   try {
     const d = await api.bootstrap()
     auth.value = d.javdb?.auth || { ok: false, message: '未检测' }
     store.javdb = d.javdb || store.javdb
-    loadCacheSize()
     const s = await api.javdbSettings()
+    void loadCliInfo()
     javdbProxy.value = !!s.proxy
     proxyUrl.value = s.proxy_url || ''
   } catch (e) {
@@ -37,40 +33,50 @@ async function load() {
   }
 }
 
-/**
- * 缓存占用：/api/cache 给的是快照；pending=true 表示后台还在扫描，稍后再拉一次。
- * 最多补拉 8 次（约 12 秒，与缓存面板对齐），组件卸载时清掉定时器，避免泄漏。
- */
-let cacheTimer = null
-let cacheTries = 0
-function stopCachePoll() {
-  if (cacheTimer) {
-    clearTimeout(cacheTimer)
-    cacheTimer = null
-  }
-}
-async function loadCacheSize() {
-  try {
-    const c = await api.cache()
-    cacheSize.value = c.status?.size_text || '—'
-    if (c.status?.pending && cacheTries < 8) {
-      stopCachePoll()
-      cacheTimer = setTimeout(() => {
-        cacheTimer = null
-        cacheTries++
-        loadCacheSize()
-      }, 1500)
-    } else {
-      stopCachePoll()
-    }
-  } catch {
-    /* 静默：占用读不到不影响本页 */
-  }
-}
-onBeforeUnmount(stopCachePoll)
-
 /* ---------- 账号密码 + 验证码登录 ---------- */
 const showLogin = ref(false)
+/** CLI 工具卡：模型列表 / 更新检查 / 账号（只读展示） */
+const cliModels = ref([])
+const cliAccounts = ref('')
+const cliUpdateMsg = ref('')
+const cliBusy = ref(false)
+const cliChecking = ref(false)
+
+async function loadCliInfo() {
+  try {
+    const [m, a] = await Promise.all([api.javdbModels().catch(() => null), api.javdbAccounts().catch(() => null)])
+    cliModels.value = Array.isArray(m?.data?.models) ? m.data.models : (Array.isArray(m?.models) ? m.models : (Array.isArray(m?.data) ? m.data : []))
+    const list = a?.data?.accounts || a?.accounts || []
+    cliAccounts.value = list.length ? list.map((x) => x.username || x.name || x.email || '?').join('、') : ''
+  } catch { /* 只读展示，失败静默 */ }
+}
+
+async function installModel() {
+  cliBusy.value = true
+  try {
+    await api.javdbModelInstall('ddddocr/common-old@r1')
+    await loadCliInfo()
+  } catch (e) {
+    cliUpdateMsg.value = '安装失败：' + (e.message || e)
+  } finally {
+    cliBusy.value = false
+  }
+}
+
+async function checkCliUpdate() {
+  cliChecking.value = true
+  try {
+    const r = await api.javdbCliUpdate()
+    const d = r?.data || r || {}
+    if (d.update_available) cliUpdateMsg.value = `有新版 ${d.latest_version || ''}（当前 ${d.current_version || ''}）`
+    else cliUpdateMsg.value = `已是最新（${d.current_version || 'v—'}）`
+  } catch (e) {
+    const msg = String(e.message || e)
+    cliUpdateMsg.value = msg.includes('403') ? '暂时查不到（更新源限流，稍后再试）' : '检查失败：' + msg
+  } finally {
+    cliChecking.value = false
+  }
+}
 const loginUser = ref('')
 const loginPass = ref('')
 const loginBusy = ref(false)
@@ -124,6 +130,20 @@ const canLogin = computed(
     !!capTicket.value,
 )
 
+/** 网页登录成功后顺带登录 CLI 备用通道；失败不阻断网页登录，也不记密码 */
+async function syncCliLogin(u, p) {
+  try {
+    const r = await api.javdbCliLogin(u, p)
+    if (r && r.ok) {
+      console.debug('[javdb] 备用通道已登录')
+    } else {
+      console.debug('[javdb] 备用通道未登录：', (r && (r.reason || r.message)) || '未知原因')
+    }
+  } catch (e) {
+    console.debug('[javdb] 备用通道登录失败：', (e && e.message) || '请求异常')
+  }
+}
+
 async function doLogin() {
   loginErr.value = ''
   const u = String(loginUser.value || '').trim()
@@ -160,6 +180,8 @@ async function doLogin() {
     capTicket.value = ''
     showLogin.value = false
     showPass.value = false
+    // 后台顺带登录备用通道，不阻塞网页登录成功
+    void syncCliLogin(u, p)
     await load()
   } catch (e) {
     loginErr.value = e.message || '登录失败'
@@ -201,21 +223,6 @@ async function saveProxy() {
     toast(e.message, 'err')
   }
 }
-
-async function cleanCache() {
-  cleaning.value = true
-  try {
-    const d = await api.cleanCache()
-    // 后端返回 files（淘汰文件数）/ freed（字节）/ freed_text；兼容旧的 cleared/cleaned
-    const n = Number(d?.files ?? d?.cleaned ?? d?.cleared ?? 0)
-    toast(n > 0 ? `已清理 ${n} 个文件` : (d?.message || '缓存未超上限，无需清理'), 'ok')
-    await load()
-  } catch (e) {
-    toast(e.message, 'err')
-  } finally {
-    cleaning.value = false
-  }
-}
 </script>
 
 <template>
@@ -224,7 +231,7 @@ async function cleanCache() {
 
     <template v-else>
       <div class="sec">
-        <div class="sec-title">JavDB 登录态</div>
+        <div class="sec-title" data-anchor="javdb">JavDB 登录态</div>
         <div class="card">
           <div class="row">
             <span class="row-label">
@@ -319,11 +326,11 @@ async function cleanCache() {
             </div>
 
             <div class="login-actions">
-              <button class="btn btn-ghost btn-sm" :disabled="loginBusy" @click="cancelLogin">
+              <button class="btn btn-ghost" :disabled="loginBusy" @click="cancelLogin">
                 取消
               </button>
               <button
-                class="btn btn-primary btn-sm"
+                class="btn btn-primary"
                 :disabled="!canLogin"
                 @click="doLogin"
               >
@@ -333,10 +340,7 @@ async function cleanCache() {
             </div>
 
             <p class="login-note">
-              先点「获取验证码」，填好账号密码和验证码再点「登录」。
-              官网验证码 5 分钟有效、一次性，点图可换一张。
-              密码只在本次请求里使用，服务端不保存、不写日志；
-              持久化的只有网页会话 cookie，存在 NAS 应用数据目录，升级不会丢。
+              先点「获取验证码」，填好账号密码和验证码再点「登录」。登录一次，网页和备用通道都能用；验证码 5 分钟有效，点图可换；密码不保存、不写日志，只保存登录凭据。
             </p>
           </div>
 
@@ -359,30 +363,40 @@ async function cleanCache() {
         </div>
       </div>
 
+      <div class="note">
+        登录态优先用官网网页会话 cookie，存在应用数据目录，升级不丢；提示「账号被临时封禁」时等解封即可，期间不要反复重试。
+      </div>
+
+      <!-- JavDB CLI 工具：OCR 模型 / 版本检查 / 当前账号（只读） -->
       <div class="sec">
-        <div class="sec-title">缓存</div>
+        <div class="sec-title">JavDB 命令行通道</div>
         <div class="card">
           <div class="row">
             <span class="row-label">
-              缓存占用
-              <span class="row-hint">{{ cacheSize }}</span>
+              验证码模型
+              <span class="row-hint">{{ cliModels.length ? cliModels.map((m) => m.name || m.id).join('、') : '未安装（登录自动识别验证码用）' }}</span>
             </span>
-            <button class="btn btn-ghost btn-sm" :disabled="cleaning" @click="cleanCache">
-              {{ cleaning ? '清理中…' : '清理' }}
+            <button class="btn btn-ghost btn-sm" :disabled="cliBusy" @click="installModel">
+              {{ cliBusy ? '安装中…' : '安装模型' }}
             </button>
           </div>
-          <p class="note">
-            这里是快速容量治理：缓存超过上限时淘汰最旧的图片和刮削中间文件，数据库不动。
-            要改缓存上限、换图片目录或彻底清空，请到「设置 → 缓存」。
-          </p>
+          <div class="row">
+            <span class="row-label">
+              通道版本
+              <span class="row-hint">{{ cliUpdateMsg || '检查是否需要更新' }}</span>
+            </span>
+            <button class="btn btn-ghost btn-sm" :disabled="cliChecking" @click="checkCliUpdate">
+              {{ cliChecking ? '检查中…' : '检查更新' }}
+            </button>
+          </div>
+          <div class="row">
+            <span class="row-label">
+              当前账号
+              <span class="row-hint">{{ cliAccounts || '　' }}</span>
+            </span>
+          </div>
         </div>
-      </div>
-
-      <div class="note">
-        登录态优先用官网网页会话 cookie，保存在 NAS 应用数据目录，升级不会丢。
-        不需要在命令行执行 javdb auth login；命令行账号只作备用通道。
-        如果提示「账号被临时封禁」，是访问过于频繁被判异常抓取，
-        等解封即可，期间不要反复重试。
+        <div class="note">模型和账号随应用数据存放；更新只做检查提示，不会自动改动。</div>
       </div>
     </template>
   </div>
@@ -390,48 +404,39 @@ async function cleanCache() {
 
 <style scoped>
 .panel { padding: 4px 0 24px; }
-.sec { margin-bottom: 12px; }
-.sec-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 2px 6px;
-  font-size: var(--fs-caption1);
-  font-weight: 600;
-  color: var(--tx-3);
+.sec { margin-bottom: 16px; }
+.card {
+  background: var(--bg-2);
+  border: 1px solid var(--bd);
+  border-radius: var(--r-l);
+  overflow: hidden;
 }
-.sec-title::before {
-  content: "";
-  flex: none;
-  width: 3px;
-  height: 12px;
-  border-radius: 2px;
-  background: var(--ac);
-}
-.sec-title::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--bd);
-}
-.card { background: var(--bg-2); border-radius: var(--r-l); overflow: hidden; }
 .row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 42px;
-  padding: 9px 14px;
+  gap: 12px;
+  min-height: var(--row-h);
+  padding: 10px 14px;
   border-bottom: 1px solid var(--bd);
-  font-size: var(--fs-body);
 }
 .row:last-child { border-bottom: none; }
-.row-label { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.row-label {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: var(--fs-subhead);
+  font-weight: 500;
+  color: var(--tx-1);
+}
 .row-hint { font-size: var(--fs-caption2); color: var(--tx-4); font-weight: 400; }
 
 .status-line {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
+  font-size: var(--fs-callout);
   font-weight: 600;
 }
 .dot {
@@ -440,15 +445,17 @@ async function cleanCache() {
   border-radius: 50%;
   flex-shrink: 0;
 }
-.dot.on { background: var(--ok); }
-.dot.off { background: var(--tx-4); } /* 未登录/失效 = 中性，与设置总览一致 */
+.dot.on { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-dim); }
+.dot.off { background: var(--tx-4); box-shadow: 0 0 0 3px var(--bg-3); } /* 未登录/失效 = 中性，与设置总览一致 */
 
+/* 提示条与全站错误条同构：左语义色竖线 + 淡色底，文字保持可读 */
 .warn-box {
   margin: 0 14px 12px;
-  padding: 10px 12px;
-  border-radius: var(--r-s);
-  background: var(--warn-dim);
-  color: var(--warn);
+  padding: 9px 12px;
+  border-radius: var(--r-m);
+  border-left: 2px solid var(--lamp);
+  background: var(--lamp-dim);
+  color: var(--tx-2);
   font-size: var(--fs-caption1);
   line-height: 1.5;
 }
@@ -456,8 +463,8 @@ async function cleanCache() {
 /* 登录失败等错误态：朱色语义（与全站 .errbar 同一套 --err-dim / --err） */
 .err-box {
   margin: 0 14px 12px;
-  padding: 10px 12px;
-  border-radius: var(--r-s);
+  padding: 9px 12px;
+  border-radius: var(--r-m);
   background: var(--err-dim);
   border-left: 2px solid var(--err);
   color: var(--tx-2);
@@ -466,46 +473,44 @@ async function cleanCache() {
 }
 
 .note {
-  padding: 11px 13px;
-  border-radius: var(--r-m);
-  background: var(--bg-2);
+  margin-top: 10px;
+  padding: 0 2px;
   font-size: var(--fs-caption1);
   line-height: 1.55;
-  color: var(--tx-3);
+  color: var(--tx-4);
 }
 
 /* ---------- 账号密码登录 ---------- */
 .login-entry {
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--bd);
 }
 
 .login-form {
-  padding: 9px 14px 14px;
-  border-top: 1px solid var(--line);
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--bd);
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 10px;
 }
 
+/* 对齐全局 .input：44px、6px 圆角、发丝边、聚焦金边 + 提亮底 */
 .inp {
   width: 100%;
-  min-height: 44px; /* iOS HIG 触控最小尺寸 */
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-s);
+  min-height: var(--touch-min);
+  padding: 0 13px;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-m);
   background: var(--bg-2);
   color: var(--tx-1);
-  font-size: var(--fs-body);
+  font-size: var(--fs-subhead);
   -webkit-appearance: none;
   appearance: none;
   transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
 .inp:focus {
+  outline: none;
   border-color: var(--verd);
-}
-.inp:focus-visible {
-  outline: 2px solid var(--verd);
-  outline-offset: 2px;
+  background: var(--bg-3);
 }
 .inp:disabled {
   opacity: 0.55;
@@ -530,7 +535,7 @@ async function cleanCache() {
   min-height: 36px;
   border: 0;
   background: none;
-  color: var(--ac);
+  color: var(--verd);
   font-size: var(--fs-caption1);
   cursor: pointer;
 }
@@ -552,8 +557,8 @@ async function cleanCache() {
   flex: 0 0 128px;
   min-height: 44px;
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--r-s);
+  border: 1px solid var(--bd);
+  border-radius: var(--r-m);
   background: var(--bg-2);
   overflow: hidden;
   cursor: pointer;
@@ -573,17 +578,11 @@ async function cleanCache() {
 }
 .cap-ph {
   font-size: var(--fs-caption1);
-  color: var(--ac);
+  color: var(--tx-2);
 }
 .cap-inp {
   flex: 1 1 auto;
   min-width: 0;
-}
-
-.spinner-sm {
-  width: 12px;
-  height: 12px;
-  margin-right: 5px;
 }
 
 .login-note {

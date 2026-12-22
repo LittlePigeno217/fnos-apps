@@ -263,7 +263,7 @@ async function save() {
           </div>
           <button type="button" class="add-rule" @click="addRule">+ 添加一条优先级</button>
         </div>
-        <p class="rule-hint">点条件依次切换要、不要、取消。越靠上越优先。规则只用于 PT 站种子，BT 源排在 PT 结果之后。</p>
+        <p class="rule-hint">点条件依次切换要 / 不要 / 取消，越靠上越优先；仅用于 PT 种子。</p>
         <ul v-if="ruleErrors.length" class="rule-errors">
           <li v-for="(e, i) in ruleErrors" :key="i">{{ e.message }}</li>
         </ul>
@@ -272,42 +272,44 @@ async function save() {
       <!-- 找到之后怎么办 -->
       <div class="sec">
         <div class="sec-title">找到之后怎么办</div>
-        <div class="setting-card">
-          <div class="setting-head">
-            <span class="setting-label">找到候选后</span>
-            <span class="setting-hint">等你确认，或按规则直接下载</span>
+        <div class="setting-card setting-stack">
+          <div class="setting-row">
+            <div class="setting-head">
+              <span class="setting-label">找到候选后</span>
+              <span class="setting-hint">确认后下载，或直接下载</span>
+            </div>
+            <div class="chip-row">
+              <button
+                v-for="o in TRIGGER_OPTIONS"
+                :key="o.v"
+                type="button"
+                class="choice-chip"
+                :class="{ on: form.trigger === o.v }"
+                @click="form.trigger = o.v"
+              >{{ o.label }}</button>
+            </div>
           </div>
-          <div class="chip-row">
-            <button
-              v-for="o in TRIGGER_OPTIONS"
-              :key="o.v"
-              type="button"
-              class="choice-chip"
-              :class="{ on: form.trigger === o.v }"
-              @click="form.trigger = o.v"
-            >{{ o.label }}</button>
+          <div class="setting-row">
+            <div class="setting-head">
+              <span class="setting-label">每天最多下载</span>
+              <span class="setting-hint">当天达到上限就不下了</span>
+            </div>
+            <div class="stepper">
+              <button type="button" aria-label="减少" @click="form.maxPerDay = Math.max(1, form.maxPerDay - 1)">−</button>
+              <span class="step-val">{{ form.maxPerDay }}</span>
+              <button type="button" aria-label="增加" @click="form.maxPerDay = form.maxPerDay + 1">+</button>
+            </div>
           </div>
-        </div>
-        <div class="setting-card">
-          <div class="setting-head">
-            <span class="setting-label">每天最多下载</span>
-            <span class="setting-hint">达到这个数，当天不再下载</span>
-          </div>
-          <div class="stepper">
-            <button type="button" aria-label="减少" @click="form.maxPerDay = Math.max(1, form.maxPerDay - 1)">−</button>
-            <span class="step-val">{{ form.maxPerDay }}</span>
-            <button type="button" aria-label="增加" @click="form.maxPerDay = form.maxPerDay + 1">+</button>
-          </div>
-        </div>
-        <div class="setting-card">
-          <div class="setting-head">
-            <span class="setting-label">两次检查间隔</span>
-            <span class="setting-hint">两次检查至少间隔多少分钟，填 0 不限制</span>
-          </div>
-          <div class="stepper">
-            <button type="button" aria-label="减少" @click="form.minIntervalMin = Math.max(0, form.minIntervalMin - 30)">−</button>
-            <span class="step-val">{{ form.minIntervalMin }}</span>
-            <button type="button" aria-label="增加" @click="form.minIntervalMin = form.minIntervalMin + 30">+</button>
+          <div class="setting-row">
+            <div class="setting-head">
+              <span class="setting-label">两次检查间隔</span>
+              <span class="setting-hint">至少间隔多少分钟，0 为不限</span>
+            </div>
+            <div class="stepper">
+              <button type="button" aria-label="减少" @click="form.minIntervalMin = Math.max(0, form.minIntervalMin - 30)">−</button>
+              <span class="step-val">{{ form.minIntervalMin }}</span>
+              <button type="button" aria-label="增加" @click="form.minIntervalMin = form.minIntervalMin + 30">+</button>
+            </div>
           </div>
         </div>
       </div>
@@ -324,60 +326,51 @@ async function save() {
 <style scoped>
 .panel { padding: 4px 0 24px; }
 
-.sec { margin-bottom: 12px; }
-.sec-title {
-  display: flex; align-items: center; gap: 8px;
-  padding: 0 2px 6px;
-  font-size: var(--fs-caption1); font-weight: 600; color: var(--tx-3);
-}
-.sec-title::before { content: ""; flex: none; width: 3px; height: 12px; border-radius: 2px; background: var(--ac); }
-.sec-title::after { content: ""; flex: 1; height: 1px; background: var(--bd); }
-
-/* 一键预设：三个按钮并一行 */
+.sec { margin-bottom: 16px; }
+/* 一键预设：三个按钮并一行，沿用全站筛选 chip 的选中语义（金边金字） */
 .preset-list { display: flex; flex-direction: row; gap: 8px; }
 .preset-card {
   position: relative;
-  flex: 1 1 0; min-width: 0; min-height: 32px;
+  flex: 1 1 0; min-width: 0; min-height: var(--touch-secondary);
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 2px; padding: 4px 6px;
   border: 1px solid var(--bd); border-radius: var(--r-s);
-  background: var(--bg-2); color: var(--tx-2); text-align: center;
+  background: transparent; color: var(--tx-3); text-align: center;
   cursor: pointer; -webkit-tap-highlight-color: transparent; box-sizing: border-box;
 }
 .preset-card::after { content: ""; position: absolute; inset: -6px; }
-.preset-card:hover { border-color: var(--bd-2); }
+.preset-card:hover { background: var(--bg-3); color: var(--tx-1); }
 .preset-card.on {
-  border-color: var(--ac-line); background: var(--ac-dim); color: var(--tx-1);
-  box-shadow: inset 0 0 0 1px var(--ac-line);
+  border-color: var(--ac-line); background: var(--ac-dim); color: var(--verd);
 }
 .preset-name { font-size: var(--fs-caption1); font-weight: 500; line-height: 1.3; }
-.preset-card.on .preset-name { color: var(--ac); font-weight: 600; }
+.preset-card.on .preset-name { color: var(--verd); font-weight: 600; }
 
 /* 优先级区内的做种门槛 */
-.inline-in-priority { margin-top: 6px; min-height: 48px; padding: 6px 10px; }
-.inline-in-priority .stepper button { width: 36px; height: 36px; }
+.inline-in-priority { margin-top: 6px; min-height: var(--row-h); padding: 6px 10px; }
+.inline-in-priority .stepper button { width: var(--touch-secondary); height: var(--touch-secondary); min-height: var(--touch-secondary); max-height: var(--touch-secondary); }
 .inline-in-priority .step-val { min-width: 34px; font-size: var(--fs-footnote); }
 
 /* 优先级卡片 */
-.rule-cards { display: flex; flex-direction: column; gap: 7px; }
+.rule-cards { display: flex; flex-direction: column; gap: 8px; }
 .rule-card {
-  padding: 7px 9px 8px;
-  border: 1px solid var(--bd); border-radius: var(--r-s);
+  padding: 10px 12px 11px;
+  border: 1px solid var(--bd); border-radius: var(--r-m);
   background: var(--bg-2);
 }
-.rule-card.is-any { background: var(--bg-3); border-style: dashed; }
-.rule-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.rule-card.is-any { background: var(--bg-3); border-style: dashed; border-color: var(--bd-2); }
+.rule-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .rule-order {
-  font-size: var(--fs-caption2, 11px); font-weight: 500;
-  letter-spacing: 0.03em; color: var(--tx-3);
+  font-size: var(--fs-caption2); font-weight: 600;
+  letter-spacing: 0.05em; color: var(--tx-3);
 }
 .rule-card.is-any .rule-order { color: var(--tx-4); }
 .rule-ops { display: flex; gap: 1px; margin-right: -4px; }
 .rule-op {
   position: relative;
-  width: 28px; height: 28px; padding: 0;
+  width: var(--touch-secondary); height: var(--touch-secondary); min-height: var(--touch-secondary); padding: 0;
   border: 1px solid transparent; border-radius: var(--r-s);
-  background: transparent; color: var(--tx-3); font-size: 13px; line-height: 1;
+  background: transparent; color: var(--tx-3); font-size: var(--fs-footnote); line-height: 1;
   cursor: pointer; -webkit-tap-highlight-color: transparent;
 }
 .rule-op::after { content: ""; position: absolute; inset: -6px; }
@@ -385,21 +378,21 @@ async function save() {
 .rule-op:disabled { opacity: 0.3; cursor: default; }
 .rule-op.danger { color: var(--err); opacity: 0.55; }
 .rule-op.danger:hover { opacity: 1; background: var(--err-dim); }
-.token-grid { display: flex; flex-wrap: wrap; gap: 5px; }
+.token-grid { display: flex; flex-wrap: wrap; gap: 6px; }
 .token-chip {
   position: relative;
-  min-height: 30px; padding: 0 9px;
+  min-height: 32px; padding: 0 10px;
   display: inline-flex; align-items: center; gap: 4px;
   border: 1px solid var(--bd); border-radius: var(--r-s);
   background: var(--bg-3); color: var(--tx-2);
-  font-size: var(--fs-caption1); font-weight: 400; cursor: pointer;
+  font-size: var(--fs-caption1); font-weight: 500; cursor: pointer;
   -webkit-tap-highlight-color: transparent; box-sizing: border-box;
 }
 .token-chip::after { content: ""; position: absolute; inset: -6px; }
 .token-chip:hover { border-color: var(--bd-2); color: var(--tx-1); }
 .token-chip.none { gap: 0; }
 .token-chip.none .token-mark { display: none; }
-.token-chip:not(.none) { padding-left: 7px; }
+.token-chip:not(.none) { padding-left: 8px; }
 .token-chip.require {
   border-color: var(--ac-line); background: var(--ac-dim); color: var(--tx-1);
   font-weight: 600;
@@ -413,51 +406,70 @@ async function save() {
   line-height: 1; opacity: 0.75;
 }
 .token-mark svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.token-chip.require .token-mark { color: var(--ac); }
+.token-chip.require .token-mark { color: var(--verd); }
 .token-chip.exclude .token-mark { color: var(--err); opacity: 0.7; }
 .any-text { margin: 0; font-size: var(--fs-caption1); color: var(--tx-3); line-height: 1.45; }
+/* 中性次操作：虚线上边、灰字，不抢金色强调 */
 .add-rule {
   position: relative;
-  width: 100%; min-height: 32px; border: 1px dashed var(--bd-2); border-radius: var(--r-s);
-  background: transparent; color: var(--ac); font-size: var(--fs-caption1); font-weight: 500;
+  width: 100%; min-height: var(--touch-secondary); border: 1px dashed var(--bd-2); border-radius: var(--r-s);
+  background: transparent; color: var(--tx-2); font-size: var(--fs-caption1); font-weight: 500;
   cursor: pointer;
 }
-.add-rule::after { content: ""; position: absolute; inset: -6px; }
-.add-rule:hover { border-color: var(--ac-line); background: var(--ac-dim); }
+.add-rule::after { content: ""; position: absolute; inset: -4px; }
+.add-rule:hover { border-color: var(--verd); color: var(--tx-1); background: var(--bg-2); }
 .rule-hint {
   margin: 8px 2px 0; font-size: var(--fs-caption2);
   color: var(--tx-4); line-height: 1.55;
 }
 .rule-errors {
-  margin: 8px 0 0; padding: 5px 8px 5px 10px;
+  margin: 8px 0 0; padding: 6px 10px;
   list-style: none;
   border-left: 2px solid var(--err-line); border-radius: 0 var(--r-s) var(--r-s) 0;
   background: var(--err-dim);
-  font-size: var(--fs-caption2); line-height: 1.55; color: var(--err);
+  font-size: var(--fs-caption1); line-height: 1.55; color: var(--err);
 }
 
-/* 通用设置卡片 —— 与优先级卡同一套紧凑视觉语言 */
+/* 通用设置卡片 —— 与全站卡片同款：bg-2 + 1px 发丝边 + 10px 圆角 */
 .setting-card {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  min-height: 48px; padding: 7px 9px; margin-bottom: 7px;
-  border: 1px solid var(--bd); border-radius: var(--r-s);
+  min-height: var(--row-h); padding: 10px 14px; margin-bottom: 8px;
+  border: 1px solid var(--bd); border-radius: var(--r-l);
   background: var(--bg-2); box-sizing: border-box;
 }
 .setting-card:last-child { margin-bottom: 0; }
+.setting-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+}
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: var(--row-h);
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--bd);
+  box-sizing: border-box;
+}
+.setting-row:last-child { border-bottom: none; }
 .setting-head { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.setting-label { font-size: var(--fs-body); font-weight: 500; color: var(--tx-1); }
+.setting-label { font-size: var(--fs-subhead); font-weight: 500; color: var(--tx-1); }
 .setting-hint { font-size: var(--fs-caption2); color: var(--tx-4); line-height: 1.4; }
-.chip-row { flex: none; display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
+.chip-row { flex: none; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+/* 与全局 .chip 同一筛选语言 */
 .choice-chip {
   position: relative;
-  min-height: 32px; padding: 0 10px;
+  min-height: 32px; padding: 0 12px;
   border: 1px solid var(--bd); border-radius: var(--r-s);
-  background: var(--bg-3); color: var(--tx-2); font-size: var(--fs-caption1); font-weight: 400;
+  background: transparent; color: var(--tx-3); font-size: var(--fs-footnote); font-weight: 500;
   cursor: pointer; -webkit-tap-highlight-color: transparent; box-sizing: border-box;
 }
 .choice-chip::after { content: ""; position: absolute; inset: -6px; }
-.choice-chip:hover { border-color: var(--bd-2); color: var(--tx-1); }
-.choice-chip.on { border-color: var(--ac-line); background: var(--ac-dim); color: var(--ac); font-weight: 600; }
+.choice-chip:hover { background: var(--bg-3); color: var(--tx-1); }
+.choice-chip.on { border-color: var(--ac-line); background: var(--ac-dim); color: var(--verd); font-weight: 600; }
 .stepper { flex: none; display: flex; align-items: center; gap: 2px; background: var(--bg-3); border-radius: var(--r-s); }
 .stepper button {
   position: relative;
@@ -470,20 +482,22 @@ async function save() {
   left: 50%; top: 50%; width: var(--touch-min); height: var(--touch-min);
   transform: translate(-50%, -50%);
 }
-.stepper button:hover { background: var(--bg-2); color: var(--ac); }
+.stepper button:hover { background: var(--bg-2); color: var(--tx-1); }
 .step-val { min-width: 36px; text-align: center; font-size: var(--fs-body); font-variant-numeric: tabular-nums; font-weight: 600; color: var(--tx-1); }
 
-.actions { padding: 4px 0; }
+.actions { padding: 4px 0; margin-top: 16px; }
 /* 触屏兜底：小按钮视觉保持紧凑，用 ::after 撑开 44px 命中区 */
 @media (pointer: coarse) {
   .preset-card::after, .rule-op::after, .token-chip::after, .add-rule::after,
   .choice-chip::after { min-width: var(--touch-min); min-height: var(--touch-min); }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .preset-card, .token-chip, .choice-chip, .switch-card { transition: background var(--t-fast), border-color var(--t-fast); }
+  .preset-card, .token-chip, .choice-chip, .switch-card { transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease); }
+  .rule-op, .add-rule, .stepper button { transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease); }
 }
 @media (max-width: 560px) {
   .setting-card { align-items: flex-start; }
+  .setting-row { align-items: flex-start; }
   .chip-row { justify-content: flex-start; }
 }
 </style>

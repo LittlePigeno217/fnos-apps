@@ -298,7 +298,7 @@ onUnmounted(() => {
               :disabled="loading"
               @click="onConfirm"
             >
-              <span v-if="loading" class="cd-spin" />
+              <span v-if="loading" class="spinner spinner-sm" />
               {{ loading ? '处理中…' : confirmText }}
             </button>
           </div>
@@ -312,7 +312,7 @@ onUnmounted(() => {
   position: fixed;
   inset: 0;
   /* 高于全屏页和抽屉，确保一定可见 */
-  z-index: calc(var(--z-popup, 400) + 20);
+  z-index: calc(var(--z-popup) + 20);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -418,34 +418,25 @@ onUnmounted(() => {
   color: var(--paper);
 }
 
-.cd-spin {
-  width: 12px;
-  height: 12px;
-  border: 1.6px solid currentColor;
+.cd-ok .spinner {
+  border-color: currentColor;
   border-top-color: transparent;
-  border-radius: 50%;
-  animation: cd-rotate 0.7s linear infinite;
-}
-@keyframes cd-rotate {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 /* 过渡：进出场都走 CSS keyframes，离场 DOM 由 setTimeout 兜底摘掉 */
 @media (prefers-reduced-motion: no-preference) {
   .cd-mask {
-    animation: cd-mask-in 0.16s var(--ease) both;
+    animation: cd-mask-in var(--t-micro) var(--ease) both;
   }
   .cd-mask.is-leaving {
-    animation: cd-mask-out 0.18s var(--ease-in) both;
+    animation: cd-mask-out var(--t-micro) var(--ease-in) both;
     pointer-events: none;
   }
   .cd-box {
-    animation: cd-pop 0.22s var(--ease-ios) both;
+    animation: cd-pop var(--t-fast) var(--ease-ios) both;
   }
   .cd-mask.is-leaving .cd-box {
-    animation: cd-pop-out 0.18s var(--ease-in) both;
+    animation: cd-pop-out var(--t-micro) var(--ease-in) both;
   }
 }
 @keyframes cd-mask-in {

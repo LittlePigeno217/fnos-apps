@@ -594,7 +594,7 @@ function shortPath(p) {
     <template v-else>
       <!-- 运行状态：状态与主操作置顶 -->
       <section class="sec">
-        <div class="sec-title">运行状态</div>
+        <div class="sec-title" data-anchor="scrape-status">运行状态</div>
         <div class="card status-card">
           <div class="status-top">
             <span class="status-left">
@@ -612,7 +612,7 @@ function shortPath(p) {
 
           <div class="btn-row">
             <button
-              class="btn-test"
+              class="btn btn-secondary"
               :disabled="running"
               :aria-busy="running && runMode === 'check'"
               @click="runNow(false)"
@@ -620,7 +620,7 @@ function shortPath(p) {
               {{ running && runMode === 'check' ? '检查中…' : '现在检查' }}
             </button>
             <button
-              class="btn-ghost"
+              class="btn btn-ghost"
               :disabled="running"
               :aria-busy="running && runMode === 'force'"
               @click="runNow(true)"
@@ -641,10 +641,10 @@ function shortPath(p) {
 
       <!-- 刮削设置 -->
       <section class="sec">
-        <div class="sec-title">刮削设置</div>
+        <div class="sec-title" data-anchor="scrape-basic">刮削设置</div>
         <div class="card">
           <label class="switch-row">
-            <input v-model="form.enabled" type="checkbox" />
+            <input v-model="form.enabled" type="checkbox" class="sw" />
             <span class="switch-text">
               <span class="switch-label">启用刮削</span>
               <span class="switch-hint">下载完成后自动补封面和 NFO。</span>
@@ -652,7 +652,7 @@ function shortPath(p) {
           </label>
 
           <label class="switch-row">
-            <input v-model="form.archive" type="checkbox" />
+            <input v-model="form.archive" type="checkbox" class="sw" />
             <span class="switch-text">
               <span class="switch-label">归档到媒体库</span>
               <span class="switch-hint">关掉就只在原目录写封面和 NFO，视频不动。</span>
@@ -682,12 +682,12 @@ function shortPath(p) {
               </label>
             </div>
             <span v-if="!form.archive" class="field-hint">
-              打开上面的「归档到媒体库」才生效。
+              需先打开「归档到媒体库」。
             </span>
           </div>
 
           <label class="switch-row">
-            <input v-model="form.keep_on_fail" type="checkbox" />
+            <input v-model="form.keep_on_fail" type="checkbox" class="sw" />
             <span class="switch-text">
               <span class="switch-label">图片不全就先不归档</span>
               <span class="switch-hint">封面或背景图失败时保留源文件，避免残缺目录。</span>
@@ -698,7 +698,7 @@ function shortPath(p) {
 
       <!-- 任务范围与目录 -->
       <section class="sec">
-        <div class="sec-title">任务范围</div>
+        <div class="sec-title" data-anchor="scrape-scope">任务范围</div>
         <div class="card">
           <div class="field">
             <label class="field-label">刮削范围</label>
@@ -713,7 +713,7 @@ function shortPath(p) {
               </div>
             </div>
             <span class="field-hint">
-              按「下载」页的台账自动处理，原文件留着继续做种。
+              按下载台账自动处理，原文件保留做种。
             </span>
           </div>
 
@@ -721,7 +721,7 @@ function shortPath(p) {
             <label class="field-label">检查间隔（秒）</label>
             <input v-model.number="form.interval" class="inp" type="number" min="10" max="86400" />
             <span class="field-hint">
-              多久查一次已完成的下载任务，默认 60 秒。
+              多久查一次已完成任务，默认 60 秒。
             </span>
           </div>
 
@@ -741,7 +741,7 @@ function shortPath(p) {
               <button type="button" class="dir-browse" @click="browseDownloadDir">浏览</button>
             </div>
             <span class="field-hint">
-              路径里没认出番号时，从下载目录往下找最多 3 层文件夹名。
+              认不出番号时，往下找最多 3 层文件夹名。
             </span>
           </div>
         </div>
@@ -763,7 +763,7 @@ function shortPath(p) {
               <button type="button" class="dir-browse" @click="browseArchiveDir">浏览</button>
             </div>
             <span class="field-hint">
-              按「命名方案」建子目录，目录要挂载进容器。
+              按命名方案建子目录，需挂载进容器。
             </span>
           </div>
 
@@ -783,7 +783,7 @@ function shortPath(p) {
               <button type="button" class="dir-browse" @click="browseSidecarDir">浏览</button>
             </div>
             <span class="field-hint">
-              只放海报、背景、NFO 和演员头像，<b>不放视频</b>。给 STRM 用，留空关闭。
+              只放图片、NFO 和演员头像，<b>不放视频</b>；给 STRM 用，留空关闭。
             </span>
           </div>
 
@@ -799,7 +799,7 @@ function shortPath(p) {
               spellcheck="false"
             />
             <span class="field-hint">
-              留空时 NFO 写相对路径 actors/演员名.jpg；填了则写 http(s) 地址，由本应用 /api/actor-img 读取头像。
+              留空写 actors/演员名.jpg；填了写 http(s) 地址。
             </span>
           </div>
         </div>
@@ -807,7 +807,7 @@ function shortPath(p) {
 
       <!-- 命名方案 -->
       <section class="sec">
-        <div class="sec-title">命名方案</div>
+        <div class="sec-title" data-anchor="scrape-naming">命名方案</div>
         <div class="card">
           <div class="field">
             <label class="field-label">命名模板</label>
@@ -834,12 +834,12 @@ function shortPath(p) {
               <button type="button" class="token-chip" @click="insertTemplateToken('/')">/ 分目录</button>
             </div>
             <span class="field-hint">
-              用 / 分文件夹，例如 {actor}/{code} {title} → 「演员名/番号 片名」；番号总在最前、不翻译，太长从末尾截断。
+              用 / 分文件夹；番号总在最前且不翻译，太长从末尾截断。
             </span>
           </div>
 
           <label class="switch-row">
-            <input v-model="form.folder_title_zh" type="checkbox" />
+            <input v-model="form.folder_title_zh" type="checkbox" class="sw" />
             <span class="switch-text">
               <span class="switch-label">用中文片名</span>
               <span class="switch-hint">有中文片名就用中文，没有就用原名。</span>
@@ -883,7 +883,7 @@ function shortPath(p) {
               </div>
             </div>
             <span class="field-hint">
-              按当前设置实时预览，实际刮削以真实资料为准。
+              实时预览，实际以刮削资料为准。
             </span>
           </div>
         </div>
@@ -891,10 +891,10 @@ function shortPath(p) {
 
       <!-- 标题翻译联动 -->
       <section class="sec">
-        <div class="sec-title">标题翻译</div>
+        <div class="sec-title" data-anchor="scrape-translate">标题翻译</div>
         <div class="card">
           <label class="switch-row">
-            <input v-model="form.translate" type="checkbox" />
+            <input v-model="form.translate" type="checkbox" class="sw" />
             <span class="switch-text">
               <span class="switch-label">翻译标题和简介</span>
               <span class="switch-hint">
@@ -924,7 +924,7 @@ function shortPath(p) {
 
       <!-- 资料来源与代理 -->
       <section class="sec">
-        <div class="sec-title">资料来源</div>
+        <div class="sec-title" data-anchor="scrape-sources">资料来源</div>
         <div class="card">
           <div class="source-grid">
             <label
@@ -935,6 +935,7 @@ function shortPath(p) {
             >
               <input
                 type="checkbox"
+                class="sw"
                 :checked="form.sources.includes(s.k)"
                 @change="toggleSource(s.k)"
               />
@@ -945,7 +946,7 @@ function shortPath(p) {
             </label>
           </div>
           <div class="card-note">
-            勾选后用第一个成功的源。JavDB / FC2 需要过盾服务，没配就跳过。
+            按顺序用第一个成功的源；JavDB / FC2 需过盾服务。
           </div>
 
           <div class="card-head">代理与过盾</div>
@@ -962,12 +963,12 @@ function shortPath(p) {
               spellcheck="false"
             />
             <span class="field-hint">
-              填了只给刮削用；留空就用「代理设置」里的全局代理。
+              只给刮削用；留空用全局代理。
             </span>
           </div>
 
           <label class="switch-row">
-            <input v-model="form.fs_use_proxy" type="checkbox" />
+            <input v-model="form.fs_use_proxy" type="checkbox" class="sw" />
             <span class="switch-text">
               <span class="switch-label">过盾服务也走代理</span>
               <span class="switch-hint">过盾请求复用上面的代理；关掉则直连。</span>
@@ -1003,7 +1004,7 @@ function shortPath(p) {
           </div>
 
           <label class="switch-row">
-            <input v-model="form.missav_enabled" type="checkbox" />
+            <input v-model="form.missav_enabled" type="checkbox" class="sw" />
             <span class="switch-text">
               <span class="switch-label">启用 MissAV 备用源</span>
               <span class="switch-hint">FC2 主源失败时换 MissAV 再试一次。</span>
@@ -1025,9 +1026,9 @@ function shortPath(p) {
 
           <div class="tr-link">
             <div class="tr-link-head">
-              <span class="tr-link-text">全局代理在「代理设置」里统一改。</span>
+              <span class="tr-link-text">全局代理在「数据源」的代理设置里统一改。</span>
             </div>
-            <button type="button" class="link-btn" @click="emit('open-panel', 'proxy')">
+            <button type="button" class="link-btn" @click="emit('open-panel', 'sites')">
               去设置全局代理
             </button>
           </div>
@@ -1036,7 +1037,7 @@ function shortPath(p) {
 
       <!-- 测试 -->
       <section class="sec">
-        <div class="sec-title">试一个番号</div>
+        <div class="sec-title" data-anchor="scrape-test">试一个番号</div>
         <div class="card">
           <div class="field">
             <label class="field-label">番号</label>
@@ -1051,11 +1052,11 @@ function shortPath(p) {
                 spellcheck="false"
                 @keyup.enter="testScrape"
               />
-              <button class="btn-test-sm" :disabled="testing || !testNum.trim()" @click="testScrape">
+              <button class="btn btn-secondary btn-sm test-go" :disabled="testing || !testNum.trim()" @click="testScrape">
                 {{ testing ? '查询中' : '查一下' }}
               </button>
             </div>
-            <span class="field-hint">只取资料不写文件，用来确认数据源和代理能不能用。</span>
+            <span class="field-hint">只查资料不写文件，用来验证数据源与代理。</span>
           </div>
 
           <div v-if="testResult" class="test-result" :class="testResult.ok ? 'is-ok' : 'is-err'">
@@ -1086,7 +1087,7 @@ function shortPath(p) {
       </section>
 
       <!-- 处理记录 -->
-      <section v-if="recent.length" class="sec">
+      <section v-if="recent.length" class="sec" data-anchor="scrape-recent">
         <div class="sec-title">最近处理（{{ recent.length }} 条）</div>
         <div class="card">
           <div v-for="r in recent" :key="r.path" class="rec-row">
@@ -1148,8 +1149,8 @@ function shortPath(p) {
 .panel {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 2px 0 20px;
+  gap: 16px;
+  padding: 4px 0 24px;
 }
 
 .sec {
@@ -1157,30 +1158,6 @@ function shortPath(p) {
   flex-direction: column;
   gap: 8px;
 }
-.sec-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 2px;
-  font-size: var(--fs-caption1);
-  font-weight: 600;
-  color: var(--tx-3);
-}
-.sec-title::before {
-  content: "";
-  flex: none;
-  width: 3px;
-  height: 12px;
-  border-radius: 2px;
-  background: var(--ac);
-}
-.sec-title::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--bd);
-}
-
 .card {
   background: var(--bg-2);
   border: 1px solid var(--bd);
@@ -1197,30 +1174,29 @@ function shortPath(p) {
   border-top: 1px solid var(--bd);
 }
 
+/* 开关行：文字在左、全局 .sw 开关在右（row-reverse 让 DOM 里的 input 落在右侧） */
 .switch-row {
   display: flex;
+  flex-direction: row-reverse;
+  justify-content: space-between;
   align-items: center;
-  gap: 10px;
-  min-height: var(--touch-min, 44px);
-  padding: 9px 12px;
+  gap: 12px;
+  min-height: var(--row-h);
+  padding: 10px 14px;
   box-sizing: border-box;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-.switch-row input {
-  width: 20px;
-  height: 20px;
-  accent-color: var(--ac);
-  flex: none;
-}
 .switch-text {
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
 }
 .switch-label {
-  font-size: var(--fs-callout);
+  font-size: var(--fs-subhead);
+  font-weight: 500;
   color: var(--tx-1);
   line-height: 1.35;
 }
@@ -1234,20 +1210,21 @@ function shortPath(p) {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 10px 12px;
+  padding: 12px 14px;
 }
 .field-label {
-  font-size: var(--fs-caption1);
-  font-weight: 600;
-  color: var(--tx-3);
+  font-size: var(--fs-footnote);
+  font-weight: 500;
+  color: var(--tx-2);
 }
+/* 对齐全局 .input：44px、6px 圆角、发丝边、聚焦金边 + 提亮底 */
 .inp {
   width: 100%;
-  min-height: var(--touch-min, 44px);
-  padding: 0 12px;
+  min-height: var(--touch-min);
+  padding: 0 13px;
   border-radius: var(--r-m);
   border: 1px solid var(--bd);
-  background: var(--bg-1);
+  background: var(--bg-2);
   color: var(--tx-1);
   font-size: var(--fs-subhead);
   box-sizing: border-box;
@@ -1255,7 +1232,8 @@ function shortPath(p) {
 }
 .inp:focus {
   outline: none;
-  border-color: var(--ac);
+  border-color: var(--verd);
+  background: var(--bg-3);
 }
 .field-hint {
   font-size: var(--fs-caption2);
@@ -1267,8 +1245,8 @@ function shortPath(p) {
 .status-card {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
+  gap: 12px;
+  padding: 14px;
 }
 .status-top {
   display: flex;
@@ -1304,6 +1282,7 @@ function shortPath(p) {
 }
 .dot.is-off {
   background: var(--tx-4);
+  box-shadow: 0 0 0 3px var(--bg-3);
 }
 .stat-row {
   display: flex;
@@ -1311,10 +1290,11 @@ function shortPath(p) {
   gap: 6px;
 }
 .stat-chip {
-  padding: 2px 8px;
-  border-radius: var(--r-full);
+  padding: 1px 7px;
+  border-radius: var(--r-s);
   background: var(--bg-3);
   font-size: var(--fs-caption2);
+  font-weight: 600;
   color: var(--tx-3);
   line-height: 1.5;
 }
@@ -1323,7 +1303,7 @@ function shortPath(p) {
   color: var(--err);
 }
 .stat-chip.is-warn {
-  background: var(--warn-dim);
+  background: var(--lamp-dim);
   color: var(--lamp);
 }
 .stat-chip.is-dim {
@@ -1334,30 +1314,12 @@ function shortPath(p) {
   display: flex;
   gap: 8px;
 }
-.btn-test,
-.btn-ghost {
+.btn-row .btn {
   flex: 1;
-  min-height: var(--touch-min, 44px);
-  border-radius: var(--r-m);
-  font-size: var(--fs-subhead);
-  font-weight: 600;
-}
-.btn-test {
-  background: var(--bg-3);
-  color: var(--ac);
-}
-.btn-ghost {
-  background: transparent;
-  border: 1px solid var(--bd);
-  color: var(--tx-2);
-}
-.btn-test:disabled,
-.btn-ghost:disabled {
-  opacity: 0.4;
 }
 .run-result {
-  padding: 9px 10px;
-  border-radius: var(--r-m);
+  padding: 10px 12px;
+  border-radius: var(--r-s);
   font-size: var(--fs-caption1);
   line-height: 1.5;
   word-break: break-word;
@@ -1370,7 +1332,7 @@ function shortPath(p) {
 .run-result.is-err {
   background: var(--err-dim);
   border-left: 2px solid var(--err);
-  color: var(--tx-1);
+  color: var(--tx-2);
 }
 
 /* 归档方式 */
@@ -1383,7 +1345,7 @@ function shortPath(p) {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: var(--touch-min, 44px);
+  min-height: var(--touch-min);
   padding: 6px 0;
   box-sizing: border-box;
   cursor: pointer;
@@ -1391,7 +1353,7 @@ function shortPath(p) {
 .radio-row input {
   width: 18px;
   height: 18px;
-  accent-color: var(--ac);
+  accent-color: var(--verd);
   flex: none;
 }
 .radio-text {
@@ -1427,8 +1389,9 @@ function shortPath(p) {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 9px 10px;
-  background: var(--bg-3);
+  padding: 10px 12px;
+  background: var(--bg-1);
+  border: 1px solid var(--bd);
   border-radius: var(--r-m);
 }
 .scope-row {
@@ -1456,49 +1419,48 @@ function shortPath(p) {
 
 .dir-browse {
   background: var(--bg-3);
-  color: var(--tx-1);
 }
 
-/* 分段按钮 */
+/* 分段按钮：与全局 .chip 同一套 32px / r-s / 选中 ac-dim+ac-line+verd */
 .seg {
   display: flex;
   gap: 8px;
 }
 .seg-btn {
   flex: 1;
-  min-height: 40px;
-  border-radius: var(--r-m);
+  min-height: var(--touch-secondary);
+  padding: 0 12px;
+  border-radius: var(--r-s);
   border: 1px solid var(--bd);
-  background: var(--bg-1);
-  color: var(--tx-2);
+  background: transparent;
+  color: var(--tx-3);
   font-size: var(--fs-footnote);
+  font-weight: 500;
   transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
-    border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+    border-color var(--t-fast) var(--ease);
 }
 .seg-btn.is-on {
   border-color: var(--ac-line);
-  color: var(--ac);
+  color: var(--verd);
   background: var(--ac-dim);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .seg-btn:active {
-    transform: scale(0.97);
-  }
+  font-weight: 600;
 }
 
 /* 资料来源：响应式网格，选中项淡强调 */
 .source-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 6px;
-  padding: 10px 12px;
+  gap: 8px;
+  padding: 12px 14px;
 }
 .source-row {
   display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  min-height: var(--touch-min, 44px);
-  padding: 8px 10px;
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--row-h);
+  padding: 9px 12px;
   border: 1px solid var(--bd);
   border-radius: var(--r-m);
   background: var(--bg-1);
@@ -1506,13 +1468,6 @@ function shortPath(p) {
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
-}
-.source-row input {
-  width: 18px;
-  height: 18px;
-  margin: 1px 0 0;
-  accent-color: var(--ac);
-  flex: none;
 }
 .source-row .switch-label {
   font-size: var(--fs-footnote);
@@ -1523,15 +1478,15 @@ function shortPath(p) {
   background: var(--ac-dim);
 }
 .card-note {
-  padding: 0 12px 10px;
-  font-size: var(--fs-caption2);
+  padding: 0 14px 12px;
+  font-size: var(--fs-caption1);
   color: var(--tx-4);
   line-height: 1.45;
 }
 .card-head {
-  padding: 12px 12px 2px;
+  padding: 12px 14px 2px;
   border-top: 1px solid var(--bd);
-  font-size: var(--fs-caption1);
+  font-size: var(--fs-footnote);
   font-weight: 600;
   color: var(--tx-3);
 }
@@ -1543,8 +1498,8 @@ function shortPath(p) {
   gap: 6px;
 }
 .token-chip {
-  min-height: 32px;
-  padding: 0 9px;
+  min-height: var(--touch-secondary);
+  padding: 0 10px;
   display: inline-flex;
   align-items: center;
   border: 1px solid var(--bd);
@@ -1552,11 +1507,22 @@ function shortPath(p) {
   background: var(--bg-3);
   color: var(--tx-2);
   font-size: var(--fs-caption1);
+  font-weight: 500;
   font-family: inherit;
   line-height: 1.4;
   cursor: pointer;
   box-sizing: border-box;
+  position: relative;
   -webkit-tap-highlight-color: transparent;
+  transition: border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+    opacity var(--t-fast) var(--ease);
+}
+@media (pointer: coarse) {
+  .token-chip::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+  }
 }
 .token-chip:hover {
   border-color: var(--bd-2);
@@ -1572,7 +1538,7 @@ function shortPath(p) {
   gap: 8px;
 }
 .pv-item {
-  padding: 9px 10px;
+  padding: 10px 12px;
   border-radius: var(--r-m);
   background: var(--bg-1);
   border: 1px solid var(--bd);
@@ -1609,7 +1575,7 @@ function shortPath(p) {
 }
 .pv-seg {
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: var(--r-s);
   background: var(--bg-3);
   border: 1px solid var(--bd);
 }
@@ -1628,9 +1594,9 @@ function shortPath(p) {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 10px;
-  margin: 10px 12px 12px;
-  padding: 10px 11px;
-  border-radius: var(--r-m);
+  margin: 0 14px 14px;
+  padding: 10px 12px;
+  border-radius: var(--r-s);
   background: var(--bg-1);
   border: 1px solid var(--bd);
   font-size: var(--fs-footnote);
@@ -1645,7 +1611,7 @@ function shortPath(p) {
 .tr-link-head {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   flex: 1 1 auto;
   min-width: 0;
 }
@@ -1653,19 +1619,30 @@ function shortPath(p) {
   color: var(--tx-1);
   word-break: break-word;
 }
+/* 跳转次级按钮：中性灰底纸白字（同全局 .btn-sm 语义），命中区在触屏下用伪元素补足 */
 .link-btn {
   flex: none;
-  min-height: 34px;
+  position: relative;
+  min-height: var(--touch-secondary);
   margin-left: auto;
-  padding: 0 10px;
+  padding: 0 12px;
   display: inline-flex;
   align-items: center;
-  border-radius: var(--r-m);
+  border: 0;
+  border-radius: var(--r-s);
   background: var(--bg-3);
-  color: var(--ac);
+  color: var(--tx-1);
   font-size: var(--fs-footnote);
   font-weight: 600;
   box-sizing: border-box;
+  cursor: pointer;
+}
+@media (pointer: coarse) {
+  .link-btn::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+  }
 }
 
 /* 试一个番号 */
@@ -1677,25 +1654,14 @@ function shortPath(p) {
   flex: 1;
   min-width: 0;
 }
-.btn-test-sm {
+.test-go {
   flex: none;
   min-width: 70px;
-  min-height: var(--touch-min, 44px);
-  padding: 0 12px;
-  border-radius: var(--r-m);
-  background: var(--bg-3);
-  color: var(--ac);
-  font-size: var(--fs-footnote);
-  font-weight: 600;
-  box-sizing: border-box;
-}
-.btn-test-sm:disabled {
-  opacity: 0.4;
 }
 .test-result {
-  margin: 0 12px 12px;
-  padding: 10px 11px;
-  border-radius: var(--r-m);
+  margin: 0 14px 14px;
+  padding: 10px 12px;
+  border-radius: var(--r-s);
   font-size: var(--fs-footnote);
   line-height: 1.55;
   word-break: break-word;
@@ -1708,7 +1674,7 @@ function shortPath(p) {
 .test-result.is-err {
   background: var(--err-dim);
   border-left: 2px solid var(--err);
-  color: var(--err);
+  color: var(--tx-2);
 }
 .tr-head {
   font-weight: 600;
@@ -1726,7 +1692,7 @@ function shortPath(p) {
 
 /* 最近处理 */
 .rec-row {
-  padding: 10px 12px;
+  padding: 12px 14px;
 }
 .rec-main {
   display: flex;
@@ -1738,18 +1704,20 @@ function shortPath(p) {
   font-weight: 600;
   color: var(--tx-1);
 }
+/* 状态角标与全局 .badge 同构：r-s、11px、600，语义色淡底 */
 .rec-badge {
   font-size: var(--fs-caption2);
+  font-weight: 600;
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: var(--r-s);
 }
 .rec-badge.is-ok {
-  background: var(--bg-3);
+  background: var(--ok-dim);
   color: var(--ok);
 }
 /* 未归档：已取到资料但图片不全/未完成归档，用警示色区别于成功与失败 */
 .rec-badge.is-warn {
-  background: var(--bg-3);
+  background: var(--lamp-dim);
   color: var(--lamp);
 }
 /* 无番号：不是故障，用灰色弱化，别和真失败混在一起 */
@@ -1773,14 +1741,28 @@ function shortPath(p) {
   color: var(--err);
 }
 .rec-forget {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  margin-top: 4px;
+  min-height: var(--touch-secondary);
+  margin-top: 2px;
   padding: 0;
-  font-size: var(--fs-caption2);
-  color: var(--ac);
+  font-size: var(--fs-caption1);
+  font-weight: 500;
+  color: var(--tx-3);
   background: transparent;
   box-sizing: border-box;
+  cursor: pointer;
+}
+.rec-forget:hover {
+  color: var(--tx-1);
+}
+@media (pointer: coarse) {
+  .rec-forget::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+  }
 }
 
 .save-bar {
@@ -1795,10 +1777,9 @@ function shortPath(p) {
 
 /* 触屏下小控件放大到触控标准；桌面保持紧凑。 */
 @media (pointer: coarse) {
-  .seg-btn, .btn-test, .btn-ghost, .btn-test-sm, .rec-forget,
+  .seg-btn, .rec-forget,
   .dir-browse, .link-btn, .token-chip, .radio-row, .source-row {
     min-height: var(--touch-min);
     box-sizing: border-box;
   }
-}
-</style>
+}</style>

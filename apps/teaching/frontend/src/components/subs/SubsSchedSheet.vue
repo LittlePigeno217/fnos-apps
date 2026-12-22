@@ -36,9 +36,11 @@ const lastCheck = computed(() => {
   const checked = Number(r.checked || 0)
   const hit = Number(r.hit || 0)
   const fresh = Number(r.new || 0)
+  const skipped = Number(r.skipped || 0)
   const errors = Number(r.errors || 0)
   let text = `上次检查：检查 ${checked} 个，${hit} 个有结果`
   if (fresh) text += `，${fresh} 个有新资源`
+  if (skipped) text += `，跳过 ${skipped} 个已处理订阅`
   if (errors) text += `，${errors} 个失败`
   return { text, warn: errors > 0 }
 })
@@ -92,7 +94,7 @@ function pickPerRound(v) {
       </div>
 
       <section class="ss-sec">
-        <h3 class="ss-sec-title">隔多久检查一次</h3>
+        <h3 class="sec-title ss-sec-title">隔多久检查一次</h3>
         <div class="ss-chips">
           <button
             v-for="o in INTERVALS"
@@ -109,7 +111,7 @@ function pickPerRound(v) {
       </section>
 
       <section class="ss-sec">
-        <h3 class="ss-sec-title">每轮最多检查</h3>
+        <h3 class="sec-title ss-sec-title">每轮最多检查</h3>
         <div class="ss-chips">
           <button
             v-for="o in PER_ROUND"
@@ -150,9 +152,8 @@ function pickPerRound(v) {
         <span v-if="checking" class="spinner spinner-sm" />
         {{ checking ? '检查中…' : '现在检查一轮' }}
       </button>
-      <p class="ss-hint ss-checkall-hint">只检查开了定时的订阅，每轮最多 {{ perRound }} 个。</p>
+      <p class="ss-hint ss-checkall-hint">只检查开了定时的订阅，每轮最多 {{ perRound }} 个；已下载、已入库或正在下载的会自动跳过。</p>
 
-      <button class="btn btn-ghost btn-block" type="button" @click="close">关闭</button>
     </div>
   </Sheet>
 </template>
@@ -209,9 +210,6 @@ function pickPerRound(v) {
 }
 .ss-sec-title {
   margin: 0;
-  font-size: var(--fs-footnote);
-  font-weight: 600;
-  color: var(--tx-2);
 }
 .ss-chips {
   display: flex;

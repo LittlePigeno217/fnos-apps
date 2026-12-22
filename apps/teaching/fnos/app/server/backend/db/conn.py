@@ -5,6 +5,7 @@ SQLite 数据库层。
 使用 WAL 模式，支持并发读写。
 """
 
+import logging
 import os
 import sqlite3
 import threading
@@ -13,6 +14,8 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
 from ..core.rule_defaults import DEFAULT_RULE, normalize_rule
+
+logger = logging.getLogger(__name__)
 
 
 def now_iso() -> str:
@@ -490,6 +493,8 @@ class Database:
                 "last_try_at": "TEXT DEFAULT ''",
                 "next_try_at": "TEXT DEFAULT ''",
                 "need_magnet": "INTEGER DEFAULT 0",
+                # 订阅自动选种归属：source='sub' 入队时写订阅 id，空串=手动/其它来源
+                "sub_id": "TEXT DEFAULT ''",
             },
             "sites": {
                 "url": "TEXT NOT NULL DEFAULT ''",
@@ -977,6 +982,7 @@ class Database:
                     failed += 1
             return {"affected": affected, "failed": failed}
 
+        deleted_ids: List[str] = []
         for sid in id_list:
             try:
                 with self.conn() as c:
@@ -984,11 +990,33 @@ class Database:
                     n = cur.rowcount
                 if n:
                     affected += 1
+                    deleted_ids.append(sid)
                 else:
                     failed += 1
             except Exception:
                 failed += 1
+        if deleted_ids:
+            self._drop_sub_auto_queued(deleted_ids)
         return {"affected": affected, "failed": failed}
+
+    def _drop_sub_auto_queued(self, sids: List[str]) -> None:
+        """删除订阅后清掉自动入队去重记录（kv: sub_auto_queued[sid]）。"""
+        ids = {str(x) for x in (sids or []) if str(x or "").strip()}
+        if not ids:
+            return
+        try:
+            data = self.kv_get("sub_auto_queued") or {}
+            if not isinstance(data, dict):
+                return
+            changed = False
+            for sid in ids:
+                if sid in data:
+                    data.pop(sid, None)
+                    changed = True
+            if changed:
+                self.kv_set("sub_auto_queued", data)
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # 订阅分类清单（kv: sub_categories = 有序分类名 JSON 数组）
@@ -1096,6 +1124,7 @@ class Database:
         """删除订阅。按 id 删，不按 keyword（避免误删同名）。"""
         try:
             self.execute("DELETE FROM sub WHERE id = ?", (str(sub_id),))
+            self._drop_sub_auto_queued([str(sub_id)])
             return True
         except Exception:
             return False
@@ -1154,6 +1183,7 @@ class Database:
             return []
 
         removed: List[str] = []
+        removed_ids: List[str] = []
         try:
             rows = self.query("SELECT id, keyword FROM sub")
         except Exception:
@@ -1166,12 +1196,16 @@ class Database:
                 continue
 
             if same(k, target):
+                sid = str(r.get("id"))
                 try:
-                    self.execute("DELETE FROM sub WHERE id = ?", (str(r.get("id")),))
+                    self.execute("DELETE FROM sub WHERE id = ?", (sid,))
                     removed.append(kw)
+                    removed_ids.append(sid)
                 except Exception:
                     pass
 
+        if removed_ids:
+            self._drop_sub_auto_queued(removed_ids)
         return removed
 
     def completed_numbers(self) -> List[str]:
@@ -1196,6 +1230,21 @@ class Database:
         except Exception:
             return False
 
+    def mark_sub_read(self, sub_id: str) -> bool:
+        """新命中已读：只把 new_count 清零，不推进检查计数/快照/时间。
+
+        只影响展示，不改 payload/ids，下一轮检查仍按差集正常算新命中。
+        订阅不存在返回 False。
+        """
+        sid = str(sub_id or "").strip()
+        if not sid:
+            return False
+        exist = self.query_one("SELECT id FROM sub WHERE id = ?", (sid,))
+        if not exist:
+            return False
+        self.execute("UPDATE sub SET new_count = 0 WHERE id = ?", (sid,))
+        return True
+
     def touch_sub(
         self,
         sub_id: str,
@@ -1203,6 +1252,7 @@ class Database:
         new_count: int = 0,
         items: Optional[List[Dict[str, Any]]] = None,
         ids: Optional[List[str]] = None,
+        meta: Optional[Dict[str, Any]] = None,
     ) -> None:
         """
         记录一次检查结果 + 快照。
@@ -1210,12 +1260,16 @@ class Database:
         2026-12-14 卡片化：
           - new_count 独立成列（原来塞 note="新资源 3 条"，字符串解析太脆）
           - items 存命中影片快照，供订阅页画卡片（没有番号/封面画不出来）
-          - payload_json 存 {ids, items}；ids 用于下轮算差集
+          - payload_json 存 {ids, items, meta}；ids 用于下轮算差集，
+            meta 存 first_check_done / last_attempt / last_error / fail_count /
+            next_attempt_at（失败退避与首轮语义，避免加列迁移）
 
         :param hits: 本次命中总数
         :param new_count: 本次新增数（首次检查传 0）
         :param items: 影片快照（最多 50 条）
-        :param ids: 本次命中的 torrent_id 列表
+        :param ids: 本次命中的种子标识列表（site_id:torrent_id）
+        :param meta: 合并进 payload_json.meta 的元数据
+        :raises RuntimeError: 写库失败（调用方据此计入 errors，不误报成功）
         """
         import json
 
@@ -1232,11 +1286,41 @@ class Database:
                 _now(), int(hits), int(hits), int(new_count), _now()
             ]
 
-            if ids is not None or items is not None:
-                payload = {
-                    "ids": [str(x) for x in (ids or [])],
-                    "items": items or [],
-                }
+            if ids is not None or items is not None or meta is not None:
+                payload: Dict[str, Any] = {"ids": [], "items": []}
+                with self.conn() as c:
+                    row = c.execute(
+                        "SELECT payload_json FROM sub WHERE id = ?", (str(sub_id),)
+                    ).fetchone()
+                raw = (row["payload_json"] if row else "") or ""
+                if raw:
+                    try:
+                        val = json.loads(raw)
+                    except Exception:
+                        val = {}
+                    if isinstance(val, list):
+                        payload["ids"] = [str(x) for x in val if str(x).strip()]
+                    elif isinstance(val, dict):
+                        old_ids = val.get("ids")
+                        if isinstance(old_ids, list):
+                            payload["ids"] = [str(x) for x in old_ids if str(x).strip()]
+                        old_items = val.get("items")
+                        if isinstance(old_items, list):
+                            payload["items"] = [
+                                x for x in old_items if isinstance(x, dict)
+                            ]
+                        old_meta = val.get("meta")
+                        if isinstance(old_meta, dict):
+                            payload["meta"] = dict(old_meta)
+                if ids is not None:
+                    payload["ids"] = [str(x) for x in ids]
+                if items is not None:
+                    payload["items"] = items or []
+                if meta is not None:
+                    merged = payload.get("meta")
+                    merged = dict(merged) if isinstance(merged, dict) else {}
+                    merged.update(meta)
+                    payload["meta"] = merged
                 updates.append("payload_json = ?")
                 params.append(json.dumps(payload, ensure_ascii=False))
 
@@ -1245,22 +1329,73 @@ class Database:
                 "UPDATE sub SET " + ", ".join(updates) + " WHERE id = ?",
                 tuple(params),
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("[订阅] touch_sub 写库失败 %s：%s", sub_id, exc)
+            raise RuntimeError(f"touch_sub 写入失败：{exc}") from exc
+
+    def update_sub_meta(self, sub_id: str, updates: Optional[Dict[str, Any]]) -> bool:
+        """合并更新 payload_json.meta（保留 ids/items），不推进 check_count。
+
+        用于记录失败检查的 last_attempt / last_error / fail_count /
+        next_attempt_at；订阅不存在返回 False。
+        """
+        import json
+
+        sid = str(sub_id or "").strip()
+        if not sid or not isinstance(updates, dict) or not updates:
+            return False
+        with self.conn() as c:
+            row = c.execute(
+                "SELECT payload_json FROM sub WHERE id = ?", (sid,)
+            ).fetchone()
+            if not row:
+                return False
+            raw = (row["payload_json"] if row else "") or ""
+            payload: Dict[str, Any] = {"ids": [], "items": []}
+            if raw:
+                try:
+                    val = json.loads(raw)
+                except Exception:
+                    val = {}
+                if isinstance(val, list):
+                    payload["ids"] = [str(x) for x in val if str(x).strip()]
+                elif isinstance(val, dict):
+                    old_ids = val.get("ids")
+                    if isinstance(old_ids, list):
+                        payload["ids"] = [
+                            str(x) for x in old_ids if str(x).strip()
+                        ]
+                    old_items = val.get("items")
+                    if isinstance(old_items, list):
+                        payload["items"] = [
+                            x for x in old_items if isinstance(x, dict)
+                        ]
+                    old_meta = val.get("meta")
+                    if isinstance(old_meta, dict):
+                        payload["meta"] = dict(old_meta)
+            meta = payload.get("meta")
+            meta = dict(meta) if isinstance(meta, dict) else {}
+            meta.update(updates)
+            payload["meta"] = meta
+            c.execute(
+                "UPDATE sub SET payload_json = ? WHERE id = ?",
+                (json.dumps(payload, ensure_ascii=False), sid),
+            )
+        return True
 
     def get_sub_payload(self, row: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         """
         解析 payload_json，兼容两种历史格式。
 
         旧：["467487", "466691"]            （纯 ID 数组）
-        新：{"ids": [...], "items": [...]}
+        新：{"ids": [...], "items": [...], "meta": {...}}
 
-        返回统一结构 {"ids": [...], "items": [...]}，脏数据落空结构。
+        返回统一结构 {"ids": [...], "items": [...], "meta": {...}}，脏数据落空结构。
         """
         import json
 
         raw = (row or {}).get("payload_json") or ""
-        out: Dict[str, Any] = {"ids": [], "items": []}
+        out: Dict[str, Any] = {"ids": [], "items": [], "meta": {}}
         if not raw:
             return out
         try:
@@ -1277,6 +1412,9 @@ class Database:
             items = val.get("items")
             if isinstance(items, list):
                 out["items"] = [x for x in items if isinstance(x, dict)]
+            meta = val.get("meta")
+            if isinstance(meta, dict):
+                out["meta"] = meta
         return out
 
     def list_auto_subs(self) -> List[Dict[str, Any]]:

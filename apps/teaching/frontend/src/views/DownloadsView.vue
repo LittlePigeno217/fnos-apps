@@ -7,17 +7,30 @@
  */
 import { ref, computed, nextTick, onMounted, onUnmounted, onActivated, onDeactivated, watch } from 'vue'
 import { api } from '../api'
-import { ensurePosterTitles } from '../composables/posterTitle'
+import { syncPosterTitleScope } from '../composables/posterTitle'
 import { posterBadgeItems, posterPromo } from '../composables/posterBadges'
 import { toast } from '../store'
 import { openFolder } from '../settings/useDirPicker'
+import {
+  normalizeState,
+  ACTIVE_STATES,
+  pct,
+  fmtSize,
+  fmtSpeed,
+  fmtSpeedShort,
+  canPauseTask,
+  canResumeTask,
+} from '../dlState'
 import {
   getDetail,
   prefetchDetail as prefetchDetailRequest,
   prefetchDetailQuick,
 } from '../composables/detailCache'
+import { syncStuckOnActivate, resolveStuckState } from '../composables/stickyStuck'
+import FilterBar from '../components/FilterBar.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import PosterCard from '../components/PosterCard.vue'
+import DownloadsManageSheet from '../components/downloads/DownloadsManageSheet.vue'
 
 const emit = defineEmits(['open'])
 
@@ -30,6 +43,7 @@ const busy = ref('')
 const confirmOpen = ref(false)
 const confirmItem = ref(null)
 const confirmDeleteFiles = ref(false)
+const showManage = ref(false)
 
 const TABS = [
   { k: 'all', label: '全部' },
@@ -38,22 +52,6 @@ const TABS = [
   { k: 'failed', label: '失败' },
   { k: 'deleted', label: '已删除' },
 ]
-
-/**
- * 统一状态归一（filtered / counts / stateLabel / stateClass / 按钮判断共用）：
- * - finished 标记或 completed 状态 → 'completed'
- * - error → 'failed'（以前 error 不会进「失败」Tab，计数也漏掉）
- */
-function normalizeState(x) {
-  const s = String(x?.state || '')
-  if (s === 'deleted') return 'deleted'
-  if (x?.finished || s === 'completed' || s === 'finished') return 'completed'
-  if (s === 'error') return 'failed'
-  return s
-}
-
-/** 进行中状态集合（下载中 / 排队 / 推送中 / 暂停，同归「下载中」Tab） */
-const ACTIVE_STATES = ['downloading', 'queued', 'pushing', 'paused']
 
 const filtered = computed(() => {
   // 「全部」页过滤掉 deleted：删了但卡片还在，用户会以为没删掉
@@ -67,7 +65,7 @@ const filtered = computed(() => {
   return list.filter((x) => normalizeState(x) === tab.value)
 })
 
-watch(filtered, (list) => { void ensurePosterTitles(list || []) }, { immediate: true })
+watch(filtered, (list) => { syncPosterTitleScope(list || []) }, { immediate: true })
 
 const counts = computed(() => {
   const c = { all: 0, downloading: 0, completed: 0, failed: 0, deleted: 0 }
@@ -109,25 +107,15 @@ function stateClass(s) {
   return 'st-idle'
 }
 
-/** 进度百分比。未完成最高 99，避免四舍五入成 100% 的错觉。 */
-function pct(it) {
-  const ns = normalizeState(it)
-  if (ns === 'completed') return 100
-  const p = Number(it.last_progress ?? it.progress ?? 0)
-  if (!isFinite(p) || p <= 0) return 0
-  const v = Math.floor(p * 100)
-  return Math.min(v, ns === 'completed' ? 100 : 99)
-}
-
 function showProgress(it) {
   return ACTIVE_STATES.includes(normalizeState(it))
 }
 
 function canPause(it) {
-  return ['downloading', 'queued', 'pushing'].includes(normalizeState(it))
+  return canPauseTask(it)
 }
 function canResume(it) {
-  return normalizeState(it) === 'paused'
+  return canResumeTask(it)
 }
 function canRemove(it) {
   return normalizeState(it) !== 'deleted'
@@ -254,6 +242,7 @@ async function load(silent = false) {
     if (!silent || !items.value.length) error.value = e.message
   } finally {
     if (!silent) loading.value = false
+    lastLoadAt = Date.now()
   }
 }
 
@@ -310,6 +299,60 @@ async function doRemove() {
 const POLL_MS = 10000
 let timer = null
 let viewActive = false
+/** 上一次 load 结束时间：切回栏目时若刚拉过就不重复打接口 */
+let lastLoadAt = 0
+
+/** 与发现页一致的滑动悬浮吸顶状态 */
+const downloadsStuck = ref(false)
+let scrollEl = null
+let lastScrollTop = 0
+let lastScrollTs = 0
+let scrollTrailTimer = null
+
+function onMainScroll() {
+  if (!scrollEl) return
+  const now = Date.now()
+  if (now - lastScrollTs < 50) {
+    // 节流窗口内的滚动不能丢：惯性滚动最后一条常被节流吞掉，安排一次尾随补判
+    if (!scrollTrailTimer) {
+      scrollTrailTimer = setTimeout(() => {
+        scrollTrailTimer = null
+        applyMainScroll()
+      }, 50)
+    }
+    return
+  }
+  lastScrollTs = now
+  applyMainScroll()
+}
+
+function applyMainScroll() {
+  if (!scrollEl) return
+  const top = scrollEl.scrollTop
+  const state = resolveStuckState(top)
+  if (state !== null) downloadsStuck.value = state
+  lastScrollTop = top
+}
+
+/** 滚动监听只在视图激活时挂到 .app-main 上 */
+let scrollBound = false
+function bindScroll() {
+  if (!scrollEl) scrollEl = document.querySelector('.app-main')
+  if (!scrollEl || scrollBound) return
+  scrollBound = true
+  lastScrollTop = scrollEl.scrollTop
+  lastScrollTs = 0
+  scrollEl.addEventListener('scroll', onMainScroll, { passive: true })
+}
+function unbindScroll() {
+  if (!scrollBound) return
+  scrollBound = false
+  scrollEl?.removeEventListener('scroll', onMainScroll)
+  if (scrollTrailTimer) {
+    clearTimeout(scrollTrailTimer)
+    scrollTrailTimer = null
+  }
+}
 
 function stopPolling() {
   if (timer) {
@@ -342,13 +385,21 @@ onMounted(() => {
   load()
   document.addEventListener('visibilitychange', onVisibilityChange)
 })
-// KeepAlive：切走栏目时暂停轮询，切回来再恢复
+// KeepAlive：切走栏目时暂停轮询，切回来立刻拉一次再恢复轮询（只靠轮询最多要等 10 秒）
 onActivated(() => {
   viewActive = true
+  bindScroll()
+  nextTick(() => {
+    syncStuckOnActivate(scrollEl, downloadsStuck, (top) => {
+      lastScrollTop = top
+    })
+  })
+  if (!loading.value && Date.now() - lastLoadAt > 800) void load(true)
   startPolling()
 })
 onDeactivated(() => {
   viewActive = false
+  unbindScroll()
   stopPolling()
   clearTimeout(prefetchTimer)
   warmTimers.forEach(clearTimeout)
@@ -356,6 +407,8 @@ onDeactivated(() => {
 })
 onUnmounted(() => {
   viewActive = false
+  unbindScroll()
+  scrollEl = null
   stopPolling()
   clearTimeout(prefetchTimer)
   warmTimers.forEach(clearTimeout)
@@ -397,31 +450,6 @@ async function doOpenFolder(it) {
   if (!r.ok && r.msg) toast(r.msg, 'err')
 }
 
-function fmtSize(b) {
-  if (!b) return '—'
-  const gb = b / 1024 ** 3
-  if (gb >= 1) return gb.toFixed(2) + ' GB'
-  return (b / 1024 ** 2).toFixed(0) + ' MB'
-}
-
-/** 实时速度（字节/秒 → 可读文本）。空值/非数字/≤0 当 0。 */
-function fmtSpeed(v) {
-  const n = Number(v)
-  if (!isFinite(n) || n <= 0) return '0 B/s'
-  if (n < 1024) return Math.round(n) + ' B/s'
-  const kb = n / 1024
-  if (kb < 1024) return kb.toFixed(1) + ' KB/s'
-  return (kb / 1024).toFixed(1) + ' MB/s'
-}
-
-/** 同一行里用的紧凑速度：3.4M/s、0B/s，完整可读版本仍走 fmtSpeed */
-function fmtSpeedShort(v) {
-  return fmtSpeed(v)
-    .replace(' KB/s', 'K/s')
-    .replace(' MB/s', 'M/s')
-    .replace(' B/s', 'B/s')
-}
-
 /** 只有活跃状态才展示实时速度，终态不显示 */
 function showSpeed(it) {
   return ACTIVE_STATES.includes(normalizeState(it))
@@ -430,21 +458,28 @@ function showSpeed(it) {
 
 <template>
   <div class="view">
-    <div class="tabs" role="tablist" aria-label="下载状态筛选">
-      <button
-        v-for="t in TABS"
-        :key="t.k"
-        class="chip"
-        type="button"
-        :class="{ active: tab === t.k }"
-        role="tab"
-        :aria-selected="tab === t.k"
-        @click="tab = t.k"
-      >
-        {{ t.label }}
-        <span v-if="counts[t.k]" class="tab-n">{{ counts[t.k] }}</span>
-      </button>
-    </div>
+    <FilterBar :stuck="downloadsStuck" :show-reload="false">
+      <div class="filters-row" role="tablist" aria-label="下载状态筛选">
+        <button
+          v-for="t in TABS"
+          :key="t.k"
+          class="chip"
+          type="button"
+          :class="{ active: tab === t.k }"
+          role="tab"
+          :aria-selected="tab === t.k"
+          @click="tab = t.k"
+        >
+          {{ t.label }}
+          <span v-if="counts[t.k]" class="tab-n">{{ counts[t.k] }}</span>
+        </button>
+      </div>
+      <template #tag>
+        <button class="btn btn-ghost btn-sm manage-btn" type="button" @click="showManage = true">
+          管理 {{ items.length }}
+        </button>
+      </template>
+    </FilterBar>
 
     <div v-if="tab === 'deleted' && counts.deleted" class="deleted-bar">
       <span class="deleted-note">{{ counts.deleted }} 条已删除记录</span>
@@ -632,24 +667,18 @@ function showSpeed(it) {
       :loading="clearing"
       @confirm="doClearDeleted"
     />
+
+    <DownloadsManageSheet
+      v-model="showManage"
+      :items="items"
+      @changed="load(true)"
+    />
   </div>
 </template>
 
 <style scoped>
 .view {
   padding: 12px 16px 32px;
-}
-
-.tabs {
-  display: flex;
-  gap: 8px; /* 触控目标间距 ≥8px */
-  margin-bottom: 16px;
-  padding-left: 13px; /* 与各页卡片内文字左边界对齐（统一内容起点） */
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.tabs::-webkit-scrollbar {
-  display: none;
 }
 
 .tab-n {
@@ -771,7 +800,7 @@ function showSpeed(it) {
 /* 浮层末行：规格 + 操作键（几何走标准 .poster-foot） */
 .card-meta {
   position: relative;
-  z-index: 1;
+  z-index: var(--z-base);
   display: flex;
   align-items: center;
   flex: 1 1 auto;
@@ -784,6 +813,7 @@ function showSpeed(it) {
   color: rgba(255, 255, 255, 0.9);
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: padding-right var(--t-fast) var(--ease);
 }
 .card-src {
   flex: none;
@@ -801,13 +831,17 @@ function showSpeed(it) {
   position: absolute;
   right: 6px;
   bottom: 6px;
-  z-index: 5;
+  z-index: calc(var(--z-raise) + 3);
 }
-/* 触屏操作键常显，挪到右上，避免挤掉底部信息 */
+/* 触屏操作键常显：改为卡片底部固定操作栏，不叠在封面角落压住角标 */
 @media (pointer: coarse) {
   .card-acts {
-    top: 6px;
-    bottom: auto;
+    position: static;
+    justify-content: flex-end;
+    min-height: var(--touch-min);
+    padding: 10px 2px 2px;
+    border-top: 1px solid var(--bd);
+    margin-top: 2px;
   }
 }
 
@@ -868,7 +902,7 @@ function showSpeed(it) {
 }
 @media (prefers-reduced-motion: no-preference) {
   .card-acts {
-    transition: opacity var(--t-fast);
+    transition: opacity var(--t-fast) var(--ease);
   }
 }
 
@@ -912,7 +946,7 @@ function showSpeed(it) {
   left: 50%;
   bottom: calc(100% + 6px);
   transform: translateX(-50%);
-  z-index: 30;
+  z-index: var(--z-overlay);
   padding: 4px 7px;
   border-radius: var(--r-s);
   background: rgba(6, 8, 10, 0.84);
@@ -934,20 +968,28 @@ function showSpeed(it) {
   cursor: default;
 }
 .act.is-primary {
-  /* 动作键用纸白，金色只留给强调/选中/番号 */
-  color: var(--paper);
+  /* 动作键用纸白：卡片底是深色半透明，深墨色在这里几乎看不见（同 is-folder） */
+  color: var(--ink);
 }
 .act.is-danger {
   color: #ff9298;
 }
 .act.is-folder {
-  color: var(--verd);
+  /* 纸白图标：卡片底是深色半透明，深墨色在这里几乎看不见（用户反馈「图标不见了」） */
+  color: var(--ink);
 }
 
-/* 触屏：伪元素把命中区扩到 44px（同广场下载键做法） */
+/* 触屏：视觉加大到 32px（命中区仍用伪元素扩到 44px），按钮更明显 */
 @media (pointer: coarse) {
   .act {
     position: relative;
+    width: var(--touch-secondary);
+    height: var(--touch-secondary);
+    min-height: var(--touch-secondary);
+  }
+  .act svg {
+    width: 16px;
+    height: 16px;
   }
   .act::after {
     content: "";
@@ -961,6 +1003,35 @@ function showSpeed(it) {
 }
 
 /* 断点统一走全局 .archive-grid（P2-2），不再各写一套 */
+
+.manage-btn {
+  position: relative;
+  align-self: center;
+  /* 与 FilterBar 刷新按钮同尺寸：桌面 32px（不跟 .btn-sm 的 coarse 44px 走） */
+  height: var(--touch-secondary);
+  min-height: var(--touch-secondary);
+}
+@media (max-width: 899px) {
+  /* 手机端筛选栏按钮统一 34px（对齐 FilterBar 的 .reload / .chip） */
+  .manage-btn {
+    height: 34px;
+    min-height: 34px;
+    padding: 0 10px;
+    font-size: var(--fs-caption1);
+  }
+}
+@media (pointer: coarse) {
+  .manage-btn::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 100%;
+    min-width: var(--touch-min);
+    height: var(--touch-min);
+    transform: translate(-50%, -50%);
+  }
+}
 
 .opt-row {
   display: flex;

@@ -6,12 +6,19 @@
  *   番号信息（javdb）：搜番号，看信息
  *   PT 种子：跨站搜，能下载
  */
-import { ref, computed, nextTick, onMounted, watch } from 'vue'
+import { ref, computed, nextTick, onMounted, onActivated, watch } from 'vue'
 import { api } from '../api'
 import { toast } from '../store'
 import PosterCard from '../components/PosterCard.vue'
+import FilterBar from '../components/FilterBar.vue'
+import TagEntry from '../components/TagEntry.vue'
+import TagFilter from '../components/TagFilter.vue'
+import JavdbCollectionsSheet from '../components/JavdbCollectionsSheet.vue'
+import JavdbEntitySheet from '../components/JavdbEntitySheet.vue'
+import JavdbImageSearchSheet from '../components/JavdbImageSearchSheet.vue'
 import { posterBadgeItems, posterPromo } from '../composables/posterBadges'
 import { queueMissing, covers as fillCovers } from '../composables/coverQueue'
+import { ensureNumbers } from '../composables/useLibraryBadges'
 
 const emit = defineEmits(['open'])
 
@@ -24,6 +31,37 @@ const props = defineProps({
 })
 
 const keyword = ref('')
+// 筛选全部可选；默认全空 = 与旧版搜索行为一致
+const ZONES = [
+  { v: 'all', l: '全部' },
+  { v: 'censored', l: '有码' },
+  { v: 'uncensored', l: '无码' },
+  { v: 'western', l: '欧美' },
+  { v: 'fc2', l: 'FC2' },
+]
+const TYPES = [
+  { v: '', l: '全部' },
+  { v: 'movie', l: '影片' },
+  { v: 'code', l: '番号' },
+  { v: 'series', l: '系列' },
+  { v: 'actor', l: '演员' },
+  { v: 'maker', l: '片商' },
+  { v: 'director', l: '导演' },
+  { v: 'list', l: '清单' },
+]
+const SORTS = [
+  { v: '', l: '相关' },
+  { v: 'release', l: '最新' },
+  { v: 'score', l: '评分' },
+  { v: 'update', l: '更新' },
+  { v: 'hit', l: '热度' },
+]
+function makeFilters() {
+  return { type: '', zone: '', cnsub: false, hd: false, min_size: '', sort: '', page: 1 }
+}
+const filters = ref(makeFilters())
+const resultsPages = ref(0)
+const resultsTotal = ref(0)
 // 搜索不再区分模式：一次同时出「番号信息」+「PT 种子」两组结果
 const searchingPt = ref(false)
 const ptFailed = ref(false)
@@ -36,6 +74,61 @@ const searched = ref(false)
 /** 每行种子的提交态：行 key → 'busy' | 'done'（不同行互不阻塞） */
 const rowStates = ref({})
 const searchInput = ref(null)
+
+/** 题材入口（TagFilter 共用模组维护标签清单，本页负责按题材查影片） */
+const tagFilterRef = ref(null)
+const tagBrowserOpen = ref(false)
+const activeTag = ref('')
+const activeTagName = ref('')
+const tagResults = ref([])
+const tagLoading = ref(false)
+const tagError = ref('')
+let tagToken = 0
+
+function toggleTagBrowser() {
+  tagBrowserOpen.value = !tagBrowserOpen.value
+}
+
+/** 打开题材云：退出已选题材结果（云里无选中项） */
+function onTagOpen() {
+  tagToken++
+  activeTag.value = ''
+  activeTagName.value = ''
+  tagResults.value = []
+  tagError.value = ''
+  tagLoading.value = false
+}
+
+/** 选一个题材：收起题材云，按该题材出影片网格（与搜索番号结果同款海报卡） */
+async function onTagPick(tag) {
+  if (!tag || !tag.id) return
+  tagBrowserOpen.value = false
+  const token = ++tagToken
+  activeTag.value = tag.id
+  activeTagName.value = tag.name || tag.id
+  tagResults.value = []
+  tagError.value = ''
+  tagLoading.value = true
+  try {
+    const d = await api.tagSearch(tag.id, 1)
+    if (token !== tagToken) return
+    tagResults.value = d.movies || []
+  } catch (e) {
+    if (token !== tagToken) return
+    tagError.value = e?.message || '读取失败'
+  } finally {
+    if (token === tagToken) tagLoading.value = false
+  }
+}
+
+function clearActiveTag() {
+  tagToken++
+  activeTag.value = ''
+  activeTagName.value = ''
+  tagResults.value = []
+  tagError.value = ''
+  tagLoading.value = false
+}
 
 /** 请求序号：新搜索/清空时递增，旧请求的响应回来发现序号不对就丢弃 */
 let searchToken = 0
@@ -63,58 +156,93 @@ onMounted(() => {
   loadHot() // 尝试用真实榜单替换「试试这些」
 })
 
-async function doSearch(kw) {
+// KeepAlive：搜索结果本身是用户手动搜出的快照，不自动重搜（重搜要扫 PT 站）；
+// 但海报「已入库」角标重新向后端要一次，避免外部入库后一直显示未入库
+onActivated(() => {
+  const nums = []
+  for (const m of results.value) {
+    const n = String(m?.number || '').trim()
+    if (n) nums.push(n)
+  }
+  for (const g of ptResults.value) {
+    const n = ptNumOf(g)
+    if (n) nums.push(n)
+  }
+  if (nums.length) ensureNumbers(nums, true)
+})
+
+async function doSearch(kw, opts = {}) {
   const k = String(kw ?? keyword.value).trim()
   if (!k) return
-  // 同一关键词且仍在搜索中：忽略重复触发（连点热词 / 连按回车）
-  if (k === activeKw && (loading.value || searchingPt.value)) return
-  activeKw = k
+  const keepPt = !!opts.keepPt
+  // 换关键词回到第 1 页；仅切筛选/翻页则保留当前页码（由 patchFilters 传入）
+  if (k !== String(keyword.value || '').trim()) {
+    filters.value = { ...filters.value, page: 1 }
+  }
+  const sig = `${k}|${JSON.stringify(filters.value)}`
+  // 同一关键词+筛选且仍在搜索中：忽略重复触发（连点热词 / 连按回车）
+  if (sig === activeKw && (loading.value || (!keepPt && searchingPt.value))) return
+  activeKw = sig
 
   const token = ++searchToken
   keyword.value = k
   loading.value = true
-  searchingPt.value = true
+  if (!keepPt) {
+    searchingPt.value = true
+    ptFailed.value = false
+  }
   error.value = ''
-  ptFailed.value = false
   searched.value = true
   userPicked = false // 新搜索重新允许自动切换
   autoSwitchedToPt = false
   activeTab.value = 'num'
-  results.value = []
-  ptResults.value = []
-  ptMessages.value = []
+  clearActiveTag()
+  tagBrowserOpen.value = false
   rowStates.value = {}
+  if (!keepPt) {
+    results.value = []
+    ptResults.value = []
+    ptMessages.value = []
+    resultsPages.value = 0
+    resultsTotal.value = 0
+  }
 
-  // 番号信息（快）和 PT 种子（慢）同时搜，互不阻塞：
-  // 番号结果先出、先停转圈；PT 好了再补上，用独立的 searchingPt 标记。
-  // 两边都按 token 校验：旧请求的响应不能覆盖新搜索，也不能提前把状态置回完成。
-  api.ptSquare({ page: 1, keyword: k, limit: 40, fresh: 1 })
-    .then((d) => {
-      if (token !== searchToken) return
-      ptResults.value = d.items || []
-      ptMessages.value = d.messages || []
-      queueMissing(
-        ptResults.value.map((g) => ({ number: ptNumOf(g), cover: ptCoverOf(g) })),
-      )
-    })
-    .catch(() => {
-      if (token !== searchToken) return
-      ptFailed.value = true
-      // 番号没结果而 PT 失败时，直接落在 PT 栏让用户看到失败与重试
-      if (!userPicked && results.value.length === 0 && activeTab.value === 'num') {
-        activeTab.value = 'pt'
-        autoSwitchedToPt = true
-      }
-    })
-    .finally(() => {
-      if (token !== searchToken) return
-      searchingPt.value = false
-    })
+  if (!keepPt) {
+    // 番号信息（快）和 PT 种子（慢）同时搜，互不阻塞：
+    // 番号结果先出、先停转圈；PT 好了再补上，用独立的 searchingPt 标记。
+    // 两边都按 token 校验：旧请求的响应不能覆盖新搜索，也不能提前把状态置回完成。
+    api.ptSquare({ page: 1, keyword: k, limit: 40, fresh: 1 })
+      .then((d) => {
+        if (token !== searchToken) return
+        ptResults.value = d.items || []
+        ptMessages.value = d.messages || []
+        queueMissing(
+          ptResults.value.map((g) => ({ number: ptNumOf(g), cover: ptCoverOf(g) })),
+        )
+      })
+      .catch(() => {
+        if (token !== searchToken) return
+        ptFailed.value = true
+        // 番号没结果而 PT 失败时，直接落在 PT 栏让用户看到失败与重试
+        if (!userPicked && results.value.length === 0 && activeTab.value === 'num') {
+          activeTab.value = 'pt'
+          autoSwitchedToPt = true
+        }
+      })
+      .finally(() => {
+        if (token !== searchToken) return
+        searchingPt.value = false
+      })
+  } else {
+    searchingPt.value = false
+  }
 
   try {
-    const d = await api.search(k)
+    const d = await api.search(k, { ...filters.value })
     if (token !== searchToken) return
     results.value = d.movies || []
+    resultsPages.value = Number(d.pages || d.total_pages || d.totalPages || 0) || 0
+    resultsTotal.value = Number(d.total || 0) || 0
   } catch (e) {
     if (token !== searchToken) return
     error.value = e.message
@@ -122,6 +250,29 @@ async function doSearch(kw) {
     if (token === searchToken) loading.value = false // 只跟番号搜索绑定，PT 慢不阻塞主结果
   }
 }
+
+/** 筛选/翻页只重查番号信息，不重复跨站扫 PT（同一关键词） */
+function patchFilters(patch) {
+  const next = { ...filters.value, ...patch }
+  if (!('page' in patch)) next.page = 1
+  filters.value = next
+  doSearch(keyword.value, { keepPt: true })
+}
+
+function setFilter(key, val) {
+  patchFilters({ [key]: val })
+}
+
+function gotoPage(p) {
+  if (p < 1 || loading.value) return
+  patchFilters({ page: p })
+}
+
+const hasNextPage = computed(() => {
+  if (!results.value.length) return false
+  if (resultsPages.value > 0) return filters.value.page < resultsPages.value
+  return true
+})
 
 /** 外部「搜索资源」带来的番号：回填输入框并立刻搜一次（等 doSearch 定义后再挂 watch）。 */
 watch(
@@ -292,6 +443,8 @@ function openPt(g) {
 /** 清空搜索，回到「试试这些」 */
 async function reset() {
   searchToken++ // 让在途请求的响应作废
+  clearActiveTag()
+  tagBrowserOpen.value = false
   activeKw = ''
   keyword.value = ''
   searched.value = false
@@ -302,9 +455,30 @@ async function reset() {
   ptResults.value = []
   ptMessages.value = []
   rowStates.value = {}
+  filters.value = makeFilters()
+  resultsPages.value = 0
+  resultsTotal.value = 0
   error.value = ''
   await nextTick()
   searchInput.value?.focus()
+}
+
+/** 分类索引 / 实体影片 / 以图搜片抽屉 */
+const collectionsOpen = ref(false)
+const entityOpen = ref(false)
+const entityKind = ref('code')
+const entityRef = ref('')
+const imageOpen = ref(false)
+
+function openCollections() {
+  collectionsOpen.value = true
+}
+
+function onCollectionEntity(e) {
+  if (!e?.kind || !e?.ref) return
+  entityKind.value = e.kind
+  entityRef.value = e.ref
+  entityOpen.value = true
 }
 
 const hasResult = computed(() => results.value.length + ptResults.value.length > 0)
@@ -356,7 +530,7 @@ watch(results, (r) => {
             id="search-kw"
             ref="searchInput"
             v-model="keyword"
-            class="input search-input"
+            class="input input-lg search-input"
             type="search"
             placeholder="输入番号或关键词，如 SSIS-001"
             autocomplete="off"
@@ -397,6 +571,167 @@ watch(results, (r) => {
       <!-- 搜索范围：不再分模式，一次同时搜番号信息与 PT 种子 -->
     </section>
 
+    <!-- 题材入口：与发现页/广场同一套 TagEntry + TagFilter 共用模组 -->
+    <div class="tag-bar">
+      <TagEntry
+        :open="tagBrowserOpen"
+        :active="!!activeTag"
+        :state="tagFilterRef?.state"
+        @toggle="toggleTagBrowser"
+      />
+      <div class="tag-actions">
+        <button class="chip tool-chip" type="button" @click="openCollections">
+          分类索引
+        </button>
+        <button class="chip tool-chip" type="button" @click="imageOpen = true">
+          以图搜片
+        </button>
+      </div>
+    </div>
+    <TagFilter
+      ref="tagFilterRef"
+      v-model:open="tagBrowserOpen"
+      :active="activeTag"
+      note="按题材浏览"
+      back-label="关闭"
+      @open="onTagOpen"
+      @pick="onTagPick"
+    />
+
+    <!-- 搜索筛选：复用 FilterBar 骨架与 chip / 触屏命中区口径 -->
+    <FilterBar
+      v-if="searched && !activeTag"
+      :reloading="loading"
+      reload-label="刷新搜索"
+      :reload-disabled="!keyword.trim()"
+      @reload="doSearch(keyword, { keepPt: true })"
+    >
+      <div class="filters-row period-row" role="group" aria-label="搜索区域">
+        <span class="dim-tag">区域</span>
+        <button
+          v-for="z in ZONES"
+          :key="'zone-' + z.v"
+          type="button"
+          class="chip"
+          :class="{ active: filters.zone === z.v }"
+          :aria-pressed="filters.zone === z.v"
+          @click="setFilter('zone', z.v)"
+        >
+          {{ z.l }}
+        </button>
+      </div>
+      <span class="filters-break" aria-hidden="true"></span>
+      <div class="filters-row type-row" role="group" aria-label="搜索结果类型">
+        <span class="dim-tag">类型</span>
+        <button
+          v-for="t in TYPES"
+          :key="'type-' + t.v"
+          type="button"
+          class="chip"
+          :class="{ active: filters.type === t.v }"
+          :aria-pressed="filters.type === t.v"
+          @click="setFilter('type', t.v)"
+        >
+          {{ t.l }}
+        </button>
+      </div>
+      <span class="filters-break" aria-hidden="true"></span>
+      <div class="filters-row" role="group" aria-label="画质与字幕">
+        <button
+          type="button"
+          class="chip"
+          :class="{ active: filters.cnsub }"
+          :aria-pressed="filters.cnsub"
+          @click="setFilter('cnsub', !filters.cnsub)"
+        >
+          中字
+        </button>
+        <button
+          type="button"
+          class="chip"
+          :class="{ active: filters.hd }"
+          :aria-pressed="filters.hd"
+          @click="setFilter('hd', !filters.hd)"
+        >
+          高清
+        </button>
+      </div>
+      <span class="filters-break" aria-hidden="true"></span>
+      <div class="filters-row" role="group" aria-label="排序方式">
+        <span class="dim-tag">排序</span>
+        <button
+          v-for="s in SORTS"
+          :key="'sort-' + s.v"
+          type="button"
+          class="chip"
+          :class="{ active: filters.sort === s.v }"
+          :aria-pressed="filters.sort === s.v"
+          @click="setFilter('sort', s.v)"
+        >
+          {{ s.l }}
+        </button>
+      </div>
+      <span class="filters-break" aria-hidden="true"></span>
+      <div class="filters-row" role="group" aria-label="结果分页">
+        <span class="dim-tag">页码</span>
+        <button
+          type="button"
+          class="chip"
+          :disabled="filters.page <= 1 || loading"
+          :aria-disabled="filters.page <= 1 || loading"
+          @click="gotoPage(filters.page - 1)"
+        >
+          上一页
+        </button>
+        <span class="dim-tag">第 {{ filters.page }} 页</span>
+        <button
+          type="button"
+          class="chip"
+          :disabled="!hasNextPage || loading"
+          :aria-disabled="!hasNextPage || loading"
+          @click="gotoPage(filters.page + 1)"
+        >
+          下一页
+        </button>
+      </div>
+    </FilterBar>
+
+    <!-- 题材结果（按题材浏览影片；题材云为浮窗，不隐藏搜索区） -->
+    <template v-if="activeTag">
+      <div class="tag-head">
+        <button class="btn btn-sm btn-ghost" type="button" @click="clearActiveTag">返回</button>
+        <p class="view-note">题材：{{ activeTagName }}</p>
+      </div>
+      <div v-if="tagLoading" class="loading-row" aria-live="polite">
+        <span class="spinner"></span>
+        <span>正在读取题材影片…</span>
+      </div>
+      <div v-else-if="tagError" class="errbar">
+        <span>{{ tagError }}</span>
+        <button class="btn btn-sm btn-ghost" type="button" @click="onTagPick({ id: activeTag, name: activeTagName })">
+          重试
+        </button>
+      </div>
+      <div v-else-if="!tagResults.length" class="empty">
+        <p class="empty-title">这个题材暂无影片</p>
+        <p class="empty-desc">换个题材看看，或返回按关键词搜索。</p>
+      </div>
+      <div v-else class="grid archive-grid">
+        <PosterCard
+          v-for="(m, i) in tagResults"
+          :key="m.id || m.number"
+          :movie="m"
+          :show-badges="false"
+          :badge-items="posterBadgeItems(m)"
+          :promo="posterPromo(m)"
+          :eager="i < 6"
+          :priority="i === 0"
+          @tap="emit('open', m)"
+        />
+      </div>
+    </template>
+
+    <template v-else>
     <!-- 加载 -->
     <div v-if="loading" class="loading-row" aria-live="polite">
       <span class="spinner"></span>
@@ -439,7 +774,7 @@ watch(results, (r) => {
           @click="pickTab('num')"
         >
           番号 <span class="tab-count">{{ results.length }}</span>
-          <span v-if="!results.length && !ptFailed && searchingPt" class="tab-spin" aria-hidden="true"></span>
+          <span v-if="!results.length && !ptFailed && searchingPt" class="spinner spinner-sm" aria-hidden="true"></span>
         </button>
         <button
           class="result-tab"
@@ -450,7 +785,7 @@ watch(results, (r) => {
           @click="pickTab('pt')"
         >
           PT 种子 <span class="tab-count">{{ ptResults.length }}</span>
-          <span v-if="searchingPt && !ptResults.length" class="tab-spin" aria-hidden="true"></span>
+          <span v-if="searchingPt && !ptResults.length" class="spinner spinner-sm" aria-hidden="true"></span>
         </button>
       </div>
 
@@ -525,6 +860,16 @@ watch(results, (r) => {
         </template>
       </template>
     </template>
+    </template>
+
+    <JavdbCollectionsSheet v-model="collectionsOpen" @entity="onCollectionEntity" />
+    <JavdbEntitySheet
+      v-model="entityOpen"
+      :kind="entityKind"
+      :ref-name="entityRef"
+      @open="emit('open', $event)"
+    />
+    <JavdbImageSearchSheet v-model="imageOpen" @open="emit('open', $event)" />
   </div>
 </template>
 
@@ -577,10 +922,7 @@ watch(results, (r) => {
 .search-input {
   flex: 1;
   min-width: 0;
-  height: 48px;
   padding-left: 40px;
-  font-size: var(--fs-subhead);
-  background: var(--bg-1);
 }
 .search-clear {
   position: absolute;
@@ -592,6 +934,11 @@ watch(results, (r) => {
   border-radius: var(--r-s);
   color: var(--tx-4);
   transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+.search-clear::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
 }
 .search-clear svg {
   width: 14px;
@@ -608,6 +955,48 @@ watch(results, (r) => {
   font-size: var(--fs-subhead);
 }
 
+/* ---------- 题材入口行 ---------- */
+.tag-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.tag-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tool-chip {
+  position: relative;
+  min-height: 34px;
+}
+@media (pointer: coarse) {
+  .tool-chip::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 100%;
+    min-width: var(--touch-min);
+    height: var(--touch-min);
+    transform: translate(-50%, -50%);
+  }
+}
+.tag-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 2px 0 12px;
+}
+.view-note {
+  margin: 0;
+  font-size: var(--fs-caption1);
+  color: var(--tx-4);
+}
+
 /* ---------- 试试这些：与搜索栏连成一体的填词建议 ---------- */
 .hot {
   flex: 1 0 100%; /* 占满一行，落到搜索框下方 */
@@ -617,7 +1006,6 @@ watch(results, (r) => {
   gap: 7px;
   padding: 2px 0 0;
   margin: 0;
-  animation: results-in var(--t-fast) var(--ease-out) both;
 }
 .hot-title {
   font-size: var(--fs-caption1);
@@ -642,14 +1030,26 @@ watch(results, (r) => {
   min-height: 22px;
   padding: 0 9px;
   font-size: var(--fs-caption2);
-  transition: transform var(--t-fast) var(--ease), background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+  transition: color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .hot-list .chip:active {
   transform: scale(0.95);
 }
 @media (pointer: coarse) {
   .hot-list .chip {
+    position: relative;
     min-height: 32px;
+  }
+  .hot-list .chip::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 100%;
+    min-width: var(--touch-min);
+    height: var(--touch-min);
+    transform: translate(-50%, -50%);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -666,29 +1066,31 @@ watch(results, (r) => {
   border-bottom: 1px solid var(--bd);
 }
 .result-tab {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 34px;
-  padding: 0 14px;
+  height: var(--touch-secondary);
+  padding: 0 12px;
   border: 1px solid var(--bd);
-  border-radius: var(--r-full);
+  border-radius: var(--r-s);
   background: var(--bg-2);
   color: var(--tx-3);
   font-size: var(--fs-caption1);
   font-weight: 600;
   cursor: pointer;
-  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+  transition: transform var(--t-fast) var(--ease), background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .result-tab:hover {
   border-color: var(--bd-2);
   color: var(--tx-2);
 }
 .result-tab.active {
-  background: var(--ac);
-  border-color: var(--ac);
-  color: var(--ink);
-  font-weight: 700;
+  background: var(--ac-dim);
+  border-color: var(--ac-line);
+  color: var(--verd);
+  font-weight: 600;
 }
 .result-tab .tab-count {
   min-width: 18px;
@@ -697,39 +1099,25 @@ watch(results, (r) => {
   background: var(--bg-3);
   color: var(--tx-2);
   font-family: var(--font-code);
-  font-size: 11px;
+  font-size: var(--fs-caption2);
   font-variant-numeric: tabular-nums;
   line-height: 17px;
   text-align: center;
 }
 .result-tab.active .tab-count {
-  background: rgba(12, 10, 9, 0.22);
-  color: var(--ink);
-}
-/* PT 还在搜的小转圈（嵌在 tab 里） */
-.tab-spin {
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-  border: 2px solid var(--ac-dim);
-  border-top-color: var(--ac);
-  animation: spin 0.8s linear infinite;
-}
-.result-tab.active .tab-spin {
-  border-color: rgba(12, 10, 9, 0.25);
-  border-top-color: var(--ink);
-}
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .tab-spin { animation-duration: 2s; }
+  background: var(--bg-3);
+  color: var(--verd);
 }
 
 /* ---------- 网格：列数/间距统一用全局 .archive-grid（P2-2）；这里只保留整批进场 ---------- */
-.grid {
-  /* 整批淡入，不逐卡 stagger：搜索结果是一次动作的结果 */
-  animation: results-in var(--t-view) var(--ease-out) both;
+@media (prefers-reduced-motion: no-preference) {
+  .hot {
+    animation: results-in var(--t-fast) var(--ease-out) both;
+  }
+  .grid {
+    /* 整批淡入，不逐卡 stagger：搜索结果是一次动作的结果 */
+    animation: results-in var(--t-view) var(--ease-out) both;
+  }
 }
 @keyframes results-in {
   from { opacity: 0; transform: translateY(6px); }
@@ -759,5 +1147,16 @@ watch(results, (r) => {
 }
 @media (prefers-reduced-motion: no-preference) {
   .result-tab:active { transform: scale(0.94); }
+}
+@media (pointer: coarse) {
+  .result-tab::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: var(--touch-min);
+    transform: translateY(-50%);
+  }
 }
 </style>

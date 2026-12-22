@@ -512,14 +512,10 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-:global(:root) {
-  --z-lightbox: 500;
-}
-
 .lb {
   position: fixed;
   inset: 0;
-  z-index: var(--z-lightbox, 500);
+  z-index: var(--z-lightbox);
   background: rgba(0, 0, 0, 0.94);
   display: flex;
   align-items: center;
@@ -554,7 +550,7 @@ onBeforeUnmount(() => {
 }
 @media (prefers-reduced-motion: no-preference) {
   .lb-img {
-    animation: lb-img-in 0.18s var(--ease-out) both;
+    animation: lb-img-in var(--t-fast) var(--ease-out) both;
   }
 }
 @keyframes lb-img-in {
@@ -573,7 +569,7 @@ onBeforeUnmount(() => {
   left: 50%;
   transform: translateX(-50%);
   padding: 4px 12px;
-  border-radius: 999px;
+  border-radius: var(--r-full);
   background: rgba(0, 0, 0, 0.6);
   color: #fff;
   font-size: var(--fs-caption1);

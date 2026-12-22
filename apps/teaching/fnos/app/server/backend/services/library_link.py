@@ -1416,6 +1416,130 @@ def get_status(
     return result
 
 
+def _cached_row_alive(row: Dict[str, Any]) -> bool:
+    """
+    缓存行是否仍应视为「已入库」。
+
+    归档回写的 folder 行做轻量存在性校验：文件被手工删除后不再算入库，
+    避免 in_library 永久为真（不引入后台扫描，只查本地路径存在性）。
+    """
+    if not isinstance(row, dict):
+        return False
+    try:
+        if int(row.get("in_library") or 0) <= 0:
+            return False
+    except (TypeError, ValueError):
+        return False
+    if (
+        str(row.get("provider") or "") == "folder"
+        and str(row.get("matched_by") or "") == "archive"
+    ):
+        path = str(row.get("path") or row.get("file_path") or "").strip()
+        if not path or not os.path.exists(path):
+            return False
+    return True
+
+
+def get_cached_status(
+    numbers: Iterable[Any], db: Any = None
+) -> Dict[str, Dict[str, Any]]:
+    """
+    只读缓存口：只查 media_item 与本地存在性，不扫描归档目录、不请求 Emby。
+
+    返回结构与 get_status 一致（key 为归一化番号），调度线程可安全调用。
+    """
+    try:
+        conf = get_conf()
+    except Exception:
+        conf = default_conf()
+    if db is None:
+        try:
+            db = _db()
+        except Exception:
+            db = None
+
+    raw_by_key: Dict[str, str] = {}
+    for item in list(numbers or []):
+        raw = str(item or "").strip()
+        key = _norm_code(raw)
+        if key and key not in raw_by_key:
+            raw_by_key[key] = raw
+    result: Dict[str, Dict[str, Any]] = {
+        k: _default_status(k) for k in raw_by_key
+    }
+    if not raw_by_key or db is None:
+        return result
+    rows = _load_cached_rows(db, list(raw_by_key.keys()))
+    for key in raw_by_key:
+        row = rows.get(key)
+        if not row or not _cached_row_alive(row):
+            continue
+        result[key] = _status_from_row(row, conf)
+    return result
+
+
+def mark_archived(
+    number: Any,
+    path: Any,
+    title: str = "",
+    db: Any = None,
+) -> bool:
+    """
+    刮削归档成功后写入库状态（manual=0，不覆盖 manual=1 的手动关联/取消）。
+
+    写 media_item：provider='folder'、matched_by='archive'、in_library=1、
+    path=归档后路径。失败吞掉返回 False，不影响刮削结果。
+    """
+    raw = str(number or "").strip()
+    archived = str(path or "").strip()
+    key = _norm_code(raw)
+    if not raw or not key or not archived:
+        return False
+    if db is None:
+        try:
+            db = _db()
+        except Exception:
+            db = None
+    if db is None:
+        return False
+    try:
+        existing = db.query_one(
+            "SELECT manual FROM media_item WHERE item_key=?", (key,)
+        )
+        if existing and int(existing.get("manual") or 0):
+            return False
+    except Exception:
+        return False
+
+    now = now_iso()
+    title = str(title or "").strip()
+    try:
+        db.execute(
+            "INSERT INTO media_item ("
+            "item_key, key, display_number, emby_id, file_path, library_state, "
+            "last_synced_at, normalized_number, provider, external_id, poster_tag, "
+            "matched_by, updated_at, title, path, in_library, manual"
+            ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0) "
+            "ON CONFLICT(item_key) DO UPDATE SET "
+            "key=excluded.key, display_number=excluded.display_number, "
+            "emby_id='', file_path=excluded.file_path, "
+            "library_state='in_library', last_synced_at=excluded.last_synced_at, "
+            "normalized_number=excluded.normalized_number, provider='folder', "
+            "external_id='', matched_by='archive', updated_at=excluded.updated_at, "
+            "title=CASE WHEN excluded.title != '' THEN excluded.title ELSE media_item.title END, "
+            "path=excluded.path, in_library=1, manual=0 "
+            "WHERE media_item.manual=0",
+            (
+                key, key, raw, "", archived, "in_library", now, key,
+                "folder", "", "", "archive", now, title, archived, 1,
+            ),
+        )
+        return True
+    except Exception:
+        logger.debug("写入库归档状态失败", exc_info=True)
+        return False
+
+
 # ======================================================================
 # 手动关联 / 取消关联
 # ======================================================================
