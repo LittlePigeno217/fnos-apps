@@ -1,7 +1,7 @@
 {
   "version": "2.1.0",
-  "commit": "69be0ec",
-  "generated_at": "2026-12-22T08:57:20Z",
+  "commit": "c6ce81c",
+  "generated_at": "2026-12-22T09:00:07Z",
   "files": {
     "server/auto_delete_runs.py": {
       "sha256": "be602ea1fc703ad083cd79291b75bc02ba8fec98c22315e0a71d3f23cd007ccd",
@@ -28,8 +28,8 @@
       "size": 6745
     },
     "server/fnos_meta.py": {
-      "sha256": "53bbb4ad90700d4d17dccc8ff37599aae8f4a91ce1ec76102a477715f0da1340",
-      "size": 17388
+      "sha256": "821a274e943a41d42f45ebd0efc8ed4b9ba61d754b5113cf74ac423084eb4776",
+      "size": 19104
     },
     "server/hotfix.py": {
       "sha256": "436780609599000570fe28e7aac886712aba985dbee90d56fb0dc0c672637878",

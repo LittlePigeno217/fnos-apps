@@ -262,23 +262,60 @@ def _fanart_for(dirpath: str, stem: str):
     return ""
 
 
+_DB_DEBUG = {}
+
+
 def _db_items(root: str) -> list:
     db = _db_path()
     if not db:
+        _DB_DEBUG["err"] = "db not found"
         return []
     try:
         con = sqlite3.connect("file:" + db + "?mode=ro", uri=True, timeout=3)
         con.row_factory = sqlite3.Row
         rows = con.execute(
             "SELECT im.path AS path, i.guid AS item_guid, i.title AS title, "
-            "i.overview AS overview, i.posters AS posters, i.year AS year "
+            "i.overview AS overview, i.posters AS posters "
             "FROM item_media im JOIN item i ON i.guid = im.item_guid "
             "WHERE im.path LIKE ?", (os.path.abspath(root).rstrip("/") + "/%",)
         ).fetchall()
         con.close()
-    except Exception:
+    except Exception as e:
+        _DB_DEBUG["err"] = repr(e)[:200]
         return []
+    _DB_DEBUG.clear()
     return [dict(r) for r in rows]
+
+
+def db_debug_sample() -> dict:
+    db = _db_path()
+    out = {"db": db}
+    if not db:
+        return out
+    try:
+        con = sqlite3.connect("file:" + db + "?mode=ro", uri=True, timeout=3)
+        out["tables"] = [r[0] for r in con.execute(
+            "select name from sqlite_master where type='table'").fetchall()]
+        try:
+            out["item_count"] = con.execute("select count(*) from item").fetchone()[0]
+            out["media_count"] = con.execute("select count(*) from item_media").fetchone()[0]
+            out["sample_paths"] = [r[0] for r in con.execute(
+                "select path from item_media limit 5").fetchall()]
+            out["strm_paths"] = [r[0] for r in con.execute(
+                "select path from item_media where path like '%.strm' limit 3").fetchall()]
+            out["strm_total"] = con.execute(
+                "select count(*) from item_media where path like '%.strm'").fetchone()[0]
+            out["strm_adult"] = con.execute(
+                "select count(*) from item_media where path like '%/Strm/成人库/%'").fetchone()[0]
+            out["mdb_cols"] = [r[1] for r in con.execute("pragma table_info(mediadb_config)").fetchall()]
+            out["mdb_rows"] = [dict(zip(out["mdb_cols"], row)) for row in con.execute(
+                "select * from mediadb_config").fetchall()][:10]
+        except Exception as e:
+            out["query_err"] = repr(e)[:200]
+        con.close()
+    except Exception as e:
+        out["err"] = repr(e)[:200]
+    return out
 
 
 def inspect(root: str, limit: int = 9999) -> dict:
@@ -328,6 +365,8 @@ def inspect(root: str, limit: int = 9999) -> dict:
         "data": {
             "root": root,
             "db_dir": db_dir(),
+            "db_debug": db_debug_sample(),
+            "db_err": _DB_DEBUG.get("err") or "",
             "db_rows_in_root": len(rows),
             "local_strm": total,
             "with_item": with_item,
