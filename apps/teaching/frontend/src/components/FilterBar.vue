@@ -91,16 +91,6 @@ const expandOpen = ref(false)
       </svg>
     </button>
     <div v-if="expandOpen" class="bar-expand-drop" role="dialog" aria-label="分类筛选">
-      <button
-        class="bar-expand-close"
-        type="button"
-        aria-label="收起分类栏"
-        @click="expandOpen = false"
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <path d="M6 15l6-6 6 6" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-      </button>
       <div class="filters-inner bar-expand-inner" :class="{ 'type-row-full': typeRowFull }">
         <slot />
       </div>
@@ -375,31 +365,9 @@ const expandOpen = ref(false)
 .filters.expand-open > .bar-expand {
   display: none;
 }
-/* 展开面板右上角收起按钮 */
-.bar-expand-close {
-  position: absolute;
-  top: 6px;
-  right: 8px;
-  z-index: 2;
-  width: 32px;
-  height: 32px;
-  min-height: 32px;
-  border-radius: var(--r-s);
-  border: 1px solid var(--bd);
-  background: var(--bg-1);
-  color: var(--tx-2);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-.bar-expand-close svg { width: 16px; height: 16px; }
-.bar-expand-close:hover { background: var(--bg-3); color: var(--tx-1); }
 /* 展开内容 = 分类栏原始三行排版（不挤页面空间，悬浮盖在页面之上） */
 .bar-expand-inner {
-  /* 右侧给右上角收起按钮留位 */
-  padding-right: 46px;
+  padding-right: 13px;
 }
 
 /* ---------- 更多筛选悬浮球（右下角） ---------- */
