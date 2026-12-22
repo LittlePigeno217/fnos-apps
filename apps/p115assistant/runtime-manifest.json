@@ -1,7 +1,7 @@
 {
   "version": "2.1.0",
-  "commit": "e4c47d5",
-  "generated_at": "2026-12-22T08:37:39Z",
+  "commit": "69be0ec",
+  "generated_at": "2026-12-22T08:57:20Z",
   "files": {
     "server/auto_delete_runs.py": {
       "sha256": "be602ea1fc703ad083cd79291b75bc02ba8fec98c22315e0a71d3f23cd007ccd",
@@ -27,6 +27,10 @@
       "sha256": "023659af8478f97aac06c166e60a1c5db1c317a59fa6bfcc2afe197dfe7cce94",
       "size": 6745
     },
+    "server/fnos_meta.py": {
+      "sha256": "53bbb4ad90700d4d17dccc8ff37599aae8f4a91ce1ec76102a477715f0da1340",
+      "size": 17388
+    },
     "server/hotfix.py": {
       "sha256": "436780609599000570fe28e7aac886712aba985dbee90d56fb0dc0c672637878",
       "size": 31010
@@ -48,8 +52,8 @@
       "size": 13371
     },
     "server/main.py": {
-      "sha256": "1680ec3037bde038ee2c3f96f154ad0ff1c75d36f074e6c074a7a760f041bcf7",
-      "size": 35678
+      "sha256": "98792477866163927650ba4a04c77335588b561cca347ccdcf61b5c8e6f5ed5b",
+      "size": 35766
     },
     "server/notify.py": {
       "sha256": "be02422df819404052eb10e47dd6a075535706245836316b67153dd1444711f4",
@@ -96,8 +100,8 @@
       "size": 61105
     },
     "server/server_manage.py": {
-      "sha256": "b97ed431c10abdfc4bde27c668e5718e63db501320e92f1b1b725b58724e26c9",
-      "size": 93495
+      "sha256": "123640290e1fb1fb537e1563912706e74034381f0ae1a204dbbbe487090a8619",
+      "size": 94888
     },
     "server/server_misc.py": {
       "sha256": "7c2bfca2328923851c2a489e8f5603b5fdec253114d0dc648b80e037bb89a298",

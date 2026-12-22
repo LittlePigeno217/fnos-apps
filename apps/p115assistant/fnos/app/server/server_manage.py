@@ -28,6 +28,7 @@ from client import (
 )
 from rebuild_pending import RebuildPending
 import hotfix as hotfix_module
+import fnos_meta
 
 
 # ── 兼容 JS 语义的小工具 ─────────────────────────────────────────────────────
@@ -1165,6 +1166,35 @@ class ManageMixin:
             return error("重启失败：" + _err_text(err))
         finally:
             self._hotfixBusy = False
+
+    # ── 飞牛影视元数据修复（旧条目 NFO/封面不生效时写回）──
+    async def fnosInspect(self, payload=None):
+        try:
+            root = str((payload or {}).get("root") or "").strip()
+            limit = int((payload or {}).get("limit") or 60)
+            if not root:
+                return error("缺少 root")
+            res = fnos_meta.inspect(root, limit=limit)
+            return ok(res.get("data") or {}, "检查完成")
+        except Exception as err:
+            return error(f"检查失败：{_err_text(err)}")
+
+    async def fnosRepair(self, payload=None):
+        try:
+            data = payload if isinstance(payload, dict) else {}
+            root = str(data.get("root") or "").strip()
+            if not root:
+                return error("缺少 root")
+            write = bool(data.get("write"))
+            limit = int(data.get("limit") or 0)
+            only_missing = data.get("only_missing", True) is not False
+            import asyncio
+            res = await asyncio.to_thread(fnos_meta.repair, root, write, limit, only_missing)
+            if not res.get("success"):
+                return error(str(res.get("message") or "修复失败"))
+            return ok(res.get("data") or {}, str(res.get("message") or "完成"))
+        except Exception as err:
+            return error(f"修复失败：{_err_text(err)}")
 
     # ── 签到 ──
     def _markCheckinSuccess(self, source):

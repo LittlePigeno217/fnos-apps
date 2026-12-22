@@ -84,6 +84,8 @@ ACTIONS = {
     "check_hotfix": ("GET", "checkHotfix"),
     "apply_hotfix": ("POST", "applyHotfix"),
     "restart_app": ("POST", "restartApp"),
+    "fnos_inspect": ("POST", "fnosInspect"),
+    "fnos_repair": ("POST", "fnosRepair"),
     "link": ("GET", "link"),
     "history": ("GET", "history"),
     "history_clear": ("POST", "clearHistory"),
