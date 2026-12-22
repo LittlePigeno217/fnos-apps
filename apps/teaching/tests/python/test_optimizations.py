@@ -1016,7 +1016,7 @@ class MobileBackNavigationTests(unittest.TestCase):
         app_css = (root / "styles/app.css").read_text(encoding="utf-8")
         self.assertIn("animation: results-in", search)
         self.assertIn("@keyframes results-in", search)
-        self.assertIn(".result-tab:active", search)
+        self.assertIn(".search-clear:active", search)
         self.assertIn("animation: state-in", app_css)
         self.assertIn("@keyframes state-in", app_css)
         # 三种状态容器都吃同一条动画：加载、空态、错误
