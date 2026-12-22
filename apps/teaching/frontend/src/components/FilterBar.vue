@@ -222,12 +222,8 @@ const emit = defineEmits(['toggle-more', 'reload'])
 
 /* ---------- 「更多筛选」入口按钮 ---------- */
 .more-entry {
-  /* 悬浮在第一行右侧：不占 flex 位，分类行可铺满整页宽 */
-  position: absolute;
-  top: 4px;
-  right: 0;
-  z-index: 2;
-  flex: none;
+  /* 文档流占位：与行内容同排（第一行右端），行滚动内容不会从按钮下穿过 */
+  position: relative;
   align-self: flex-start;
   display: flex;
   align-items: center;
