@@ -1,7 +1,7 @@
 {
-  "version": "1.3.1",
-  "commit": "3452928",
-  "generated_at": "2026-12-20T13:50:44Z",
+  "version": "1.3.2",
+  "commit": "7115601",
+  "generated_at": "2026-12-22T00:37:38Z",
   "files": {
     "server/config_store.py": {
       "sha256": "b31d1f0c87ecc62d3314add412ed998bcbae9dbc8f96f4bc7e601fb0624027b9",
@@ -16,8 +16,8 @@
       "size": 36759
     },
     "server/main.py": {
-      "sha256": "d9fa1076231367d8bce1e33ceb34e6a12c47f6e7fff8a9cdd2d3cd4875a95601",
-      "size": 29081
+      "sha256": "441a72b5dead0534dc53c8df6107e5f972a047ce90c88d66ff9e19a885967dbc",
+      "size": 29949
     },
     "server/ptsearch.py": {
       "sha256": "1b7f3df363e73ef82a4bc8d6d25171fd1e7f574cd4a5895f111fc809e509754f",
@@ -32,7 +32,7 @@
       "size": 24901
     },
     "server/version.py": {
-      "sha256": "e85ece874d3513978041205468ab935a09eabd983dc5b3f9f2b15b3a15ab2c1e",
+      "sha256": "59ba551d18a911f408f74f6df0621af0944012a37d93a6114b026311199527af",
       "size": 231
     },
     "server/backend/__init__.py": {
@@ -64,8 +64,8 @@
       "size": 0
     },
     "server/backend/api/compat.py": {
-      "sha256": "de9d0a1718636a2507a6f09461eb47611b6f32c50ae9ef1277480323b1006d21",
-      "size": 158452
+      "sha256": "9cd4c36072ce7d4184992f8b752dea43fbcf9160054dad73688e028230cb4456",
+      "size": 180911
     },
     "server/backend/clients/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -76,12 +76,12 @@
       "size": 16735
     },
     "server/backend/clients/javdb.py": {
-      "sha256": "f21dc916e8e326c19dc396acaf3d5e39c466ccbba01817c953648da9905646f1",
-      "size": 54485
+      "sha256": "7246357289cbedf54c05e4f6cd1c210513c123aa46ce7295569ad9445a259ea5",
+      "size": 110809
     },
     "server/backend/clients/javdb_web.py": {
-      "sha256": "b5d8c2e402c5e13c839756a90230dc8178f3f23da3107bf764f21c79aa474a66",
-      "size": 57420
+      "sha256": "2b142ffceb2e8dbef4d233c81e83b64be27897c3a343ec3dbed1182347c61585",
+      "size": 58019
     },
     "server/backend/clients/qbittorrent.py": {
       "sha256": "478491929c6ab99a5be8ee6b1986aabe2b21015f3d0c74da3b9cd091d992f055",
@@ -132,8 +132,8 @@
       "size": 0
     },
     "server/backend/db/conn.py": {
-      "sha256": "a4f36c2ce54aa6daca7fad43480dc49a0465c02de2e9461bdb9671549b374675",
-      "size": 56818
+      "sha256": "804a22e90688349108e6b1a00d009b9c69c933c6199ec275f646e3348b7804b8",
+      "size": 63095
     },
     "server/backend/scrapers/__init__.py": {
       "sha256": "bab4d81aca69e33616cd2eceb6bd1bd278904b908a053107bcbfe1857f5dbb19",
@@ -220,8 +220,8 @@
       "size": 41453
     },
     "server/backend/services/library_link.py": {
-      "sha256": "6a8aebaa67b2334f8a17c749073902b5134ae9fce7e53361ba1d47aea8d83b04",
-      "size": 52246
+      "sha256": "2637ff8a61440f30d262321675170570e1eac8dd07c4db97e3257e24f04a8e19",
+      "size": 56477
     },
     "server/backend/services/longimage.py": {
       "sha256": "5e29319a865579eed848251228552c4728c209bfc85a143fa9ef81acf0150e71",
@@ -232,20 +232,20 @@
       "size": 9001
     },
     "server/backend/services/pt_square.py": {
-      "sha256": "bdaad15bc9eedf89da122e3b48470e265d34c9fd7f546c009f85ab468ffb9c5c",
-      "size": 66152
+      "sha256": "2cb4a93323bfb768ebbe97a6a34e92212c4b3dbb498da3c970eea5cce836a417",
+      "size": 70659
     },
     "server/backend/services/push_queue.py": {
-      "sha256": "f1c386f186e2ee0cc8e23ec519f25656527a33c9926fa480692dbbcb683f5877",
-      "size": 24153
+      "sha256": "a47b3f511e1e0b54e498c8f69371a06297047b451e9ae3823e76d1a3af5008eb",
+      "size": 24410
     },
     "server/backend/services/scrape.py": {
-      "sha256": "ed978855d4acab19be41bfe23f2b5b7a72e0541312563c35f791e009cef90307",
-      "size": 62930
+      "sha256": "a9cd1064dc222cf7f9dc34e3c7e755c37101540d9147f5aadbba5e8c65290d44",
+      "size": 65451
     },
     "server/backend/services/scrape_monitor.py": {
-      "sha256": "7ac598682a3e3c3df2fdd907d4c7d1de0c5479c8ffccad52eac45a467d1f305f",
-      "size": 24049
+      "sha256": "abd5235c49e98e328aa3778140375933d1b4b258604c1d9777428df4d42a4f96",
+      "size": 24681
     },
     "server/backend/services/search.py": {
       "sha256": "2dc407a79f84a4aa96e60bd17bfa0e09d7be4c0190b9109c308e6e42453bc00d",
@@ -256,21 +256,61 @@
       "size": 6386
     },
     "server/backend/services/sub_scheduler.py": {
-      "sha256": "fb8dd12c31b4e2790b2440f67700839e2b946798331320b739cc6fc304d41635",
-      "size": 30766
+      "sha256": "f396e1e8ca2fc49e5e71d262d9f8c95b235af29752058a8c6763a79a65d46800",
+      "size": 57677
     },
     "server/backend/services/title_translate.py": {
-      "sha256": "8de8f0f8fd3b0b8cb59e8139a6e50d8f421fb6a97975fc6433696efa1bcadad0",
-      "size": 28964
+      "sha256": "518889a82f2a62fb8bf1ad8ff36bf932a617b463f2c12c34255cc35d5cb5189a",
+      "size": 49309
     },
     "www/index.html": {
-      "sha256": "b9dc9f119160e50c26b87bdf2ef2893325fd3a6161d4d3e08ad08d8d4e60a1be",
-      "size": 673874
+      "sha256": "11238022b664a6cef366b19e777d1ccbb95e14a7151d542e8ba83519b4c4b79f",
+      "size": 754361
     }
   },
   "notes_schema": 1,
   "notes_url": "https://github.com/LittlePigeno217/fnos-apps/blob/main/apps/teaching/release-notes.json",
   "notes": [
+    {
+      "version": "1.3.2",
+      "date": "2026-12-22",
+      "title": "JavDB 通道全面升级与发现页重构",
+      "summary": "内容通道全面换新，发现页分类筛选更全更好用，新增个人片单和影片评论。",
+      "items": [
+        {
+          "kind": "new",
+          "text": "发现页新增热门榜单、多条件筛选和分类导航"
+        },
+        {
+          "kind": "new",
+          "text": "详情页新增影片评论和素材地址"
+        },
+        {
+          "kind": "new",
+          "text": "新增我的片单：想看、看过、最近浏览"
+        },
+        {
+          "kind": "new",
+          "text": "搜索页支持按图片找片，首次使用需确认"
+        },
+        {
+          "kind": "improve",
+          "text": "内容数据全面换用更稳的通道，页面更快更省额度"
+        },
+        {
+          "kind": "improve",
+          "text": "搜索支持按系列、片商、导演、番号前缀查找"
+        },
+        {
+          "kind": "improve",
+          "text": "详情页片商、系列、导演可直接点击查看"
+        },
+        {
+          "kind": "improve",
+          "text": "分类栏重新编排，常用项常驻、其余收进抽屉"
+        }
+      ]
+    },
     {
       "version": "1.3.1",
       "date": "2026-12-20",
@@ -279,11 +319,15 @@
       "items": [
         {
           "kind": "improve",
-          "text": "六个页面的海报样式统一了。"
+          "text": "筛选栏与题材入口统一，广场类型加AI破解。"
         },
         {
-          "kind": "new",
-          "text": "新增题材标签，热门题材一眼看到。"
+          "kind": "improve",
+          "text": "广场筛选重排，排除欧美和 gay 内容。"
+        },
+        {
+          "kind": "improve",
+          "text": "题材变成第三级筛选，叠加类型和站点。"
         },
         {
           "kind": "new",
@@ -291,23 +335,19 @@
         },
         {
           "kind": "improve",
-          "text": "海报显示已订阅和已入库状态。"
-        },
-        {
-          "kind": "improve",
           "text": "详情打开更快，重开应用也能秒显示。"
         },
         {
-          "kind": "fix",
-          "text": "海报标题悬停能看完整描述。"
-        },
-        {
-          "kind": "fix",
-          "text": "修复搜索页打不开的问题。"
+          "kind": "improve",
+          "text": "详情一键下载后显示进度和暂停继续按钮。"
         },
         {
           "kind": "improve",
-          "text": "海报角标改成统一票根样式。"
+          "text": "订阅和下载显示中文片名与入库状态。"
+        },
+        {
+          "kind": "fix",
+          "text": "修复搜索打不开、广场排序与吸顶，更新后自动生效。"
         }
       ]
     },
