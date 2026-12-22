@@ -29,7 +29,7 @@ import time
 import uuid
 from pathlib import Path
 from urllib.parse import quote
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, Depends, Header, Query, Request
 from fastapi.responses import JSONResponse
@@ -421,9 +421,9 @@ async def api_discover(
     month: str = "",
     has_magnets: bool = False,
     sort: str = "",
-    main: Optional[List[str]] = None,
+    main: Annotated[Optional[List[str]], Query()] = None,
     order: str = "",
-    tag: Optional[List[str]] = None,
+    tag: Annotated[Optional[List[str]], Query()] = None,
 ) -> Any:
     """
     发现页分类最新（按源站翻页）：javdb 官网 /tags(/<kind>)?c10=1，每页约 40 部。

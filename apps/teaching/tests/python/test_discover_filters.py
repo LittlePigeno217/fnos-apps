@@ -231,5 +231,58 @@ class DiscoverApiValidationTests(_DiscoverFilterBase):
         )
 
 
+class DiscoverQueryParamParsingTests(_DiscoverFilterBase):
+    """HTTP 层回归：main/tag 是「可重复 query 参数」，必须能被 FastAPI 解析成 list。
+
+    （曾因写成 Optional[List[str]] = None 被 FastAPI 当 body 参数，query 里的
+    main/tag 全部被丢弃 → 主分类与内容标签筛选点了等于没点。）
+    """
+
+    def test_repeated_list_query_params_reach_handler(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        seen = {}
+
+        class _FakeClient:
+            last_error = ""
+
+            def category_latest(self, kind, page, year, month, has_magnets, sort, **kw):
+                seen.update(
+                    {
+                        "kind": kind, "page": page, "year": year, "month": month,
+                        "has_magnets": has_magnets, "sort": sort,
+                        "main": kw.get("main"), "order": kw.get("order"),
+                        "tags": kw.get("tags"),
+                    }
+                )
+                return {"movies": [{"id": "x", "number": "ABC-001"}], "page": page}
+
+        orig_get = compat.javdb.get_client
+        compat.javdb.get_client = lambda: _FakeClient()
+        try:
+            app = FastAPI()
+            app.include_router(compat.router)
+            client = TestClient(app)
+            resp = client.get(
+                "/api/discover",
+                params=[
+                    ("kind", "censored"), ("page", "1"),
+                    ("main", "p"), ("main", "m"),
+                    ("tag", "51"), ("tag", "52"),
+                    ("order", "asc"),
+                ],
+                headers={"x-trim-userid": "tester"},
+            )
+            self.assertEqual(resp.status_code, 200, resp.text[:200])
+            body = resp.json()
+            self.assertTrue(body.get("success", True))
+        finally:
+            compat.javdb.get_client = orig_get
+        self.assertEqual(seen.get("main"), ["p", "m"])
+        self.assertEqual(seen.get("tags"), ["51", "52"])
+        self.assertEqual(seen.get("order"), "asc")
+
+
 if __name__ == "__main__":
     unittest.main()
