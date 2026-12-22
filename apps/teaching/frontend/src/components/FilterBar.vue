@@ -21,28 +21,14 @@ const props = defineProps({
   /** 让最后一行分类铺满整行（如广场的类型行，tab 多需占满宽度） */
   typeRowFull: { type: Boolean, default: false },
 })
-import { ref, watch, nextTick } from 'vue'
+import { ref } from 'vue'
 const emit = defineEmits(['toggle-more', 'reload'])
-/** 折叠（吸顶单行）态下的「展开」悬浮条：与吸顶时同一条横滑筛选，浮在吸顶栏正下方 */
+/** 折叠（吸顶单行）态下的「展开」悬浮面板：挂在分类栏内、绝对定位贴栏底（top:100%），随栏伸缩自动贴合 */
 const expandOpen = ref(false)
-const barEl = ref(null)
-const expandTop = ref(0)
-function measureExpandTop() {
-  const r = barEl.value?.getBoundingClientRect()
-  expandTop.value = r ? Math.round(r.bottom + 6) : 0
-}
-function openExpand() {
-  measureExpandTop()
-  expandOpen.value = true
-}
-// 选筛选项会让列表回顶（stuck 变 false、吸顶栏恢复多行）：悬浮条跟随吸顶栏正下方
-watch(() => props.stuck, () => {
-  if (expandOpen.value) nextTick(() => requestAnimationFrame(measureExpandTop))
-})
 </script>
 
 <template>
-  <div ref="barEl" class="filters" :class="{ stuck, 'sticky-bar': stuck }">
+  <div class="filters" :class="{ stuck, 'sticky-bar': stuck, 'expand-open': expandOpen }">
     <div class="filters-inner" :class="{ 'type-row-full': typeRowFull }">
       <slot />
     </div>
@@ -50,28 +36,18 @@ watch(() => props.stuck, () => {
     <button
       v-if="stuck && showMore"
       class="bar-expand"
+      :class="{ open: expandOpen }"
       type="button"
-      aria-label="展开分类栏"
+      :aria-label="expandOpen ? '收起分类栏' : '展开分类栏'"
       :aria-expanded="expandOpen"
-      @click="openExpand"
+      @click="expandOpen = !expandOpen"
     >
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
         <path d="M6 9l6 6 6-6" stroke-linecap="round" stroke-linejoin="round" />
       </svg>
     </button>
     <Teleport to="body">
-      <div v-if="expandOpen" class="bar-expand-mask" @click.self="expandOpen = false">
-        <div
-          class="bar-expand-drop"
-          :style="{ top: expandTop + 'px' }"
-          role="dialog"
-          aria-label="分类筛选"
-        >
-          <div class="filters-inner bar-expand-inner" :class="{ 'type-row-full': typeRowFull }">
-            <slot />
-          </div>
-        </div>
-      </div>
+      <div v-if="expandOpen" class="bar-expand-mask" @click.self="expandOpen = false" />
       <button
         v-if="showMore"
         class="more-fab"
@@ -114,6 +90,11 @@ watch(() => props.stuck, () => {
         <path d="M20 4v7h-7" stroke-linecap="round" stroke-linejoin="round" />
       </svg>
     </button>
+    <div v-if="expandOpen" class="bar-expand-drop" role="dialog" aria-label="分类筛选">
+      <div class="filters-inner bar-expand-inner" :class="{ 'type-row-full': typeRowFull }">
+        <slot />
+      </div>
+    </div>
   </div>
 
 </template>
@@ -328,26 +309,40 @@ watch(() => props.stuck, () => {
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-.bar-expand svg { width: 16px; height: 16px; }
+.bar-expand svg { width: 16px; height: 16px; transition: transform var(--t-fast) var(--ease-out); }
+.bar-expand.open {
+  background: var(--bg-3);
+  color: var(--tx-1);
+}
+.bar-expand.open svg { transform: rotate(180deg); }
 .bar-expand:active { background: var(--bg-3); color: var(--tx-1); }
 .bar-expand-mask {
   position: fixed;
   inset: 0;
-  z-index: calc(var(--z-sticky) + 3);
+  /* 在吸顶栏（z-sticky）之下：吸顶栏不被压暗，与展开面板同色拼成一个整体 */
+  z-index: calc(var(--z-sticky) - 1);
   background: rgba(0, 0, 0, 0.25);
 }
 .bar-expand-drop {
+  /* 贴在分类栏底边（随栏伸缩/折叠展开自动贴合），整体感靠同底色无缝衔接 */
   position: absolute;
-  left: 8px;
-  right: 8px;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 1;
   max-height: 70vh;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding: 6px 0;
-  border: 1px solid var(--bd-2);
-  border-radius: var(--r-m);
+  padding: 0 0 8px;
+  border-bottom: 1px solid var(--bd);
+  border-radius: 0 0 var(--r-m) var(--r-m);
   background: var(--bg-1);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 12px 24px rgba(0, 0, 0, 0.25);
+}
+/* 展开时吸顶栏去掉底边与投影：与下方悬浮面板无缝拼成一个整体 */
+.filters.stuck.expand-open {
+  border-bottom-color: transparent;
+  box-shadow: none;
 }
 /* 展开内容 = 分类栏原始三行排版（不挤页面空间，悬浮盖在页面之上） */
 .bar-expand-inner {
