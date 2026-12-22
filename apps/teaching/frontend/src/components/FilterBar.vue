@@ -332,7 +332,8 @@ const expandOpen = ref(false)
 .bar-expand:active { background: var(--bg-3); color: var(--tx-1); }
 .bar-expand-mask {
   position: fixed;
-  inset: 0;
+  /* 只遮罩内容区：768+ 左侧是页签栏，不占用/不盖住页签空间 */
+  inset: 0 0 0 var(--tabbar-w);
   /* 在吸顶栏（z-sticky）之下：吸顶栏不被压暗，与展开面板同色拼成一个整体 */
   z-index: calc(var(--z-sticky) - 1);
   background: rgba(0, 0, 0, 0.25);
@@ -404,7 +405,8 @@ const expandOpen = ref(false)
 }
 .more-fab-mask {
   position: fixed;
-  inset: 0;
+  /* 只遮罩内容区：左侧页签栏不被压暗/覆盖 */
+  inset: 0 0 0 var(--tabbar-w);
   z-index: calc(var(--z-sticky) + 3);
   background: rgba(0, 0, 0, 0.4);
   display: flex;
@@ -558,6 +560,11 @@ const expandOpen = ref(false)
 }
 
 /* ---------- 桌面/平板宽屏断点：筛选栏布局与悬浮控件 ---------- */
+@media (min-width: 768px) {
+  .more-fab {
+    bottom: calc(20px + var(--safe-b));
+  }
+}
 @media (min-width: 900px) {
   .more-fab {
     right: calc(20px + env(safe-area-inset-right));

@@ -139,6 +139,7 @@
   /* ---------- 尺寸 ---------- */
   --nav-h: 52px;
   --tabbar-h: 56px;
+  --tabbar-w: 0px; /* 左侧页签栏宽度：768+ 图标栏 76px，1024+ 索引栏 208px */
   --touch-min: 44px;
   --touch-secondary: 32px;     /* 次级可点目标最小高度（桌面紧凑档） */
   --row-h: 52px;               /* 常规设置/列表行高 */
@@ -1433,6 +1434,7 @@ img {
   :root {
     --main-pad: 20px;
     --view-pad: 36px; /* 20px 主区留白 + 16px 视图留白 */
+    --tabbar-w: 76px;
   }
 
   .app {
@@ -1523,6 +1525,7 @@ img {
   :root {
     --main-pad: 28px;
     --view-pad: 44px; /* 28px 主区留白 + 16px 视图留白 */
+    --tabbar-w: 208px;
   }
 
   .tabbar {
