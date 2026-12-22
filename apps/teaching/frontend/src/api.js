@@ -314,7 +314,7 @@ export const api = {
     if (o.limit) params.limit = Number(o.limit)
     if (o.zone) params.zone = o.zone
     if (o.year) params.year = o.year
-    if (Number(o.start_from) > 1) params.start_from = Number(o.start_from)
+    if (Number(o.start_from) > 1) params.from = Number(o.start_from)
     if (o.ignore_watched) params.ignore_watched = 'true'
     if (o.has_magnets) params.has_magnets = 'true'
     return req('/javdb/top250', { params })

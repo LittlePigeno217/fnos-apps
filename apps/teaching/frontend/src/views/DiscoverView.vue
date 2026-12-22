@@ -408,9 +408,10 @@ let seq = 0
 async function fetchRank(targetPeriod, targetKind, force = false) {
   const key = `${targetPeriod}:${targetKind}`
   if (!force && rankCache.has(key)) {
-    movies.value = rankCache.get(key)
-    page.value = 1
-    hasMore.value = false
+    const hit = rankCache.get(key) || {}
+    movies.value = Array.isArray(hit) ? hit.slice() : (hit.items || []).slice()
+    page.value = hit.page || 1
+    hasMore.value = !!hit.hasMore
     error.value = ''
     return
   }
@@ -426,8 +427,10 @@ async function fetchRank(targetPeriod, targetKind, force = false) {
         : await api.rankings(targetPeriod, targetKind)
     if (token !== seq) return
     movies.value = d.movies || []
-    rankCache.set(key, movies.value)
     page.value = 1
+    // 日/周/月榜源站固定 60 部无下一页；TOP250 可翻页
+    hasMore.value = targetPeriod === 'top250' ? !!d.has_more : false
+    rankCache.set(key, { items: movies.value.slice(), page: page.value, hasMore: hasMore.value })
   } catch (e) {
     if (token !== seq) return
     error.value = e.message
@@ -533,7 +536,13 @@ async function refreshStatesQuiet() {
     if (changed) dlState.value = nextLocal
 
     if (rank) {
-      rankCache.set(`${targetPeriod}:${targetKind}`, merged)
+      const rk = `${targetPeriod}:${targetKind}`
+      const prev = rankCache.get(rk)
+      rankCache.set(rk, {
+        items: merged,
+        page: (prev && !Array.isArray(prev) && prev.page) || 1,
+        hasMore: !!(prev && !Array.isArray(prev) && prev.hasMore),
+      })
     } else {
       const hit = cache.get(ck)
       if (hit) {
@@ -692,8 +701,40 @@ function onTagPick(t) {
   catPopOpen.value = ''
 }
 
+/** TOP250 下一页（CLI top250 --page），并入当前列表 */
+async function fetchTop250More() {
+  if (loading.value || loadingMore.value || period.value !== 'top250') return
+  const token = ++seq
+  loadingMore.value = true
+  try {
+    const next = page.value + 1
+    const d = await api.javdbTop250({ page: next, limit: 40, zone: kind.value })
+    if (token !== seq) return
+    const seen = new Set(movies.value.map((m) => m.id || m.number))
+    const more = (d.movies || []).filter((m) => !seen.has(m.id || m.number))
+    movies.value = movies.value.concat(more)
+    page.value = next
+    hasMore.value = !!d.has_more
+    rankCache.set(`top250:${kind.value}`, {
+      items: movies.value.slice(),
+      page: page.value,
+      hasMore: hasMore.value,
+    })
+  } catch (e) {
+    if (token !== seq) return
+    toast('加载下一页失败：' + e.message, 'warn', 2500)
+  } finally {
+    if (token === seq) loadingMore.value = false
+  }
+}
+
 function loadMore() {
-  if (isRank.value || !hasMore.value || loading.value || loadingMore.value) return
+  if (loading.value || loadingMore.value) return
+  if (period.value === 'top250') {
+    if (hasMore.value) void fetchTop250More()
+    return
+  }
+  if (isRank.value || !hasMore.value) return
   void fetchPage(kind.value, page.value + 1, true)
 }
 

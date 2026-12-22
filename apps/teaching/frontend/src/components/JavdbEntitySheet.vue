@@ -34,6 +34,34 @@ const loadingMore = ref(false)
 const error = ref('')
 let reqSeq = 0
 
+/** 高级筛选（CLI 实体参数：--zone / --sort / --order / --has-magnets；演员维度用独立接口，不显示） */
+const ZONES = [
+  { v: '', l: '全部' },
+  { v: 'censored', l: '有码' },
+  { v: 'uncensored', l: '无码' },
+  { v: 'western', l: '欧美' },
+  { v: 'fc2', l: 'FC2' },
+]
+const SORTS = [
+  { v: '', l: '默认' },
+  { v: 'hit', l: '热度' },
+  { v: 'release', l: '最新' },
+  { v: 'score', l: '评分' },
+  { v: 'update', l: '更新' },
+  { v: 'want_watch_count', l: '想看' },
+  { v: 'watched_count', l: '看过' },
+]
+const ORDERS = [
+  { v: '', l: '默认' },
+  { v: 'desc', l: '降序' },
+  { v: 'asc', l: '升序' },
+]
+const zone = ref('')
+const sort = ref('')
+const order = ref('')
+const hasMagnets = ref(false)
+const showAdv = computed(() => String(props.kind || '') !== 'actor')
+
 async function load(p, append = false) {
   const kind = String(props.kind || '').trim()
   const refName = String(props.refName || '').trim()
@@ -51,7 +79,14 @@ async function load(p, append = false) {
     const d =
       kind === 'actor'
         ? await api.actor(refName, p, 40)
-        : await api.javdbEntity(kind, refName, { page: p, limit: 40 })
+        : await api.javdbEntity(kind, refName, {
+            page: p,
+            limit: 40,
+            zone: zone.value,
+            sort: sort.value,
+            order: order.value,
+            has_magnets: hasMagnets.value,
+          })
     if (seq !== reqSeq) return
     const list = Array.isArray(d?.movies) ? d.movies : []
     items.value = append ? [...items.value, ...list] : list
@@ -71,11 +106,21 @@ async function load(p, append = false) {
 watch(
   () => [props.modelValue, props.kind, props.refName],
   ([open]) => {
-    if (open) load(1, false)
-    else reqSeq++
+    if (open) {
+      zone.value = ''
+      sort.value = ''
+      order.value = ''
+      hasMagnets.value = false
+      load(1, false)
+    } else reqSeq++
   },
   { immediate: true },
 )
+
+/** 筛选变化：回第一页重读 */
+function applyFilter() {
+  if (props.modelValue) load(1, false)
+}
 </script>
 
 <template>
@@ -90,6 +135,52 @@ watch(
         <span v-if="items.length" class="ent-count">{{ items.length }}</span>
       </div>
     </template>
+
+    <div v-if="showAdv" class="ent-filters" aria-label="筛选">
+      <div class="ent-filter-row" role="group" aria-label="分区">
+        <span class="ent-dim">分区</span>
+        <button
+          v-for="z in ZONES"
+          :key="'ez-' + z.v"
+          type="button"
+          class="chip"
+          :class="{ active: zone === z.v }"
+          :aria-pressed="zone === z.v"
+          @click="zone = z.v; applyFilter()"
+        >{{ z.l }}</button>
+      </div>
+      <div class="ent-filter-row" role="group" aria-label="排序">
+        <span class="ent-dim">排序</span>
+        <button
+          v-for="so in SORTS"
+          :key="'es-' + so.v"
+          type="button"
+          class="chip"
+          :class="{ active: sort === so.v }"
+          :aria-pressed="sort === so.v"
+          @click="sort = so.v; applyFilter()"
+        >{{ so.l }}</button>
+      </div>
+      <div class="ent-filter-row" role="group" aria-label="方向与资源">
+        <span class="ent-dim">方向</span>
+        <button
+          v-for="o in ORDERS"
+          :key="'eo-' + o.v"
+          type="button"
+          class="chip"
+          :class="{ active: order === o.v }"
+          :aria-pressed="order === o.v"
+          @click="order = o.v; applyFilter()"
+        >{{ o.l }}</button>
+        <button
+          type="button"
+          class="chip"
+          :class="{ active: hasMagnets }"
+          :aria-pressed="hasMagnets"
+          @click="hasMagnets = !hasMagnets; applyFilter()"
+        >有磁力</button>
+      </div>
+    </div>
 
     <div v-if="loading" class="loading-row" aria-live="polite">
       <span class="spinner"></span>
@@ -157,6 +248,26 @@ watch(
   font-family: var(--font-code);
   font-size: var(--fs-caption2);
   line-height: 18px;
+}
+.ent-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.ent-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ent-filter-row::-webkit-scrollbar { display: none; }
+.ent-dim {
+  flex: none;
+  font-size: var(--fs-caption1);
+  font-weight: 600;
+  color: var(--tx-4);
 }
 .ent-more {
   display: flex;
