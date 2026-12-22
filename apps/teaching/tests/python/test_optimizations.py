@@ -927,8 +927,10 @@ class MobileBackNavigationTests(unittest.TestCase):
         tag_filter = (root / "components/TagFilter.vue").read_text(encoding="utf-8")
         tag_cloud = (root / "components/TagCloud.vue").read_text(encoding="utf-8")
         self.assertNotIn("const KINDS", discover)
-        self.assertNotIn("switchKind", discover)
-        self.assertIn("const KIND = 'censored'", discover)
+        # 分区（CLI --zone）重新开放：有码/无码/欧美/FC2，默认有码
+        self.assertIn("const ZONES = [", discover)
+        self.assertIn("const kind = ref('censored')", discover)
+        self.assertIn("function setKind(k)", discover)
         self.assertIn("const tagGroups = computed", discover)
         self.assertIn("function openTagGroup(name)", discover)
         self.assertIn(':group="tagGroup"', discover)

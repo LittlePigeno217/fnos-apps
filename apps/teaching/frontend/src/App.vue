@@ -100,9 +100,9 @@ function tabBack() {
 
 const TABS = [
   { k: 'discover', label: '发现' },
-  { k: 'ptsquare', label: '广场' },
-  { k: 'actors', label: '演员' },
   { k: 'search', label: '搜索' },
+  { k: 'actors', label: '演员' },
+  { k: 'ptsquare', label: '广场' },
   { k: 'subs', label: '订阅' },
   { k: 'downloads', label: '下载' },
   { k: 'settings', label: '设置' },

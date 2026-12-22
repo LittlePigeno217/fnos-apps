@@ -16,6 +16,7 @@ import TagFilter from '../components/TagFilter.vue'
 import JavdbCollectionsSheet from '../components/JavdbCollectionsSheet.vue'
 import JavdbEntitySheet from '../components/JavdbEntitySheet.vue'
 import JavdbImageSearchSheet from '../components/JavdbImageSearchSheet.vue'
+import JavdbMyListsSheet from '../components/JavdbMyListsSheet.vue'
 import { posterBadgeItems, posterPromo } from '../composables/posterBadges'
 import { queueMissing, covers as fillCovers } from '../composables/coverQueue'
 import { ensureNumbers } from '../composables/useLibraryBadges'
@@ -56,10 +57,19 @@ const SORTS = [
   { v: 'update', l: '更新' },
   { v: 'hit', l: '热度' },
 ]
+/** 更多筛选：体积下限（CLI --min-size）+ 中字/高清 */
+const MIN_SIZES = [
+  { v: '', l: '不限' },
+  { v: '2GB', l: '≥2GB' },
+  { v: '4GB', l: '≥4GB' },
+  { v: '8GB', l: '≥8GB' },
+]
 function makeFilters() {
   return { type: '', zone: '', cnsub: false, hd: false, min_size: '', sort: '', page: 1 }
 }
 const filters = ref(makeFilters())
+const moreOpen = ref(false)
+const moreActive = computed(() => !!(filters.value.cnsub || filters.value.hd || filters.value.min_size))
 const resultsPages = ref(0)
 const resultsTotal = ref(0)
 // 搜索不再区分模式：一次同时出「番号信息」+「PT 种子」两组结果
@@ -110,7 +120,8 @@ async function onTagPick(tag) {
   tagError.value = ''
   tagLoading.value = true
   try {
-    const d = await api.tagSearch(tag.id, 1)
+    const z = filters.value.zone && filters.value.zone !== 'all' ? filters.value.zone : 'censored'
+    const d = await api.tagSearch(tag.id, 1, z)
     if (token !== tagToken) return
     tagResults.value = d.movies || []
   } catch (e) {
@@ -456,6 +467,7 @@ async function reset() {
   ptMessages.value = []
   rowStates.value = {}
   filters.value = makeFilters()
+  moreOpen.value = false
   resultsPages.value = 0
   resultsTotal.value = 0
   error.value = ''
@@ -469,6 +481,7 @@ const entityOpen = ref(false)
 const entityKind = ref('code')
 const entityRef = ref('')
 const imageOpen = ref(false)
+const myListsOpen = ref(false)
 
 function openCollections() {
   collectionsOpen.value = true
@@ -586,6 +599,9 @@ watch(results, (r) => {
         <button class="chip tool-chip" type="button" @click="imageOpen = true">
           以图搜片
         </button>
+        <button class="chip tool-chip" type="button" @click="myListsOpen = true">
+          我的片单
+        </button>
       </div>
     </div>
     <TagFilter
@@ -598,12 +614,16 @@ watch(results, (r) => {
       @pick="onTagPick"
     />
 
-    <!-- 搜索筛选：复用 FilterBar 骨架与 chip / 触屏命中区口径 -->
+    <!-- 搜索筛选：区域/类型/排序常驻；资源（中字/高清）与体积收进右下「更多」 -->
     <FilterBar
       v-if="searched && !activeTag"
       :reloading="loading"
       reload-label="刷新搜索"
       :reload-disabled="!keyword.trim()"
+      show-more
+      :more-open="moreOpen"
+      :more-active="moreActive"
+      @toggle-more="moreOpen = !moreOpen"
       @reload="doSearch(keyword, { keepPt: true })"
     >
       <div class="filters-row period-row" role="group" aria-label="搜索区域">
@@ -620,7 +640,6 @@ watch(results, (r) => {
           {{ z.l }}
         </button>
       </div>
-      <span class="filters-break" aria-hidden="true"></span>
       <div class="filters-row type-row" role="group" aria-label="搜索结果类型">
         <span class="dim-tag">类型</span>
         <button
@@ -635,29 +654,7 @@ watch(results, (r) => {
           {{ t.l }}
         </button>
       </div>
-      <span class="filters-break" aria-hidden="true"></span>
-      <div class="filters-row" role="group" aria-label="画质与字幕">
-        <button
-          type="button"
-          class="chip"
-          :class="{ active: filters.cnsub }"
-          :aria-pressed="filters.cnsub"
-          @click="setFilter('cnsub', !filters.cnsub)"
-        >
-          中字
-        </button>
-        <button
-          type="button"
-          class="chip"
-          :class="{ active: filters.hd }"
-          :aria-pressed="filters.hd"
-          @click="setFilter('hd', !filters.hd)"
-        >
-          高清
-        </button>
-      </div>
-      <span class="filters-break" aria-hidden="true"></span>
-      <div class="filters-row" role="group" aria-label="排序方式">
+      <div class="filters-row sort-row" role="group" aria-label="排序方式">
         <span class="dim-tag">排序</span>
         <button
           v-for="s in SORTS"
@@ -671,29 +668,43 @@ watch(results, (r) => {
           {{ s.l }}
         </button>
       </div>
-      <span class="filters-break" aria-hidden="true"></span>
-      <div class="filters-row" role="group" aria-label="结果分页">
-        <span class="dim-tag">页码</span>
-        <button
-          type="button"
-          class="chip"
-          :disabled="filters.page <= 1 || loading"
-          :aria-disabled="filters.page <= 1 || loading"
-          @click="gotoPage(filters.page - 1)"
-        >
-          上一页
-        </button>
-        <span class="dim-tag">第 {{ filters.page }} 页</span>
-        <button
-          type="button"
-          class="chip"
-          :disabled="!hasNextPage || loading"
-          :aria-disabled="!hasNextPage || loading"
-          @click="gotoPage(filters.page + 1)"
-        >
-          下一页
-        </button>
-      </div>
+      <template #more>
+        <div class="filters-row" role="group" aria-label="资源条件">
+          <span class="dim-tag">资源</span>
+          <button
+            type="button"
+            class="chip"
+            :class="{ active: filters.cnsub }"
+            :aria-pressed="filters.cnsub"
+            @click="setFilter('cnsub', !filters.cnsub)"
+          >
+            中字
+          </button>
+          <button
+            type="button"
+            class="chip"
+            :class="{ active: filters.hd }"
+            :aria-pressed="filters.hd"
+            @click="setFilter('hd', !filters.hd)"
+          >
+            高清
+          </button>
+        </div>
+        <div class="filters-row" role="group" aria-label="最小体积">
+          <span class="dim-tag">体积</span>
+          <button
+            v-for="m in MIN_SIZES"
+            :key="'size-' + m.v"
+            type="button"
+            class="chip"
+            :class="{ active: filters.min_size === m.v }"
+            :aria-pressed="filters.min_size === m.v"
+            @click="setFilter('min_size', m.v)"
+          >
+            {{ m.l }}
+          </button>
+        </div>
+      </template>
     </FilterBar>
 
     <!-- 题材结果（按题材浏览影片；题材云为浮窗，不隐藏搜索区） -->
@@ -791,20 +802,45 @@ watch(results, (r) => {
 
       <!-- 番号 tab -->
       <template v-if="activeTab === 'num'">
-        <div v-if="results.length" class="grid archive-grid">
-          <PosterCard
-            v-for="(m, i) in results"
-            :key="m.id || m.number"
-            :movie="m"
-            :show-badges="false"
-            :badge-items="posterBadgeItems(m)"
-            :promo="posterPromo(m)"
-            :eager="i < 6"
-            :priority="i === 0"
-            @tap="emit('open', m)"
+        <template v-if="results.length">
+          <div class="grid archive-grid">
+            <PosterCard
+              v-for="(m, i) in results"
+              :key="m.id || m.number"
+              :movie="m"
+              :show-badges="false"
+              :badge-items="posterBadgeItems(m)"
+              :promo="posterPromo(m)"
+              :eager="i < 6"
+              :priority="i === 0"
+              @tap="emit('open', m)"
+            >
+            </PosterCard>
+          </div>
+          <nav
+            v-if="filters.page > 1 || hasNextPage"
+            class="result-pager"
+            aria-label="结果分页"
           >
-          </PosterCard>
-        </div>
+            <button
+              type="button"
+              class="btn btn-sm btn-ghost"
+              :disabled="filters.page <= 1 || loading"
+              @click="gotoPage(filters.page - 1)"
+            >
+              上一页
+            </button>
+            <span class="pager-pos">第 {{ filters.page }} 页<template v-if="resultsPages"> / {{ resultsPages }}</template></span>
+            <button
+              type="button"
+              class="btn btn-sm btn-ghost"
+              :disabled="!hasNextPage || loading"
+              @click="gotoPage(filters.page + 1)"
+            >
+              下一页
+            </button>
+          </nav>
+        </template>
         <div v-else class="empty">
           <p class="empty-title">没搜到番号信息</p>
           <p class="empty-desc">
@@ -870,6 +906,7 @@ watch(results, (r) => {
       @open="emit('open', $event)"
     />
     <JavdbImageSearchSheet v-model="imageOpen" @open="emit('open', $event)" />
+    <JavdbMyListsSheet v-model="myListsOpen" @open="emit('open', $event)" />
   </div>
 </template>
 
@@ -972,6 +1009,7 @@ watch(results, (r) => {
 .tool-chip {
   position: relative;
   min-height: 34px;
+  white-space: nowrap;
 }
 @media (pointer: coarse) {
   .tool-chip::after {
@@ -1107,6 +1145,21 @@ watch(results, (r) => {
 .result-tab.active .tab-count {
   background: var(--bg-3);
   color: var(--verd);
+}
+.result-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 20px;
+}
+.result-pager .btn {
+  min-width: 84px;
+}
+.pager-pos {
+  font-size: var(--fs-caption1);
+  color: var(--tx-3);
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---------- 网格：列数/间距统一用全局 .archive-grid（P2-2）；这里只保留整批进场 ---------- */

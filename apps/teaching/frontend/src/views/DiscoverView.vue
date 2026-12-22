@@ -18,6 +18,8 @@ import FilterBar from '../components/FilterBar.vue'
 import TagFilter from '../components/TagFilter.vue'
 import PickDialog from '../components/PickDialog.vue'
 import JavdbMyListsSheet from '../components/JavdbMyListsSheet.vue'
+import JavdbCollectionsSheet from '../components/JavdbCollectionsSheet.vue'
+import JavdbEntitySheet from '../components/JavdbEntitySheet.vue'
 import { dlDisabled, dlRevision } from '../dlState'
 import { ensureNumbers } from '../composables/useLibraryBadges'
 
@@ -26,8 +28,19 @@ const emit = defineEmits(['open'])
 const period = ref('latest') // 'latest' 分类最新（可分页）；'day'/'week'/'month'/'top250' 榜单
 /** 我的片单（只读）：想看/看过/最近浏览 + 用户清单 */
 const myListsOpen = ref(false)
-/** CLI 默认分区（取消有码/无码/FC2/欧美 4 分区后固定按默认有码浏览） */
-const KIND = 'censored'
+/** 分类索引 / 实体影片抽屉（CLI collections / code|series|maker|director|actor） */
+const collectionsOpen = ref(false)
+const entityOpen = ref(false)
+const entityKind = ref('code')
+const entityRef = ref('')
+/** 分区（CLI --zone）：有码 / 无码 / 欧美 / FC2，默认有码 */
+const ZONES = [
+  { v: 'censored', l: '有码' },
+  { v: 'uncensored', l: '无码' },
+  { v: 'western', l: '欧美' },
+  { v: 'fc2', l: 'FC2' },
+]
+const kind = ref('censored')
 const movies = ref([])
 const loading = ref(false)
 const loadingMore = ref(false)
@@ -36,9 +49,9 @@ const page = ref(1)
 const hasMore = ref(false)
 const reloading = ref(false)
 const filtersStuck = ref(false) // 滑动时悬浮吸顶状态
-/** 更多筛选抽屉：低频筛选（年份/月份/资源/主分类/方向/标签）收进抽屉，常驻只留浏览/排序/分类 */
+/** 更多筛选抽屉：低频筛选（资源/方向）收进抽屉，常驻留浏览/分区/排序/分类分组 */
 const moreOpen = ref(false)
-const moreActive = computed(() => !!(filters.value.year || filters.value.month || filters.value.has_magnets || filters.value.main.length || filters.value.order || filters.value.tag.length))
+const moreActive = computed(() => !!(filters.value.has_magnets || filters.value.order))
 let scrollEl = null
 let lastScrollTop = 0
 let lastScrollTs = 0
@@ -173,8 +186,8 @@ async function doTagSearch(tagId, page = 1) {
   }
   tagError.value = ''
   try {
-    // 分区固定走 CLI 默认 censored，题材标签列表本身是最新发布
-    const d = await api.tagSearch(tagId, page, KIND)
+    // 题材标签列表跟随当前分区（--zone），默认有码
+    const d = await api.tagSearch(tagId, page, kind.value)
     if (token !== tagSeq) return
     const movies = d.movies || []
     tagResults.value = first ? movies : tagResults.value.concat(movies)
@@ -332,7 +345,7 @@ onUnmounted(() => {
   scrollEl = null
 })
 
-/** 第一行「浏览」：最新（分类列表，可分页）/ 日榜·周榜·月榜（榜单，源站固定 60 部无翻页） */
+/** 浏览区：最新（分类列表，可分页）/ 日榜·周榜·月榜（榜单，源站固定 60 部无翻页）/ TOP250（登录态） */
 const PERIODS = [
   { k: 'latest', label: '最新' },
   { k: 'day', label: '日榜' },
@@ -409,7 +422,7 @@ async function fetchRank(targetPeriod, targetKind, force = false) {
   try {
     const d =
       targetPeriod === 'top250'
-        ? await api.javdbTop250({ page: 1, limit: 40 })
+        ? await api.javdbTop250({ page: 1, limit: 40, zone: targetKind })
         : await api.rankings(targetPeriod, targetKind)
     if (token !== seq) return
     movies.value = d.movies || []
@@ -475,18 +488,20 @@ async function refreshStatesQuiet() {
   if (Date.now() - stateRefreshAt < 1500) return
   stateRefreshAt = Date.now()
   const targetPeriod = period.value
+  const targetKind = kind.value
   const f = { ...filters.value }
   const targetSig = filterSig(f)
-  const ck = cacheKeyFor(KIND, f)
+  const ck = cacheKeyFor(targetKind, f)
   const rank = targetPeriod !== 'latest'
   try {
     const d = rank
       ? targetPeriod === 'top250'
-        ? await api.javdbTop250({ page: 1, limit: 40 })
-        : await api.rankings(targetPeriod, KIND)
-      : await api.discover(KIND, 1, f)
+        ? await api.javdbTop250({ page: 1, limit: 40, zone: targetKind })
+        : await api.rankings(targetPeriod, targetKind)
+      : await api.discover(targetKind, 1, f)
     if (
       period.value !== targetPeriod ||
+      kind.value !== targetKind ||
       filterSig() !== targetSig
     ) {
       return
@@ -518,7 +533,7 @@ async function refreshStatesQuiet() {
     if (changed) dlState.value = nextLocal
 
     if (rank) {
-      rankCache.set(`${targetPeriod}:${KIND}`, merged)
+      rankCache.set(`${targetPeriod}:${targetKind}`, merged)
     } else {
       const hit = cache.get(ck)
       if (hit) {
@@ -542,13 +557,13 @@ watch(dlRevision, () => {
 /** 首次进入：有数据就什么都不做 */
 function ensure() {
   if (movies.value.length || loading.value) return
-  void fetchPage(KIND, 1, false)
+  void fetchPage(kind.value, 1, false)
 }
 
 /** 切回「最新」：有缓存秒回，没有就抓第一页 */
 function restoreLatest() {
   error.value = ''
-  const hit = cache.get(cacheKeyFor(KIND))
+  const hit = cache.get(cacheKeyFor(kind.value))
   if (hit) {
     movies.value = hit.items.slice()
     page.value = hit.page
@@ -557,7 +572,7 @@ function restoreLatest() {
     movies.value = []
     page.value = 1
     hasMore.value = false
-    void fetchPage(KIND, 1, false)
+    void fetchPage(kind.value, 1, false)
   }
 }
 
@@ -565,8 +580,44 @@ function switchPeriod(p) {
   if (period.value === p) return
   period.value = p
   if (isRank.value) {
-    void fetchRank(p, KIND)
+    void fetchRank(p, kind.value)
   } else restoreLatest()
+}
+
+/** 切分区（CLI --zone）：当前态按同一分区刷新；榜单与标签浏览态同步切换 */
+function setKind(k) {
+  if (kind.value === k) return
+  kind.value = k
+  catPopOpen.value = ''
+  if (activeTag.value) {
+    void doTagSearch(activeTag.value, 1)
+    return
+  }
+  if (isRank.value) void fetchRank(period.value, kind.value)
+  else restoreLatest()
+}
+
+/** 分类分组浮层清除本组选择 */
+function clearGroup(name) {
+  if (name === '年份') routeFilterPatch({ year: '' })
+  else if (name === '月份') routeFilterPatch({ month: 0 })
+  else if (name === '基本') routeFilterPatch({ main: [] })
+  else {
+    const ids = new Set(
+      (tagFilterRef.value?.state?.tags || [])
+        .filter((t) => (t.group || '其他') === name)
+        .map((t) => t.id),
+    )
+    routeFilterPatch({ tag: filters.value.tag.filter((id) => !ids.has(id)) })
+  }
+  catPopOpen.value = ''
+}
+
+function openCollectionEntity(e) {
+  if (!e?.kind || !e?.ref) return
+  entityKind.value = e.kind
+  entityRef.value = e.ref
+  entityOpen.value = true
 }
 
 /** 改筛选：回到第 1 页重新加载（筛选仅作用于「最新」分类列表） */
@@ -574,7 +625,7 @@ function patchFilters(patch) {
   filters.value = { ...filters.value, ...patch }
   if (isRank.value) return
   scrollToTop()
-  void fetchPage(KIND, 1, false)
+  void fetchPage(kind.value, 1, false)
 }
 
 function setFilter(key, val) {
@@ -643,12 +694,12 @@ function onTagPick(t) {
 
 function loadMore() {
   if (isRank.value || !hasMore.value || loading.value || loadingMore.value) return
-  void fetchPage(KIND, page.value + 1, true)
+  void fetchPage(kind.value, page.value + 1, true)
 }
 
 function retry() {
-  if (isRank.value) void fetchRank(period.value, KIND)
-  else void fetchPage(KIND, 1, false)
+  if (isRank.value) void fetchRank(period.value, kind.value)
+  else void fetchPage(kind.value, 1, false)
 }
 
 async function reload() {
@@ -658,8 +709,8 @@ async function reload() {
   reloading.value = true
   toast('正在刷新…', 'info', 1600)
   try {
-    if (isRank.value) await fetchRank(period.value, KIND, true)
-    else await fetchPage(KIND, 1, false)
+    if (isRank.value) await fetchRank(period.value, kind.value, true)
+    else await fetchPage(kind.value, 1, false)
     if (error.value) return
     // 明确告诉用户有没有新内容 —— 刷新后数据没变不等于按钮坏了
     const fresh = movies.value.filter((m) => !before.has(String(m.number || ''))).length
@@ -826,7 +877,7 @@ onMounted(() => ensure())
 
 <template>
   <div class="view">
-    <!-- 筛选：第一行「浏览」（最新/日榜/周榜/月榜）、第二行「类型」；下滑悬浮吸顶收成一行 -->
+    <!-- 筛选：浏览/分区/排序 + 分类分组；资源与方向收进右下「更多」 -->
     <FilterBar
       :stuck="filtersStuck"
       type-row-full
@@ -857,21 +908,43 @@ onMounted(() => ensure())
         >
           我的片单
         </button>
+        <button
+          type="button"
+          class="chip tool-chip"
+          aria-haspopup="dialog"
+          @click="collectionsOpen = true"
+        >
+          分类索引
+        </button>
       </div>
-        <div class="filters-row sort-row" role="group" aria-label="排序方式">
-            <span class="dim-tag">排序</span>
-            <button
-              v-for="s in BROWSE_SORTS"
-              :key="'sort-' + s.v"
-              type="button"
-              class="chip"
-              :class="{ active: filters.sort === s.v }"
-              :aria-pressed="filters.sort === s.v"
-              @click="setFilter('sort', s.v)"
-            >
-              {{ s.l }}
-            </button>
-          </div>
+      <div class="filters-row zone-row" role="group" aria-label="影片分区">
+        <span class="dim-tag">分区</span>
+        <button
+          v-for="z in ZONES"
+          :key="'zone-' + z.v"
+          type="button"
+          class="chip"
+          :class="{ active: kind === z.v }"
+          :aria-pressed="kind === z.v"
+          @click="setKind(z.v)"
+        >
+          {{ z.l }}
+        </button>
+      </div>
+      <div class="filters-row sort-row" role="group" aria-label="排序方式">
+        <span class="dim-tag">排序</span>
+        <button
+          v-for="s in BROWSE_SORTS"
+          :key="'sort-' + s.v"
+          type="button"
+          class="chip"
+          :class="{ active: filters.sort === s.v }"
+          :aria-pressed="filters.sort === s.v"
+          @click="setFilter('sort', s.v)"
+        >
+          {{ s.l }}
+        </button>
+      </div>
       <template #more>
         <div class="filters-row" role="group" aria-label="是否有磁力">
           <span class="dim-tag">资源</span>
@@ -933,7 +1006,17 @@ onMounted(() => ensure())
         <div class="cat-pop" role="menu" :aria-label="`${catPopOpen} 选项`">
           <div class="cat-pop-head">
             <span class="cat-pop-title">{{ catPopOpen }}</span>
-            <button class="cat-pop-close" type="button" @click="catPopOpen = ''">收起</button>
+            <span class="cat-pop-actions">
+              <button
+                v-if="groupSelectedLabel(catPopOpen)"
+                class="cat-pop-close"
+                type="button"
+                @click="clearGroup(catPopOpen)"
+              >
+                清除
+              </button>
+              <button class="cat-pop-close" type="button" @click="catPopOpen = ''">收起</button>
+            </span>
           </div>
           <div class="cat-pop-body">
             <!-- 月份：CLI 月份组数据异常，走本地 1-12 月（与年份浮层一致） -->
@@ -951,16 +1034,16 @@ onMounted(() => ensure())
               </button>
             </template>
             <template v-else>
-            <button
-              v-for="t in (tagFilterRef?.state?.tags || []).filter((x) => (x.group || '其他') === catPopOpen)"
-              :key="'catpop-' + t.id"
-              type="button"
-              class="chip"
-              :class="{ active: filters.year === t.name || Number(filters.month) === Number(String(t.name).match(/\\d{1,2}/)?.[0]) || filters.main.includes(t.id) || filters.tag.includes(t.id) }"
-              @click="onCatPick(t)"
-            >
-              {{ t.name }}
-            </button>
+              <button
+                v-for="t in (tagFilterRef?.state?.tags || []).filter((x) => (x.group || '其他') === catPopOpen)"
+                :key="'catpop-' + t.id"
+                type="button"
+                class="chip"
+                :class="{ active: filters.year === t.name || Number(filters.month) === Number(String(t.name).match(/\d{1,2}/)?.[0]) || filters.main.includes(t.id) || filters.tag.includes(t.id) }"
+                @click="onCatPick(t)"
+              >
+                {{ t.name }}
+              </button>
             </template>
           </div>
         </div>
@@ -1044,7 +1127,7 @@ onMounted(() => ensure())
 
       <div v-else-if="!movies.length" class="empty">
         <p class="empty-title">这个分类暂无数据</p>
-        <p class="empty-desc">换个分类看看；也可以点右上角刷新按钮再试。</p>
+        <p class="empty-desc">换个分区或筛选条件再看看。</p>
       </div>
 
       <div v-else :key="period" class="grid archive-grid">
@@ -1076,6 +1159,13 @@ onMounted(() => ensure())
 
     <!-- 我的片单：只读 -->
     <JavdbMyListsSheet v-model="myListsOpen" @open="emit('open', $event)" />
+    <JavdbCollectionsSheet v-model="collectionsOpen" @entity="openCollectionEntity" />
+    <JavdbEntitySheet
+      v-model="entityOpen"
+      :kind="entityKind"
+      :ref-name="entityRef"
+      @open="emit('open', $event)"
+    />
 
     <!-- 多磁力选种弹层 -->
     <PickDialog
@@ -1119,6 +1209,21 @@ onMounted(() => ensure())
 .tag-more .foot-end {
   font-size: var(--fs-caption1);
   color: var(--tx-4);
+}
+.tool-chip {
+  position: relative;
+}
+@media (pointer: coarse) {
+  .tool-chip::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 100%;
+    min-width: var(--touch-min);
+    height: var(--touch-min);
+    transform: translate(-50%, -50%);
+  }
 }
 /* 列表/标签云整批进场：切分类、切题材时柔和接上，不逐卡乱动 */
 @media (prefers-reduced-motion: no-preference) {
@@ -1166,13 +1271,17 @@ onMounted(() => ensure())
     grid-column: 1;
     grid-row: 1;
   }
-  .view :deep(.filters:not(.stuck) .filters-inner.type-row-full .sort-row) {
+  .view :deep(.filters:not(.stuck) .filters-inner.type-row-full .zone-row) {
     grid-column: 1;
     grid-row: 2;
   }
+  .view :deep(.filters:not(.stuck) .filters-inner.type-row-full .sort-row) {
+    grid-column: 1;
+    grid-row: 3;
+  }
   .view :deep(.filters:not(.stuck) .filters-inner.type-row-full .type-row) {
     grid-column: 2;
-    grid-row: 1 / span 2;
+    grid-row: 1 / span 3;
     width: auto;
     max-width: 100%;
   }
@@ -1315,6 +1424,11 @@ onMounted(() => ensure())
   font-size: var(--fs-footnote);
   font-weight: 600;
   color: var(--tx-1);
+}
+.cat-pop-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 .cat-pop-close {
   border: none;

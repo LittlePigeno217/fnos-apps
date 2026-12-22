@@ -1746,155 +1746,6 @@ function actorAvatar(a) {
         </div>
       </div>
 
-      <!-- 剧照 -->
-      <section v-if="previews.length" class="d-section">
-        <header class="d-sec-head">
-          <h3 class="sec-title d-sec-title">剧照</h3>
-          <span class="d-sec-count">{{ previews.length }}</span>
-          <button
-            v-if="previews.length > 4"
-            class="d-sec-more"
-            @click="showAllPreviews = !showAllPreviews"
-          >
-            {{ showAllPreviews ? '收起' : '看全部' }}
-          </button>
-        </header>
-        <div class="d-previews">
-          <button
-            v-for="(p, i) in shownPreviews"
-            :key="i"
-            class="d-preview"
-            type="button"
-            :aria-label="`查看第 ${i + 1} 张剧照`"
-            @click="openPreview(i)"
-          >
-            <img
-              :src="imgUrl(p.thumb_url || p.large_url)"
-              referrerpolicy="no-referrer"
-              loading="lazy"
-              decoding="async"
-              alt=""
-            />
-          </button>
-        </div>
-      </section>
-
-      <!-- 影片评论：默认折叠不请求，点开才加载；纯文本渲染 -->
-      <!-- 素材（CLI assets list，只读 URL 清单） -->
-      <section v-if="detail?.number" class="d-section">
-        <header class="d-sec-head">
-          <button class="d-assets-toggle" type="button" :aria-expanded="assetsOpen" @click="toggleAssets">
-            <h3 class="sec-title d-sec-title">素材 {{ assetsOpen ? '▾' : '▸' }}</h3>
-          </button>
-        </header>
-        <div v-if="assetsOpen" class="d-assets-box">
-          <div v-if="assetsLoading" class="d-hint">读取素材…</div>
-          <div v-else-if="assetsErr" class="d-hint">{{ assetsErr }}</div>
-          <template v-else>
-            <a
-              v-for="(a, i) in assetsItems"
-              :key="'asset-' + i"
-              class="d-asset-link"
-              :href="a.url"
-              target="_blank"
-              rel="noopener noreferrer"
-            >{{ a.url }}</a>
-          </template>
-        </div>
-      </section>
-      <section class="d-section">
-        <header class="d-sec-head">
-          <h3 class="sec-title d-sec-title">影片评论</h3>
-          <span v-if="commentsLoaded && !commentsError" class="d-sec-count">{{ comments.length }}</span>
-          <button
-            class="d-sec-more"
-            type="button"
-            :aria-expanded="commentsOpen"
-            @click="toggleComments"
-          >
-            {{ commentsOpen ? '收起' : '查看评论' }}
-          </button>
-        </header>
-        <template v-if="commentsOpen">
-          <div v-if="commentsLoading" class="d-note d-note--inline">
-            <span class="spinner spinner-sm" aria-hidden="true"></span>
-            <span>正在读取评论…</span>
-          </div>
-          <div v-else-if="commentsError" class="d-longerr">
-            <p>{{ commentsError }}</p>
-            <button class="btn btn-sm btn-ghost" type="button" @click="loadComments(commentsPage)">
-              重试
-            </button>
-          </div>
-          <template v-else>
-            <p v-if="!comments.length" class="d-note">暂无评论</p>
-            <ul v-else class="d-comment-list">
-              <li v-for="(c, i) in comments" :key="i" class="d-comment">
-                <div class="d-comment-head">
-                  <span v-if="commentAuthor(c)" class="d-comment-author">{{ commentAuthor(c) }}</span>
-                  <span v-if="commentScore(c)" class="d-comment-score">{{ commentScore(c) }}</span>
-                  <span v-if="commentTime(c)" class="d-comment-time">{{ commentTime(c) }}</span>
-                </div>
-                <p class="d-comment-text">{{ commentText(c) }}</p>
-              </li>
-            </ul>
-            <div v-if="commentsPage > 1 || commentsHasMore" class="d-comment-pager">
-              <button
-                class="btn btn-sm btn-ghost"
-                type="button"
-                :disabled="commentsPage <= 1 || commentsLoading"
-                @click="commentsPrev"
-              >
-                上一页
-              </button>
-              <span class="d-comment-page">第 {{ commentsPage }} 页</span>
-              <button
-                class="btn btn-sm btn-ghost"
-                type="button"
-                :disabled="!commentsHasMore || commentsLoading"
-                @click="commentsNext"
-              >
-                下一页
-              </button>
-            </div>
-          </template>
-        </template>
-      </section>
-
-      <!-- 剧情长图：默认折叠，点击展开 -->
-      <section v-if="longSrc || longLoading || longError" class="d-section">
-        <header class="d-sec-head">
-          <h3 class="sec-title d-sec-title">剧情长图</h3>
-          <button v-if="longSrc" class="d-sec-more" @click="onLongClick">
-            {{ longExpanded ? '看大图' : '展开' }}
-          </button>
-        </header>
-
-        <div v-if="longError" class="d-longerr">
-          <p>{{ longError }}</p>
-          <button class="btn btn-sm btn-ghost" type="button" @click="loadLong(number, true)">重试</button>
-        </div>
-
-        <p v-else-if="longLoading && !longSrc" class="d-note">正在获取剧情长图…</p>
-
-        <div
-          v-if="longSrc"
-          class="d-longwrap"
-          :class="{ 'is-collapsed': !longExpanded }"
-          @click="onLongClick"
-        >
-          <img
-            :src="longSrc"
-            class="d-longimg"
-            alt="剧情长图"
-            referrerpolicy="no-referrer"
-            decoding="async"
-          />
-          <span class="d-longfade" aria-hidden="true"></span>
-          <span class="d-longhint" :aria-hidden="longExpanded ? 'true' : null">点击展开完整剧情图</span>
-        </div>
-      </section>
-
       <!-- 下载链接：PT 种子在前，BT 源其次，磁力最后 -->
       <section class="d-section">
         <header class="d-sec-head">
@@ -2057,6 +1908,159 @@ function actorAvatar(a) {
           </div>
         </template>
       </section>
+
+
+      <!-- 剧照 -->
+      <section v-if="previews.length" class="d-section">
+        <header class="d-sec-head">
+          <h3 class="sec-title d-sec-title">剧照</h3>
+          <span class="d-sec-count">{{ previews.length }}</span>
+          <button
+            v-if="previews.length > 4"
+            class="d-sec-more"
+            @click="showAllPreviews = !showAllPreviews"
+          >
+            {{ showAllPreviews ? '收起' : '看全部' }}
+          </button>
+        </header>
+        <div class="d-previews">
+          <button
+            v-for="(p, i) in shownPreviews"
+            :key="i"
+            class="d-preview"
+            type="button"
+            :aria-label="`查看第 ${i + 1} 张剧照`"
+            @click="openPreview(i)"
+          >
+            <img
+              :src="imgUrl(p.thumb_url || p.large_url)"
+              referrerpolicy="no-referrer"
+              loading="lazy"
+              decoding="async"
+              alt=""
+            />
+          </button>
+        </div>
+      </section>
+
+      <!-- 素材（CLI assets list，只读 URL 清单） -->
+      <section v-if="detail?.number" class="d-section">
+        <header class="d-sec-head">
+          <button class="d-assets-toggle" type="button" :aria-expanded="assetsOpen" @click="toggleAssets">
+            <h3 class="sec-title d-sec-title">素材 {{ assetsOpen ? '▾' : '▸' }}</h3>
+          </button>
+        </header>
+        <div v-if="assetsOpen" class="d-assets-box">
+          <div v-if="assetsLoading" class="d-hint">读取素材…</div>
+          <div v-else-if="assetsErr" class="d-hint">{{ assetsErr }}</div>
+          <template v-else>
+            <a
+              v-for="(a, i) in assetsItems"
+              :key="'asset-' + i"
+              class="d-asset-link"
+              :href="a.url"
+              target="_blank"
+              rel="noopener noreferrer"
+            >{{ a.url }}</a>
+          </template>
+        </div>
+      </section>
+
+      <!-- 剧情长图：默认折叠，点击展开 -->
+      <section v-if="longSrc || longLoading || longError" class="d-section">
+        <header class="d-sec-head">
+          <h3 class="sec-title d-sec-title">剧情长图</h3>
+          <button v-if="longSrc" class="d-sec-more" @click="onLongClick">
+            {{ longExpanded ? '看大图' : '展开' }}
+          </button>
+        </header>
+
+        <div v-if="longError" class="d-longerr">
+          <p>{{ longError }}</p>
+          <button class="btn btn-sm btn-ghost" type="button" @click="loadLong(number, true)">重试</button>
+        </div>
+
+        <p v-else-if="longLoading && !longSrc" class="d-note">正在获取剧情长图…</p>
+
+        <div
+          v-if="longSrc"
+          class="d-longwrap"
+          :class="{ 'is-collapsed': !longExpanded }"
+          @click="onLongClick"
+        >
+          <img
+            :src="longSrc"
+            class="d-longimg"
+            alt="剧情长图"
+            referrerpolicy="no-referrer"
+            decoding="async"
+          />
+          <span class="d-longfade" aria-hidden="true"></span>
+          <span class="d-longhint" :aria-hidden="longExpanded ? 'true' : null">点击展开完整剧情图</span>
+        </div>
+      </section>
+
+
+      <!-- 影片评论：默认折叠不请求，点开才加载；纯文本渲染 -->
+      <section class="d-section">
+        <header class="d-sec-head">
+          <h3 class="sec-title d-sec-title">影片评论</h3>
+          <span v-if="commentsLoaded && !commentsError" class="d-sec-count">{{ comments.length }}</span>
+          <button
+            class="d-sec-more"
+            type="button"
+            :aria-expanded="commentsOpen"
+            @click="toggleComments"
+          >
+            {{ commentsOpen ? '收起' : '查看评论' }}
+          </button>
+        </header>
+        <template v-if="commentsOpen">
+          <div v-if="commentsLoading" class="d-note d-note--inline">
+            <span class="spinner spinner-sm" aria-hidden="true"></span>
+            <span>正在读取评论…</span>
+          </div>
+          <div v-else-if="commentsError" class="d-longerr">
+            <p>{{ commentsError }}</p>
+            <button class="btn btn-sm btn-ghost" type="button" @click="loadComments(commentsPage)">
+              重试
+            </button>
+          </div>
+          <template v-else>
+            <p v-if="!comments.length" class="d-note">暂无评论</p>
+            <ul v-else class="d-comment-list">
+              <li v-for="(c, i) in comments" :key="i" class="d-comment">
+                <div class="d-comment-head">
+                  <span v-if="commentAuthor(c)" class="d-comment-author">{{ commentAuthor(c) }}</span>
+                  <span v-if="commentScore(c)" class="d-comment-score">{{ commentScore(c) }}</span>
+                  <span v-if="commentTime(c)" class="d-comment-time">{{ commentTime(c) }}</span>
+                </div>
+                <p class="d-comment-text">{{ commentText(c) }}</p>
+              </li>
+            </ul>
+            <div v-if="commentsPage > 1 || commentsHasMore" class="d-comment-pager">
+              <button
+                class="btn btn-sm btn-ghost"
+                type="button"
+                :disabled="commentsPage <= 1 || commentsLoading"
+                @click="commentsPrev"
+              >
+                上一页
+              </button>
+              <span class="d-comment-page">第 {{ commentsPage }} 页</span>
+              <button
+                class="btn btn-sm btn-ghost"
+                type="button"
+                :disabled="!commentsHasMore || commentsLoading"
+                @click="commentsNext"
+              >
+                下一页
+              </button>
+            </div>
+          </template>
+        </template>
+      </section>
+
 
     </div>
   </Sheet>
