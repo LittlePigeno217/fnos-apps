@@ -67,9 +67,8 @@ watch(() => props.stuck, () => {
           role="dialog"
           aria-label="分类筛选"
         >
-          <div class="bar-expand-body">
+          <div class="filters-inner bar-expand-inner" :class="{ 'type-row-full': typeRowFull }">
             <slot />
-            <slot name="more" />
           </div>
         </div>
       </div>
@@ -341,31 +340,19 @@ watch(() => props.stuck, () => {
   position: absolute;
   left: 8px;
   right: 8px;
-  padding: 6px 8px;
+  max-height: 70vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 6px 0;
   border: 1px solid var(--bd-2);
   border-radius: var(--r-m);
   background: var(--bg-1);
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
 }
-/* 多维筛选全部展开（多行换行铺满，不横滑） */
-.bar-expand-body {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-height: 62vh;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  padding: 2px 2px 2px 5px;
+/* 展开内容 = 分类栏原始三行排版（不挤页面空间，悬浮盖在页面之上） */
+.bar-expand-inner {
+  padding-right: 13px;
 }
-.bar-expand-body :deep(.filters-row) {
-  flex: none;
-  width: 100%;
-  max-width: none;
-  flex-wrap: wrap;
-  row-gap: 8px;
-  overflow: visible;
-}
-.bar-expand-body :deep(.filters-break) { display: none; }
 
 /* ---------- 更多筛选悬浮球（右下角） ---------- */
 .more-fab {
