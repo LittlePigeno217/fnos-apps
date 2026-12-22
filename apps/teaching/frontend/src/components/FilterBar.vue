@@ -21,7 +21,10 @@ const props = defineProps({
   /** 让最后一行分类铺满整行（如广场的类型行，tab 多需占满宽度） */
   typeRowFull: { type: Boolean, default: false },
 })
+import { ref } from 'vue'
 const emit = defineEmits(['toggle-more', 'reload'])
+/** 折叠（吸顶单行）态下的「展开」悬浮面板（选中筛选后列表回顶/stuck 取消也不自动收起，由用户手动收起） */
+const expandOpen = ref(false)
 </script>
 
 <template>
@@ -30,7 +33,31 @@ const emit = defineEmits(['toggle-more', 'reload'])
       <slot />
     </div>
     <slot v-if="tagPlacement === 'bar'" name="tag" />
+    <button
+      v-if="stuck && showMore"
+      class="bar-expand"
+      type="button"
+      aria-label="展开分类栏"
+      aria-expanded="expandOpen"
+      @click="expandOpen = true"
+    >
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M6 9l6 6 6-6" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+    </button>
     <Teleport to="body">
+      <div v-if="expandOpen" class="more-fab-mask" @click.self="expandOpen = false">
+        <div class="more-fab-panel bar-expand-panel" role="dialog" aria-label="分类筛选">
+          <div class="more-fab-head">
+            <span class="more-fab-title">分类筛选</span>
+            <button class="more-fab-done" type="button" @click="expandOpen = false">收起</button>
+          </div>
+          <div class="bar-expand-body">
+            <slot />
+            <slot name="more" />
+          </div>
+        </div>
+      </div>
       <button
         v-if="showMore"
         class="more-fab"
@@ -269,6 +296,38 @@ const emit = defineEmits(['toggle-more', 'reload'])
 @media (prefers-reduced-motion: reduce) {
   .more-entry { transition: none; }
 }
+
+/* ---------- 吸顶折叠态：最右侧「展开」按钮 + 悬浮全量面板 ---------- */
+.bar-expand {
+  flex: none;
+  align-self: center;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  border-radius: var(--r-s);
+  border: 1px solid var(--bd);
+  background: transparent;
+  color: var(--tx-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.bar-expand svg { width: 16px; height: 16px; }
+.bar-expand:active { background: var(--bg-3); color: var(--tx-1); }
+.bar-expand-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bar-expand-body :deep(.filters-row) {
+  flex: none;
+  width: 100%;
+  flex-wrap: wrap;
+  overflow-x: auto;
+}
+.bar-expand-body :deep(.filters-break) { display: none; }
 
 /* ---------- 更多筛选悬浮球（右下角） ---------- */
 .more-fab {

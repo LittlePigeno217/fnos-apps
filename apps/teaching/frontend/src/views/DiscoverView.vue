@@ -1241,7 +1241,8 @@ onMounted(() => ensure())
 .cat-pop-mask {
   position: fixed;
   inset: 0;
-  z-index: calc(var(--z-sticky) + 1);
+  /* 高于吸顶栏/展开面板（z-sticky+3）与更多悬浮球（z-sticky+2） */
+  z-index: calc(var(--z-sticky) + 4);
   background: rgba(0, 0, 0, 0.28);
 }
 .cat-pop {
