@@ -345,37 +345,21 @@ const isRank = computed(() => period.value !== 'latest')
 const BROWSE_SORTS = [
   { v: '', l: '默认' },
   { v: 'hit', l: '热度' },
-  { v: 'release', l: '最新' },
+  { v: 'release', l: '最新发行' },
   { v: 'score', l: '评分' },
   { v: 'update', l: '更新' },
   { v: 'want_watch_count', l: '想看' },
   { v: 'watched_count', l: '看过' },
 ]
-const FILTER_YEARS = (() => {
-  const now = new Date().getFullYear()
-  const out = [{ v: '', l: '全部' }]
-  for (let y = now; y >= now - 4; y--) out.push({ v: String(y), l: String(y) })
-  return out
-})()
 const FILTER_MONTHS = [
   { v: 0, l: '全部' },
   ...Array.from({ length: 12 }, (_, i) => ({ v: i + 1, l: `${i + 1}月` })),
-]
-const BROWSE_MAINS = [
-  { v: 'p', l: '可播放' },
-  { v: 'm', l: '可下載' },
-  { v: 'c', l: '含字幕' },
-  { v: 's', l: '單體影片' },
-  { v: 'i', l: '含預覽圖' },
-  { v: 'v', l: '含預覽視頻' },
 ]
 const BROWSE_ORDERS = [
   { v: '', l: '默认' },
   { v: 'desc', l: '降序' },
   { v: 'asc', l: '升序' },
 ]
-/** 主分类基本标签 id（不进内容标签筛选，--tag 用内容标签） */
-const MAIN_TAG_IDS = new Set(['p', 'z', 'k', 'm', 'c', 's', 'i', 'v'])
 function makeFilters() {
   return { year: '', month: 0, has_magnets: false, sort: '', main: [], order: '', tag: [] }
 }
@@ -389,40 +373,6 @@ function cacheKeyFor(k, f = filters.value) {
   return `${k}|${filterSig(f)}`
 }
 
-/** 内容标签筛选（多选）：复用题材云同一份 /api/tags 标签数据 */
-const tagPickOpen = ref(false)
-const tagPickQ = ref('')
-const contentTags = computed(() => {
-  const list = tagFilterRef.value?.state?.tags || []
-  return list.filter((t) => t && t.id && !MAIN_TAG_IDS.has(String(t.id)))
-})
-const selectedTags = computed(() => {
-  const ids = filters.value.tag || []
-  const byId = new Map(contentTags.value.map((t) => [t.id, t]))
-  return ids.map((id) => byId.get(id) || { id, name: id })
-})
-const tagPickGroups = computed(() => {
-  const kw = tagPickQ.value.trim().toLowerCase()
-  const out = []
-  const idx = new Map()
-  for (const t of contentTags.value) {
-    if (kw && !String(t.name || '').toLowerCase().includes(kw)) continue
-    const g = t.group || '其他'
-    if (!idx.has(g)) {
-      idx.set(g, out.length)
-      out.push({ name: g, tags: [] })
-    }
-    out[idx.get(g)].tags.push(t)
-  }
-  return out
-})
-function toggleTagPicker() {
-  tagPickOpen.value = !tagPickOpen.value
-  if (tagPickOpen.value) {
-    tagPickQ.value = ''
-    if (!tagFilterRef.value?.state?.tagsLoaded) void tagFilterRef.value?.loadTags?.()
-  }
-}
 function toggleMultiFilter(key, val) {
   const cur = Array.isArray(filters.value[key]) ? filters.value[key] : []
   const next = cur.includes(val) ? cur.filter((x) => x !== val) : [...cur, val]
@@ -613,7 +563,6 @@ function switchPeriod(p) {
   if (period.value === p) return
   period.value = p
   if (isRank.value) {
-    tagPickOpen.value = false
     void fetchRank(p, KIND)
   } else restoreLatest()
 }
@@ -922,104 +871,46 @@ onMounted(() => ensure())
             </button>
           </div>
       <template #more>
-        <div class="filters-row" role="group" aria-label="年份">
-          <span class="dim-tag">年份</span>
-            <button
-              v-for="y in FILTER_YEARS"
-              :key="'year-' + y.v"
-              type="button"
-              class="chip"
-              :class="{ active: filters.year === y.v }"
-              :aria-pressed="filters.year === y.v"
-              @click="setFilter('year', y.v)"
-            >
-              {{ y.l }}
-            </button>
-          </div>
-          <div class="filters-row" role="group" aria-label="月份">
-            <span class="dim-tag">月份</span>
-            <button
-              v-for="m in FILTER_MONTHS"
-              :key="'month-' + m.v"
-              type="button"
-              class="chip"
-              :class="{ active: Number(filters.month) === m.v }"
-              :aria-pressed="Number(filters.month) === m.v"
-              @click="setFilter('month', m.v)"
-            >
-              {{ m.l }}
-            </button>
-          </div>
-          <div class="filters-row" role="group" aria-label="是否有磁力">
-            <span class="dim-tag">资源</span>
-            <button
-              type="button"
-              class="chip"
-              :class="{ active: filters.has_magnets }"
-              :aria-pressed="filters.has_magnets"
-              @click="setFilter('has_magnets', !filters.has_magnets)"
-            >
-              有磁力
-            </button>
-          </div>
-            <div class="filters-row" role="group" aria-label="主分类">
-            <span class="dim-tag">主分类</span>
-            <button
-              v-for="mv in BROWSE_MAINS"
-              :key="'main-' + mv.v"
-              type="button"
-              class="chip"
-              :class="{ active: filters.main.includes(mv.v) }"
-              :aria-pressed="filters.main.includes(mv.v)"
-              @click="toggleMultiFilter('main', mv.v)"
-            >
-              {{ mv.l }}
-            </button>
-          </div>
-          <div class="filters-row" role="group" aria-label="排序方向">
-            <span class="dim-tag">方向</span>
-            <button
-              v-for="o in BROWSE_ORDERS"
-              :key="'order-' + o.v"
-              type="button"
-              class="chip"
-              :class="{ active: filters.order === o.v }"
-              :aria-pressed="filters.order === o.v"
-              @click="setFilter('order', o.v)"
-            >
-              {{ o.l }}
-            </button>
-          </div>
-          <div class="filters-row" role="group" aria-label="内容标签">
-            <span class="dim-tag">标签</span>
-            <button
-              type="button"
-              class="chip"
-              :class="{ active: tagPickOpen }"
-              :aria-expanded="tagPickOpen"
-              @click="toggleTagPicker"
-            >
-              {{ filters.tag.length ? `已选 ${filters.tag.length} 个` : '选择标签' }}
-            </button>
-            <button
-              v-for="t in selectedTags"
-              :key="'tag-sel-' + t.id"
-              type="button"
-              class="chip active"
-              :aria-pressed="true"
-              @click="toggleMultiFilter('tag', t.id)"
-            >
-              {{ t.name }} ×
-            </button>
-            <button
-              v-if="filters.tag.length"
-              type="button"
-              class="chip"
-              @click="setFilter('tag', [])"
-            >
-              清空
-            </button>
-          </div>
+        <div class="filters-row" role="group" aria-label="月份">
+          <span class="dim-tag">月份</span>
+          <button
+            v-for="m in FILTER_MONTHS"
+            :key="'month-' + m.v"
+            type="button"
+            class="chip"
+            :class="{ active: Number(filters.month) === m.v }"
+            :aria-pressed="Number(filters.month) === m.v"
+            @click="setFilter('month', m.v)"
+          >
+            {{ m.l }}
+          </button>
+        </div>
+        <div class="filters-row" role="group" aria-label="是否有磁力">
+          <span class="dim-tag">资源</span>
+          <button
+            type="button"
+            class="chip"
+            :class="{ active: filters.has_magnets }"
+            :aria-pressed="filters.has_magnets"
+            @click="setFilter('has_magnets', !filters.has_magnets)"
+          >
+            有磁力
+          </button>
+        </div>
+        <div class="filters-row" role="group" aria-label="排序方向">
+          <span class="dim-tag">方向</span>
+          <button
+            v-for="o in BROWSE_ORDERS"
+            :key="'order-' + o.v"
+            type="button"
+            class="chip"
+            :class="{ active: filters.order === o.v }"
+            :aria-pressed="filters.order === o.v"
+            @click="setFilter('order', o.v)"
+          >
+            {{ o.l }}
+          </button>
+        </div>
       </template>
       <span class="filters-break" aria-hidden="true"></span>
       <div class="filters-row type-row" role="group" aria-label="标签分类">
@@ -1084,75 +975,6 @@ onMounted(() => ensure())
       @pick="onTagPick"
     />
 
-    <!-- 内容标签多选浮层（发现页筛选 --tag） -->
-    <Teleport to="body">
-      <div
-        v-if="!isRank && tagPickOpen"
-        class="tagpick-mask"
-        @click.self="tagPickOpen = false"
-      >
-        <div
-          class="tagpick-panel"
-          role="dialog"
-          aria-modal="true"
-          aria-label="内容标签"
-        >
-          <div class="tagpick-head">
-            <span class="tagpick-title">内容标签</span>
-            <button class="btn btn-sm btn-ghost" type="button" @click="tagPickOpen = false">完成</button>
-          </div>
-          <div class="tagpick-search">
-            <input
-              v-model="tagPickQ"
-              class="input"
-              type="search"
-              placeholder="搜标签，如 女教師 / 制服"
-              enterkeyhint="search"
-              autocapitalize="off"
-              autocorrect="off"
-              spellcheck="false"
-            />
-          </div>
-          <div class="tagpick-body">
-            <div v-if="!contentTags.length" class="empty empty-compact">
-              <p class="empty-title">暂无可用标签</p>
-            </div>
-            <div v-else-if="!tagPickGroups.length" class="empty empty-compact">
-              <p class="empty-title">没有匹配的标签</p>
-            </div>
-            <template v-else>
-              <section v-for="g in tagPickGroups" :key="g.name" class="tagpick-sec">
-                <p class="tagpick-sec-name">{{ g.name }} · {{ g.tags.length }}</p>
-                <div class="tagpick-chips">
-                  <button
-                    v-for="t in g.tags"
-                    :key="'pick-tag-' + t.id"
-                    type="button"
-                    class="chip"
-                    :class="{ active: filters.tag.includes(t.id) }"
-                    :aria-pressed="filters.tag.includes(t.id)"
-                    @click="toggleMultiFilter('tag', t.id)"
-                  >
-                    {{ t.name }}
-                  </button>
-                </div>
-              </section>
-            </template>
-          </div>
-          <div class="tagpick-foot">
-            <button
-              class="btn btn-sm btn-ghost"
-              type="button"
-              :disabled="!filters.tag.length"
-              @click="setFilter('tag', [])"
-            >
-              清空
-            </button>
-            <button class="btn btn-sm" type="button" @click="tagPickOpen = false">完成</button>
-          </div>
-        </div>
-      </div>
-    </Teleport>
 
     <!-- 标签浏览态（已选中某个题材）：返回按钮 + 影片网格 -->
     <template v-if="activeTag">
