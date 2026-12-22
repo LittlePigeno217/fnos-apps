@@ -693,6 +693,45 @@ def _sniff_mime(data: bytes) -> str:
 # 文件夹扫描 provider（严格只读）
 # ======================================================================
 
+def _strm_roots(conf: Dict[str, Any]) -> List[str]:
+    """网盘媒体库（STRM 根）目录：归档目录同级的 Strm/strm 目录。
+
+    其他应用（如 p115assistant）把归档媒体转存网盘后，会在媒体库同级生成
+    `Strm/<相对路径>/番号....strm + nfo` 并清空归档目录里的视频；只扫归档根
+    会漏掉已转存网盘的影片，这里自动把同级 Strm 目录也纳入。
+    """
+    out: List[str] = []
+    try:
+        scrape_conf = scrape.get_conf()
+        archive = str(scrape_conf.get("archive_dir") or "").strip()
+    except Exception:
+        archive = ""
+    if not archive:
+        return out
+    try:
+        cur = os.path.realpath(archive).rstrip(os.sep)
+    except Exception:
+        return out
+    # 归档目录可能带分区子目录（如 <媒体库>/link - other/成人库），
+    # 向上最多 4 层找同级 Strm 目录（<媒体库>/Strm）。
+    for _ in range(4):
+        parent = os.path.dirname(cur)
+        if not parent or parent == cur:
+            break
+        for nm in ("Strm", "strm", "STRM"):
+            cand = os.path.join(parent, nm)
+            try:
+                if os.path.isdir(cand) and os.path.realpath(cand) != cur:
+                    out.append(cand)
+                    break
+            except Exception:
+                continue
+        if out:
+            break
+        cur = parent
+    return out
+
+
 def _folder_roots(conf: Dict[str, Any]) -> List[str]:
     roots: List[str] = []
     try:
@@ -706,6 +745,8 @@ def _folder_roots(conf: Dict[str, Any]) -> List[str]:
         s = str(p or "").strip()
         if s:
             roots.append(s)
+    # 网盘媒体库（STRM）根：归档目录被其他应用清空后，影片以 .strm 存在这里
+    roots.extend(_strm_roots(conf))
 
     out: List[str] = []
     seen = set()
@@ -1416,12 +1457,60 @@ def get_status(
     return result
 
 
-def _cached_row_alive(row: Dict[str, Any]) -> bool:
+def _relocated_to_strm(path: str, conf: Optional[Dict[str, Any]] = None) -> bool:
+    """归档路径不在时，检查同级网盘媒体库（Strm 根）相对同路径是否还在。
+
+    其他应用把媒体转存网盘后会删除归档目录里的视频、在 Strm 根下生成对应
+    番号的 .strm 目录；相对结构一致（archive_dir/成人库/... ↔ Strm/成人库/...）。
+    """
+    if not path:
+        return False
+    roots = _strm_roots(conf or {})
+    if not roots:
+        return False
+    try:
+        scrape_conf = scrape.get_conf()
+        archive = str(scrape_conf.get("archive_dir") or "").strip()
+    except Exception:
+        archive = ""
+    if not archive:
+        return False
+    try:
+        real_archive = os.path.realpath(archive)
+    except Exception:
+        return False
+    bases = [real_archive]
+    cur = real_archive
+    for _ in range(3):
+        parent = os.path.dirname(cur)
+        if not parent or parent == cur:
+            break
+        bases.append(parent)
+        cur = parent
+    for base in bases:
+        try:
+            rel = os.path.relpath(path, base)
+        except Exception:
+            continue
+        if not rel or rel.startswith("..") or os.path.isabs(rel):
+            continue
+        for root in roots:
+            try:
+                if os.path.exists(os.path.join(root, rel)):
+                    return True
+            except Exception:
+                continue
+    return False
+
+
+def _cached_row_alive(row: Dict[str, Any], conf: Optional[Dict[str, Any]] = None) -> bool:
     """
     缓存行是否仍应视为「已入库」。
 
     归档回写的 folder 行做轻量存在性校验：文件被手工删除后不再算入库，
     避免 in_library 永久为真（不引入后台扫描，只查本地路径存在性）。
+    归档文件被其他应用转存网盘后（归档目录被清空、网盘媒体库 Strm 根下
+    有对应 .strm），仍算已入库。
     """
     if not isinstance(row, dict):
         return False
@@ -1436,7 +1525,8 @@ def _cached_row_alive(row: Dict[str, Any]) -> bool:
     ):
         path = str(row.get("path") or row.get("file_path") or "").strip()
         if not path or not os.path.exists(path):
-            return False
+            if not _relocated_to_strm(path, conf):
+                return False
     return True
 
 
@@ -1472,7 +1562,7 @@ def get_cached_status(
     rows = _load_cached_rows(db, list(raw_by_key.keys()))
     for key in raw_by_key:
         row = rows.get(key)
-        if not row or not _cached_row_alive(row):
+        if not row or not _cached_row_alive(row, conf):
             continue
         result[key] = _status_from_row(row, conf)
     return result

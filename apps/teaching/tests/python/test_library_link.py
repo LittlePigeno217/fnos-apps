@@ -410,6 +410,42 @@ class LibraryLinkTests(TempDirMixin):
         self.assertFalse(library_link.mark_archived("", archive, db=db))
         self.assertFalse(library_link.mark_archived("SNIS-901", "", db=db))
 
+    def test_archived_file_transferred_to_strm_stays_in_library(self):
+        """归档视频被其他应用转存网盘（Strm 根出现 .strm，归档目录清空）后仍算已入库。"""
+        import shutil
+
+        base = os.path.join(self.tmp, "media")
+        archive = os.path.join(base, "link - other")
+        strm = os.path.join(base, "Strm")
+        os.makedirs(archive, exist_ok=True)
+        os.makedirs(strm, exist_ok=True)
+        archived = os.path.join(archive, "成人库", "楓カレン", "IPX-850 片名")
+        _write(os.path.join(archived, "x.mp4"))
+        old = library_link.scrape.get_conf
+        library_link.scrape.get_conf = lambda: {"archive_dir": archive}
+        try:
+            roots = library_link._folder_roots(library_link.default_conf())
+            self.assertIn(strm, roots)
+            shutil.rmtree(archived)
+            strm_dir = os.path.join(strm, "成人库", "楓カレン", "IPX-850 片名")
+            _write(os.path.join(strm_dir, "IPX-850 片名.strm"), b"http://cdn.example/x.mp4")
+            _write(
+                os.path.join(strm_dir, "IPX-850 片名.nfo"),
+                "<movie><title>IPX-850 片名</title><uniqueid>IPX-850</uniqueid></movie>".encode("utf-8"),
+            )
+            row = {
+                "in_library": 1,
+                "provider": "folder",
+                "matched_by": "archive",
+                "path": archived,
+            }
+            self.assertTrue(library_link._cached_row_alive(row))
+            # 完整刷新：目录扫描也要能从 Strm 根命中
+            index = library_link.scan_folder_index(library_link.default_conf())
+            self.assertIn("IPX850", index)
+        finally:
+            library_link.scrape.get_conf = old
+
     def test_mark_archived_never_overrides_manual_link_or_unlink(self):
         import backend.runtime as runtime
 
