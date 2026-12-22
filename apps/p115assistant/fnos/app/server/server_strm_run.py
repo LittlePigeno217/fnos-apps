@@ -854,6 +854,14 @@ class StrmRunMixin:
                     patch = {"phase": "write"}
                     patch.update(delta)
                     report(patch)
+                # 附件后补到（如上传顺序导致 .strm 先生成）：已有 .strm 本轮未重写时
+                # 更新其 mtime，触发飞牛影视/媒体库重新扫描该条目加载刮削资料。
+                if delta["scrapes"] > 0 or delta["subtitles"] > 0:
+                    try:
+                        if os.path.isfile(target["outputPath"]):
+                            os.utime(target["outputPath"], None)
+                    except Exception:
+                        pass
 
     # 毫秒 → 人类可读（保留 1 位小数，够判断量级）
     def _fmtMs(self, ms):
@@ -1367,6 +1375,13 @@ class StrmRunMixin:
                 if self._strmCancelled() or sidecarLimitErr is not None:
                     break
                 await yieldIfDue()
+                # 联动删网盘一致性：该 .strm 已有删除意图/墓碑（用户删了，待删网盘），
+                # 不补刮削/字幕附件，避免把刮削资料重新落盘成孤儿或误触重建。
+                try:
+                    if self._projectionBlocked(sideTarget["outputPath"]):
+                        continue
+                except Exception:
+                    pass
                 try:
                     await self._copySidecarsForTarget(
                         client, sideTarget, sideOutName, sidecarMap, counts,

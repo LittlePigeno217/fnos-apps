@@ -348,6 +348,14 @@ class ManageMixin:
 
             walk(source)
 
+            # 刮削/字幕等附属文件先于媒体上传：
+            # 上传完成后会立即触发 STRM 同步；飞牛影视/Emby 扫到新 .strm 时会立刻
+            # 读取同目录 nfo/poster，若此时附件还没传上来会被标记「无封面/未刮削」
+            # 且不会自动回补。把媒体文件排到最后 → 触发同步时附件已全部在网盘。
+            filesToUpload.sort(
+                key=lambda fp: 1 if os.path.splitext(fp)[1].lower() in mediaExts else 0
+            )
+
             profile = self._riskProfileConfig()
             batchCount = 0
             abortedByRisk = False  # P0-1：本轮是否被「风控冷却」中止（区别于正常扫完）
