@@ -887,23 +887,37 @@ class StrmRunMixin:
                             self._noteSelfDelete(outPath, "sync_cleanup")
                         except Exception:
                             pass
-                        try:
-                            os.remove(outPath)
-                        except Exception:
-                            pass
+                        tmp_rebuild = outPath + ".rebuild.tmp"
+                        wrote_tmp = False
                         try:
                             os.makedirs(os.path.dirname(outPath), exist_ok=True)
-                            with open(outPath, "w", encoding="utf-8") as fh:
+                            with open(tmp_rebuild, "w", encoding="utf-8") as fh:
                                 fh.write(content)
-                            print(
-                                f"[STRM] 刮削资料后补，重建 .strm 以触发重新刮削：{os.path.basename(outPath)}",
-                                flush=True,
-                            )
+                            wrote_tmp = True
                         except Exception as err:
                             print(
-                                f"[STRM] 重建 .strm 失败 {os.path.basename(outPath)}：{_err_msg(err)}",
+                                f"[STRM] 重建 .strm 写临时文件失败 {os.path.basename(outPath)}：{_err_msg(err)}",
                                 flush=True,
                             )
+                        if wrote_tmp:
+                            try:
+                                # 先原子替换（路径始终存在、inode 变更 → 触发重新刮削）；
+                                # 删除由 os.replace 一步完成，不存在「删了没写回」的空窗，
+                                # 联动删网盘的对象始终是存在的文件。
+                                os.replace(tmp_rebuild, outPath)
+                                print(
+                                    f"[STRM] 刮削资料后补，重建 .strm 以触发重新刮削：{os.path.basename(outPath)}",
+                                    flush=True,
+                                )
+                            except Exception as err:
+                                try:
+                                    os.remove(tmp_rebuild)
+                                except Exception:
+                                    pass
+                                print(
+                                    f"[STRM] 重建 .strm 失败 {os.path.basename(outPath)}：{_err_msg(err)}",
+                                    flush=True,
+                                )
 
     # 毫秒 → 人类可读（保留 1 位小数，够判断量级）
     def _fmtMs(self, ms):
