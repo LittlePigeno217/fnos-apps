@@ -89,7 +89,7 @@ const tagGroups = computed(() => {
   for (const t of list) {
     const name = t?.group || '其他'
     // CLI v0.9.1 的「月份」分组数据异常（id 是 12/11/…、名称却是内容标签，实测 --tag 也报错）；
-    // 月份筛选已有专门的 chip 行，这里隐藏该分组避免误导。
+    // 跳过 CLI 的月份组，改用本地 FILTER_MONTHS 合成一个「月份」组（紧跟年份）
     if (name === '月份') continue
     if (!idx.has(name)) {
       idx.set(name, out.length)
@@ -97,6 +97,8 @@ const tagGroups = computed(() => {
     }
     out[idx.get(name)].count += 1
   }
+  const mi = out.findIndex((g) => g.name === '年份')
+  out.splice(mi >= 0 ? mi + 1 : 0, 0, { name: '月份', count: FILTER_MONTHS.length })
   return out
 })
 
@@ -871,20 +873,6 @@ onMounted(() => ensure())
             </button>
           </div>
       <template #more>
-        <div class="filters-row" role="group" aria-label="月份">
-          <span class="dim-tag">月份</span>
-          <button
-            v-for="m in FILTER_MONTHS"
-            :key="'month-' + m.v"
-            type="button"
-            class="chip"
-            :class="{ active: Number(filters.month) === m.v }"
-            :aria-pressed="Number(filters.month) === m.v"
-            @click="setFilter('month', m.v)"
-          >
-            {{ m.l }}
-          </button>
-        </div>
         <div class="filters-row" role="group" aria-label="是否有磁力">
           <span class="dim-tag">资源</span>
           <button
@@ -948,6 +936,21 @@ onMounted(() => ensure())
             <button class="cat-pop-close" type="button" @click="catPopOpen = ''">收起</button>
           </div>
           <div class="cat-pop-body">
+            <!-- 月份：CLI 月份组数据异常，走本地 1-12 月（与年份浮层一致） -->
+            <template v-if="catPopOpen === '月份'">
+              <button
+                v-for="m in FILTER_MONTHS"
+                :key="'catpop-m-' + m.v"
+                type="button"
+                class="chip"
+                :class="{ active: Number(filters.month) === m.v }"
+                :aria-pressed="Number(filters.month) === m.v"
+                @click="setFilter('month', m.v); catPopOpen = ''"
+              >
+                {{ m.l }}
+              </button>
+            </template>
+            <template v-else>
             <button
               v-for="t in (tagFilterRef?.state?.tags || []).filter((x) => (x.group || '其他') === catPopOpen)"
               :key="'catpop-' + t.id"
@@ -958,6 +961,7 @@ onMounted(() => ensure())
             >
               {{ t.name }}
             </button>
+            </template>
           </div>
         </div>
       </div>
