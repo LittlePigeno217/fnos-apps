@@ -33,6 +33,7 @@ const expandOpen = ref(false)
       <slot />
     </div>
     <slot v-if="tagPlacement === 'bar'" name="tag" />
+    <span v-if="stuck && showMore && expandOpen" class="bar-expand-label">筛选</span>
     <button
       v-if="stuck && showMore"
       class="bar-expand"
@@ -203,6 +204,11 @@ const expandOpen = ref(false)
     height: 34px;
     min-height: 34px;
   }
+  .filters .bar-expand {
+    width: 34px;
+    height: 34px;
+    min-height: 34px;
+  }
 }
 /* 吸顶合并：任何屏宽下，下滑悬浮态把分类栏压成一行横滑，回顶自动恢复两行。
    题材/更多/刷新固定在右侧不随滚动走。放在 media 外，桌面端同样生效。 */
@@ -210,7 +216,7 @@ const expandOpen = ref(false)
   align-items: center;
   overflow: visible;
 }
-.filters.stuck .filters-inner {
+.filters.stuck > .filters-inner {
   flex: 1;
   min-width: 0;
   width: auto;
@@ -223,14 +229,15 @@ const expandOpen = ref(false)
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
   mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
 }
-.filters.stuck .filters-inner::-webkit-scrollbar { display: none; }
-.filters.stuck :deep(.filters-row) {
+.filters.stuck > .filters-inner::-webkit-scrollbar { display: none; }
+.filters.stuck > .filters-inner :deep(.filters-row) {
   flex: none;
+  flex-wrap: nowrap;
   overflow: visible;
   max-width: none;
 }
 /* 吸顶时覆盖「类型行铺满」规则，让两行并排成一行横滑 */
-.filters.stuck .filters-inner.type-row-full :deep(.filters-row:last-of-type) {
+.filters.stuck > .filters-inner.type-row-full :deep(.filters-row:last-of-type) {
   flex: none;
   width: auto;
 }
@@ -243,7 +250,7 @@ const expandOpen = ref(false)
 }
 /* 吸顶瞬间从两行切到单行时给内容一个轻微收拢，减少布局跳变感 */
 @media (max-width: 899px) and (prefers-reduced-motion: no-preference) {
-  .filters.stuck .filters-inner {
+  .filters.stuck > .filters-inner {
     animation: filters-settle var(--t-view) var(--ease-out) both;
   }
 }
@@ -294,6 +301,7 @@ const expandOpen = ref(false)
 
 /* ---------- 吸顶折叠态：最右侧「展开」按钮 + 悬浮全量面板 ---------- */
 .bar-expand {
+  position: relative;
   flex: none;
   align-self: center;
   width: 32px;
@@ -308,6 +316,13 @@ const expandOpen = ref(false)
   justify-content: center;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease);
+}
+.bar-expand:not(.open):hover {
+  background: var(--bg-3);
+  border-color: var(--bd-2);
+  color: var(--tx-1);
 }
 .bar-expand svg { width: 16px; height: 16px; transition: transform var(--t-fast) var(--ease-out); }
 .bar-expand.open {
@@ -331,6 +346,7 @@ const expandOpen = ref(false)
   right: 0;
   z-index: 1;
   max-height: 70vh;
+  max-height: min(70vh, calc(100dvh - var(--safe-t) - 64px));
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   padding: 0 0 8px;
@@ -338,6 +354,18 @@ const expandOpen = ref(false)
   border-radius: 0 0 var(--r-m) var(--r-m);
   background: var(--bg-1);
   box-shadow: 0 12px 24px rgba(0, 0, 0, 0.25);
+}
+/* 展开时隐藏吸顶栏里被折叠的单行内容（面板里已有完整三行，避免「浏览」等重复） */
+.filters.expand-open > .filters-inner {
+  display: none;
+}
+.bar-expand-label {
+  flex: 1;
+  align-self: center;
+  font-size: var(--fs-caption1);
+  font-weight: 600;
+  color: var(--tx-3);
+  padding-left: 13px;
 }
 /* 展开时吸顶栏去掉底边与投影：与下方悬浮面板无缝拼成一个整体 */
 .filters.stuck.expand-open {
@@ -376,6 +404,11 @@ const expandOpen = ref(false)
   color: var(--ac);
   border-color: var(--ac-dim, var(--ac));
 }
+.more-fab:not(.active):hover {
+  background: var(--bg-3);
+  border-color: var(--bd-2);
+  color: var(--tx-1);
+}
 .more-fab-mask {
   position: fixed;
   inset: 0;
@@ -383,9 +416,11 @@ const expandOpen = ref(false)
   background: rgba(0, 0, 0, 0.4);
   display: flex;
   align-items: flex-end;
+  justify-content: center;
 }
 .more-fab-panel {
   width: 100%;
+  max-width: 640px;
   max-height: 72vh;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
@@ -394,6 +429,7 @@ const expandOpen = ref(false)
   border-top: 1px solid var(--bd);
   border-radius: var(--r-l) var(--r-l) 0 0;
   box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.35);
+  box-sizing: border-box;
 }
 .more-fab-head {
   display: flex;
@@ -407,6 +443,7 @@ const expandOpen = ref(false)
   color: var(--tx-1);
 }
 .more-fab-done {
+  position: relative;
   border: none;
   background: transparent;
   color: var(--ac);
@@ -414,6 +451,9 @@ const expandOpen = ref(false)
   font-weight: 600;
   padding: 4px 8px;
   cursor: pointer;
+}
+.more-fab-done:hover {
+  color: var(--tx-1);
 }
 .more-fab-panel :deep(.filters-row) {
   flex: none;
@@ -486,7 +526,8 @@ const expandOpen = ref(false)
     padding-block: 5px;
     margin-block: -5px;
   }
-  .filters :deep(.chip)::after {
+  .filters :deep(.chip)::after,
+  .more-fab-panel :deep(.chip)::after {
     content: "";
     position: absolute;
     left: 50%;
@@ -509,7 +550,9 @@ const expandOpen = ref(false)
     box-sizing: border-box;
   }
   .reload::after,
-  .more-entry::after {
+  .more-entry::after,
+  .bar-expand::after,
+  .more-fab-done::after {
     content: "";
     position: absolute;
     left: 50%;
@@ -518,6 +561,44 @@ const expandOpen = ref(false)
     min-width: var(--touch-min);
     height: var(--touch-min);
     transform: translate(-50%, -50%);
+  }
+}
+
+/* ---------- 桌面/平板宽屏断点：筛选栏布局与悬浮控件 ---------- */
+@media (min-width: 900px) {
+  .more-fab {
+    right: calc(20px + env(safe-area-inset-right));
+    width: 48px;
+    height: 48px;
+    min-height: 48px;
+  }
+  /* 桌面宽屏才允许行内换行（手机/平板保留原单行横滑排版） */
+  .filters-inner :deep(.filters-row),
+  .bar-expand-drop :deep(.filters-row) {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    max-width: 100%;
+    row-gap: 8px;
+  }
+  .more-fab-mask {
+    padding: 0 24px 24px;
+    box-sizing: border-box;
+  }
+  .more-fab-panel {
+    max-width: 560px;
+    max-height: min(72vh, calc(100dvh - 48px));
+    border: 1px solid var(--bd);
+    border-radius: var(--r-l);
+  }
+}
+
+/* 桌面端指针悬停态（触屏不触发） */
+@media (hover: hover) and (pointer: fine) {
+  .filters-inner :deep(.chip:not(.active):hover),
+  .more-fab-panel :deep(.chip:not(.active):hover) {
+    background: var(--bg-3);
+    border-color: var(--bd-2);
+    color: var(--tx-1);
   }
 }
 </style>

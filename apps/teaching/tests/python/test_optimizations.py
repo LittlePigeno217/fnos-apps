@@ -478,7 +478,7 @@ class SettingsSheetTouchTests(unittest.TestCase):
         self.assertIsNotNone(m, "缺少吸顶合并规则 .filters.stuck{align-items:center}")
         marker = m.group(0)
         block = comp[m.start():]
-        inner_at = block.index(".filters.stuck .filters-inner")
+        inner_at = block.index(".filters.stuck > .filters-inner")
         self.assertIn("overflow: visible", block[:inner_at])
         self.assertNotIn("overflow-x: auto", block[:inner_at])
         inner = block[inner_at:inner_at + 500]
@@ -486,8 +486,8 @@ class SettingsSheetTouchTests(unittest.TestCase):
         self.assertIn("overflow-y: hidden", inner)
         self.assertIn("flex: 1", inner)
         self.assertIn("min-width: 0", inner)
-        self.assertIn(".filters.stuck :deep(.filters-row)", block[inner_at:inner_at + 900])
-        self.assertIn("align-self: center", block[inner_at:inner_at + 900])
+        self.assertIn(".filters.stuck > .filters-inner :deep(.filters-row)", block[inner_at:inner_at + 900])
+        self.assertIn("align-self: center", block[inner_at:inner_at + 1400])
         mobile = comp[comp.index("@media (max-width: 899px)"):]
         self.assertIn(".filters :deep(.chip)", mobile[:900])
         self.assertIn("height: 34px", mobile[:900])

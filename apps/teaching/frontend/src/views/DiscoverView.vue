@@ -858,7 +858,7 @@ onMounted(() => ensure())
           我的片单
         </button>
       </div>
-        <div class="filters-row" role="group" aria-label="排序方式">
+        <div class="filters-row sort-row" role="group" aria-label="排序方式">
             <span class="dim-tag">排序</span>
             <button
               v-for="s in BROWSE_SORTS"
@@ -1139,6 +1139,55 @@ onMounted(() => ensure())
 }
 
 /* 网格列数/间距统一用全局 .archive-grid（P2-2），这里不再重复断点 */
+
+/* ---------- 分类/筛选区响应式 ---------- */
+.view :deep(.filters-inner) {
+  padding-inline: 13px;
+  box-sizing: border-box;
+}
+/* 桌面宽屏才允许行内换行（手机/平板保留原单行横滑排版） */
+@media (min-width: 900px) {
+  .view :deep(.filters-row) {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    row-gap: 8px;
+  }
+}
+/* 桌面宽屏（≥1280）：浏览/排序并排左列，分类占右列自动换行，避免大片空白 */
+@media (min-width: 1280px) {
+  .view :deep(.filters:not(.stuck) .filters-inner.type-row-full) {
+    display: grid;
+    grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+    align-items: start;
+    column-gap: 20px;
+    row-gap: 8px;
+  }
+  .view :deep(.filters:not(.stuck) .filters-inner.type-row-full .period-row) {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .view :deep(.filters:not(.stuck) .filters-inner.type-row-full .sort-row) {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .view :deep(.filters:not(.stuck) .filters-inner.type-row-full .type-row) {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    width: auto;
+    max-width: 100%;
+  }
+}
+/* 悬停态：仅桌面细指针 */
+@media (hover: hover) and (pointer: fine) {
+  .cat-pop .chip:not(.active):hover {
+    background: var(--bg-3);
+    border-color: var(--bd-2);
+    color: var(--tx-1);
+  }
+  .cat-pop-close:hover {
+    color: var(--tx-1);
+  }
+}
 
 /* ---------- 内容标签多选浮层 ---------- */
 .tagpick-mask {
