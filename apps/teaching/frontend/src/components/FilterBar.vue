@@ -21,14 +21,28 @@ const props = defineProps({
   /** 让最后一行分类铺满整行（如广场的类型行，tab 多需占满宽度） */
   typeRowFull: { type: Boolean, default: false },
 })
-import { ref } from 'vue'
+import { ref, watch, nextTick } from 'vue'
 const emit = defineEmits(['toggle-more', 'reload'])
-/** 折叠（吸顶单行）态下的「展开」悬浮面板（选中筛选后列表回顶/stuck 取消也不自动收起，由用户手动收起） */
+/** 折叠（吸顶单行）态下的「展开」悬浮条：与吸顶时同一条横滑筛选，浮在吸顶栏正下方 */
 const expandOpen = ref(false)
+const barEl = ref(null)
+const expandTop = ref(0)
+function measureExpandTop() {
+  const r = barEl.value?.getBoundingClientRect()
+  expandTop.value = r ? Math.round(r.bottom + 6) : 0
+}
+function openExpand() {
+  measureExpandTop()
+  expandOpen.value = true
+}
+// 选筛选项会让列表回顶（stuck 变 false、吸顶栏恢复多行）：悬浮条跟随吸顶栏正下方
+watch(() => props.stuck, () => {
+  if (expandOpen.value) nextTick(() => requestAnimationFrame(measureExpandTop))
+})
 </script>
 
 <template>
-  <div class="filters" :class="{ stuck, 'sticky-bar': stuck }">
+  <div ref="barEl" class="filters" :class="{ stuck, 'sticky-bar': stuck }">
     <div class="filters-inner" :class="{ 'type-row-full': typeRowFull }">
       <slot />
     </div>
@@ -38,21 +52,22 @@ const expandOpen = ref(false)
       class="bar-expand"
       type="button"
       aria-label="展开分类栏"
-      aria-expanded="expandOpen"
-      @click="expandOpen = true"
+      :aria-expanded="expandOpen"
+      @click="openExpand"
     >
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
         <path d="M6 9l6 6 6-6" stroke-linecap="round" stroke-linejoin="round" />
       </svg>
     </button>
     <Teleport to="body">
-      <div v-if="expandOpen" class="more-fab-mask" @click.self="expandOpen = false">
-        <div class="more-fab-panel bar-expand-panel" role="dialog" aria-label="分类筛选">
-          <div class="more-fab-head">
-            <span class="more-fab-title">分类筛选</span>
-            <button class="more-fab-done" type="button" @click="expandOpen = false">收起</button>
-          </div>
-          <div class="bar-expand-body">
+      <div v-if="expandOpen" class="bar-expand-mask" @click.self="expandOpen = false">
+        <div
+          class="bar-expand-drop"
+          :style="{ top: expandTop + 'px' }"
+          role="dialog"
+          aria-label="分类筛选"
+        >
+          <div class="bar-expand-strip">
             <slot />
             <slot name="more" />
           </div>
@@ -316,18 +331,44 @@ const expandOpen = ref(false)
 }
 .bar-expand svg { width: 16px; height: 16px; }
 .bar-expand:active { background: var(--bg-3); color: var(--tx-1); }
-.bar-expand-body {
+.bar-expand-mask {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-sticky) + 3);
+  background: rgba(0, 0, 0, 0.25);
+}
+.bar-expand-drop {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--bd-2);
+  border-radius: var(--r-m);
+  background: var(--bg-1);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+}
+/* 与吸顶折叠态同一条：一行横滑全部筛选 */
+.bar-expand-strip {
   display: flex;
-  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 8px;
-}
-.bar-expand-body :deep(.filters-row) {
-  flex: none;
-  width: 100%;
-  flex-wrap: wrap;
   overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
 }
-.bar-expand-body :deep(.filters-break) { display: none; }
+.bar-expand-strip::-webkit-scrollbar { display: none; }
+.bar-expand-strip :deep(.filters-row) {
+  flex: none;
+  width: auto;
+  max-width: none;
+  flex-wrap: nowrap;
+  overflow: visible;
+}
+.bar-expand-strip :deep(.filters-break) { display: none; }
 
 /* ---------- 更多筛选悬浮球（右下角） ---------- */
 .more-fab {
