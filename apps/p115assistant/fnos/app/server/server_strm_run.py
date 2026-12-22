@@ -854,14 +854,56 @@ class StrmRunMixin:
                     patch = {"phase": "write"}
                     patch.update(delta)
                     report(patch)
-                # 附件后补到（如上传顺序导致 .strm 先生成）：已有 .strm 本轮未重写时
-                # 更新其 mtime，触发飞牛影视/媒体库重新扫描该条目加载刮削资料。
-                if delta["scrapes"] > 0 or delta["subtitles"] > 0:
+                # 附件后补到（上传顺序导致 .strm 先生成 / 旧条目后补刮削）：
+                # 飞牛影视对「首次扫到时没有 poster/nfo」的条目不会自动回补，只改 mtime
+                # 也不够 —— 需要把 .strm 删除后重新落盘，让它当作新文件重新刮削。
+                # ⚠️ 联动删网盘：删除前先登记应用自删（noteSelfUnlink/noteSelfCleaned），
+                #    否则删 .strm 会把网盘里的媒体也删掉；重建内容用本轮 expectedByRel 里
+                #    已算好的 content（同一 pickcode 签名），不重新请求网盘。
+                need_rebuild = delta["scrapes"] > 0 or delta["subtitles"] > 0
+                outPath = str(target.get("outputPath") or "")
+                if not need_rebuild and outPath and os.path.isfile(outPath):
                     try:
-                        if os.path.isfile(target["outputPath"]):
-                            os.utime(target["outputPath"], None)
+                        strm_mtime = os.stat(outPath).st_mtime
+                        out_dir = os.path.dirname(outPath)
+                        for nm in os.listdir(out_dir):
+                            if nm.lower().endswith((".strm", ".tmp")):
+                                continue
+                            fp = os.path.join(out_dir, nm)
+                            try:
+                                if not os.path.isfile(fp):
+                                    continue
+                                if os.stat(fp).st_mtime > strm_mtime:
+                                    need_rebuild = True
+                                    break
+                            except Exception:
+                                continue
                     except Exception:
-                        pass
+                        need_rebuild = False
+                if need_rebuild and outPath and os.path.isfile(outPath):
+                    content = str(target.get("content") or "")
+                    if content:
+                        try:
+                            self._noteSelfDelete(outPath, "sync_cleanup")
+                        except Exception:
+                            pass
+                        try:
+                            os.remove(outPath)
+                        except Exception:
+                            pass
+                        try:
+                            os.makedirs(os.path.dirname(outPath), exist_ok=True)
+                            with open(outPath, "w", encoding="utf-8") as fh:
+                                fh.write(content)
+                            print(
+                                f"[STRM] 刮削资料后补，重建 .strm 以触发重新刮削：{os.path.basename(outPath)}",
+                                flush=True,
+                            )
+                        except Exception as err:
+                            print(
+                                f"[STRM] 重建 .strm 失败 {os.path.basename(outPath)}：{_err_msg(err)}",
+                                flush=True,
+                            )
 
     # 毫秒 → 人类可读（保留 1 位小数，够判断量级）
     def _fmtMs(self, ms):
