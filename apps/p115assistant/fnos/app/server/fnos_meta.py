@@ -17,6 +17,7 @@ import os
 import random
 import re
 import sqlite3
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -504,3 +505,42 @@ def repair(root: str, write: bool = False, limit: int = 0,
                  "changed": changed, "failed": failed, "backup": backup_file,
                  "results": results},
     }
+
+
+def auto_sync_bg(roots, log=None, delay: int = 15) -> None:
+    """STRM 同步新增/更新条目后，延迟在后台把本地 NFO/海报兜底写进飞牛影视。
+
+    飞牛影视新扫到 .strm 后首次入库一般会自己读本地 NFO/封面；若首扫时机不巧
+    没读到，之后重扫不会补 —— 这里延迟兜底一次，只处理 posters 为空或标题与
+    NFO 不一致的条目（已一致的不动，幂等）。仅处理传入 root，不删库不改配置。
+    """
+    uniq = []
+    for r in roots or []:
+        r = str(r or "").strip()
+        if r and r not in uniq:
+            uniq.append(r)
+    if not uniq:
+        return
+
+    def _run():
+        try:
+            if delay:
+                time.sleep(delay)
+            for root in uniq:
+                try:
+                    res = repair(root, write=True, limit=0, only_missing=True)
+                    if log:
+                        log("飞牛影视元数据兜底同步 %s：%s" % (
+                            os.path.basename(root.rstrip("/")) or root,
+                            res.get("message") or res.get("success"),
+                        ))
+                except Exception as e:
+                    if log:
+                        log("飞牛影视元数据兜底同步失败 %s：%s" % (root, str(e)[:120]))
+        except Exception:
+            pass
+
+    try:
+        threading.Thread(target=_run, daemon=True, name="fnos-meta-sync").start()
+    except Exception:
+        pass

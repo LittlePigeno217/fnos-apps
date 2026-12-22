@@ -521,6 +521,7 @@ class StrmRunMixin:
         }
         riskMessage = ""
         client = self._getClient()
+        fnosSyncRoots = []
         for i in range(len(ctx["mappings"])):
             if self._strmCancelled():
                 break
@@ -559,6 +560,12 @@ class StrmRunMixin:
                 # 以配对最终计数对账（覆盖进度回调的瞬时偏差：失败写入、sidecar 等）
                 for key in STRM_COUNT_KEYS:
                     job[key] = settled[key]
+                # 有新写入/更新的 .strm：同步完成后延迟兜底把本地 NFO/海报同步进飞牛影视
+                try:
+                    if (js_number(res.get("added"), 0) + js_number(res.get("updated"), 0)) > 0:
+                        fnosSyncRoots.append(targetResolved)
+                except Exception:
+                    pass
             except Exception as err:
                 if isinstance(err, U115AccessLimitError):
                     riskMessage = _err_msg(err)
@@ -635,6 +642,15 @@ class StrmRunMixin:
             "INFO" if okFlag else "WARN", "STRM",
         )
         _maybe_call(self, "_flushSkipTrace", "STRM 同步")
+        if fnosSyncRoots:
+            try:
+                import fnos_meta as _fnos_meta
+                _fnos_meta.auto_sync_bg(
+                    fnosSyncRoots,
+                    log=lambda msg: self.recordLog(msg, "INFO", "STRM"),
+                )
+            except Exception as err:
+                print(f"[STRM] 飞牛影视兜底同步调度失败：{_err_msg(err)}", flush=True)
         self._currentTaskId = None
         return totals
 
