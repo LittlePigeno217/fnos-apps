@@ -959,6 +959,12 @@ def scan_folder_index(conf: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
             except Exception:
                 is_root = dirpath == root
 
+            # 目录里没有媒体文件（只剩 nfo/海报空壳）就跳过整目录：
+            # 视频被搬走/删除后 nfo 会留下，按 nfo/目录名命中会把
+            # 不在库的片子判成已入库。转存网盘的 .strm 也算媒体文件。
+            if not _dir_has_media(dirpath) and not _relocated_to_strm(dirpath, conf):
+                continue
+
             # 1) 同目录 .nfo（最高优先级）
             for fname in filenames:
                 if not fname.lower().endswith(".nfo"):

@@ -1,7 +1,7 @@
 {
   "version": "1.3.5",
-  "commit": "6553514",
-  "generated_at": "2026-12-26T14:51:25Z",
+  "commit": "ab95a94",
+  "generated_at": "2026-12-26T14:57:44Z",
   "files": {
     "server/config_store.py": {
       "sha256": "1d0450fbc8911b219366901932ec677119782116918cecf8554897567e31d8c8",
@@ -244,8 +244,8 @@
       "size": 46627
     },
     "server/backend/services/library_link.py": {
-      "sha256": "5a5dbb8310a3b98528710f3a7d2ec844ffaa8bf08d76801751eb356c648907c0",
-      "size": 65136
+      "sha256": "bd0460f2d51cef3b356a8215ab1ee187bdaa350ede7b3f763a209cf02986c720",
+      "size": 65520
     },
     "server/backend/services/longimage.py": {
       "sha256": "5e29319a865579eed848251228552c4728c209bfc85a143fa9ef81acf0150e71",
