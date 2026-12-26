@@ -1613,11 +1613,31 @@ def _relocated_to_strm(path: str, conf: Optional[Dict[str, Any]] = None) -> bool
     return False
 
 
+def _dir_has_media(path: str) -> bool:
+    """目录里是否还有视频/strm 文件（nfo、海报等刮削附料不算）。
+
+    视频被搬走/删除后目录往往只剩 nfo + 海报，光看目录存在会误判仍在库。
+    """
+    if not path:
+        return False
+    try:
+        with os.scandir(path) as it:
+            for entry in it:
+                try:
+                    if entry.is_file() and os.path.splitext(entry.name)[1].lower() in VIDEO_EXTS:
+                        return True
+                except OSError:
+                    continue
+    except OSError:
+        return False
+    return False
+
+
 def _cached_row_alive(row: Dict[str, Any], conf: Optional[Dict[str, Any]] = None) -> bool:
     """
     缓存行是否仍应视为「已入库」。
 
-    归档回写的 folder 行做轻量存在性校验：文件被手工删除后不再算入库，
+    folder 来源的行做轻量存在性校验：媒体文件被搬走/删除后不再算入库，
     避免 in_library 永久为真（不引入后台扫描，只查本地路径存在性）。
     归档文件被其他应用转存网盘后（归档目录被清空、网盘媒体库 Strm 根下
     有对应 .strm），仍算已入库。
@@ -1629,20 +1649,23 @@ def _cached_row_alive(row: Dict[str, Any], conf: Optional[Dict[str, Any]] = None
             return False
     except (TypeError, ValueError):
         return False
-    if (
-        str(row.get("provider") or "") == "folder"
-        and str(row.get("matched_by") or "") == "archive"
-    ):
-        path = str(row.get("path") or row.get("file_path") or "").strip()
-        if not path or not os.path.exists(path):
-            if not _relocated_to_strm(path, conf):
-                return False
-    # 落在应用缓存目录（图片缓存等）里的 folder 命中一律不算入库：
-    # 1.3.2 授权目录并入扫描根后，图片缓存的「番号/poster.jpg」目录
-    # 会被当成媒体目录命中，这里兜底让历史误报行立即失效。
     if str(row.get("provider") or "") == "folder":
-        if _is_under_cache(str(row.get("path") or row.get("file_path") or "")):
+        # 落在应用缓存目录（图片缓存等）里的命中一律不算入库：
+        # 1.3.2 授权目录并入扫描根后，图片缓存的「番号/poster.jpg」目录
+        # 会被当成媒体目录命中，这里兜底让历史误报行立即失效。
+        path = str(row.get("path") or row.get("file_path") or "").strip()
+        if _is_under_cache(path):
             return False
+        if str(row.get("matched_by") or "") == "archive":
+            if not path or not os.path.exists(path):
+                if not _relocated_to_strm(path, conf):
+                    return False
+        else:
+            # 目录扫描（nfo/目录名/文件名）命中：目录在但媒体文件被搬走
+            # （只剩 nfo/海报空壳）不算入库；转存网盘出现 .strm 仍算。
+            if not path or not os.path.isdir(path) or not _dir_has_media(path):
+                if not _relocated_to_strm(path, conf):
+                    return False
     return True
 
 

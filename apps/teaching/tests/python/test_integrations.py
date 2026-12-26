@@ -787,22 +787,46 @@ class ArchiveLibraryStateTests(TempDirMixin):
                 }
             )
         )
-        # 普通目录扫描 / Emby 行由各自刷新路径负责，不要求本地 path 存在
+        # 普通目录扫描行：目录里仍有媒体文件才算在库（nfo 空壳/目录消失不算）
         self.assertTrue(
             library_link._cached_row_alive(
                 {"in_library": 1, "provider": "emby", "matched_by": "emby:path"}
             )
         )
-        self.assertTrue(
-            library_link._cached_row_alive(
-                {
+        import tempfile
+
+        def _write(path):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as fh:
+                fh.write(b"x")
+
+        with tempfile.TemporaryDirectory() as td:
+            def row_for(dirname, matched_by="folder:filename"):
+                return {
                     "in_library": 1,
                     "provider": "folder",
-                    "matched_by": "folder:filename",
-                    "path": "/not/required/to/exist",
+                    "matched_by": matched_by,
+                    "path": os.path.join(td, dirname),
                 }
+
+            # 目录 + 视频文件 → 在库
+            _write(os.path.join(td, "A-001", "A-001.mp4"))
+            self.assertTrue(library_link._cached_row_alive(row_for("A-001")))
+            # 只剩 nfo/海报空壳 → 不在库
+            _write(os.path.join(td, "B-002", "B-002.nfo"))
+            _write(os.path.join(td, "B-002", "poster.jpg"))
+            self.assertFalse(
+                library_link._cached_row_alive(row_for("B-002", "folder:nfo"))
             )
-        )
+            # .strm 也算媒体文件（转存网盘场景）
+            _write(os.path.join(td, "C-003", "C-003.strm"))
+            self.assertTrue(
+                library_link._cached_row_alive(row_for("C-003", "folder:folder"))
+            )
+            # 目录整个消失 → 不在库
+            self.assertFalse(
+                library_link._cached_row_alive(row_for("D-004", "folder:nfo"))
+            )
 
     def test_mark_archived_invalid_input_false(self):
         from backend.services import library_link
