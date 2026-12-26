@@ -1,0 +1,42 @@
+[
+  {
+    "url": "https://javdb.com/censored?c10=1",
+    "status": "200",
+    "bytes": 84124,
+    "cards": 40,
+    "signin": false,
+    "curl_exit": 0
+  },
+  {
+    "url": "https://javdb.com/western?c10=1",
+    "status": "200",
+    "bytes": 70831,
+    "cards": 40,
+    "signin": false,
+    "curl_exit": 0
+  },
+  {
+    "url": "https://javdb.com/censored?vft=0",
+    "status": "200",
+    "bytes": 81445,
+    "cards": 40,
+    "signin": false,
+    "curl_exit": 0
+  },
+  {
+    "url": "https://javdb.com/censored?vft=1&vst=1",
+    "status": "200",
+    "bytes": 82833,
+    "cards": 40,
+    "signin": false,
+    "curl_exit": 0
+  },
+  {
+    "url": "https://javdb.com/censored?sort_type=0&page=2",
+    "status": "200",
+    "bytes": 84651,
+    "cards": 40,
+    "signin": false,
+    "curl_exit": 0
+  }
+]
