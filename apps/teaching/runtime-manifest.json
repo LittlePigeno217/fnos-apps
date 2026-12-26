@@ -1,7 +1,7 @@
 {
-  "version": "1.3.3",
-  "commit": "2e21673",
-  "generated_at": "2026-12-26T08:12:48Z",
+  "version": "1.3.4",
+  "commit": "f5077f4",
+  "generated_at": "2026-12-26T09:28:35Z",
   "files": {
     "server/config_store.py": {
       "sha256": "1d0450fbc8911b219366901932ec677119782116918cecf8554897567e31d8c8",
@@ -32,7 +32,7 @@
       "size": 24901
     },
     "server/version.py": {
-      "sha256": "bcd91bffb7e374743c5e01d8de70967458f13fc766550dbf4b8ca865083cec03",
+      "sha256": "3dca784ba703afef5bb10e4762a2692687605be4f6cc9c421a5a0b517992af42",
       "size": 231
     },
     "server/backend/__init__.py": {
@@ -244,8 +244,8 @@
       "size": 46627
     },
     "server/backend/services/library_link.py": {
-      "sha256": "d0813b3f578d841748cceab5db6afb8d8f255814343ddac4d664955c714d54d4",
-      "size": 61152
+      "sha256": "5cb05444d4f8d6d93a7c25b825291c06b6c9f60b5474115e451e857031a0315c",
+      "size": 64231
     },
     "server/backend/services/longimage.py": {
       "sha256": "5e29319a865579eed848251228552c4728c209bfc85a143fa9ef81acf0150e71",
@@ -295,6 +295,22 @@
   "notes_schema": 1,
   "notes_url": "https://github.com/LittlePigeno217/fnos-apps/blob/main/apps/teaching/release-notes.json",
   "notes": [
+    {
+      "version": "1.3.4",
+      "date": "2026-12-26",
+      "title": "入库状态误判修复",
+      "summary": "海报缓存不再被当成媒体库，订阅的已入库标记恢复准确。",
+      "items": [
+        {
+          "kind": "fix",
+          "text": "订阅不再把缓存过海报的片子错标成已入库"
+        },
+        {
+          "kind": "fix",
+          "text": "入库标记被误标后能自动恢复"
+        }
+      ]
+    },
     {
       "version": "1.3.3",
       "date": "2026-12-26",

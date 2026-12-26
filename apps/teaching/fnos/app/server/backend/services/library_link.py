@@ -725,6 +725,51 @@ def _accessible_roots() -> List[str]:
     return out
 
 
+def _cache_roots() -> List[str]:
+    """应用自己的缓存目录（图片缓存等），入库扫描必须排除。
+
+    缓存根常被用户授权给应用（如 /vol1/1000/Docker缓存/Teaching），
+    图片缓存按「番号/poster.jpg」分目录，目录名恰好是番号——并入扫描根
+    会把每张缓存过海报的片子都误判成已入库（1.3.2 实测踩坑）。
+    """
+    out: List[str] = []
+    try:
+        from ..services import cache as cache_mod
+
+        out.append(str(cache_mod.configured_root()))
+        out.append(str(cache_mod.image_root()))
+    except Exception:
+        logger.debug("缓存目录解析失败，忽略", exc_info=True)
+    try:
+        from .. import config as app_config
+
+        out.append(str(app_config.IMAGE_DIR))
+    except Exception:
+        pass
+    return [p for p in out if p and p != "/app/data"]
+
+
+def _is_under_cache(path: str) -> bool:
+    """路径是否落在应用缓存目录下（缓存行存在性校验用）。"""
+    if not path:
+        return False
+    try:
+        real = os.path.realpath(path)
+    except Exception:
+        return False
+    for root in _cache_roots():
+        try:
+            root_real = os.path.realpath(root)
+        except Exception:
+            continue
+        try:
+            if os.path.commonpath([real, root_real]) == root_real:
+                return True
+        except (ValueError, OSError):
+            continue
+    return False
+
+
 def _strm_roots(conf: Dict[str, Any]) -> List[str]:
     """网盘媒体库（STRM 根）目录：归档目录同级的 Strm/strm 目录。
 
@@ -785,7 +830,13 @@ def _folder_roots(conf: Dict[str, Any]) -> List[str]:
     roots.extend(_accessible_roots())
 
     out: List[str] = []
-    seen = set()
+    seen: set[str] = set()
+    cache_reals: List[str] = []
+    for root in _cache_roots():
+        try:
+            cache_reals.append(os.path.realpath(root))
+        except Exception:
+            continue
     for root in roots:
         try:
             if not os.path.isdir(root):
@@ -794,6 +845,15 @@ def _folder_roots(conf: Dict[str, Any]) -> List[str]:
         except Exception:
             continue
         if real in seen:
+            continue
+        # 应用自己的缓存目录（图片缓存等）不能当媒体库扫描根：
+        # 目录名是番号，并入会把缓存过海报的片子全部误判成已入库
+        if any(
+            (lambda a, b: a == b or b.startswith(a.rstrip(os.sep) + os.sep))(
+                cr, real
+            )
+            for cr in cache_reals
+        ):
             continue
         seen.add(real)
         out.append(root)
@@ -884,8 +944,15 @@ def scan_folder_index(conf: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
                 depth = 0
             if depth >= MAX_SCAN_DEPTH:
                 dirnames[:] = []
-            # 跳过隐藏目录，减少无谓遍历
-            dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+            # 应用缓存子树（图片缓存按番号分目录）整枝剪掉，不遍历不命中
+            if _is_under_cache(dirpath):
+                dirnames[:] = []
+                filenames = []
+                continue
+            dirnames[:] = sorted(
+                d for d in dirnames
+                if not d.startswith(".") and not _is_under_cache(os.path.join(dirpath, d))
+            )
 
             try:
                 is_root = os.path.realpath(dirpath) == root_real
@@ -1444,11 +1511,18 @@ def get_status(
         if not row:
             to_query.append(key)
             continue
+        if int(row.get("manual") or 0):
+            # 手动关联 / 取消关联是覆盖标记，自动刷新不动它，也不做存活校验
+            st = _status_from_row(row, conf)
+            result[key] = st
+            continue
+        # 缓存行先做存活校验：历史误报（如图片缓存目录被当媒体目录）
+        # 在 TTL 内就能立即失效，不用等后台刷新
+        if not _cached_row_alive(row, conf):
+            to_query.append(key)
+            continue
         st = _status_from_row(row, conf)
         result[key] = st
-        if int(row.get("manual") or 0):
-            # 手动关联 / 取消关联是覆盖标记，自动刷新不动它
-            continue
         fresh = _is_fresh(row.get("updated_at") or row.get("last_synced_at"), ttl, now_dt)
         if refresh:
             to_query.append(key)
@@ -1563,6 +1637,12 @@ def _cached_row_alive(row: Dict[str, Any], conf: Optional[Dict[str, Any]] = None
         if not path or not os.path.exists(path):
             if not _relocated_to_strm(path, conf):
                 return False
+    # 落在应用缓存目录（图片缓存等）里的 folder 命中一律不算入库：
+    # 1.3.2 授权目录并入扫描根后，图片缓存的「番号/poster.jpg」目录
+    # 会被当成媒体目录命中，这里兜底让历史误报行立即失效。
+    if str(row.get("provider") or "") == "folder":
+        if _is_under_cache(str(row.get("path") or row.get("file_path") or "")):
+            return False
     return True
 
 

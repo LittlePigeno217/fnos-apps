@@ -512,6 +512,51 @@ class LibraryLinkTests(TempDirMixin):
         self.assertTrue(cached["SNIS904"]["in_library"])
         self.assertEqual(len(_EmbyHandler.records), before)
 
+    def test_image_cache_dir_is_not_a_media_root(self):
+        """图片缓存目录被并入扫描根时不得误判入库（1.3.2 订阅全显示已入库踩坑）。
+
+        缓存根授权给应用后（真实场景 /vol1/1000/Docker缓存/Teaching），
+        images/<番号>/poster.jpg 目录名恰好是番号；扫描根与缓存行校验
+        都要把缓存目录排除/判无效。
+        """
+        import backend.runtime as runtime
+        from backend.services import cache as cache_mod
+
+        base = self._start_emby()
+        # 用户配置的媒体目录：真片子在这里
+        media = os.path.join(self.tmp, "real_media")
+        _write(os.path.join(media, "MIDV-001", "MIDV-001.mp4"))
+        # 图片缓存目录：结构模拟真机 <缓存根>/images/<番号>/poster.jpg
+        cache_mod.configured_root()  # 触发默认缓存根（TempDirMixin 已指到 tmp/cache）
+        img_root = cache_mod.image_root()
+        _write(os.path.join(str(img_root), "MIDV-002", "poster.abc.jpg"))
+        self._save_conf(
+            {
+                "enabled": True,
+                "providers": ["folder", "emby"],
+                "folders": [media, str(img_root)],
+                "emby_url": base,
+                "emby_api_key": _EmbyHandler.secret,
+            }
+        )
+        statuses = library_link.get_status(["MIDV-001", "MIDV-002"])
+        self.assertTrue(statuses["MIDV001"]["in_library"])
+        self.assertFalse(statuses["MIDV002"]["in_library"])
+
+        # 历史误报行（provider=folder、path 在缓存目录下）立即失效，不等刷新
+        now = library_link.now_iso()
+        runtime.db.execute(
+            "INSERT INTO media_item (item_key, key, display_number, emby_id, "
+            "file_path, library_state, last_synced_at, normalized_number, "
+            "provider, external_id, poster_tag, matched_by, updated_at, "
+            "title, path, in_library, manual) "
+            "VALUES ('MIDV003','MIDV003','MIDV-003','','','in_library',?,"
+            "'MIDV003','folder','','','folder:folder',?,'MIDV-003',?,1,0)",
+            (now, now, os.path.join(str(img_root), "MIDV-003")),
+        )
+        cached = library_link.get_cached_status(["MIDV-003"], db=runtime.db)
+        self.assertFalse(cached["MIDV003"]["in_library"])
+
     def test_library_link_error_envelope(self):
         resp = self.client.post(
             f"{PREFIX}/api/library/link", headers=AUTH, json={"number": ""}
