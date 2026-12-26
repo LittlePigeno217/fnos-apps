@@ -17,6 +17,7 @@
 import { ref, computed, onMounted, onUnmounted, onActivated, onDeactivated, watch, nextTick } from 'vue'
 import { api, imgUrl } from '../api'
 import { pushBackLayer, popBackLayer, useBackLayer } from '../composables/mobileBack'
+import { confirmDialog } from '../components/confirm'
 import { toast } from '../store'
 import { syncPosterTitleScope } from '../composables/posterTitle'
 import { posterBadgeItems, posterPromo } from '../composables/posterBadges'
@@ -25,6 +26,10 @@ import PickDialog from '../components/PickDialog.vue'
 import PosterCard from '../components/PosterCard.vue'
 import { ensureNumbers } from '../composables/useLibraryBadges'
 import { ensureSubBadges } from '../composables/useSubBadges'
+
+const rootEl = ref(null)
+const worksHeadingEl = ref(null)
+const listSearchEl = ref(null)
 
 // ---------------- 收藏列表 ----------------
 const favs = ref([])
@@ -35,6 +40,7 @@ const keyword = ref('')
 // ---------------- 挑选弹窗 ----------------
 const pickerOpen = ref(false)
 const pickerLoading = ref(false)
+const pickerError = ref('')
 const pickerRows = ref([])
 const pickerAdded = ref(new Set())
 const pickerQuery = ref('')
@@ -48,6 +54,26 @@ const pickerKinds = [
   { k: 'uncensored', label: '无码' },
   { k: 'western', label: '欧美' },
 ]
+
+const pickerTabEls = []
+function setPickerTabEl(el, idx) {
+  pickerTabEls[idx] = el
+}
+
+function onPickerTabKey(e, idx) {
+  const len = pickerKinds.length
+  let next = -1
+  if (e.key === 'ArrowRight') next = (idx + 1) % len
+  else if (e.key === 'ArrowLeft') next = (idx - 1 + len) % len
+  else if (e.key === 'Home') next = 0
+  else if (e.key === 'End') next = len - 1
+  else return
+  e.preventDefault()
+  const kind = pickerKinds[next]?.k
+  if (!kind) return
+  nextTick(() => pickerTabEls[next]?.focus())
+  if (kind !== pickerKind.value) switchKind(kind)
+}
 
 /**
  * 搜索后的展示列表。只对**当前页**做本地过滤（零延迟、不耗额度），
@@ -218,6 +244,41 @@ function displayName(a) {
   return a.zh || a.name || ''
 }
 
+/** 收藏演员卡第二行：优先作品总数，其次原名，兜底引导查看作品史。 */
+function actorSubline(a) {
+  const n = Number(a?.works_total ?? a?.works_count ?? a?.total ?? 0)
+  if (Number.isFinite(n) && n > 0) return `${Math.floor(n)} 部作品`
+  const name = String(a?.name || '').trim()
+  const zh = String(a?.zh || '').trim()
+  if (zh && zh !== name) return name
+  return '查看作品史'
+}
+
+/** 档案别名行：去掉与主名相同的项后去重合并。 */
+const aliasLine = computed(() => {
+  const p = picked.value
+  if (!p) return ''
+  const main = String(displayName(p) || '').trim()
+  const names = []
+  const add = (v) => {
+    const s = String(v || '').trim()
+    if (!s || s === main) return
+    if (!names.includes(s)) names.push(s)
+  }
+  add(p.name)
+  add(p.zh)
+  const aliases = p.aliases
+  if (Array.isArray(aliases)) {
+    for (const al of aliases) {
+      if (typeof al === 'string') add(al)
+      else if (al && typeof al === 'object') add(al.name || al.alias || al.zh || '')
+    }
+  } else if (typeof aliases === 'string') {
+    add(aliases)
+  }
+  return names.join('、')
+})
+
 /**
  * 头像地址归一 —— 唯一入口。
  *
@@ -253,11 +314,13 @@ async function openPicker() {
   pickerAdded.value = new Set()
   pickerQuery.value = ''
   pickerPage.value = 1
+  pickerError.value = ''
   await loadRank(1)
 }
 
 async function loadRank(page = 1) {
   pickerLoading.value = true
+  pickerError.value = ''
   try {
     const d = await api.actors(page, pickerKind.value)
     const rank = d.actors || []
@@ -268,11 +331,15 @@ async function loadRank(page = 1) {
     pickerHasMore.value = !!d.has_more
     pickerTotalPages.value = d.total_pages || pickerPage.value
   } catch (e) {
-    toast(e.message || '演员榜刷新失败，稍后重试', 'err')
-    pickerRows.value = []
+    // 独立错误态：不清空 rows、不显示成「都已收藏」
+    pickerError.value = e.message || ''
   } finally {
     pickerLoading.value = false
   }
+}
+
+async function retryRank() {
+  await loadRank(Math.max(1, pickerPage.value || 1))
 }
 
 async function gotoPage(page) {
@@ -314,26 +381,39 @@ async function addFav(a) {
 const favBusy = ref(false)
 
 /**
- * 某演员是否已收藏。
- * 按 name 比对 —— 后端收藏主键就是 javdb 原名（不是中文名），
- * 中文名会变、也可能为空，拿它做 key 会漏判。
+ * 某演员是否已收藏，并返回命中的收藏记录。
+ * 收藏主键是 javdb 原名，但作品史回填后 picked.name 会变成源站规范名
+ * （如收藏「希島あいり」→ 实体「希島愛裏」），只按 name 比会误判未收藏；
+ * 优先按源站 ID（jid）匹配，再按打开时的原收藏名与当前名匹配。
  */
+function favMatch(a) {
+  if (!a) return null
+  const jid = String(a.jid || a.id || '').trim()
+  if (jid) {
+    const byJid = favs.value.find((f) => String(f.jid || '').trim() === jid)
+    if (byJid) return byJid
+  }
+  const names = [lastOpenedName, a.name]
+    .map((x) => String(x || '').trim())
+    .filter(Boolean)
+  return favs.value.find((f) => names.includes(String(f.name || '').trim())) || null
+}
+
 function isFav(a) {
-  const key = String(a?.name || '').trim()
-  if (!key) return false
-  return favs.value.some((f) => String(f.name || '').trim() === key)
+  return !!favMatch(a)
 }
 
 async function toggleFav(a) {
-  const key = String(a?.name || '').trim()
+  const match = favMatch(a)
+  const key = String(match?.name || a?.name || '').trim()
   if (!key || favBusy.value) return
 
   favBusy.value = true
   try {
-    if (isFav(a)) {
-      const d = await api.favDel(key)
+    if (match) {
+      const d = await api.favDel(match.name)
       favs.value = d.favs || []
-      toast(`已取消收藏 ${displayName(a)}`, 'ok')
+      toast(`已取消收藏 ${displayName(match)}`, 'ok')
     } else {
       const d = await api.favAdd({
         name: key,
@@ -362,9 +442,28 @@ async function removeFav(a) {
   }
 }
 
+/** 取消收藏：先确认再删除（列表卡底部常显文字按钮）。 */
+async function cancelFav(a) {
+  const key = String(a?.name || '').trim()
+  if (!key) return
+  const ok = await confirmDialog({
+    title: '取消收藏',
+    message: `将 ${displayName(a)} 从收藏演员移除？`,
+    danger: true,
+    okText: '取消收藏',
+  })
+  if (!ok) return
+  await removeFav(a)
+}
+
 // ---------------- 作品史 ----------------
 
+let savedListScrollTop = 0
+let lastOpenedName = ''
+
 async function openActor(a) {
+  savedListScrollTop = mainScrollEl ? mainScrollEl.scrollTop : 0
+  lastOpenedName = String(a?.name || '').trim()
   picked.value = a
   worksPage.value = 1
   works.value = []
@@ -373,6 +472,8 @@ async function openActor(a) {
   activeTag.value = ''
   actorHotTags.value = []
   worksTotal.value = 0
+  if (mainScrollEl) mainScrollEl.scrollTop = 0
+  nextTick(() => worksHeadingEl.value?.focus({ preventScroll: true }))
   await loadWorks(true)
 }
 
@@ -387,6 +488,15 @@ function backToList() {
   worksTotal.value = 0
   worksHasMore.value = false
   worksError.value = ''
+  // 打开作品史时后端会把源站作品总数回填到收藏表，回列表时静默刷新一次显示作品数
+  void loadFavs(true)
+  nextTick(() => {
+    const cards = rootEl.value?.querySelectorAll('[data-actor-card]') || []
+    const card = [...cards].find((el) => el.getAttribute('data-actor-card') === lastOpenedName)
+    const target = card?.querySelector('.av-open') || listSearchEl.value
+    if (target) target.focus({ preventScroll: true })
+    if (mainScrollEl) mainScrollEl.scrollTop = savedListScrollTop
+  })
 }
 
 /** 演员作品页的下钻层：系统返回先回演员列表，再退栏目 */
@@ -688,14 +798,14 @@ async function subscribeWork(m) {
   <div class="actors-view">
     <!-- ========== 作品史 ========== -->
     <template v-if="picked">
-      <header class="av-head">
+      <header class="av-head sticky-bar">
         <button class="av-back" type="button" @click="backToList">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
             <path d="M15 5l-7 7 7 7" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
           返回
         </button>
-        <h2 class="av-title">{{ displayName(picked) }}</h2>
+        <h1 ref="worksHeadingEl" class="av-wh1" tabindex="-1">作品史</h1>
         <button
           class="av-fav"
           type="button"
@@ -704,13 +814,13 @@ async function subscribeWork(m) {
           :aria-pressed="isFav(picked)"
           @click="toggleFav(picked)"
         >
-          <span v-if="favBusy" class="spinner spinner-sm" />
+          <span v-if="favBusy" class="spinner spinner-sm" aria-hidden="true" />
           <template v-else>{{ isFav(picked) ? '已收藏' : '收藏' }}</template>
         </button>
       </header>
 
       <!-- 档案卡 -->
-      <div class="profile">
+      <section class="profile" aria-label="演员档案">
         <div class="pf-avatar">
           <img
             v-if="avatarSrc(picked)"
@@ -721,19 +831,38 @@ async function subscribeWork(m) {
             decoding="async"
             @error="onAvatarError(picked)"
           />
-          <span v-else class="pf-ph">{{ displayName(picked).slice(0, 1) }}</span>
+          <span v-else class="pf-ph">
+            <span aria-hidden="true">{{ displayName(picked).slice(0, 1) }}</span>
+            <span class="sr-only">无头像</span>
+          </span>
         </div>
         <div class="pf-info">
-          <h3 class="pf-name">{{ picked.name }}</h3>
-          <p v-if="picked.zh && picked.zh !== picked.name" class="pf-zh">{{ picked.zh }}</p>
+          <h2 class="pf-name">{{ displayName(picked) }}</h2>
+          <p v-if="aliasLine" class="pf-alias">别名：{{ aliasLine }}</p>
           <dl class="pf-kv">
-            <div><dt>作品</dt><dd>{{ worksTotal || '—' }}</dd></div>
-            <div v-if="picked.age"><dt>年龄</dt><dd>{{ picked.age }}</dd></div>
-            <div v-if="picked.height"><dt>身高</dt><dd>{{ picked.height }}cm</dd></div>
-            <div v-if="picked.cup"><dt>罩杯</dt><dd>{{ picked.cup }}</dd></div>
+            <div>
+              <dt>作品总数</dt>
+              <dd>
+                <span class="pf-num">{{ worksTotal || '—' }}</span>
+                <span v-if="worksTotal" class="pf-unit">部</span>
+              </dd>
+            </div>
+            <div v-if="picked.age">
+              <dt>年龄</dt>
+              <dd><span class="pf-num">{{ picked.age }}</span><span class="pf-unit">岁</span></dd>
+            </div>
+            <div v-if="picked.height">
+              <dt>身高</dt>
+              <dd><span class="pf-num">{{ picked.height }}</span><span class="pf-unit">cm</span></dd>
+            </div>
+            <div v-if="picked.cup">
+              <dt>罩杯</dt>
+              <dd><span class="pf-num">{{ picked.cup }}</span></dd>
+            </div>
           </dl>
         </div>
-        <div v-if="hotTags.length" class="pf-tags" aria-label="热门题材">
+        <div v-if="hotTags.length" class="pf-tags" role="group" aria-label="热门题材">
+          <span class="pf-tags-label">热门题材</span>
           <button
             v-for="t in hotTags"
             :key="t.code"
@@ -745,30 +874,48 @@ async function subscribeWork(m) {
           >
             {{ t.name }}
           </button>
-          <button v-if="activeTag" class="pf-tag-clear" type="button" @click="clearTag">
+          <button v-if="activeTag" class="pf-tag pf-tag-clear" type="button" @click="clearTag">
             清除筛选
           </button>
         </div>
+      </section>
+
+      <!-- 筛选状态栏 -->
+      <div v-if="activeTag" class="filter-state" role="status">
+        <span>正在筛选：{{ activeTagName }} · 已显示 {{ shownWorks.length }} 部</span>
+        <button class="fs-clear" type="button" @click="clearTag">清除筛选</button>
       </div>
 
-      <!-- 作品列表 -->
-      <div v-if="activeTag" class="filter-note">
-        正在筛选：{{ activeTagName }} · 已显示 {{ shownWorks.length }} 部
+      <!-- 作品区标题行 -->
+      <div class="works-head">
+        <h2 class="sec-title">{{ activeTag ? '筛选结果' : '代表作品' }}</h2>
+        <span class="works-count">{{ activeTag ? `已显示 ${shownWorks.length} 部` : (worksTotal ? `共 ${worksTotal} 部` : `已显示 ${shownWorks.length} 部`) }}</span>
       </div>
-      <div v-if="worksLoading && !works.length" class="loading-row">
-        <span class="spinner"></span><span>正在加载作品史…</span>
-      </div>
-      <div v-else-if="worksError" class="errbar">
-        <span>{{ worksError }}</span>
-        <button class="btn btn-sm btn-ghost" type="button" @click="retryWorks">重试</button>
+
+      <!-- 作品区状态 -->
+      <template v-if="worksLoading && !works.length">
+        <p class="av-status" role="status">正在加载作品史…</p>
+        <div class="works archive-grid" aria-busy="true" aria-label="正在加载作品史">
+          <div v-for="n in 6" :key="n" class="work-skel" aria-hidden="true" />
+        </div>
+      </template>
+      <div v-else-if="!works.length && worksError" class="errbar" role="alert">
+        <span>作品史加载失败{{ worksError ? '：' + worksError : '' }}</span>
+        <button class="btn btn-ghost av-btn" type="button" @click="retryWorks">重试</button>
       </div>
       <div v-else-if="!shownWorks.length" class="empty">
-        <p class="empty-title">{{ activeTag ? '没有匹配的作品' : '没有作品记录' }}</p>
-        <p class="empty-desc">
-          {{ activeTag ? '换个标签，或点「清除筛选」看全部。' : 'javdb 上没有这位演员的作品，或站点暂时不可达。' }}
-        </p>
+        <template v-if="activeTag">
+          <h2 class="empty-title">没有匹配的作品</h2>
+          <p class="empty-desc">当前题材下没有作品，清除筛选可查看全部。</p>
+          <button class="btn btn-ghost av-btn" type="button" @click="clearTag">清除筛选</button>
+        </template>
+        <template v-else>
+          <h2 class="empty-title">暂无作品记录</h2>
+          <p class="empty-desc">javdb 上没有这位演员的作品记录。</p>
+        </template>
       </div>
-      <div v-else class="works archive-grid">
+      <template v-else>
+        <div class="works archive-grid">
         <PosterCard
           v-for="(m, i) in shownWorks"
           :key="m.number || m.id"
@@ -817,7 +964,17 @@ async function subscribeWork(m) {
             </span>
           </template>
         </PosterCard>
-      </div>
+        </div>
+
+        <div v-if="worksError" class="errbar" role="alert">
+          <span>加载更多作品失败{{ worksError ? '：' + worksError : '' }}</span>
+          <button class="btn btn-ghost av-btn" type="button" @click="loadMore">重试</button>
+        </div>
+        <button v-else-if="worksHasMore" class="btn btn-ghost av-more" type="button" :disabled="worksLoading" @click="loadMore">
+          <span v-if="worksLoading" class="spinner spinner-sm" aria-hidden="true" />
+          {{ worksLoading ? '加载中…' : `加载更多作品（已显示 ${shownWorks.length} 部）` }}
+        </button>
+      </template>
 
       <PickDialog
         v-model="pickOpen"
@@ -825,80 +982,108 @@ async function subscribeWork(m) {
         :row-state="pickRowState"
         @download="onPickDownload"
       />
-
-      <button v-if="worksHasMore" class="btn btn-ghost av-more" type="button" :disabled="worksLoading" @click="loadMore">
-        <span v-if="worksLoading" class="spinner spinner-sm" />
-        {{ worksLoading ? '加载中…' : `加载更多（已显示 ${shownWorks.length}）` }}
-      </button>
     </template>
 
     <!-- ========== 收藏列表 ========== -->
     <template v-else>
-      <div v-if="loading" class="loading-row">
-        <span class="spinner"></span><span>正在加载…</span>
-      </div>
+      <header class="av-page-head">
+        <h1 class="av-h1">收藏演员</h1>
+        <span v-if="!loading" class="av-count">共 {{ favs.length }} 位</span>
+        <button class="btn btn-primary av-btn av-add" type="button" @click="openPicker">添加演员</button>
+      </header>
 
-      <div v-else-if="loadError" class="errbar">
-        <span>{{ loadError }}</span>
-        <button class="btn btn-sm btn-ghost" type="button" @click="loadFavs">重试</button>
-      </div>
-
-      <div v-else-if="!favs.length" class="empty">
-        <p class="empty-title">还没有收藏演员</p>
-        <p class="empty-desc">
-          收藏后可以在演员榜里挑人，也能从影片详情的演员头像直接收藏。
-        </p>
-        <button class="btn btn-primary" type="button" @click="openPicker">从演员榜挑选</button>
-      </div>
-
-      <template v-else>
-        <div class="av-toolbar sticky-bar">
-          <label class="av-search">
-            <span class="sr-only">搜索演员</span>
+      <div v-if="!loading && !loadError && favs.length" class="av-toolbar sticky-bar">
+        <div class="av-field">
+          <label class="av-field-label" for="av-q">搜索演员</label>
+          <span class="av-input-wrap">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <circle cx="11" cy="11" r="7" />
               <path d="M20 20l-4-4" stroke-linecap="round" />
             </svg>
-            <input v-model="keyword" type="search" class="input" placeholder="搜索演员" enterkeyhint="search" />
-          </label>
-          <span class="av-count">{{ favs.length }} 位</span>
-          <button class="btn btn-sm btn-ghost" type="button" @click="openPicker">添加演员</button>
+            <input
+              id="av-q"
+              ref="listSearchEl"
+              v-model="keyword"
+              type="search"
+              class="input av-input"
+              placeholder="输入日文名或中文名"
+              aria-label="搜索演员"
+              autocomplete="off"
+              enterkeyhint="search"
+              @keydown.esc="keyword = ''"
+            />
+          </span>
         </div>
+        <button
+          v-if="keyword"
+          class="btn btn-ghost av-btn av-clear"
+          type="button"
+          aria-label="清空搜索"
+          @click="keyword = ''"
+        >
+          清空搜索
+        </button>
+      </div>
 
-        <div v-if="!filtered.length" class="empty">
-          <p class="empty-title">没有匹配的演员</p>
-          <p class="empty-desc">试试日文原名，或清空搜索词看全部 {{ favs.length }} 位。</p>
+      <div v-if="loading" aria-busy="true">
+        <p class="av-status" role="status">正在加载收藏演员…</p>
+        <div class="archive-grid">
+          <div v-for="n in 8" :key="n" class="av-card av-skel" aria-hidden="true">
+            <div class="av-skel-top">
+              <span class="av-face" />
+              <span class="av-skel-line" />
+              <span class="av-skel-line short" />
+            </div>
+            <span class="av-skel-btn" />
+          </div>
         </div>
-        <ul v-else class="av-grid">
-          <li v-for="a in filtered" :key="a.name" class="av-card">
-            <button class="av-hit" type="button" @click="openActor(a)">
-              <span class="av-face">
-                <img
-                  v-if="avatarSrc(a)"
-                  :src="avatarSrc(a)"
-                  :alt="a.name"
-                  loading="lazy"
-                  decoding="async"
-                  referrerpolicy="no-referrer"
-                  @error="onAvatarError(a)"
-                />
-                <span v-else class="av-face-ph">{{ displayName(a).slice(0, 1) }}</span>
+      </div>
+
+      <div v-else-if="loadError" class="errbar" role="alert">
+        <span>收藏列表加载失败{{ loadError ? '：' + loadError : '' }}</span>
+        <button class="btn btn-ghost av-btn" type="button" @click="loadFavs()">重试</button>
+      </div>
+
+      <div v-else-if="!favs.length" class="empty">
+        <h2 class="empty-title">还没有收藏演员</h2>
+        <p class="empty-desc">在演员榜挑人，或在影片详情点演员头像收藏。</p>
+        <button class="btn btn-primary av-btn" type="button" @click="openPicker">从演员榜挑选</button>
+      </div>
+
+      <div v-else-if="!filtered.length" class="empty">
+        <h2 class="empty-title">没有匹配的演员</h2>
+        <p class="empty-desc">换一个日文名或中文名试试。</p>
+        <button class="btn btn-ghost av-btn" type="button" @click="keyword = ''">清空搜索</button>
+      </div>
+      <ul v-else class="archive-grid">
+        <li v-for="a in filtered" :key="a.name" class="av-card" :data-actor-card="a.name">
+          <button class="av-open" type="button" :title="displayName(a)" @click="openActor(a)">
+            <span class="av-face">
+              <img
+                v-if="avatarSrc(a)"
+                :src="avatarSrc(a)"
+                :alt="a.name"
+                loading="lazy"
+                decoding="async"
+                referrerpolicy="no-referrer"
+                @error="onAvatarError(a)"
+              />
+              <span v-else class="av-face-ph">
+                <span aria-hidden="true">{{ displayName(a).slice(0, 1) }}</span>
+                <span class="sr-only">无头像</span>
               </span>
-              <span class="av-name">{{ displayName(a) }}</span>
-            </button>
-            <button
-              class="av-del"
-              type="button"
-              :aria-label="`取消收藏 ${displayName(a)}`"
-              @click="removeFav(a)"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
-                <path d="M6 6l12 12M18 6L6 18" stroke-linecap="round" />
-              </svg>
-            </button>
-          </li>
-        </ul>
-      </template>
+            </span>
+            <span class="av-name">{{ displayName(a) }}</span>
+            <span class="av-sub">{{ actorSubline(a) }}</span>
+          </button>
+          <button
+            class="av-cancel"
+            type="button"
+            :aria-label="`取消收藏 ${displayName(a)}`"
+            @click="cancelFav(a)"
+          >取消收藏</button>
+        </li>
+      </ul>
     </template>
 
     <!-- ========== 挑选弹层（统一 Sheet：返回层 / ESC / 焦点圈定 / 离场动画） ========== -->
@@ -906,69 +1091,96 @@ async function subscribeWork(m) {
       <div class="pk">
         <div class="pk-kinds" role="tablist" aria-label="演员分类">
           <button
-            v-for="k in pickerKinds"
+            v-for="(k, ki) in pickerKinds"
+            :id="`pk-tab-${k.k}`"
             :key="k.k"
+            :ref="(el) => setPickerTabEl(el, ki)"
             class="pk-kind"
             type="button"
             :class="{ on: pickerKind === k.k }"
             role="tab"
             :aria-selected="pickerKind === k.k"
+            aria-controls="pk-panel"
+            :tabindex="pickerKind === k.k ? 0 : -1"
             :disabled="pickerLoading"
             @click="switchKind(k.k)"
+            @keydown="onPickerTabKey($event, ki)"
           >{{ k.label }}</button>
         </div>
 
         <div class="pk-search">
-          <label class="sr-only" for="pk-q">搜索演员名</label>
+          <label class="pk-search-label" for="pk-q">搜索本页演员</label>
           <input
             id="pk-q"
             v-model="pickerQuery"
-            class="input"
+            class="input pk-q"
             type="search"
-            placeholder="搜索演员名（日文 / 中文）"
+            placeholder="输入日文或中文名"
             autocomplete="off"
             enterkeyhint="search"
+            @keydown.esc="pickerQuery = ''"
           />
         </div>
 
-        <div class="pk-body">
-          <div v-if="pickerLoading" class="loading-row">
-            <span class="spinner"></span><span>正在加载演员榜…</span>
+        <div
+          id="pk-panel"
+          class="pk-body"
+          role="tabpanel"
+          :aria-labelledby="`pk-tab-${pickerKind}`"
+        >
+          <div v-if="pickerLoading" class="pk-state pk-loading" aria-busy="true">
+            <p class="pk-state-text" role="status">正在加载演员榜…</p>
+            <div class="pk-grid" aria-hidden="true">
+              <div v-for="n in 12" :key="n" class="pk-card pk-skel">
+                <span class="av-face" />
+                <span class="pk-skel-line" />
+                <span class="pk-skel-btn" />
+              </div>
+            </div>
           </div>
-          <template v-else-if="!pickerShown.length">
-            <p v-if="pickerAlreadyOwned.length" class="pk-note">
-              「{{ pickerQuery }}」已收藏：{{ pickerAlreadyOwned.join('、') }}
-            </p>
-            <p v-else-if="pickerQuery" class="pk-note">没有匹配「{{ pickerQuery }}」的演员</p>
-            <p v-else class="pk-note">演员榜里的人都已收藏。</p>
+          <div v-else-if="pickerError" class="pk-state" role="alert">
+            <p class="pk-state-text">演员榜加载失败{{ pickerError ? '：' + pickerError : '' }}</p>
+            <button class="btn btn-ghost av-btn pk-retry" type="button" @click="retryRank">重试</button>
+          </div>
+          <template v-else>
+            <div v-if="pickerAlreadyOwned.length" class="pk-owned">
+              已收藏：{{ pickerAlreadyOwned.join('、') }}
+            </div>
+            <div v-if="!pickerShown.length" class="pk-state">
+              <p class="pk-state-text">
+                <template v-if="pickerQuery.trim()">本页没有匹配「{{ pickerQuery.trim() }}」的演员，翻页可继续查找。</template>
+                <template v-else>这一页的演员都已收藏。</template>
+              </p>
+            </div>
+            <ul v-else class="pk-grid">
+              <li v-for="a in pickerShown" :key="a.name" class="pk-card">
+                <span class="av-face">
+                  <img
+                    v-if="avatarSrc(a)"
+                    :src="avatarSrc(a)"
+                    :alt="a.name"
+                    loading="lazy"
+                    decoding="async"
+                    referrerpolicy="no-referrer"
+                    @error="onAvatarError(a)"
+                  />
+                  <span v-else class="av-face-ph">
+                    <span aria-hidden="true">{{ displayName(a).slice(0, 1) }}</span>
+                    <span class="sr-only">无头像</span>
+                  </span>
+                </span>
+                <span class="pk-name" :title="displayName(a)">{{ displayName(a) }}</span>
+                <button
+                  class="pk-add"
+                  type="button"
+                  :class="{ on: pickerAdded.has(a.name) }"
+                  :disabled="pickerAdded.has(a.name)"
+                  :aria-label="pickerAdded.has(a.name) ? `已收藏 ${displayName(a)}` : `收藏 ${displayName(a)}`"
+                  @click="addFav(a)"
+                >{{ pickerAdded.has(a.name) ? '已收藏' : '收藏' }}</button>
+              </li>
+            </ul>
           </template>
-          <ul v-else class="pk-grid">
-            <li v-for="a in pickerShown" :key="a.name" class="pk-card">
-              <span class="av-face">
-                <img
-                  v-if="avatarSrc(a)"
-                  :src="avatarSrc(a)"
-                  :alt="a.name"
-                  loading="lazy"
-                  decoding="async"
-                  referrerpolicy="no-referrer"
-                  @error="onAvatarError(a)"
-                />
-                <span v-else class="av-face-ph">{{ displayName(a).slice(0, 1) }}</span>
-              </span>
-              <span class="av-name">{{ displayName(a) }}</span>
-              <button
-                class="pk-add"
-                type="button"
-                :class="{ on: pickerAdded.has(a.name) }"
-                :disabled="pickerAdded.has(a.name)"
-                :aria-label="pickerAdded.has(a.name) ? `已收藏 ${displayName(a)}` : `收藏 ${displayName(a)}`"
-                @click="addFav(a)"
-              >
-                {{ pickerAdded.has(a.name) ? '✓' : '+' }}
-              </button>
-            </li>
-          </ul>
         </div>
 
         <footer class="pk-foot">
@@ -979,7 +1191,7 @@ async function subscribeWork(m) {
             aria-label="上一页"
             @click="gotoPage(pickerPage - 1)"
           >上一页</button>
-          <span class="pk-page-info">第 {{ pickerPage }} 页<template v-if="pickerTotalPages > pickerPage"> / 共 {{ pickerTotalPages }} 页</template></span>
+          <span class="pk-page-info">第 {{ pickerPage }} 页 / 共 {{ pickerTotalPages }} 页</span>
           <button
             class="pk-page"
             type="button"
@@ -995,22 +1207,57 @@ async function subscribeWork(m) {
 
 <style scoped>
 .actors-view {
+  --av-face: 64px;
+  --pk-face: 64px;
+  --pf-av: 64px;
+  --pf-pad: 14px;
+  --pf-gap: 12px;
+  --pf-name-fs: var(--fs-title2);
+  --av-card-pad: 10px;
   padding: 12px 16px 32px;
 }
+@media (min-width: 480px) {
+  .actors-view {
+    --av-face: 72px;
+    --pk-face: 72px;
+    --pf-av: 80px;
+    --pf-pad: 16px;
+    --pf-gap: 16px;
+    --pf-name-fs: var(--fs-title1);
+    --av-card-pad: 12px;
+  }
+}
+@media (min-width: 1024px) {
+  .actors-view {
+    --av-face: 84px;
+    --pf-av: 96px;
+    --pf-pad: 20px;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .av-head,
   .profile,
   .works {
     animation: av-in var(--t-fast) var(--ease-out) both;
   }
-  .av-grid,
+  .archive-grid,
   .pk-grid {
     animation: av-in var(--t-view) var(--ease-out) both;
+  }
+  .av-skel,
+  .pk-skel,
+  .work-skel {
+    animation: av-pulse 1.4s ease-in-out infinite;
   }
 }
 @keyframes av-in {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
+}
+@keyframes av-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
 }
 
 .sr-only {
@@ -1025,100 +1272,115 @@ async function subscribeWork(m) {
   border: 0;
 }
 
-/* ---------- 作品史头部 ---------- */
+/* 作品史页头 */
 .av-head {
   display: flex;
   align-items: center;
   gap: 10px;
+  padding-block: 8px;
   margin-bottom: 16px;
 }
 .av-back {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  min-height: 36px;
-  padding: 0 10px 0 6px;
-  border: 1px solid var(--bd);
-  border-radius: var(--r-m);
-  color: var(--tx-2);
-  font-size: var(--fs-footnote);
+  gap: 4px;
   flex: none;
-  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+  min-height: 36px;
+  padding: 0 10px 0 8px;
+  border: 1px solid var(--bd-2);
+  border-radius: var(--r-m);
+  background: transparent;
+  color: var(--tx-2);
+  font-size: var(--fs-subhead);
+  line-height: 1;
+  cursor: pointer;
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .av-back svg {
   width: 16px;
   height: 16px;
 }
-.av-title {
+.av-back:hover {
+  color: var(--tx-1);
+}
+.av-wh1 {
   flex: 1;
   min-width: 0;
-  font-size: var(--fs-headline);
+  margin: 0;
+  font-size: var(--fs-title2);
   font-weight: 600;
+  color: var(--tx-1);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .av-fav {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   min-height: 36px;
   padding: 0 14px;
   border: 1px solid var(--bd-2);
   border-radius: var(--r-m);
+  background: transparent;
   color: var(--tx-2);
-  font-size: var(--fs-footnote);
+  font-size: var(--fs-subhead);
   font-weight: 600;
-  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
-    border-color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
 }
 .av-fav.is-on {
-  border-color: var(--ac-line);
   background: var(--ac-dim);
+  border-color: var(--ac-line);
   color: var(--verd);
 }
 .av-fav:disabled {
   opacity: 0.6;
 }
-@media (pointer: coarse) {
-  /* 视觉高度保持 36px，命中区用伪元素扩到 44px */
-  .av-back,
-  .av-fav {
-    position: relative;
-  }
-  .av-back::after,
-  .av-fav::after {
-    content: '';
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    width: 100%;
-    min-width: var(--touch-min);
-    height: var(--touch-min);
-    transform: translate(-50%, -50%);
-  }
+.av-back:focus-visible,
+.av-fav:focus-visible,
+.av-btn:focus-visible,
+.av-add:focus-visible,
+.av-clear:focus-visible,
+.av-more:focus-visible,
+.pf-tag:focus-visible,
+.pf-tag-clear:focus-visible,
+.fs-clear:focus-visible,
+.pk-kind:focus-visible,
+.pk-add:focus-visible,
+.pk-page:focus-visible,
+.pk-retry:focus-visible {
+  outline: 2px solid var(--ac-ring);
+  outline-offset: 2px;
 }
 
-/* ---------- 档案卡 ---------- */
+/* 档案卡 */
 .profile {
-  display: flex;
-  gap: 16px;
-  align-items: center;
-  padding: 16px;
-  margin-bottom: 20px;
-  background: var(--bg-2);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--pf-gap);
+  align-items: start;
+  padding: var(--pf-pad);
+  margin-bottom: 16px;
+  background: var(--bg-1);
   border: 1px solid var(--bd);
   border-radius: var(--r-l);
 }
 .pf-avatar {
-  width: 84px;
-  height: 84px;
+  width: var(--pf-av);
+  height: var(--pf-av);
   flex: none;
-  border-radius: 50%;
-  overflow: hidden;
-  background: var(--bg-3);
-  border: 1px solid var(--bd);
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
+  border-radius: var(--r-full);
+  background: var(--bg-3);
+  border: 1px solid var(--bd-2);
 }
 .pf-avatar img {
   width: 100%;
@@ -1127,209 +1389,333 @@ async function subscribeWork(m) {
 }
 .pf-ph {
   font-size: var(--fs-title1);
-  color: var(--tx-3);
+  font-weight: 600;
+  color: var(--tx-2);
 }
 .pf-info {
   min-width: 0;
 }
 .pf-name {
-  font-size: var(--fs-title3);
+  margin: 0;
+  font-size: var(--pf-name-fs);
   font-weight: 600;
+  line-height: 1.3;
+  color: var(--tx-1);
+  overflow-wrap: anywhere;
 }
-.pf-zh {
-  margin-top: 2px;
-  font-size: var(--fs-footnote);
-  color: var(--tx-3);
+.pf-alias {
+  margin: 4px 0 0;
+  font-size: var(--fs-body);
+  line-height: 1.5;
+  color: var(--tx-2);
+  overflow-wrap: anywhere;
 }
 .pf-kv {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 16px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
   margin: 10px 0 0;
 }
-.pf-kv div {
+.pf-kv > div {
   display: flex;
-  align-items: baseline;
-  gap: 5px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 .pf-kv dt {
-  font-size: var(--fs-caption2);
-  color: var(--tx-4);
+  font-size: var(--fs-subhead);
+  color: var(--tx-2);
+  line-height: 1.4;
 }
 .pf-kv dd {
   margin: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
   font-family: var(--font-code);
   font-variant-numeric: tabular-nums;
-  font-size: var(--fs-footnote);
+  color: var(--tx-1);
+}
+.pf-num {
+  font-size: var(--fs-title3);
+  color: var(--tx-1);
+}
+.pf-unit {
+  font-size: var(--fs-subhead);
   color: var(--tx-2);
 }
+@media (min-width: 1024px) {
+  .pf-kv {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 24px;
+  }
+}
 .pf-tags {
+  grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 6px;
-  margin-left: auto;
-  max-width: 52%;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  margin-top: 12px;
+  border-top: 1px solid var(--bd);
+}
+.pf-tags-label {
+  flex: none;
+  font-size: var(--fs-subhead);
+  color: var(--tx-2);
+  line-height: 1.4;
 }
 .pf-tag,
 .pf-tag-clear {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  min-height: 24px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: var(--r-s);
-  background: var(--bg-3);
+  justify-content: center;
+  height: var(--touch-secondary);
+  min-height: 0;
+  padding: 0 11px;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-m);
+  background: var(--bg-1);
   color: var(--tx-2);
-  font-size: var(--fs-caption2);
-  line-height: 1;
+  font-size: var(--fs-body);
+  font-weight: 500;
+  line-height: 1.2;
   white-space: nowrap;
-  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
-    border-color var(--t-fast) var(--ease);
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
 }
-.pf-tag::before {
-  content: '';
-  width: 4px;
-  height: 4px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--tx-4);
-  transition: background var(--t-fast) var(--ease);
+.pf-tag:hover {
+  border-color: var(--ac-line);
 }
-.pf-tag:hover,
 .pf-tag.is-on {
-  background: var(--ac-dim);
+  background: var(--bg-2);
+  border-color: var(--verd);
   color: var(--verd);
-}
-.pf-tag.is-on {
-  box-shadow: inset 0 0 0 1px var(--ac-line);
-}
-.pf-tag.is-on::before,
-.pf-tag:hover::before {
-  background: var(--verd);
+  font-weight: 600;
 }
 .pf-tag-clear {
-  color: var(--tx-3);
   background: transparent;
-  border: 1px solid var(--bd);
+  border: 1px solid var(--bd-2);
+  color: var(--tx-2);
 }
-.filter-note {
-  margin: 0 0 12px;
-  font-size: var(--fs-footnote);
-  color: var(--tx-3);
-}
-@media (max-width: 767px) {
-  .profile {
-    flex-wrap: wrap;
-  }
-  .pf-tags {
-    flex: 1 1 100%;
-    max-width: 100%;
-    margin-left: 0;
-    flex-wrap: nowrap;
-    justify-content: flex-start;
-    overflow-x: auto;
-    padding-bottom: 2px;
-    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
-    mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
-  }
-  .pf-tag,
-  .pf-tag-clear {
-    flex: none;
-  }
-}
-@media (pointer: coarse) {
-  /* 题材标签视觉 24px 不变：容器上下留隐形余量，伪元素把命中区扩到 44px */
-  .pf-tags {
-    padding-block: 10px;
-    margin-block: -10px;
-  }
-  .pf-tag::after,
-  .pf-tag-clear::after {
-    content: '';
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    width: 100%;
-    min-width: var(--touch-min);
-    height: var(--touch-min);
-    transform: translate(-50%, -50%);
-  }
+.pf-tag-clear:hover {
+  color: var(--tx-1);
 }
 
-/* ---------- 收藏列表 ---------- */
-/* 吸顶工具栏：位置/安全区/通栏留白/玻璃底由全局 .sticky-bar 提供，这里只管内部排版 */
+/* 筛选状态栏 */
+.filter-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  background: var(--bg-2);
+  border: 1px solid var(--bd);
+  border-radius: var(--r-m);
+  font-size: var(--fs-subhead);
+  color: var(--tx-2);
+  line-height: 1.5;
+}
+.fs-clear {
+  flex: none;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--bd-2);
+  border-radius: var(--r-m);
+  background: transparent;
+  color: var(--tx-2);
+  font-size: var(--fs-subhead);
+  line-height: 1;
+  cursor: pointer;
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.fs-clear:hover {
+  color: var(--tx-1);
+}
+
+/* 作品区标题行 */
+.works-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 0 10px;
+}
+/* 标题沿用全局 .sec-title，仅去掉外层容器已提供的外边距 */
+.works-head .sec-title {
+  margin: 0;
+}
+.works-count {
+  flex: none;
+  font-size: var(--fs-subhead);
+  color: var(--tx-2);
+}
+
+/* 空态 / 错误条 */
+.av-status {
+  margin: 10px 0;
+  font-size: var(--fs-headline);
+  line-height: 1.5;
+  color: var(--tx-2);
+}
+/* 错误条外观沿用全局 .errbar，这里只补演员页特有的按钮布局 */
+.errbar {
+  flex-wrap: wrap;
+}
+.errbar .av-btn {
+  margin-left: auto;
+  flex: none;
+}
+.av-btn {
+  height: auto;
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: var(--fs-subhead);
+}
+.av-add {
+  margin-left: auto;
+  font-size: var(--fs-subhead);
+}
+
+/* 一级收藏列表 */
+.av-page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin: 0 0 12px;
+}
+.av-h1 {
+  margin: 0 auto 0 0;
+  font-size: var(--fs-title1);
+  font-weight: 600;
+  color: var(--tx-1);
+  line-height: 1.2;
+}
+.av-count {
+  flex: none;
+  font-size: var(--fs-headline);
+  color: var(--tx-2);
+  white-space: nowrap;
+}
 .av-toolbar {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 8px;
-  margin-block: 0 12px;
   padding-block: 8px;
+  margin-block: 0 12px;
 }
-.av-search {
+.av-field {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.av-field-label {
+  font-size: var(--fs-subhead);
+  color: var(--tx-2);
+  line-height: 1.3;
+}
+.av-input-wrap {
   position: relative;
   display: flex;
   align-items: center;
-  margin: 0;
+  min-width: 0;
 }
-.av-search svg {
+.av-input-wrap svg {
   position: absolute;
   left: 11px;
   top: 50%;
   transform: translateY(-50%);
-  width: 15px;
-  height: 15px;
-  color: var(--tx-4);
+  width: 16px;
+  height: 16px;
+  color: var(--tx-2);
   pointer-events: none;
 }
-.av-search .input {
+/* 与全局 .input 同高度口径（--input-h），仅保留左侧图标让位；演员页文字保持正常字号与主题色 */
+.av-input {
   width: 100%;
-  padding-left: 33px;
+  height: var(--input-h);
+  min-height: 0;
+  padding: 0 11px 0 34px;
+  font-size: var(--fs-headline);
+  color: var(--tx-1);
+  background: var(--bg-2);
+  border: 1px solid var(--bd);
+  border-radius: var(--r-m);
+  box-sizing: border-box;
 }
-.av-count {
+.av-input::placeholder {
+  color: var(--tx-2);
+  opacity: 0.75;
+}
+.av-clear {
   flex: none;
-  font-family: var(--font-code);
-  font-size: var(--fs-footnote);
-  color: var(--tx-3);
-  white-space: nowrap;
+  font-size: var(--fs-subhead);
 }
 
-.av-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-  gap: 16px 12px;
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
+/* 演员卡网格沿用全局 .archive-grid，这里只保留卡片外观 */
 .av-card {
   position: relative;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  padding: var(--av-card-pad);
+  padding-bottom: 0;
+  background: var(--bg-1);
+  border: 1px solid var(--bd);
+  border-radius: var(--r-m);
+  overflow: hidden;
+  transition: border-color var(--t-fast) var(--ease);
 }
-.av-hit {
+.av-card:hover {
+  border-color: var(--bd-2);
+}
+.av-card:focus-within {
+  border-color: var(--verd);
+}
+.av-open {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   width: 100%;
+  min-width: 0;
   padding: 0;
-  min-height: 0;
-  text-align: center;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.av-open:focus-visible {
+  outline: 2px solid var(--ac-ring);
+  outline-offset: 2px;
+  border-radius: var(--r-m);
 }
 .av-face {
-  width: 100%;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  overflow: hidden;
-  background: var(--bg-2);
-  border: 1px solid var(--bd);
+  width: var(--face, 64px);
+  height: var(--face, 64px);
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
+  border-radius: var(--r-full);
+  background: var(--bg-3);
+  border: 1px solid var(--bd-2);
+}
+.av-open .av-face {
+  --face: var(--av-face);
+}
+.pk-card .av-face {
+  --face: var(--pk-face);
 }
 .av-face img {
   width: 100%;
@@ -1337,70 +1723,117 @@ async function subscribeWork(m) {
   object-fit: cover;
 }
 .av-face-ph {
-  font-size: var(--fs-title2);
-  color: var(--tx-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--fs-title1);
+  font-weight: 600;
+  line-height: 1;
+  color: var(--tx-2);
 }
 .av-name {
-  font-size: var(--fs-caption1);
+  max-width: 100%;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--tx-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.av-sub {
+  max-width: 100%;
+  font-size: var(--fs-subhead);
   line-height: 1.35;
   color: var(--tx-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 100%;
+}
+.av-cancel {
+  display: block;
+  width: calc(100% + 2 * var(--av-card-pad));
+  margin: 10px calc(-1 * var(--av-card-pad)) 0;
+  padding: 0 10px;
+  min-height: 36px;
+  border: 0;
+  border-top: 1px solid var(--bd);
+  border-radius: 0;
+  background: transparent;
+  color: var(--tx-2);
+  font-size: var(--fs-subhead);
+  line-height: 1;
+  text-align: center;
+  cursor: pointer;
+  transition: color var(--t-fast) var(--ease);
+}
+.av-cancel:hover,
+.av-cancel:focus-visible {
+  color: var(--err-text);
+}
+.av-cancel:focus-visible {
+  outline: 2px solid var(--ac-ring);
+  outline-offset: -2px;
 }
 
-/* 取消收藏：默认隐藏，聚焦/悬停/触摸设备上常显 */
-.av-del {
-  position: absolute;
-  top: -3px;
-  right: -3px;
-  width: 24px;
-  height: 24px;
-  min-height: 24px;
-  border-radius: 50%;
-  background: var(--bg-3);
-  border: 1px solid var(--bd-2);
-  color: var(--tx-3);
-  opacity: 0;
-  transition: opacity var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
-    border-color var(--t-fast) var(--ease);
+/* 骨架 */
+.av-skel {
+  gap: 10px;
+  padding-bottom: var(--av-card-pad);
 }
-/* 舒适型：视觉保持小叉，触屏命中区扩到 44px */
-@media (pointer: coarse) {
-  .av-del::after {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    width: 44px;
-    height: 44px;
-    transform: translate(-50%, -50%);
-  }
+.av-skel .av-face {
+  --face: var(--av-face);
+  background: var(--bg-2);
+  border-color: var(--bd);
 }
-.av-del svg {
-  width: 12px;
+.av-skel-top {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.av-skel-line {
+  width: 70%;
   height: 12px;
+  border-radius: var(--r-full);
+  background: var(--bg-3);
 }
-.av-card:hover .av-del,
-.av-del:focus-visible {
-  opacity: 1;
+.av-skel-line.short {
+  width: 46%;
+  height: 10px;
 }
-@media (hover: none) {
-  .av-del {
-    opacity: 1;
-  }
+.av-skel-btn {
+  display: block;
+  width: 100%;
+  height: 36px;
+  border-radius: var(--r-m);
+  background: var(--bg-3);
 }
-.av-del:hover {
-  color: var(--err);
-  border-color: rgba(206, 95, 102, 0.5);
+.work-skel {
+  width: 100%;
+  aspect-ratio: 377 / 538;
+  background: var(--bg-2);
+  border: 1px solid var(--bd);
+  border-radius: var(--r-m);
+}
+.pk-skel-line {
+  width: 70%;
+  height: 12px;
+  border-radius: var(--r-full);
+  background: var(--bg-3);
+}
+.pk-skel-btn {
+  display: block;
+  width: 100%;
+  height: 36px;
+  border-radius: var(--r-m);
+  background: var(--bg-3);
 }
 
-/* ---------- 作品网格（列数/间距统一用全局 .archive-grid） ---------- */
+/* 作品墙（列数用全局 .archive-grid） */
 .works {
-  /* 列数断点见 app.css .archive-grid */
+  margin-top: 0;
 }
-/* 卡片/封面/占位/浮层/操作键外观由 components/PosterCard.vue + poster.css 提供 */
 .work {
   padding: 0;
   min-height: 0;
@@ -1410,38 +1843,39 @@ async function subscribeWork(m) {
 .work:active {
   border-color: var(--verd);
 }
-
 .av-more {
   display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   margin: 18px auto 0;
   min-width: 160px;
+  min-height: 36px;
+  font-size: var(--fs-subhead);
 }
 
-/* ---------- 挑选弹层内容（外框/遮罩/动能由 Sheet 统一提供） ---------- */
+/* 挑选弹层 */
 .pk {
   padding-bottom: 4px;
 }
 .pk-kinds {
   display: flex;
-  gap: 8px; /* 触控目标间距 ≥8px */
+  gap: 8px;
 }
 .pk-kind {
   flex: 1;
-  min-height: 32px;
+  min-height: 36px;
   padding: 0 8px;
   border: 1px solid var(--bd);
-  border-radius: var(--r-full); /* 胶囊 */
-  font-size: var(--fs-caption1);
-  font-weight: 500;
-  color: var(--tx-3);
+  border-radius: var(--r-full);
   background: transparent;
-  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
-    background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .pk-kind:active:not(:disabled) {
-    transform: scale(0.96);
-  }
+  color: var(--tx-2);
+  font-size: var(--fs-subhead);
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
 }
 .pk-kind.on {
   background: var(--ac-dim);
@@ -1452,54 +1886,118 @@ async function subscribeWork(m) {
 .pk-kind:disabled {
   opacity: 0.5;
 }
-/* 舒适型：触屏命中区 44px */
-@media (pointer: coarse) {
-  .pk-kind {
-    min-height: 44px;
-    box-sizing: border-box;
-  }
-}
 .pk-search {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   padding: 12px 0;
+}
+.pk-search-label {
+  font-size: var(--fs-subhead);
+  color: var(--tx-2);
+  line-height: 1.3;
+}
+/* 与全局 .input 同口径（统一 --input-h），不再单独放大 */
+.pk-q {
+  width: 100%;
+  height: var(--input-h);
+  min-height: 0;
+  padding: 0 11px;
+  font-size: var(--fs-headline);
+  color: var(--tx-1);
+  background: var(--bg-2);
+  border: 1px solid var(--bd);
+  border-radius: var(--r-m);
+  box-sizing: border-box;
+}
+.pk-q::placeholder {
+  color: var(--tx-2);
+  opacity: 0.75;
 }
 .pk-body {
   padding: 0 0 12px;
 }
-.pk-note {
-  padding: 20px 0;
+.pk-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 24px 8px;
   text-align: center;
-  font-size: var(--fs-footnote);
-  color: var(--tx-3);
+}
+.pk-state-text {
+  margin: 0;
+  font-size: var(--fs-headline);
   line-height: 1.6;
+  color: var(--tx-2);
+}
+.pk-loading {
+  gap: 14px;
+}
+.pk-owned {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  background: var(--bg-2);
+  border: 1px solid var(--bd);
+  border-radius: var(--r-m);
+  font-size: var(--fs-headline);
+  line-height: 1.5;
+  color: var(--tx-2);
 }
 .pk-grid {
   display: grid;
-  /* minmax(0,1fr)：1fr 的隐含下限是 min-content，子项会撑破列宽 */
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px 10px;
   list-style: none;
   padding: 0;
   margin: 0;
 }
+@media (min-width: 361px) {
+  .pk-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (min-width: 480px) {
+  .pk-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (min-width: 768px) {
+  .pk-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
 .pk-card {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
 }
-/* 加号按钮尺寸恒定，内容只放图标 —— 状态靠颜色区分，宽度永不随状态变化；
-   默认是普通动作（中性描边），已收藏的选中态才用金色强调 */
+.pk-skel {
+  gap: 8px;
+}
+.pk-skel .av-face {
+  background: var(--bg-2);
+  border-color: var(--bd);
+}
+.pk-name {
+  max-width: 100%;
+  font-size: var(--fs-headline);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--tx-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .pk-add {
-  margin-top: 1px;
-  width: 32px;
-  height: 32px;
-  min-width: 32px;
-  min-height: 32px;
-  padding: 0;
-  border-radius: 50%;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 8px;
   border: 1px solid var(--bd-2);
-  background: transparent;
+  border-radius: var(--r-m);
+  background: var(--bg-2);
   color: var(--tx-1);
   font-size: var(--fs-subhead);
   line-height: 1;
@@ -1511,61 +2009,73 @@ async function subscribeWork(m) {
   background: var(--ac-dim);
   border-color: var(--ac-line);
   color: var(--verd);
-  cursor: default;
 }
-@media (pointer: coarse) {
-  .pk-add {
-    width: var(--touch-min);
-    height: var(--touch-min);
-    min-width: var(--touch-min);
-    min-height: var(--touch-min);
-  }
+.pk-add:disabled {
+  cursor: default;
 }
 .pk-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 0 0;
+  padding: 12px 0 0;
   border-top: 1px solid var(--bd);
 }
 .pk-page {
-  min-height: 32px;
-  padding: 0 12px;
+  flex: none;
+  min-height: 44px;
+  padding: 0 14px;
   border: 1px solid var(--bd-2);
-  border-radius: var(--r-s);
-  font-size: var(--fs-footnote);
+  border-radius: var(--r-m);
+  background: transparent;
   color: var(--tx-2);
-  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
-    opacity var(--t-fast) var(--ease);
+  font-size: var(--fs-subhead);
+  line-height: 1;
+  cursor: pointer;
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .pk-page:disabled {
   opacity: 0.4;
+  cursor: default;
 }
 .pk-page-info {
-  font-size: var(--fs-footnote);
-  color: var(--tx-3);
+  flex: 1;
+  text-align: center;
+  font-size: var(--fs-subhead);
+  color: var(--tx-2);
+  white-space: nowrap;
+}
+.pk-retry {
+  flex: none;
 }
 
-/* ---------- 响应式 ---------- */
-@media (min-width: 768px) {
-  .av-grid {
-    grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+/* 触屏最小点击高度 */
+@media (pointer: coarse) {
+  .av-btn,
+  .av-add,
+  .av-clear,
+  .av-back,
+  .av-fav,
+  .av-cancel,
+  .fs-clear,
+  .av-more,
+  .pk-kind,
+  .pk-add,
+  .pk-page,
+  .pk-retry {
+    min-height: var(--touch-min);
   }
-  .pk-grid {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+  /* 热门题材 chip 与全站一致：视觉 32px，命中区用 ::after 扩展 */
+  .pf-tag,
+  .pf-tag-clear {
+    min-height: 0;
   }
-}
-
-@media (max-width: 420px) {
-  .av-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 359px) {
-  .pk-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .pf-tag::after,
+  .pf-tag-clear::after {
+    content: "";
+    position: absolute;
+    inset: -6px -4px;
   }
 }
 </style>
+

@@ -29,13 +29,14 @@ class DetailLoadingPipelineTests(unittest.TestCase):
 
     def test_cache_dedupes_inflight_and_guards_overwrite(self):
         self.assertIn("const pending = new Map()", self.cache)
-        self.assertIn("const pendingQuick = new Map()", self.cache)
+        self.assertNotIn("const pendingQuick = new Map()", self.cache)
+        self.assertIn("function requestKeyOf(number, mid, withMagnets)", self.cache)
         self.assertIn("export function requestDetail(", self.cache)
         self.assertIn("export function requestDetailQuick(", self.cache)
         self.assertIn("export function prefetchDetailQuick(", self.cache)
         self.assertIn("export function prefetchDetail(", self.cache)
         self.assertIn("export function isDetailFresh(", self.cache)
-        self.assertIn("if (inflight) return inflight", self.cache)
+        self.assertIn("if (inflight?.kind === 'full') return inflight.task", self.cache)
         self.assertIn(".detail(", self.cache)
         self.assertIn(".detailQuick(", self.cache)
         # 旧响应/quick 缓存不能覆盖更新的完整详情
@@ -87,7 +88,7 @@ class DetailLoadingPipelineTests(unittest.TestCase):
         ]
         self.assertIn("setTimeout(() => {", sched)
         self.assertNotIn("await", sched)
-        self.assertIn("formattedZh.value || title.value", self.detail)
+        self.assertIn("formattedZh.value || formattedCachedZh.value || title.value", self.detail)
         block = self._load_block()
         self.assertNotIn("await maybeAutoTranslate", block)
         self.assertNotIn("await doTranslate", block)
@@ -118,7 +119,7 @@ class DetailLoadingPipelineTests(unittest.TestCase):
         self.assertIn("startQuickWarm", warm)
         self.assertNotIn("startPrefetch(", warm)
         open_fn = self.downloads[
-            self.downloads.index("function openDetail(it)"):self.downloads.index("async function doOpenFolder")
+            self.downloads.index("function openDetail(it)"):self.downloads.index("function showSpeed(it)")
         ]
         self.assertIn("id: ''", open_fn)
 

@@ -7,14 +7,14 @@
 import { ref } from 'vue'
 
 const props = defineProps({
-  /** [{ label, match, nth? }]：match 为分区标题精确文本，nth 用于同名分区消歧 */
+  /** [{ label, sel?, match?, nth? }]：优先用 sel 定位，否则按 match 精确匹配标题，nth 消歧 */
   sections: { type: Array, required: true },
 })
 const emit = defineEmits(['go'])
 const active = ref(0)
 const rootNav = ref(null)
 
-/** 吸顶导航高度补偿：nav 的 padding 8+8 + chip 36 + border ≈ 53px */
+/** 导航未能测量时的高度兜底；实际偏移随导航实时高度计算。 */
 const ANCHOR_OFFSET = 58
 
 function pick(i) {
@@ -29,17 +29,23 @@ function pick(i) {
     : [...scope.querySelectorAll('.sec-title, .merged-title')]
         .filter((t) => t.textContent.trim() === section.match)[section.nth || 0]
   if (!target) return
+  const navH = rootNav.value?.getBoundingClientRect().height || ANCHOR_OFFSET
+  const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
   const scroller = panel?.closest('.nav-body')
   if (!scroller) {
-    target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    target.scrollIntoView({ behavior, block: 'start' })
     return
   }
+  // sticky 位于滚动容器的内容起点，需计入边框与顶部内边距，避免标题被遮住。
+  const scrollerInset = scroller.clientTop + (Number.parseFloat(window.getComputedStyle(scroller).paddingTop) || 0)
   const top =
     target.getBoundingClientRect().top -
     scroller.getBoundingClientRect().top +
     scroller.scrollTop -
-    ANCHOR_OFFSET
-  scroller.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+    navH -
+    scrollerInset -
+    8
+  scroller.scrollTo({ top: Math.max(0, top), behavior })
 }
 </script>
 
@@ -52,6 +58,7 @@ function pick(i) {
         type="button"
         class="section-nav-chip"
         :class="{ on: active === i }"
+        :aria-current="active === i ? 'true' : undefined"
         @click="pick(i)"
       >{{ s.label }}</button>
     </div>
@@ -77,28 +84,42 @@ function pick(i) {
 .section-nav-track {
   display: flex;
   gap: 6px;
+  /* 32px 视觉高度加上下 6px，避免滚动容器裁掉 44px 命中区。 */
+  padding: 6px 0;
   overflow-x: auto;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
 }
 .section-nav-track::-webkit-scrollbar { display: none; }
-/* 与全站 .chip 同一套筛选语言：直角小圆角、发丝骨、激活金边金字 */
+/* 与全站 .chip 同一套规格：32px 高、--r-m 圆角、--fs-caption1 字号、激活金边金字 */
 .section-nav-chip {
   position: relative;
   flex: none;
-  min-height: 32px;
-  padding: 0 12px;
-  border-radius: var(--r-s);
+  height: var(--touch-secondary);
+  min-height: 0;
+  padding: 0 11px;
+  border-radius: var(--r-m);
   border: 1px solid var(--bd);
   background: transparent;
   color: var(--tx-3);
-  font-size: var(--fs-footnote);
+  font-size: var(--fs-caption1);
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
     border-color var(--t-fast) var(--ease);
+}
+.section-nav-chip:focus-visible { outline-offset: -2px; }
+/* 仅纵向扩展，左右不跨入相邻 chip 的间距。 */
+.section-nav-chip::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: var(--touch-min);
+  transform: translateY(-50%);
 }
 .section-nav-chip.on {
   background: var(--ac-dim);
@@ -115,16 +136,5 @@ function pick(i) {
 @media (pointer: coarse) {
   .section-nav { padding: 6px 16px; }
   .section-nav-track { padding: 4px 0; }
-  .section-nav-chip { min-height: 36px; }
-  /* 视觉仍紧凑，命中区上下扩到 44px */
-  .section-nav-chip::after {
-    content: '';
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: 50%;
-    height: var(--touch-min);
-    transform: translateY(-50%);
-  }
 }
 </style>

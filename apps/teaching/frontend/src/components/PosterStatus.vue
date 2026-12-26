@@ -13,6 +13,8 @@ import { ensureSubBadges, subFor } from '../composables/useSubBadges'
 
 const props = defineProps({
   number: { type: String, default: '' },
+  /** 订阅页左下角已有「已入库」规格行，隐藏本角标避免重复 */
+  hideLibChip: { type: Boolean, default: false },
 })
 
 const { statusFor, ensureNumbers, epoch } = useLibraryBadges()
@@ -32,7 +34,7 @@ watch(
 </script>
 
 <template>
-  <span v-if="inLib || sub" class="poster-status">
+  <span v-if="(inLib && !hideLibChip) || (!inLib && sub)" class="poster-status">
     <span v-if="inLib" class="ps-chip ps-lib" title="已入库：媒体库里已有这部">已入库</span>
     <template v-else>
       <span class="ps-chip ps-sub" :title="sub.downloaded ? '已订阅，且已下载完成，还没入库' : '已订阅，有新资源会通知，还没入库'">已订阅</span>

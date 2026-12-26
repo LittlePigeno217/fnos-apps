@@ -17,6 +17,7 @@ import logging
 import os
 import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -51,6 +52,7 @@ MAX_SCAN_DEPTH = 6
 MAX_NFO_BYTES = 512 * 1024
 
 _bg_lock = threading.Lock()
+_accessible_lock = threading.Lock()
 _bg_inflight: set[str] = set()
 _key_cache_lock = threading.Lock()
 
@@ -693,6 +695,36 @@ def _sniff_mime(data: bytes) -> str:
 # 文件夹扫描 provider（严格只读）
 # ======================================================================
 
+def _accessible_roots() -> List[str]:
+    """用户授权给本应用的目录（fnOS 统一授权）。
+
+    失败返回空列表，不影响其它扫描根；结果缓存 10 分钟，避免每次
+    批量查询都打 fnOS API。授权目录往往直接就是媒体库目录
+    （如 <媒体库>/data - other/成人库），是 folder provider 最可靠的
+    入库依据来源之一。
+    """
+    cache_key = "_accessible_roots_cache"
+    now = time.time()
+    with _accessible_lock:
+        hit = getattr(_accessible_roots, "cache", None)
+        if hit and now - hit[0] < 600:
+            return hit[1]
+    out: List[str] = []
+    try:
+        from .. import fnos_api
+
+        raw = fnos_api.get_user_accessible_folders(1000) or []
+        for p in raw:
+            s = str(p or "").strip()
+            if s and os.path.isdir(s):
+                out.append(s)
+    except Exception:
+        logger.debug("授权目录查询失败，忽略", exc_info=True)
+    with _accessible_lock:
+        _accessible_roots.cache = (now, out)
+    return out
+
+
 def _strm_roots(conf: Dict[str, Any]) -> List[str]:
     """网盘媒体库（STRM 根）目录：归档目录同级的 Strm/strm 目录。
 
@@ -747,6 +779,10 @@ def _folder_roots(conf: Dict[str, Any]) -> List[str]:
             roots.append(s)
     # 网盘媒体库（STRM）根：归档目录被其他应用清空后，影片以 .strm 存在这里
     roots.extend(_strm_roots(conf))
+    # 用户授权给本应用的目录：用户常把影片放在已授权的网盘媒体库目录
+    # （如 <媒体库>/data - other/成人库/番号），这些路径不在归档目录/
+    # 媒体目录配置里，不并入扫描根会永远查不到入库状态。
+    roots.extend(_accessible_roots())
 
     out: List[str] = []
     seen = set()

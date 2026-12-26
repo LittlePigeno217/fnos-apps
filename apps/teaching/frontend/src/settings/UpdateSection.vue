@@ -441,7 +441,7 @@ onUnmounted(() => { pollAlive = false })
 .update-card {
   background: var(--bg-2);
   border: 1px solid var(--bd);
-  border-radius: var(--r-l);
+  border-radius: var(--r-m);
   overflow: hidden;
 }
 .row {

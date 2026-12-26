@@ -84,7 +84,7 @@ _LEGACY_ROOTS = (Path("/cache"), Path("/app/cache"))
 #: 旧布局里散在 DATA_DIR 的缓存分区（一次性迁移来源）
 _LEGACY_SUBDIRS = ("meta", "cache", "detailcache")
 #: 缓存根下的规范分区（换目录时整组一起搬）
-CACHE_SUBDIR_NAMES = ("images", "detailcache", "meta")
+CACHE_SUBDIR_NAMES = ("images", "detailcache", "meta", "javdb")
 
 #: 目录迁移状态（保存新目录时后台搬迁用）：{"running": bool, "from": str, "to": str, "moved": int, "error": str}
 _migrate_state: dict = {"running": False, "from": "", "to": "", "moved": 0, "error": ""}
@@ -307,8 +307,8 @@ def image_root() -> Path:
     return configured_root() / "images"
 
 
-#: 缓存根下的规范分区名（清理白名单，全部相对 configured_root()）
-CACHE_SUBDIRS = CACHE_SUBDIR_NAMES
+#: 清理白名单不含 javdb 离线快照；目录迁移仍搬运全部规范分区。
+CACHE_SUBDIRS = tuple(name for name in CACHE_SUBDIR_NAMES if name != "javdb")
 
 
 def cache_roots() -> List[Path]:
@@ -498,11 +498,11 @@ def purge(ttl_map: Dict[str, int] | None = None) -> Dict[str, Any]:
 
     ⚠️ 与 `job_clean()` 的语义区别
     ------------------------------------------------------------
-    purge   = 用户主动点「清理缓存」→ 全删（图片 + JSON）
+    purge   = 用户主动点「清理缓存」→ 清空普通缓存（图片 + JSON）
     job_clean = 定时任务 → 只删过期的 + 超上限淘汰
 
     用户点清理时期望的是「腾空间」，所以这里全删。
-    但 SQLite 库和迁移备份绝不能删 —— 那是数据不是缓存。
+    离线快照、SQLite 库和迁移备份绝不能删 —— 那是数据不是普通缓存。
 
     :param ttl_map: 可选，{子目录名: TTL秒}。给了就只删过期的（保守清理）
     :return: {"bytes": 释放字节数, "files": 删除文件数}
@@ -575,7 +575,8 @@ def job_clean(max_gb: Any = None) -> Dict[str, Any]:
         counted: Set[Tuple[int, int]] = set()
         # 最旧的先删（mtime 升序）
         try:
-            ordered = sorted(files, key=lambda p: p.stat().st_mtime)
+            images = image_root()
+            ordered = sorted(files, key=lambda p: (not p.is_relative_to(images), p.stat().st_mtime))
         except OSError:
             ordered = files
 

@@ -6,16 +6,15 @@
  * 以图搜片走 CLI 图片搜索（JavdbImageSearchSheet）。
  * 题材入口沿用 CLI tags/tag；分类索引 / 实体 / 我的片单均为 CLI 只读能力。
  */
+import { riskState } from '../composables/riskState.js'
+import { pageVisible } from '../composables/riskPolicy.js'
 import { ref, computed, nextTick, onMounted, onActivated, onDeactivated, onUnmounted, watch } from 'vue'
 import { api } from '../api'
 import PosterCard from '../components/PosterCard.vue'
 import FilterBar from '../components/FilterBar.vue'
-import TagEntry from '../components/TagEntry.vue'
 import TagFilter from '../components/TagFilter.vue'
-import JavdbCollectionsSheet from '../components/JavdbCollectionsSheet.vue'
-import JavdbEntitySheet from '../components/JavdbEntitySheet.vue'
+import { pushBackLayer, popBackLayer } from '../composables/mobileBack'
 import JavdbImageSearchSheet from '../components/JavdbImageSearchSheet.vue'
-import JavdbMyListsSheet from '../components/JavdbMyListsSheet.vue'
 import { posterBadgeItems, posterPromo } from '../composables/posterBadges'
 import { ensureNumbers } from '../composables/useLibraryBadges'
 import { syncStuckOnActivate, resolveStuckState } from '../composables/stickyStuck'
@@ -114,10 +113,12 @@ async function onTagPick(tag) {
   tagError.value = ''
   tagLoading.value = true
   try {
-    const z = filters.value.zone && filters.value.zone !== 'all' ? filters.value.zone : 'censored'
+    // 区域「全部」不强制降级：tagSearch 的 kind 传空串即按源站默认（全部）
+    const z = filters.value.zone && filters.value.zone !== 'all' ? filters.value.zone : ''
     const d = await api.tagSearch(tag.id, 1, z)
     if (token !== tagToken) return
     tagResults.value = d.movies || []
+    ensureNumbers(tagResults.value.map((m) => String(m?.number || '').trim()).filter(Boolean))
   } catch (e) {
     if (token !== tagToken) return
     tagError.value = e?.message || '读取失败'
@@ -134,6 +135,23 @@ function clearActiveTag() {
   tagError.value = ''
   tagLoading.value = false
 }
+
+/** 题材浏览的下钻层：系统返回先退出题材结果，再退栏目（与发现页同款） */
+let tagLayerId = null
+watch([tagBrowserOpen, activeTag], () => {
+  const drilling = tagBrowserOpen.value || !!activeTag.value
+  if (drilling && !tagLayerId) {
+    tagLayerId = pushBackLayer(() => {
+      tagLayerId = null
+      if (activeTag.value) clearActiveTag()
+      else tagBrowserOpen.value = false
+    })
+  } else if (!drilling && tagLayerId) {
+    const id = tagLayerId
+    tagLayerId = null
+    popBackLayer(id)
+  }
+})
 
 /** 请求序号：新搜索/清空时递增，旧请求的响应回来发现序号不对就丢弃 */
 let searchToken = 0
@@ -156,6 +174,12 @@ async function loadHot() {
     // 榜单不可用，保持固定清单
   }
 }
+
+/** 热门题材：取标签清单「主題」组前 8 个（TagFilter 挂载时已读，不额外发请求） */
+const hotTags = computed(() => {
+  const list = tagFilterRef.value?.state?.tags || []
+  return list.filter((t) => t && (t.group || '') === '主題').slice(0, 8)
+})
 
 /** 吸顶栏状态：下滑时筛选栏收成单行（与发现页同一套判定） */
 const filtersStuck = ref(false)
@@ -190,16 +214,79 @@ onActivated(() => {
   nextTick(() => {
     syncStuckOnActivate(scrollEl, filtersStuck)
   })
-  const nums = results.value.map((m) => String(m?.number || '').trim()).filter(Boolean)
+  // 切走时在途搜索被中止（假完成/假空）：回到本页时补发一次同样的搜索
+  if (pendingSearchKw) {
+    const kw = pendingSearchKw
+    pendingSearchKw = ''
+    nextTick(() => doSearch(kw))
+    return
+  }
+  const nums = (activeTag.value ? tagResults.value : results.value)
+    .map((m) => String(m?.number || '').trim()).filter(Boolean)
   if (nums.length) ensureNumbers(nums, true)
 })
-onDeactivated(unbindScroll)
+onDeactivated(() => {
+  unbindScroll()
+  // 在途搜索只中止不置为「已完成」：记录待补搜关键词，切回时重跑
+  if (loading.value) {
+    pendingSearchKw = keyword.value
+    if (searchAbort) { searchAbort.abort(); searchAbort = null }
+    searchToken++
+    searchTimer && clearTimeout(searchTimer)
+    searchTimer = null
+    loading.value = false
+  } else {
+    cancelPendingSearch()
+    invalidateSearch()
+  }
+})
 onUnmounted(() => {
   unbindScroll()
+  cancelPendingSearch()
+  invalidateSearch()
   scrollEl = null
 })
 
+const SEARCH_DEBOUNCE_MS = 250
+let searchTimer = null
+let searchAbort = null
+let lastSearchAt = 0
+/** 切走时在途搜索的关键词，切回本页时自动补搜（空串=无待补搜） */
+let pendingSearchKw = ''
+
+function cancelPendingSearch() {
+  if (searchTimer) {
+    clearTimeout(searchTimer)
+    searchTimer = null
+  }
+}
+
+/** 取消在途搜索并让其响应作废（切词/离开页面/清空） */
+function invalidateSearch() {
+  if (searchAbort) {
+    searchAbort.abort()
+    searchAbort = null
+  }
+  searchToken++
+  loading.value = false
+}
+
+/** 尾随防抖：连续触发只发最后一次；保留旧结果直到新结果返回 */
+function scheduleSearch(kw = keyword.value) {
+  const k = String(kw ?? '').trim()
+  if (!k) return
+  cancelPendingSearch()
+  invalidateSearch()
+  pendingSearchKw = ''
+  searchTimer = setTimeout(() => {
+    searchTimer = null
+    void doSearch(k)
+  }, SEARCH_DEBOUNCE_MS)
+}
+
 async function doSearch(kw = keyword.value) {
+  if (!pageVisible()) return
+  if (riskState.blocked) { error.value = riskState.reason_text || 'JavDB 冷却中，当前可查看本地缓存'; return }
   const k = String(kw ?? keyword.value).trim()
   if (!k) return
   // 换关键词回到第 1 页；仅切筛选/翻页则保留当前页码（由 patchFilters 传入）
@@ -209,8 +296,13 @@ async function doSearch(kw = keyword.value) {
   const sig = `${k}|${JSON.stringify(filters.value)}`
   // 同一关键词+筛选且仍在搜索中：忽略重复触发（连点热词 / 连按回车）
   if (sig === activeKw && loading.value) return
+  lastSearchAt = Date.now()
   activeKw = sig
 
+  // 切词/新搜索取消上一条在途请求
+  if (searchAbort) searchAbort.abort()
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+  searchAbort = controller
   const token = ++searchToken
   keyword.value = k
   searchedKeyword.value = k
@@ -219,12 +311,10 @@ async function doSearch(kw = keyword.value) {
   searched.value = true
   clearActiveTag()
   tagBrowserOpen.value = false
-  results.value = []
-  resultsPages.value = 0
-  resultsTotal.value = 0
+  // 保留旧结果直到新结果返回；失败也不清空
 
   try {
-    const d = await api.search(k, { ...filters.value })
+    const d = await api.search(k, { ...filters.value }, controller ? { signal: controller.signal } : {})
     if (token !== searchToken) return
     results.value = d.movies || []
     resultsPages.value = Number(d.pages || d.total_pages || d.totalPages || 0) || 0
@@ -234,9 +324,14 @@ async function doSearch(kw = keyword.value) {
     )
   } catch (e) {
     if (token !== searchToken) return
-    error.value = e.message
+    // 主动取消（切词/离开页面）不算失败
+    if (controller?.signal?.aborted || e?.code === 'aborted') return
+    error.value = e?.message || '搜索失败'
   } finally {
-    if (token === searchToken) loading.value = false
+    if (token === searchToken) {
+      loading.value = false
+      if (searchAbort === controller) searchAbort = null
+    }
   }
 }
 
@@ -245,7 +340,7 @@ function patchFilters(patch) {
   const next = { ...filters.value, ...patch }
   if (!('page' in patch)) next.page = 1
   filters.value = next
-  doSearch(keyword.value)
+  scheduleSearch(keyword.value)
 }
 
 function setFilter(key, val) {
@@ -279,7 +374,9 @@ watch(
 
 /** 清空搜索，回到「试试这些」 */
 async function reset() {
-  searchToken++ // 让在途请求的响应作废
+  cancelPendingSearch()
+  invalidateSearch() // 防抖与在途请求都作废
+  pendingSearchKw = ''
   clearActiveTag()
   tagBrowserOpen.value = false
   activeKw = ''
@@ -297,31 +394,16 @@ async function reset() {
   searchInput.value?.focus()
 }
 
-/** 分类索引 / 实体影片 / 以图搜片抽屉 */
-const collectionsOpen = ref(false)
-const entityOpen = ref(false)
-const entityKind = ref('code')
-const entityRef = ref('')
+/** 以图搜片抽屉 */
 const imageOpen = ref(false)
-const myListsOpen = ref(false)
-
-function openCollections() {
-  collectionsOpen.value = true
-}
-
-function onCollectionEntity(e) {
-  if (!e?.kind || !e?.ref) return
-  entityKind.value = e.kind
-  entityRef.value = e.ref
-  entityOpen.value = true
-}
 </script>
 
 <template>
   <div class="view">
-    <!-- 搜索面板：页面主角，搜索框与热门番号收在一张卡里 -->
+    <p v-if="riskState.blocked" class="risk-notice" role="status">{{ riskState.reason_text }}；当前可查看本地缓存。</p>
+    <!-- 搜索面板：大搜索框 + 分组热词 -->
     <section class="search-hero" aria-label="搜索影片">
-      <form class="searchbar" role="search" @submit.prevent="doSearch()">
+      <form class="searchbar" role="search" @submit.prevent="scheduleSearch()">
         <label class="sr-only" for="search-kw">搜索关键词</label>
         <div class="search-field">
           <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -354,43 +436,63 @@ function onCollectionEntity(e) {
           {{ loading ? '搜索中' : '搜索' }}
         </button>
 
-        <!-- 试试这些：嵌在搜索栏内，与搜索框连成一体；点热词直接发起搜索（必须 type="button"，否则会触发表单二次提交） -->
-        <div v-if="!searched && !loading" class="hot">
-          <span class="hot-title">试试这些</span>
-          <div class="hot-list">
-            <button
-              v-for="h in HOT"
-              :key="h"
-              type="button"
-              class="chip"
-              @click="doSearch(h)"
-            >
-              {{ h }}
-            </button>
+        <!-- 分组热词：热门番号 + 热门题材（必须 type="button"，否则会触发表单二次提交） -->
+        <div v-if="!searched && !loading" class="hot-groups">
+          <div class="hot-group">
+            <span class="hot-title">热门番号</span>
+            <div class="hot-list">
+              <button
+                v-for="h in HOT"
+                :key="h"
+                type="button"
+                class="chip"
+                @click="scheduleSearch(h)"
+              >
+                {{ h }}
+              </button>
+            </div>
+          </div>
+          <div v-if="hotTags.length" class="hot-group">
+            <span class="hot-title">热门题材</span>
+            <div class="hot-list">
+              <button
+                v-for="t in hotTags"
+                :key="t.id"
+                type="button"
+                class="chip"
+                @click="onTagPick(t)"
+              >
+                {{ t.name }}
+              </button>
+            </div>
           </div>
         </div>
       </form>
     </section>
 
-    <!-- 题材入口：与发现页/广场同一套 TagEntry + TagFilter 共用模组 -->
-    <div class="tag-bar">
-      <TagEntry
-        :open="tagBrowserOpen"
-        :active="!!activeTag"
-        :state="tagFilterRef?.state"
-        @toggle="toggleTagBrowser"
-      />
-      <div class="tag-actions">
-        <button class="chip tool-chip" type="button" @click="openCollections">
-          分类索引
-        </button>
-        <button class="chip tool-chip" type="button" @click="imageOpen = true">
-          以图搜片
-        </button>
-        <button class="chip tool-chip" type="button" @click="myListsOpen = true">
-          我的片单
-        </button>
-      </div>
+    <!-- 快捷入口：两个入口等宽对齐（分类索引、我的片单在搜索页隐藏） -->
+    <div class="search-entries" role="group" aria-label="搜索工具">
+      <button
+        class="entry-card"
+        type="button"
+        :class="{ active: tagBrowserOpen || !!activeTag }"
+        :aria-expanded="tagBrowserOpen"
+        @click="toggleTagBrowser"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L4 14V4h10l6.6 6.6a2 2 0 0 1 0 2.8z" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M9 9h.01" stroke-linecap="round" />
+        </svg>
+        <span>题材</span>
+      </button>
+      <button class="entry-card" type="button" @click="imageOpen = true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+          <circle cx="9" cy="10" r="1.6" />
+          <path d="M4.5 17l5-4.5 3.5 3 2.5-2 4 3.5" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span>以图搜片</span>
+      </button>
     </div>
     <TagFilter
       ref="tagFilterRef"
@@ -413,7 +515,7 @@ function onCollectionEntity(e) {
       :more-open="moreOpen"
       :more-active="moreActive"
       @toggle-more="moreOpen = !moreOpen"
-      @reload="doSearch()"
+      @reload="scheduleSearch()"
     >
       <div class="filters-row zone-row" role="group" aria-label="搜索区域">
         <span class="dim-tag">区域</span>
@@ -542,7 +644,7 @@ function onCollectionEntity(e) {
       <!-- 错误 -->
       <div v-else-if="error" class="errbar">
         <span>{{ error }}</span>
-        <button class="btn btn-sm btn-ghost" type="button" @click="doSearch()">
+        <button class="btn btn-sm btn-ghost" type="button" @click="scheduleSearch()">
           重试
         </button>
       </div>
@@ -615,15 +717,7 @@ function onCollectionEntity(e) {
       </template>
     </template>
 
-    <JavdbCollectionsSheet v-model="collectionsOpen" @entity="onCollectionEntity" />
-    <JavdbEntitySheet
-      v-model="entityOpen"
-      :kind="entityKind"
-      :ref-name="entityRef"
-      @open="emit('open', $event)"
-    />
     <JavdbImageSearchSheet v-model="imageOpen" @open="emit('open', $event)" />
-    <JavdbMyListsSheet v-model="myListsOpen" @open="emit('open', $event)" />
   </div>
 </template>
 
@@ -646,7 +740,7 @@ function onCollectionEntity(e) {
 
 /* ---------- 搜索面板（页面主角） ---------- */
 .search-hero {
-  padding: 14px 14px 12px;
+  padding: 16px;
   margin-bottom: 18px;
   background: var(--bg-2);
   border: 1px solid var(--bd);
@@ -703,42 +797,59 @@ function onCollectionEntity(e) {
 }
 .search-btn {
   flex-shrink: 0;
-  height: 48px;
+  /* 与输入框同高，统一走 --input-h */
+  height: var(--input-h);
   min-width: 88px;
-  padding: 0 22px;
-  font-size: var(--fs-subhead);
+  padding: 0 18px;
+  font-size: var(--fs-caption1);
 }
 
-/* ---------- 题材入口行 ---------- */
-.tag-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
+/* ---------- 快捷入口：两个入口等宽对齐 ---------- */
+.search-entries {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
-.tag-actions {
-  margin-left: auto;
+.entry-card {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 8px;
-}
-.tool-chip {
-  position: relative;
-  min-height: 34px;
+  justify-content: center;
+  gap: 6px;
+  min-height: 64px;
+  padding: 8px 4px;
+  background: var(--bg-1);
+  border: 1px solid var(--bd);
+  border-radius: var(--r-l);
+  color: var(--tx-2);
+  font-size: var(--fs-caption1);
+  font-weight: 500;
   white-space: nowrap;
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
-@media (pointer: coarse) {
-  .tool-chip::after {
-    content: "";
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    width: 100%;
-    min-width: var(--touch-min);
-    height: var(--touch-min);
-    transform: translate(-50%, -50%);
-  }
+.entry-card svg {
+  width: 20px;
+  height: 20px;
+  color: var(--tx-3);
+  transition: color var(--t-fast) var(--ease);
+}
+.entry-card:active {
+  transform: scale(0.97);
+}
+.entry-card.active {
+  background: var(--ac-dim);
+  border-color: var(--ac-line);
+  color: var(--verd);
+}
+.entry-card.active svg {
+  color: var(--verd);
+}
+@media (prefers-reduced-motion: reduce) {
+  .entry-card,
+  .entry-card svg { transition: none; }
+  .entry-card:active { transform: none; }
 }
 .tag-head {
   display: flex;
@@ -752,15 +863,20 @@ function onCollectionEntity(e) {
   color: var(--tx-4);
 }
 
-/* ---------- 试试这些：与搜索栏连成一体的填词建议 ---------- */
-.hot {
+/* ---------- 分组热词：与搜索栏连成一体的填词建议 ---------- */
+.hot-groups {
   flex: 1 0 100%; /* 占满一行，落到搜索框下方 */
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 0 0;
+  margin: 0;
+}
+.hot-group {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 7px;
-  padding: 2px 0 0;
-  margin: 0;
 }
 .hot-title {
   font-size: var(--fs-caption1);
@@ -771,45 +887,7 @@ function onCollectionEntity(e) {
 .hot-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px; /* 触控目标间距 ≥8px */
-}
-/* 空态操作区 */
-.empty-actions {
-  margin-top: 14px;
-  display: flex;
-  gap: 8px;
-}
-/* 番号建议 chip 缩小（比分类胶囊小一号），按下微缩反馈 */
-.hot-list .chip {
-  height: 22px;
-  min-height: 22px;
-  padding: 0 9px;
-  font-size: var(--fs-caption2);
-  transition: color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease),
-    background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
-}
-.hot-list .chip:active {
-  transform: scale(0.95);
-}
-@media (pointer: coarse) {
-  .hot-list .chip {
-    position: relative;
-    min-height: 32px;
-  }
-  .hot-list .chip::after {
-    content: "";
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    width: 100%;
-    min-width: var(--touch-min);
-    height: var(--touch-min);
-    transform: translate(-50%, -50%);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .hot-list .chip { transition: none; }
-  .hot-list .chip:active { transform: none; }
+  gap: 8px; /* 触控目标间距 ≥8px；chip 尺寸/命中区沿用全局 .chip */
 }
 
 /* ---------- 筛选区响应式（与发现页同口径） ---------- */
@@ -817,7 +895,7 @@ function onCollectionEntity(e) {
   padding-inline: 13px;
   box-sizing: border-box;
 }
-@media (min-width: 900px) {
+@media (min-width: 768px) {
   .view :deep(.filters-row) {
     flex-wrap: wrap;
     overflow-x: visible;
@@ -876,7 +954,7 @@ function onCollectionEntity(e) {
 
 /* ---------- 网格：列数/间距统一用全局 .archive-grid（P2-2）；这里只保留整批进场 ---------- */
 @media (prefers-reduced-motion: no-preference) {
-  .hot {
+  .hot-groups {
     animation: results-in var(--t-fast) var(--ease-out) both;
   }
   .grid {

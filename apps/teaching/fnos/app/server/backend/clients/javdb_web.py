@@ -51,6 +51,7 @@ javdb-cli（v0.8.5，最新版）内部走的是 JavDB **App API**
 from __future__ import annotations
 
 import base64
+import contextvars
 import json
 import logging
 import os
@@ -64,6 +65,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from ..core.site_budget import acquire_javdb, report_javdb, get_budget, BudgetBlocked, record_denial
 from bs4 import BeautifulSoup
 
 logger = logging.getLogger("backend.clients.javdb_web")
@@ -77,17 +79,14 @@ UA = (
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
-#: 网页抓取最小间隔（秒）。cli 是 2.2s，网页必须更慢 —— 见模块头「限速」。
-WEB_MIN_INTERVAL = 4.0
-#: 每天最多抓多少次。超了当天不再抓；间隔限速 + 封号冷却仍在，别再往上调。
-#: 2026-12-21：300 → 500（用户反馈 300 不够一天用；适度上调，靠 4s 间隔控风险）。
-WEB_DAILY_BUDGET = 500
-
 #: 验证码有效期（秒）。官网自己也是 5 分钟。
 CAPTCHA_TTL = 300
 
 #: 单次 HTTP 超时（连接, 读取）
 TIMEOUT = (6, 25)
+
+#: 官网页面响应大小上限，避免异常大响应占满内存
+MAX_BYTES = 8 * 1024 * 1024
 
 #: 榜单周期 / 分类的官网取值
 _PERIODS = {"day": "daily", "week": "weekly", "month": "monthly"}
@@ -99,114 +98,8 @@ _SESSION_FILE = "javdb-web.json"
 
 # ---------------------------------------------------------------- 限速
 
-_lock = threading.Lock()
-_last_call = [0.0]
-_day = [""]
-_day_count = [0]
-#: 每日预算是否已从磁盘恢复（重启后不重置额度）
-_state_loaded = [False]
-
-
-def _state_path() -> Path:
-    """每日预算状态文件（与网页会话同目录，不含任何凭据）。"""
-    return _data_dir() / "javdb-web-state.json"
-
-
-def _load_budget_state_locked() -> None:
-    """从磁盘恢复当日已用次数（调用方必须持有 _lock）。"""
-    if _state_loaded[0]:
-        return
-    _state_loaded[0] = True
-    today = time.strftime("%Y-%m-%d")
-    try:
-        p = _state_path()
-        if not p.exists():
-            return
-        d = json.loads(p.read_text(encoding="utf-8"))
-        if not isinstance(d, dict):
-            return
-        if str(d.get("day") or "") != today:
-            return
-        used = int(d.get("count") or 0)
-        _day[0] = today
-        _day_count[0] = max(0, min(used, WEB_DAILY_BUDGET))
-    except Exception as e:
-        logger.debug("读取网页抓取预算失败：%s", e)
-
-
-def _save_budget_state_locked() -> None:
-    """原子写入当日已用次数（调用方必须持有 _lock）。"""
-    try:
-        p = _state_path()
-        p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(
-            json.dumps({"day": _day[0], "count": int(_day_count[0])}),
-            encoding="utf-8",
-        )
-        os.replace(tmp, p)
-    except Exception as e:
-        logger.debug("保存网页抓取预算失败：%s", e)
-
-
-def _ban_block_message() -> str:
-    """封禁冷却中的拒绝文案；未封禁返回空串。"""
-    try:
-        from . import javdb as _javdb
-
-        if not _javdb.is_banned():
-            return ""
-        left = max(1, _javdb.ban_seconds_left())
-        return (
-            f"JavDB 账号封禁冷却中，还需 {max(1, (left + 59) // 60)} 分钟；"
-            "网页与命令行读取通道均已暂停，避免延长封禁"
-        )
-    except Exception:
-        return ""
-
-
-def _rl(count_budget: bool = True) -> Tuple[bool, str]:
-    """
-    限速闸门。返回 (是否放行, 拒绝原因)。
-
-    `count_budget=False` 用于登录/取验证码 —— 它们不该吃掉抓取预算，
-    否则用户多试几次验证码当天就没法抓详情了。
-
-    并发安全：判定、预占时间片、计数在**同一把锁**内完成，
-    锁外只做等待。并发请求会依次排到各自预占的时间片，
-    不会一起越过间隔闸同时打出去。
-
-    封禁策略：读请求（count_budget=True）在账号封禁冷却期直接拒绝；
-    登录/验证码（count_budget=False）仍放行，便于重新登录并清除熔断。
-    """
-    with _lock:
-        _load_budget_state_locked()
-        if count_budget:
-            ban_msg = _ban_block_message()
-            if ban_msg:
-                return False, ban_msg
-
-        now = time.time()
-        today = time.strftime("%Y-%m-%d")
-        if _day[0] != today:
-            _day[0] = today
-            _day_count[0] = 0
-
-        if count_budget and _day_count[0] >= WEB_DAILY_BUDGET:
-            return False, "今日网页抓取额度已用完（%d 次），明天恢复" % WEB_DAILY_BUDGET
-
-        # 锁内预占下一个可用时间片：并发请求按间隔依次排队
-        slot = max(now, _last_call[0] + WEB_MIN_INTERVAL)
-        _last_call[0] = slot
-        if count_budget:
-            _day_count[0] += 1
-            _save_budget_state_locked()
-        wait = slot - now
-
-    # 等待放在锁外，避免把其它请求的判定一起卡住。
-    if wait > 0:
-        time.sleep(wait)
-    return True, ""
+def _rl(count_budget=True):
+    return acquire_javdb(count_quota=count_budget, allow_during_ban=not count_budget)
 
 
 def _proxy() -> str:
@@ -219,11 +112,28 @@ def _proxy() -> str:
         return ""
 
 
+_request_budget = contextvars.ContextVar('web_request_budget', default=None)
+
+
+class _BudgetRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """每次重定向重新领取时间片，不能让 urllib 的隐式重试绕开计数。"""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        request = super().redirect_request(req, fp, code, msg, headers, newurl)
+        state = _request_budget.get()
+        if request is not None and state is not None:
+            report_javdb(state['ticket'], status=code,
+                         source='web' if state['count'] else 'login')
+            state['ticket'] = None
+            state['ticket'] = _rl(count_budget=state['count'])
+        return request
+
+
 def _opener(proxy: str) -> urllib.request.OpenerDirector:
     value = str(proxy or "").strip()
     if not value:
-        return urllib.request.build_opener()
+        return urllib.request.build_opener(_BudgetRedirectHandler())
     return urllib.request.build_opener(
+        _BudgetRedirectHandler(),
         urllib.request.ProxyHandler({"http": value, "https": value})
     )
 
@@ -330,6 +240,28 @@ class _Resp:
         return json.loads(self.body.decode("utf-8", "replace"))
 
 
+def _split_timeout(timeout):
+    if isinstance(timeout, (tuple, list)) and len(timeout) >= 2:
+        return float(timeout[0]), float(timeout[1])
+    return float(timeout), float(timeout)
+
+
+def _set_read_timeout(resp, read_timeout: float) -> None:
+    """urllib 只接受单值超时；连接建立后把底层 socket 改为读取超时。"""
+    try:
+        sock = resp.fp.raw._sock
+        sock.settimeout(read_timeout)
+    except Exception:
+        pass
+
+
+def _read_bounded(resp, limit: int = MAX_BYTES) -> bytes:
+    raw = resp.read(limit + 1)
+    if len(raw) > limit:
+        raise WebError("JavDB 官网响应过大。", "network")
+    return raw
+
+
 def _request(
     path_or_url: str,
     *,
@@ -351,11 +283,6 @@ def _request(
     url = path_or_url if path_or_url.startswith("http") else ORIGIN + path_or_url
     if params:
         url += ("&" if "?" in url else "?") + urllib.parse.urlencode(params)
-
-    ok, why = _rl(count_budget=count_budget)
-    if not ok:
-        reason = "banned" if "封禁" in str(why) else "rate_limited"
-        raise WebError(why, reason)
 
     headers = {
         "User-Agent": UA,
@@ -392,17 +319,37 @@ def _request(
 
     proxy = _proxy()
     try:
-        with _opener(proxy).open(req, timeout=timeout[1] if isinstance(timeout, tuple) else timeout) as r:
-            raw = r.read()
+        ticket = _rl(count_budget=count_budget)
+    except BudgetBlocked as e:
+        record_denial(e)
+        raise WebError(e.message, e.reason) from None
+    state = {'ticket': ticket, 'count': count_budget}
+    token = _request_budget.set(state)
+    status, text, error = None, '', ''
+    connect_timeout, read_timeout = _split_timeout(timeout)
+    try:
+        with _opener(proxy).open(req, timeout=connect_timeout) as r:
+            _set_read_timeout(r, read_timeout)
+            raw = _read_bounded(r)
             hdrs = {k.lower(): v for k, v in r.headers.items()}
             sc = r.headers.get_all("Set-Cookie") or []
+            status, text = r.status, raw.decode("utf-8", "replace")
             return _Resp(r.status, hdrs, raw, list(sc))
+    except WebError:
+        raise
     except urllib.error.HTTPError as e:
-        raw = b""
         try:
-            raw = e.read()
-        except Exception:
-            pass
+            raw = b""
+            try:
+                raw = e.read(MAX_BYTES + 1)[:MAX_BYTES]
+            except Exception:
+                pass
+        finally:
+            try:
+                e.close()
+            except Exception:
+                pass
+        status, text = e.code, raw.decode("utf-8", "replace")
         hdrs = {k.lower(): v for k, v in (e.headers or {}).items()}
         sc = (e.headers.get_all("Set-Cookie") if e.headers else None) or []
         # 4xx 带 JSON 正文时要让调用方读到 action/errors（登录失败靠它分档）
@@ -413,8 +360,19 @@ def _request(
         if e.code in (401, 403):
             raise WebError("JavDB 官网限制访问此内容，请确认网页登录状态和账号权限。", "web_denied") from None
         raise WebError("JavDB 官网暂时无法响应（HTTP %s）。" % e.code, "network") from None
+    except BudgetBlocked as e:
+        record_denial(e)
+        raise WebError(e.message, e.reason) from None
     except Exception as e:
+        error = type(e).__name__
         raise WebError("无法连接 JavDB 官网，请检查代理和网络：%s" % type(e).__name__, "network") from None
+    finally:
+        try:
+            if state['ticket']:
+                report_javdb(state['ticket'], status=status, text=text, error=error,
+                             source='web' if count_budget else 'login')
+        finally:
+            _request_budget.reset(token)
 
 
 def _doc(path: str, **params) -> BeautifulSoup:
@@ -1039,12 +997,39 @@ _CATEGORY_KINDS = {
 }
 
 
-def category_latest(kind: str = "censored", page: int = 1) -> Optional[Dict[str, Any]]:
+#: 分类「基本」组 → 官网 c10 标记（逗号组合，实测 hred 链接取值）。
+#: 1=含磁鏈/可下載、2=含字幕、3=含預覽圖、4=單體影片、5=含預覽視頻、
+#: 6=可播放、7=中字可播放、8=LTX破解可播放。
+_MAIN_C10: Dict[str, Tuple[str, ...]] = {
+    "p": ("1", "6"),
+    "z": ("1", "7"),
+    "k": ("8",),
+    "m": ("1",),
+    "c": ("1", "2"),
+    "s": ("1", "4"),
+    "i": ("1", "3"),
+    "v": ("1", "5"),
+}
+
+
+def category_latest(
+    kind: str = "censored",
+    page: int = 1,
+    *,
+    year: str = "",
+    main: Any = (),
+    tags: Any = (),
+    has_magnets: bool = False,
+) -> Optional[Dict[str, Any]]:
     """
     分类最新列表（可分页）。
 
     与 rankings 的区别：榜单固定 60 部、无翻页；/tags 分类列表每页约 40 部、
     支持官网 page 参数（分页控件 pagination-link），供发现页「加载更多」按源站翻页。
+
+    官网 /tags 页支持的基本筛选映射：main → c10 逗号标记、year → c11、
+    tags（已带 cN:值 形式）→ 对应 cN 参数（同组逗号拼接）。官网 /tags 无
+    排序/月份参数，这里不传 sort/order/month。
 
     返回 {movies, page, has_more, total_pages, kind, source}。
     """
@@ -1056,7 +1041,31 @@ def category_latest(kind: str = "censored", page: int = 1) -> Optional[Dict[str,
         pg = max(1, int(page))
     except (TypeError, ValueError):
         pg = 1
-    params: Dict[str, Any] = {"c10": 1}
+    params: Dict[str, Any] = {}
+    flags: List[str] = []
+    for mv in main or ():
+        for flag in _MAIN_C10.get(str(mv or "").strip().lower(), ()):
+            if flag not in flags:
+                flags.append(flag)
+    if has_magnets and "1" not in flags:
+        flags.append("1")
+    # 无任何基本筛选时保持官网默认：含磁鏈（c10=1）
+    if not flags:
+        flags = ["1"]
+    params["c10"] = ",".join(sorted(flags, key=int))
+    y = str(year or "").strip()
+    if re.fullmatch(r"\d{4}", y):
+        params["c11"] = y
+    grouped: Dict[str, List[str]] = {}
+    for raw in tags or ():
+        m = re.fullmatch(r"(c(?:[1-9]|1[0-2])):([A-Za-z0-9_-]{1,32})", str(raw or "").strip())
+        if not m:
+            continue
+        vals = grouped.setdefault(m.group(1), [])
+        if m.group(2) not in vals:
+            vals.append(m.group(2))
+    for cn, vals in grouped.items():
+        params[cn] = ",".join(vals)
     if pg > 1:
         params["page"] = pg
     soup = _doc(path, **params)
@@ -1192,12 +1201,16 @@ def tag_search(tag_id: str, page: int = 1, kind: str = "censored") -> Optional[D
     """
     parsed = _parse_tag_id(tag_id)
     if not parsed:
-        return None
+        # 时长组标签值是区间字符串（如 c9:45-90），非纯数字
+        m = re.fullmatch(r"(c9):([A-Za-z0-9_-]{1,32})", str(tag_id or "").strip())
+        if not m:
+            return None
+        parsed = (m.group(1), m.group(2))
     group, val = parsed
     k = _normalize_kind(kind)
     path = _CATEGORY_KINDS[k]
     # 官网标签 ID 是纯数字，转 int 让参数规范化（httpx/urllib 编码一致）
-    params = {group: int(val)}
+    params = {group: int(val) if val.isdigit() else val}
     try:
         pg = int(page)
     except (TypeError, ValueError):
@@ -1512,29 +1525,22 @@ def actor(
 
 def status() -> Dict[str, Any]:
     """给设置页看的运行状态。"""
-    with _lock:
-        _load_budget_state_locked()
-        today = time.strftime("%Y-%m-%d")
-        used = _day_count[0] if _day[0] == today else 0
-    banned = False
-    ban_left_sec = 0
-    try:
-        from . import javdb as _javdb
-
-        banned = bool(_javdb.is_banned())
-        ban_left_sec = int(_javdb.ban_seconds_left()) if banned else 0
-    except Exception:
-        pass
+    budget = get_budget().snapshot()
+    used = budget['quota']['day']['used']
+    maximum = budget['quota']['day']['max']
+    banned = budget['reason'] == 'banned'
+    ban_left_sec = budget['left_sec']
     d = _load()
     return {
         "mode": "web",
+        "budget": budget,
         "has_session": has_session(),
         "username": session_username(),
         "saved_at": d.get("saved_at") or 0,
-        "daily_budget": WEB_DAILY_BUDGET,
+        "daily_budget": maximum,
         "used_today": used,
-        "left_today": max(WEB_DAILY_BUDGET - used, 0),
-        "min_interval": WEB_MIN_INTERVAL,
+        "left_today": max(maximum - used, 0),
+        "min_interval": budget["min_interval"],
         "proxy": bool(_proxy()),
         "banned": banned,
         "ban_left_sec": ban_left_sec,

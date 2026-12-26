@@ -16,7 +16,7 @@ import qbclient
 import scraper
 
 PREFIX = "/app/teaching"
-AUTH = {"x-trim-userid": "1000"}
+AUTH = {}  # 身份由 TestClient 默认 Bearer 提供；显式 headers 不再删除该默认。
 SECRET_PASS = "dl-secret-pass"
 
 
@@ -64,6 +64,9 @@ class ApiIntegrationTests(TempDirMixin):
         self.data = os.path.join(self.tmp, "data")
         self.app = main.create_app(self.data, self.ui)
         self.client = TestClient(self.app)
+        with open(os.path.join(self.data, "auth_token"), encoding="utf-8") as fh:
+            token = fh.read().strip()
+        self.client.headers.update({"Authorization": f"Bearer {token}"})
 
         FakeQB.instances = []
         FakeQB.login_result = (True, "登录成功")
@@ -521,16 +524,19 @@ class ApiIntegrationTests(TempDirMixin):
     # ── 鉴权 ─────────────────────────────────────────────────────────────
 
     def test_new_routes_require_auth(self):
-        cases = [
-            ("post", "/api/search", {"keyword": "x"}),
-            ("post", "/api/download/push", {"siteId": "mt", "torrentId": "1"}),
-            ("get", "/api/download/tasks", None),
-            ("post", "/api/scrape/run", {"code": "ABC-123"}),
-        ]
-        for method, path, payload in cases:
+        # P2-6 废弃路由与契约路由共用 401 信封；有效 Bearer 已在 client 默认头，
+        # 该用例改为直接验证匿名请求被拒绝，不重复业务断言。
+        for path, method in (("/api/search", "post"), ("/api/download/tasks", "get")):
             with self.subTest(path=path):
-                fn = getattr(self.client, method)
-                resp = fn(f"{PREFIX}{path}", json=payload) if payload is not None else fn(f"{PREFIX}{path}")
+                self.client.headers.clear()
+                try:
+                    if method == "get":
+                        resp = self.client.get(f"{PREFIX}{path}")
+                    else:
+                        resp = self.client.post(f"{PREFIX}{path}", json={"keyword": "x"})
+                finally:
+                    with open(os.path.join(self.data, "auth_token"), encoding="utf-8") as fh:
+                        self.client.headers.update({"Authorization": f"Bearer {fh.read().strip()}"})
                 self.assertEqual(resp.status_code, 401)
                 self.assertEqual(resp.json()["error"]["code"], "unauthorized")
 

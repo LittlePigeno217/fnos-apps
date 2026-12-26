@@ -6,6 +6,7 @@ import stat
 import sys
 import types
 import unittest
+from unittest import mock
 
 import _helpers  # noqa: F401 - 先把 server 目录加入 sys.path
 
@@ -27,9 +28,10 @@ class _CliFeatureBase(_helpers.TempDirMixin):
             k: os.environ.get(k) for k in ("JAVDB_WEB_MODE", "DATA_DIR", "JAVDB_CONFIG_DIR")
         }
         os.environ["DATA_DIR"] = self.tmp
+        self.risk_env = mock.patch.dict(os.environ, {"TEACHING_DATA_DIR": self.tmp, "JAVDB_RISK_TEST_MODE": "1"})
+        self.risk_env.start()
+        self.addCleanup(self.risk_env.stop)
         os.environ["JAVDB_WEB_MODE"] = "0"
-        javdb._BAN_UNTIL[0] = 0.0
-        javdb._LAST_CALL_AT[0] = 0.0
 
     def tearDown(self):
         for k, v in self._old_env.items():

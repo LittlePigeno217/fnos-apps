@@ -1,4 +1,5 @@
 """订阅分类与订阅管理（批量/更新）接口测试。"""
+import os
 import unittest
 
 from _helpers import TempDirMixin  # noqa: F401 - 先把 server 目录加入 sys.path
@@ -12,7 +13,8 @@ class SubCategoryTests(TempDirMixin):
 
         self.client = TestClient(main.create_app(self.tmp, self.tmp))
         self.prefix = "/app/teaching/api"
-        self.h = {"X-Teaching-UI": "1"}
+        with open(os.path.join(self.tmp, "auth_token"), encoding="utf-8") as fh:
+            self.h = {"Authorization": f"Bearer {fh.read().strip()}"}
 
     def _post(self, path, body):
         return self.client.post(f"{self.prefix}{path}", headers=self.h, json=body).json()

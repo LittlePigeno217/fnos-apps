@@ -11,8 +11,10 @@
 """
 import os
 import json
+import threading
 import time
 import hashlib
+import uuid
 from pathlib import Path
 from typing import Optional
 
@@ -62,11 +64,14 @@ def put(url: str, data: dict) -> None:
     try:
         f = _dir() / f"{_key(url)}.json"
         f.parent.mkdir(parents=True, exist_ok=True)
-        tmp = f.with_suffix(".json.tmp")
+        tmp = f.with_name(f".{f.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(f)
+        os.replace(tmp, f)
     except Exception:
-        pass
+        try:
+            tmp.unlink()
+        except Exception:
+            pass
 
 
 def discard(url: str) -> None:

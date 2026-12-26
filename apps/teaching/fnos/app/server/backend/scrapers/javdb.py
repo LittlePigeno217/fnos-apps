@@ -17,6 +17,7 @@ JavDB 特有信息（磁力链 magnets / 样品图 samples / 评分人数 score_
 import re
 import asyncio
 from typing import Optional
+from ..core.site_budget import async_javdb_slot, BudgetBlocked, Priority, current_priority, get_budget
 import httpx
 from bs4 import BeautifulSoup
 
@@ -191,18 +192,28 @@ async def _fetch_via_flaresolverr(url: str, flaresolverr_url: str, proxy: Option
     cookies 用于传入 over18 等绕过年龄门；地址智能适配 / 候选回退 / 缓存 / 串行均由共享层处理。
     priority 透传给闸：详情点击高优先级，可插到首页最新/搜索的批量任务前面。
     """
-    return await _fs_request(url, flaresolverr_url, proxy, cookies,
-                             max_timeout=40000, read_timeout=70.0, priority=priority)
+    token = current_priority.set(current_priority.get() or Priority.SCRAPE)
+    try:
+        return await _fs_request(url, flaresolverr_url, proxy, cookies,
+                                 max_timeout=40000, read_timeout=70.0, priority=priority)
+    finally:
+        current_priority.reset(token)
 
 
 async def _fetch_html(url: str, proxy: Optional[str], opts: Optional[dict] = None,
-                      retries: int = 2, priority: int = PRIO_LATEST) -> tuple[str, int, str]:
+                      retries: int = 2, priority: int = PRIO_LATEST,
+                      anonymous: bool = False) -> tuple[str, int, str]:
     """
     取单页 HTML。优先 FlareSolverr，其次增强 httpx（带 Cookie/请求头/重试）。
     返回 (html, status_code, error_msg)。命中 CF 盾时 error_msg 标记 'cf_challenge'。
     """
+    # 冷却先判断，不探测 FlareSolverr，不重试其他通道。
+    snap = get_budget().snapshot()
+    if snap['blocked']:
+        from ..core.site_budget import record_denial
+        raise record_denial(BudgetBlocked(snap['reason'], snap['left_sec']))
     opts = opts or _runtime_options()
-    cookies = _merge_cookies(opts.get("cookie", ""))
+    cookies = {} if anonymous else _merge_cookies(opts.get("cookie", ""))
     flaresolverr = opts.get("flaresolverr_url", "")
     # 设置页留空 → 自动探测本机/同宿主机的 FlareSolverr（带缓存/负缓存，探不到则回退直连）
     if not flaresolverr:
@@ -212,7 +223,7 @@ async def _fetch_html(url: str, proxy: Optional[str], opts: Optional[dict] = Non
         fs_proxy = proxy if opts.get("flaresolverr_use_proxy", True) else None
         # 手工 Cookie 仍供 httpx 直连使用；FlareSolverr 必须自行取得与自身浏览器
         # 指纹和出口 IP 匹配的 clearance，避免导入不匹配的浏览器会话。
-        fs_cookies = _flaresolverr_cookies()
+        fs_cookies = None if anonymous else _flaresolverr_cookies()
         html, status, err = await _fetch_via_flaresolverr(url, flaresolverr, fs_proxy,
                                                           fs_cookies, priority)
         # 带 Cookie 报错时，自动重试一次不带 Cookie：
@@ -241,11 +252,13 @@ async def _fetch_html(url: str, proxy: Optional[str], opts: Optional[dict] = Non
     last_status = 0
     for attempt in range(retries + 1):
         try:
-            async with httpx.AsyncClient(
-                headers=HEADERS, cookies=cookies, proxy=proxy_arg,
-                timeout=20, follow_redirects=True,
-            ) as client:
-                resp = await client.get(url)
+            async with async_javdb_slot(current_priority.get() or Priority.SCRAPE) as outcome:
+                async with httpx.AsyncClient(
+                    headers=HEADERS, cookies=cookies, proxy=proxy_arg,
+                    timeout=20, follow_redirects=False,
+                ) as client:
+                    resp = await client.get(url)
+                outcome.update(status=resp.status_code, text=resp.text)
             last_status = resp.status_code
             if resp.status_code != 200:
                 last_err = f"HTTP {resp.status_code}"
@@ -257,6 +270,8 @@ async def _fetch_html(url: str, proxy: Optional[str], opts: Optional[dict] = Non
                 await asyncio.sleep(0.6 * (attempt + 1))
                 continue
             return resp.text, resp.status_code, ""
+        except BudgetBlocked:
+            raise
         except Exception as e:
             last_err = f"{type(e).__name__}: {e}"
             await asyncio.sleep(0.6 * (attempt + 1))

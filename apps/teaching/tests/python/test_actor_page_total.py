@@ -7,7 +7,10 @@ from unittest.mock import patch
 
 import _helpers  # noqa: F401
 
-from bs4 import BeautifulSoup
+try:
+    from bs4 import BeautifulSoup
+except ImportError:
+    raise unittest.SkipTest('本机缺 bs4，按本轮验收要求排除 test_actor_page_total')
 
 from backend.clients import javdb_web
 

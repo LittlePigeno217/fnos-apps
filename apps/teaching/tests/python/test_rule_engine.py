@@ -1,5 +1,6 @@
 """AV 订阅优先级规则引擎：token 白名单、首条命中、legacy 等价、接口 400。"""
 
+import os
 import unittest
 
 from _helpers import TempDirMixin  # noqa: F401 - 先把 server 目录加入 sys.path
@@ -43,7 +44,8 @@ class SyntaxTests(unittest.TestCase):
         self.assertIn("SEED", rule_engine.TOKEN_WHITELIST)
 
     def test_no_eval(self):
-        src = open(rule_engine.__file__, encoding="utf-8").read()
+        with open(rule_engine.__file__, encoding="utf-8") as fh:
+            src = fh.read()
         self.assertNotIn("eval(", src)
         self.assertNotIn("exec(", src)
 
@@ -103,6 +105,9 @@ class ApiTests(TempDirMixin):
         import main
         self.client = TestClient(main.create_app(self.tmp, self.tmp))
         self.prefix = "/app/teaching"
+        with open(os.path.join(self.tmp, "auth_token"), encoding="utf-8") as fh:
+            token = fh.read().strip()
+        self.client.headers.update({"Authorization": f"Bearer {token}"})
 
     def test_bad_rule_returns_400_and_keeps_old(self):
         good = self.client.post(
@@ -118,7 +123,7 @@ class ApiTests(TempDirMixin):
         )
         self.assertEqual(bad.status_code, 400)
         self.assertIn("errors", bad.json())
-        after = self.client.get(f"{self.prefix}/api/rule", headers={"X-Teaching-UI": "1"})
+        after = self.client.get(f"{self.prefix}/api/rule")
         self.assertEqual(after.json()["data"]["priority"]["rules"], ["FREE", "ANY"])
 
 

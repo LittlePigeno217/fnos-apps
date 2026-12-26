@@ -19,6 +19,8 @@ import { useDirty } from './useDirty'
 import { pickDirectory } from './useDirPicker'
 
 const loading = ref(true)
+const loadError = ref('')
+const saveError = ref('')
 const saving = ref(false)
 const busy = ref('')
 const maxGb = ref(1)
@@ -120,15 +122,10 @@ const CACHE_DIR_LABELS = {
   detailcache: '详情缓存',
 }
 const pathItems = computed(() => {
-  const cr = String(cacheRoot.value || '').replace(/\/+$/, '')
   return (roots.value || []).map((raw) => {
     const path = String(raw)
     const name = path.split('/').filter(Boolean).pop() || ''
-    let label = CACHE_DIR_LABELS[name] || '缓存数据'
-    // 图片缓存根目录（封面/剧照/长图和网页图片都在这里）
-    if (name === 'images') {
-      label = '封面 / 剧照 / 图片缓存'
-    }
+    const label = CACHE_DIR_LABELS[name] || '缓存数据'
     return { path, label }
   })
 })
@@ -137,6 +134,7 @@ const { dirty, markSaved } = useDirty(() => ({ maxGb: maxGb.value, cacheRoot: ca
 
 async function load() {
   loading.value = true
+  loadError.value = ''
   try {
     const d = await api.cache()
     maxGb.value = d.max_gb ?? 1
@@ -149,20 +147,23 @@ async function load() {
     if (d.status?.pending) startPendingPoll()
     markSaved()
   } catch (e) {
-    toast(e.message || '读取缓存状态失败')
+    loadError.value = e.message || '读取缓存信息失败'
   } finally {
     loading.value = false
   }
 }
 
 async function save() {
+  saveError.value = ''
   const gb = Number(maxGb.value)
   if (!Number.isFinite(gb) || gb <= 0) {
-    toast(`请填一个大于 0 的数字（最小 ${minGb.value} GB）`)
+    saveError.value = `请填一个大于 0 的数字（最小 ${minGb.value} GB）`
+    toast(saveError.value)
     return
   }
   if (gb < minGb.value) {
-    toast(`上限不能小于 ${minGb.value} GB`)
+    saveError.value = `上限不能小于 ${minGb.value} GB`
+    toast(saveError.value)
     return
   }
 
@@ -190,7 +191,7 @@ async function browseCacheRoot() {
   else if (r.msg) toast(r.msg, 'err')
 }
 
-/** 清空缓存（危险：会把图片和元数据缓存全删） */
+/** 清空普通缓存，保留离线快照和影片记录。 */
 async function doPurge() {
   busy.value = 'purge'
   try {
@@ -226,7 +227,11 @@ onMounted(load)
 
 <template>
   <div class="panel">
-    <div v-if="loading" class="loading-row"><span class="spinner"></span></div>
+    <div v-if="loading" class="loading-row" role="status"><span class="spinner"></span>正在读取缓存信息…</div>
+    <div v-else-if="loadError" class="err-box" role="alert">
+      <p>读取缓存信息失败：{{ loadError }}</p>
+      <button class="btn btn-ghost" @click="load">重试</button>
+    </div>
 
     <template v-else>
       <!-- 占用情况 -->
@@ -239,7 +244,7 @@ onMounted(load)
               <span class="usage-size">{{ status.size_text }}</span>
               <span class="usage-limit">/ {{ status.limit_text }}</span>
             </div>
-            <div class="bar">
+            <div class="bar" role="progressbar" aria-label="缓存占用" :aria-valuenow="Math.min(100, Math.max(0, Number(status.used_pct) || 0))" aria-valuemin="0" aria-valuemax="100">
               <div class="bar-fill" :class="barTone" :style="{ transform: 'scaleX(' + barScale + ')' }"></div>
             </div>
             <div class="usage-pct">{{ status.used_pct }}% 已用</div>
@@ -252,7 +257,7 @@ onMounted(load)
                 <span class="path-label">{{ item.label }}</span>
                 <code class="path-value">{{ item.path }}</code>
               </li>
-              <li v-if="!pathItems.length" class="path-item path-empty">—</li>
+              <li v-if="!pathItems.length" class="path-item path-empty">暂无缓存目录</li>
             </ul>
           </div>
         </div>
@@ -267,7 +272,7 @@ onMounted(load)
           正在搬迁原有缓存，期间可以正常使用…
         </div>
         <p v-else-if="migrate.moved" class="note">
-          已搬迁原有缓存（{{ migrate.moved }} 项）。
+          已搬迁原有缓存，共 {{ migrate.moved }} 项。
         </p>
       </section>
 
@@ -285,8 +290,7 @@ onMounted(load)
                   v-model="cacheRoot"
                   type="text"
                   class="input"
-                  style="flex:1 1 auto;min-width:0"
-                  placeholder="留空用应用自带文件夹"
+                  placeholder="留空用应用自带目录"
                   autocomplete="off"
                   spellcheck="false"
                 />
@@ -318,15 +322,19 @@ onMounted(load)
                 :min="minGb"
                 step="0.5"
                 placeholder="1"
+                :aria-invalid="!!saveError"
+                :aria-describedby="saveError ? 'cache-save-error' : undefined"
+                @input="saveError = ''"
               />
               <span class="input-unit">GB</span>
             </div>
             <span class="field-hint">
-              超了每天凌晨自动删最旧。
+              超过上限后每天凌晨自动删最旧。
             </span>
           </div>
         </div>
 
+        <div v-if="saveError" id="cache-save-error" class="err-box" role="alert">{{ saveError }}</div>
         <div class="btn-row" data-savebar :class="{ 'dirty-dock': dirty }">
           <button class="btn btn-primary btn-block" :disabled="saving" @click="save">
             {{ saving ? '保存中…' : '保存设置' }}
@@ -339,39 +347,38 @@ onMounted(load)
         <div class="sec-title" data-anchor="cache-clean">清理</div>
 
         <div class="card">
-          <button class="row-btn" :disabled="!!busy" @click="doClean">
+          <button class="row-btn" :aria-busy="busy === 'clean'" :disabled="!!busy" @click="doClean">
             <span class="row-btn-text">
               <span class="row-label">腾出空间</span>
-              <span class="row-hint">删掉最旧的缓存</span>
+              <span class="row-hint">优先清理旧图片，保留离线内容</span>
             </span>
             <span v-if="busy === 'clean'" class="spinner"></span>
-            <svg v-else class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <svg v-else class="chev" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
               <path d="M9 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
           </button>
 
-          <button class="row-btn is-danger" :disabled="!!busy" @click="confirmPurge = true">
+          <button class="row-btn is-danger" :aria-busy="busy === 'purge'" :disabled="!!busy" @click="confirmPurge = true">
             <span class="row-btn-text">
               <span class="row-label">全部清空</span>
-              <span class="row-hint">删掉全部缓存</span>
+              <span class="row-hint">清空普通缓存，保留离线内容</span>
             </span>
             <span v-if="busy === 'purge'" class="spinner"></span>
-            <svg v-else class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <svg v-else class="chev" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
               <path d="M9 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
           </button>
         </div>
 
         <p class="note">
-          清理不影响影片记录和账号。
+          清理不影响离线内容、影片记录和账号。
         </p>
       </section>
 
       <ConfirmDialog
         v-model="confirmPurge"
         title="全部清空？"
-        :message="`将删除 ${status.size_text} 的缓存。`"
-        detail="影片记录、站点账号都不受影响。"
+        :message="`将清空 ${status.size_text} 的普通缓存；影片记录、站点账号和离线内容都不会受影响。`"
         confirm-text="清空"
         danger
         :loading="busy === 'purge'"
@@ -399,7 +406,7 @@ onMounted(load)
 .card {
   background: var(--bg-2);
   border: 1px solid var(--bd);
-  border-radius: var(--r-l);
+  border-radius: var(--r-m);
   overflow: hidden;
 }
 
@@ -423,8 +430,8 @@ onMounted(load)
 }
 
 .usage-limit {
-  font-size: var(--fs-footnote);
-  color: var(--tx-4);
+  font-size: var(--fs-subhead);
+  color: var(--tx-3);
 }
 
 .bar {
@@ -458,8 +465,8 @@ onMounted(load)
 
 .usage-pct {
   margin-top: 8px;
-  font-size: var(--fs-caption2);
-  color: var(--tx-4);
+  font-size: var(--fs-subhead);
+  color: var(--tx-2);
 }
 
 /* ---- 缓存路径清单 ---- */
@@ -485,9 +492,8 @@ onMounted(load)
 }
 
 .path-label {
-  flex: none;
-  min-width: 132px;
-  font-size: var(--fs-footnote);
+  flex: 0 0 150px;
+  font-size: var(--fs-subhead);
   color: var(--tx-2);
 }
 
@@ -495,34 +501,28 @@ onMounted(load)
   flex: 1;
   min-width: 0;
   font-family: var(--font-code);
-  font-size: var(--fs-caption2);
-  color: var(--tx-4);
+  font-size: var(--fs-subhead);
+  color: var(--tx-3);
   word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 .path-empty {
-  color: var(--tx-4);
+  font-size: var(--fs-subhead);
+  color: var(--tx-3);
 }
 
-@media (max-width: 420px) {
+@media (max-width: 480px) {
   .path-item {
     flex-direction: column;
     gap: 2px;
   }
   .path-label {
-    min-width: 0;
+    flex-basis: auto;
   }
-}
-
-/* ---- 静态行 ---- */
-.row-static {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: var(--row-h);
-  padding: 10px 14px;
-  border-top: 1px solid var(--bd);
-  box-sizing: border-box;
+  .dir-pick-row { flex-wrap: wrap; }
+  .dir-pick-row .input { flex: 1 1 100%; }
+  .dir-pick-row .dir-browse { flex: 1 1 auto; }
 }
 
 .row-label {
@@ -532,19 +532,11 @@ onMounted(load)
   color: var(--tx-1);
 }
 
-.row-value {
-  flex: 1;
-  min-width: 0;
-  text-align: right;
-  font-size: var(--fs-caption1);
-  color: var(--tx-4);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* ---- 字段 ---- */
 .field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   padding: 12px 14px;
   border-top: 1px solid var(--bd);
 }
@@ -554,8 +546,7 @@ onMounted(load)
 
 .field-label {
   display: block;
-  margin-bottom: 8px;
-  font-size: var(--fs-footnote);
+  font-size: var(--fs-subhead);
   font-weight: 500;
   color: var(--tx-2);
 }
@@ -566,17 +557,15 @@ onMounted(load)
   gap: 8px;
 }
 
-/* 对齐全局 .input：44px、6px 圆角、发丝边、聚焦金边 + 提亮底 */
+/* 对齐全局 .input：--input-h 高、8px 圆角、发丝边、聚焦金边 + 提亮底 */
 .input {
   flex: 1;
   min-width: 0;
-  min-height: var(--touch-min);
-  padding: 0 13px;
+  padding: 0 11px;
   border: 1px solid var(--bd);
   border-radius: var(--r-m);
   background: var(--bg-2);
   color: var(--tx-1);
-  font-size: var(--fs-subhead);
   font-variant-numeric: tabular-nums;
   box-sizing: border-box;
   transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
@@ -594,15 +583,14 @@ onMounted(load)
 
 .input-unit {
   flex: none;
-  font-size: var(--fs-footnote);
-  color: var(--tx-4);
+  font-size: var(--fs-subhead);
+  color: var(--tx-3);
 }
 
 .field-hint {
   display: block;
-  margin-top: 8px;
-  font-size: var(--fs-caption2);
-  color: var(--tx-4);
+  font-size: var(--fs-subhead);
+  color: var(--tx-3);
   line-height: 1.5;
 }
 
@@ -632,6 +620,8 @@ onMounted(load)
   border-bottom: none;
 }
 
+.row-btn:focus-visible { outline-offset: -2px; }
+
 .row-btn:active {
   background: var(--bg-3);
 }
@@ -642,7 +632,7 @@ onMounted(load)
 }
 
 .row-btn.is-danger .row-label {
-  color: var(--err);
+  color: var(--err-text);
 }
 
 .row-btn-text {
@@ -657,17 +647,17 @@ onMounted(load)
 }
 
 .row-hint {
-  font-size: var(--fs-caption2);
+  font-size: var(--fs-subhead);
   font-weight: 400;
-  color: var(--tx-4);
-  line-height: 1.4;
+  color: var(--tx-3);
+  line-height: 1.5;
 }
 
 .chev {
   flex: none;
   width: 15px;
   height: 15px;
-  color: var(--tx-4);
+  color: var(--tx-3);
   opacity: 0.6;
 }
 
@@ -682,14 +672,24 @@ onMounted(load)
   border-radius: var(--r-s);
   background: var(--info-dim);
   color: var(--tx-2);
-  font-size: var(--fs-caption1);
+  font-size: var(--fs-subhead);
   line-height: 1.5;
 }
 
 .note {
   margin: 10px 2px 0;
-  font-size: var(--fs-caption1);
-  color: var(--tx-4);
+  font-size: var(--fs-subhead);
+  color: var(--tx-3);
   line-height: 1.55;
+}
+.err-box {
+  margin: 10px 2px;
+  padding: 10px 12px;
+  background: var(--err-dim);
+  border-left: 2px solid var(--err);
+  border-radius: var(--r-m);
+  font-size: var(--fs-subhead);
+  color: var(--tx-2);
+  line-height: 1.5;
 }
 </style>

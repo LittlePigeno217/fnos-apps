@@ -112,6 +112,8 @@ start_serve() {
     echo "教材管理 启动失败：socket 未就绪（$SOCKET_FILE），见 $LOG_FILE" > "${TRIM_TEMP_LOGFILE:-/tmp/teaching-start.err}"
     return 1
   fi
+  # uvicorn 默认以宽松权限创建 UDS；收紧为仅属主/属组可读写
+  chmod 0660 "$SOCKET_FILE" 2>/dev/null || true
   return 0
 }
 

@@ -1,0 +1,1819 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>教材管理 · 设置重设计预览</title>
+<style>
+:root{
+  color-scheme:dark;
+  --ink:#0a0a0b;
+  --bg-0:#0d0d0e; --bg-1:#111112; --bg-2:#19191a; --bg-3:#202021; --bg-4:#29292a; --bg-hover:#1f1f21;
+  --tx-1:#ffffff; --tx-2:#d4d4d8; --tx-3:#a1a1aa; --tx-4:#8a8a94;
+  --verd:#e3b341; --lamp:#d98a3d; --signal:#d0575f; --ok:#7cbf8e; --warn:#e0a84a; --info:#7aa7c7;
+  --bd:rgba(255,255,255,.10); --bd-2:rgba(255,255,255,.16);
+  --r-s:4px; --r-m:8px; --r-l:10px; --r-xl:12px; --r-full:999px;
+  --ok-dim:rgba(124,191,142,.14); --warn-dim:rgba(224,168,74,.14); --signal-dim:rgba(208,87,95,.14);
+  --verd-dim:rgba(227,179,65,.14); --ac-dim:rgba(227,179,65,.10); --ac-line:rgba(227,179,65,.35); --ac-ring:rgba(227,179,65,.30);
+  --err-text:#e07a80;
+  --font-ui:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  --font-code:"DIN Condensed","Roboto Condensed","SF Mono",Menlo,Consolas,monospace;
+  --touch-min:44px; --row-h:56px;
+}
+html[data-theme="light"]{
+  color-scheme:light;
+  --ink:#f5f2ec;
+  --bg-0:#f5f2ec; --bg-1:#faf7f0; --bg-2:#fffcf6; --bg-3:#f0ebe1; --bg-4:#e6e0d4; --bg-hover:#ebe5da;
+  --tx-1:#1c1917; --tx-2:#45403a; --tx-3:#5f5952; --tx-4:#77706a;
+  --verd:#7a5c14; --lamp:#a86420; --signal:#c04a52; --ok:#3f8a56; --warn:#8a5a12; --info:#3f6f8f;
+  --bd:rgba(28,25,23,.12); --bd-2:rgba(28,25,23,.24);
+  --ok-dim:rgba(63,138,86,.14); --warn-dim:rgba(138,90,18,.14); --signal-dim:rgba(192,74,82,.12);
+  --verd-dim:rgba(122,92,20,.12); --ac-dim:rgba(122,92,20,.08); --ac-line:rgba(122,92,20,.32); --ac-ring:rgba(122,92,20,.25);
+  --err-text:#a8323c;
+}
+*{box-sizing:border-box}
+html{font-size:14px;scroll-behavior:smooth}
+body{margin:0;background:var(--bg-0);color:var(--tx-1);font-family:var(--font-ui);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+body.modal-open{overflow:hidden}
+h1,h2,h3,h4,p{margin:0}
+h1{font-size:24px;line-height:1.2;letter-spacing:.02em}
+h2{font-size:19px;line-height:1.3}
+h3{font-size:16px;line-height:1.35}
+h4{font-size:14px;line-height:1.4;font-weight:700}
+button,input,select,textarea{font:inherit;font-size:14px;color:inherit}
+button{cursor:pointer}
+a{color:var(--verd);text-decoration:none}
+a:hover{text-decoration:underline}
+:focus-visible{outline:2px solid var(--verd);outline-offset:2px}
+.hidden{display:none!important}
+kbd{font-family:var(--font-code);font-size:14px;border:1px solid var(--bd-2);border-radius:var(--r-s);padding:2px 6px;background:var(--bg-3);color:var(--tx-2)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:var(--touch-min);min-width:var(--touch-min);padding:0 14px;border-radius:var(--r-m);border:1px solid var(--bd-2);background:var(--bg-3);color:var(--tx-1);font-size:14px;line-height:1.2;text-decoration:none;white-space:nowrap;transition:background .15s,border-color .15s,color .15s}
+.btn:hover{background:var(--bg-hover);text-decoration:none}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.primary{background:var(--verd);border-color:var(--verd);color:#16130a;font-weight:700}
+html[data-theme="light"] .btn.primary{color:#fffaf0}
+.btn.primary:hover{background:var(--verd);filter:brightness(1.05)}
+.btn.ghost{background:transparent}
+.btn.ghost:hover{background:var(--bg-3)}
+.btn.danger{background:var(--signal);border-color:var(--signal);color:#fff;font-weight:700}
+.btn.danger-ghost{background:transparent;color:var(--signal);border-color:var(--bd-2)}
+.btn.icon-btn{width:44px;padding:0;font-size:18px}
+.btn.small{padding:0 12px}
+.topbar{position:sticky;top:0;z-index:20;background:var(--bg-0);border-bottom:1px solid var(--bd);background:color-mix(in srgb,var(--bg-0) 92%,transparent);backdrop-filter:blur(12px)}
+.topbar-in{max-width:1080px;margin:0 auto;padding:10px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.topbar-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.wrap{max-width:1080px;margin:0 auto;padding:18px 16px 64px;display:flex;flex-direction:column;gap:24px}
+.card{background:var(--bg-2);border:1px solid var(--bd);border-radius:var(--r-l)}
+.page-sec{display:flex;flex-direction:column;gap:12px;min-width:0}
+.sec-title-row{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.sec-title-row p{font-size:14px;color:var(--tx-2)}
+.badge{display:inline-flex;align-items:center;min-height:28px;padding:2px 10px;border-radius:var(--r-full);font-size:14px;line-height:1.2;border:1px solid var(--bd-2);background:var(--bg-3);color:var(--tx-2);white-space:nowrap}
+.badge.ok{background:var(--ok-dim);border-color:transparent;color:var(--ok)}
+.badge.warn{background:var(--warn-dim);border-color:transparent;color:var(--warn)}
+.badge.err{background:var(--signal-dim);border-color:transparent;color:var(--err-text)}
+.badge.verd{background:var(--verd-dim);border-color:var(--ac-line);color:var(--verd)}
+.demo-bar{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:14px 16px;border-color:var(--ac-line);background:linear-gradient(180deg,var(--ac-dim),transparent),var(--bg-2)}
+.demo-main{flex:1 1 280px;min-width:0;display:flex;flex-direction:column;gap:4px}
+.demo-title{font-weight:700;color:var(--tx-1)}
+.demo-main p{color:var(--tx-2)}
+.demo-ctl{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.filters.cat-card{position:sticky;top:0;z-index:60;background:var(--bg-1);border:1px solid var(--bd);border-radius:var(--r-l);padding:8px 10px;margin-bottom:12px}
+.filters-inner{display:flex;align-items:center;gap:4px;min-width:0}
+.filter-arrow{width:44px;min-width:44px;min-height:44px;padding:0;flex:none;border:0;background:transparent;color:var(--tx-2);font-size:20px;cursor:pointer;display:none}
+.filter-arrow.show{display:inline-flex;align-items:center;justify-content:center}
+.filters-row{display:flex;align-items:center;gap:8px;overflow-x:auto;scrollbar-width:none;min-width:0;width:100%;scroll-behavior:smooth}
+.filters-row::-webkit-scrollbar{display:none}
+.filter-chip{display:inline-flex;align-items:center;gap:8px;flex:none;min-height:44px;padding:0 14px;border:1px solid var(--bd-2);border-radius:var(--r-full);background:var(--bg-2);color:var(--tx-1);font-size:14px;cursor:pointer}
+.filter-chip.on{background:var(--verd-dim);border-color:var(--verd);color:var(--verd);font-weight:700}
+.settings-panel{background:var(--bg-1);border:1px solid var(--bd);border-radius:var(--r-l);overflow:hidden}
+.settings-panel .sheet-body{overflow:visible}
+.p-sec h3{position:sticky;top:66px;z-index:5;background:var(--bg-1);padding:8px 0}
+.all-sec{padding-top:8px;min-width:0}
+.all-sec + .all-sec{margin-top:18px;padding-top:14px;border-top:1px solid var(--bd)}
+.all-sec-head{display:flex;align-items:center;gap:10px;position:sticky;top:66px;z-index:6;background:var(--bg-1);padding:8px 0 6px;margin-bottom:6px;border-bottom:1px solid var(--bd)}
+.all-sec-head h3{font-size:17px;margin:0}
+.all-sec .p-sec{border-bottom:0;padding-bottom:6px}
+.status-grid{display:grid;grid-template-columns:1fr;gap:10px}
+.status-row{display:flex;align-items:center;gap:12px;min-height:68px;padding:10px 14px;min-width:0;width:100%;text-align:left;cursor:pointer;border:1px solid var(--bd);background:var(--bg-1);border-radius:var(--r-l);color:var(--tx-1);font:inherit;-webkit-tap-highlight-color:transparent;transition:border-color var(--t-fast) var(--ease),background var(--t-fast) var(--ease)}
+.status-row:hover{border-color:var(--bd-2);background:var(--bg-2)}
+.status-row:focus-visible{outline:2px solid var(--verd);outline-offset:2px}
+.status-row .chev{font-size:20px;color:var(--tx-2);flex:none}
+.status-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
+.status-name{font-weight:700;font-size:16px}
+.status-text{color:var(--tx-2);font-size:14px;overflow-wrap:anywhere}
+.dot{width:10px;height:10px;border-radius:50%;flex:0 0 10px;background:var(--tx-4);box-shadow:0 0 0 4px var(--bd)}
+.dot.ok{background:var(--ok);box-shadow:0 0 0 4px var(--ok-dim)}
+.dot.warn{background:var(--warn);box-shadow:0 0 0 4px var(--warn-dim)}
+.dot.err{background:var(--signal);box-shadow:0 0 0 4px var(--signal-dim)}
+.dot.idle{background:var(--tx-4);box-shadow:0 0 0 4px var(--bd)}
+.list-card{padding:4px 16px}
+.common-row{border-bottom:1px solid var(--bd)}
+.common-row:last-child{border-bottom:0}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;min-height:var(--row-h);padding:10px 0;min-width:0}
+.row-main{flex:1 1 190px;min-width:0;display:flex;flex-direction:column;gap:2px}
+.row-label{font-weight:600;color:var(--tx-1);overflow-wrap:anywhere}
+.row-hint{font-size:14px;color:var(--tx-2);overflow-wrap:anywhere}
+.row-ctl{flex:0 1 auto;display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;min-width:0;max-width:100%}
+.switch{width:64px;height:44px;padding:0;border:0;background:transparent;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}
+.switch .track{width:48px;height:28px;border-radius:var(--r-full);background:var(--bg-4);border:1px solid var(--bd-2);position:relative;transition:background .15s,border-color .15s;display:block}
+.switch .thumb{position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:var(--tx-2);transition:transform .15s,background .15s}
+.switch[aria-checked="true"] .track{background:var(--verd);border-color:var(--verd)}
+.switch[aria-checked="true"] .thumb{transform:translateX(20px);background:#16130a}
+html[data-theme="light"] .switch[aria-checked="true"] .thumb{background:#fffaf0}
+.seg{display:flex;flex-wrap:wrap;gap:0;border:1px solid var(--bd-2);border-radius:var(--r-m);overflow:hidden;max-width:100%;background:var(--bg-1)}
+.seg-btn{min-height:44px;padding:0 14px;border:0;border-right:1px solid var(--bd);background:transparent;color:var(--tx-2);font-size:14px;line-height:1.2;white-space:nowrap}
+.seg-btn:last-child{border-right:0}
+.seg-btn:hover{background:var(--bg-hover);color:var(--tx-1)}
+.seg-btn.on{background:var(--verd-dim);color:var(--verd);font-weight:700;box-shadow:inset 0 -2px 0 var(--verd)}
+.inp{width:100%;max-width:340px;min-height:44px;padding:8px 12px;border-radius:var(--r-m);border:1px solid var(--bd-2);background:var(--bg-1);color:var(--tx-1);font-size:14px;line-height:1.4}
+.inp::placeholder{color:var(--tx-3);opacity:1}
+.inp:focus{outline:none;border-color:var(--verd);box-shadow:0 0 0 3px var(--ac-ring)}
+.inp.num{max-width:150px}
+select.inp{max-width:300px}
+.chip-row{display:flex;flex-wrap:wrap;gap:8px;min-width:0}
+.chip{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border-radius:var(--r-full);border:1px solid var(--bd-2);background:var(--bg-3);color:var(--tx-1);font-size:14px;line-height:1.2}
+.chip:hover{background:var(--bg-hover)}
+.chip.on{background:var(--verd-dim);border-color:var(--ac-line);color:var(--verd);font-weight:700}
+.scene-grid{display:grid;grid-template-columns:1fr;gap:12px}
+.scene-card{padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.scene-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.scene-card p{color:var(--tx-2)}
+.scene-card .btn{align-self:flex-start}
+.adv-list{display:flex;flex-direction:column;gap:10px}
+details.adv{overflow:hidden}
+details.adv summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;min-height:56px;padding:12px 16px;cursor:pointer}
+details.adv summary::-webkit-details-marker{display:none}
+details.adv summary::before{content:"▸";color:var(--verd);font-size:14px}
+details.adv[open] summary::before{content:"▾"}
+.adv-title{flex:1 1 auto;font-weight:700;min-width:0}
+.adv-sum{color:var(--tx-2);overflow-wrap:anywhere;text-align:right}
+.adv-body{padding:0 16px 12px;border-top:1px solid var(--bd)}
+.decisions{padding:16px;border-color:var(--ac-line);display:flex;flex-direction:column;gap:12px}
+.decision-list{margin:0;padding-left:22px;display:flex;flex-direction:column;gap:10px}
+.decision-list li{color:var(--tx-1)}
+.decision-list strong{color:var(--verd)}
+.overlay{position:fixed;inset:0;background:rgba(0,0,0,.58);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:12px;z-index:100}
+html[data-theme="light"] .overlay{background:rgba(28,25,23,.42)}
+.sheet{width:min(920px,calc(100vw - 24px));max-height:calc(100dvh - 24px);display:flex;flex-direction:column;background:var(--bg-1);border:1px solid var(--bd-2);border-radius:var(--r-xl);overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.45)}
+.sheet-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:14px 16px 10px;border-bottom:1px solid var(--bd);flex-wrap:wrap}
+.sheet-head-main{flex:1 1 220px;min-width:0;display:flex;flex-direction:column;gap:4px}
+.sheet-head h2{font-size:18px}
+.sheet-sub{color:var(--tx-2);overflow-wrap:anywhere}
+.sheet-body{padding:12px 16px 18px;overflow-y:auto;overflow-x:hidden;flex:1 1 auto;min-height:0;scroll-behavior:smooth}
+.p-sec{padding:6px 0 14px;border-bottom:1px solid var(--bd);min-width:0}
+.p-sec:last-child{border-bottom:0}
+.sec-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:4px}
+.sec-desc{color:var(--tx-2);margin:4px 0 6px;overflow-wrap:anywhere}
+.subcard{background:var(--bg-2);border:1px solid var(--bd);border-radius:var(--r-m);padding:10px 14px;margin:10px 0;min-width:0}
+.subcard h4{margin:4px 0 2px;color:var(--tx-1)}
+.group-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0 2px;font-weight:700}
+.list-item{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--bd);min-width:0}
+.list-item:last-child{border-bottom:0}
+.li-main{flex:1 1 200px;min-width:0;display:flex;flex-direction:column;gap:3px}
+.li-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-weight:600;overflow-wrap:anywhere}
+.li-sub{color:var(--tx-2);overflow-wrap:anywhere}
+.li-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.result{min-height:44px;display:flex;align-items:center;padding:8px 12px;border-radius:var(--r-m);border:1px solid var(--bd-2);background:var(--bg-3);color:var(--tx-1);margin:8px 0;overflow-wrap:anywhere}
+.result.ok{border-color:transparent;background:var(--ok-dim);color:var(--ok)}
+.result.err{border-color:transparent;background:var(--signal-dim);color:var(--err-text)}
+.status-panel{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--bg-2);border:1px solid var(--bd);border-radius:var(--r-m);padding:12px 14px;margin:6px 0;min-width:0}
+.status-panel .status-main{flex:1 1 180px}
+.usage-bar{height:10px;border-radius:var(--r-full);background:var(--bg-4);overflow:hidden;margin:8px 0}
+.usage-fill{height:100%;background:var(--verd);border-radius:var(--r-full);transition:width .2s}
+.rule-card{background:var(--bg-2);border:1px solid var(--bd);border-radius:var(--r-m);padding:10px 12px;margin:8px 0;display:flex;flex-direction:column;gap:8px}
+.rule-card .row{padding:0;min-height:44px}
+.search-inp{max-width:100%;margin:4px 0 8px}
+.palette-wrap{position:fixed;inset:0;background:rgba(0,0,0,.58);backdrop-filter:blur(3px);z-index:200;display:flex;align-items:flex-start;justify-content:center;padding:64px 12px 12px}
+html[data-theme="light"] .palette-wrap{background:rgba(28,25,23,.42)}
+.palette{width:min(680px,calc(100vw - 24px));max-height:calc(100dvh - 88px);display:flex;flex-direction:column;background:var(--bg-1);border:1px solid var(--bd-2);border-radius:var(--r-xl);overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.45)}
+.palette-head{padding:12px 14px;border-bottom:1px solid var(--bd);display:flex;gap:8px;align-items:center}
+.palette-input{flex:1 1 auto;min-width:0}
+.palette-results{overflow-y:auto;padding:8px;display:flex;flex-direction:column;gap:4px;min-height:0}
+.palette-item{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;min-height:48px;padding:8px 12px;border:1px solid transparent;border-radius:var(--r-m);background:transparent;text-align:left;width:100%}
+.palette-item:hover,.palette-item.active{background:var(--bg-3);border-color:var(--bd)}
+.palette-item-title{font-weight:600;overflow-wrap:anywhere}
+.palette-item-group{color:var(--tx-2);overflow-wrap:anywhere}
+.palette-empty{padding:16px;color:var(--tx-2)}
+.confirm-wrap{position:fixed;inset:0;background:rgba(0,0,0,.62);backdrop-filter:blur(3px);z-index:300;display:flex;align-items:center;justify-content:center;padding:16px}
+.confirm{width:min(440px,calc(100vw - 32px));background:var(--bg-1);border:1px solid var(--bd-2);border-radius:var(--r-xl);padding:18px;display:flex;flex-direction:column;gap:12px;box-shadow:0 24px 60px rgba(0,0,0,.5)}
+.confirm p{color:var(--tx-2);overflow-wrap:anywhere}
+.confirm-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,16px);z-index:400;min-height:44px;display:flex;align-items:center;padding:10px 16px;border-radius:var(--r-full);background:var(--bg-3);border:1px solid var(--bd-2);color:var(--tx-1);font-size:14px;box-shadow:0 12px 32px rgba(0,0,0,.4);opacity:0;pointer-events:none;transition:opacity .18s,transform .18s;max-width:calc(100vw - 32px);overflow-wrap:anywhere}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.toast.err{border-color:var(--signal);background:var(--signal-dim);color:var(--err-text)}
+.toast.ok{border-color:var(--ac-line);background:var(--bg-3)}
+.flash{outline:2px solid var(--verd);outline-offset:2px;border-radius:var(--r-s)}
+@media (min-width:481px){
+  .status-grid{grid-template-columns:1fr 1fr}
+  .scene-grid{grid-template-columns:1fr 1fr}
+}
+@media (max-width:520px){
+  .topbar-in{padding:10px 12px}
+  .wrap{padding:14px 12px 56px}
+  .row-ctl{width:100%;justify-content:flex-start}
+  .row-ctl .seg{width:100%}
+  .row-ctl .seg-btn{flex:1 1 auto}
+  .inp{max-width:100%}
+  .inp.num,select.inp{max-width:100%}
+  .sheet{width:calc(100vw - 16px);max-height:calc(100dvh - 16px)}
+  .sheet-head,.sheet-body{padding-left:12px;padding-right:12px}
+  .status-row{align-items:flex-start;flex-wrap:wrap}
+  .status-row .btn{width:100%}
+  .scene-card .btn{width:100%}
+  .li-actions{width:100%}
+  .li-actions .btn{flex:1 1 auto}
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-in">
+    <div class="brand">
+      <h1>设置</h1>
+      <span class="badge verd">教材管理</span>
+      <span class="badge">预览 v1.3.2</span>
+    </div>
+    <div class="topbar-actions">
+      <a class="btn ghost" href="../settings-redesign-plan.md">方案说明</a>
+      <button type="button" class="btn ghost" id="decisionsBtn" aria-expanded="false">预览辅助</button>
+      <button type="button" class="btn icon-btn ghost" id="themeBtn" aria-label="切换到浅色主题">☾</button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <!-- 筛选栏模式：吸顶分类筛选，选中即在下方直接展示配置项，不弹浮层 -->
+  <div class="filters cat-card sticky-bar" id="settingFilter">
+    <div class="filters-inner">
+      <button type="button" class="filter-arrow" id="filterPrev" aria-label="向左滚动分类">‹</button>
+      <div class="filters-row" id="filterRow" role="tablist" aria-label="设置分类"></div>
+      <button type="button" class="filter-arrow" id="filterNext" aria-label="向右滚动分类">›</button>
+    </div>
+  </div>
+
+  <div class="card settings-panel" id="panelHost">
+    <div class="sheet-head">
+      <div class="sheet-head-main">
+        <h2>全部设置</h2>
+        <p>9 个分区全部列在一页里，点顶部分类直接跳转；改动即时生效。</p>
+      </div>
+    </div>
+    <div class="sheet-body" id="sheetBody"></div>
+  </div>
+
+  <section class="card decisions hidden" id="decisions" aria-labelledby="decisionsTitle">
+    <div class="sec-head">
+      <h2 id="decisionsTitle">预览辅助与待确认</h2>
+      <a class="btn ghost small" href="../settings-redesign-plan.md">打开完整方案文档</a>
+    </div>
+    <div class="demo-ctl" style="padding:0 0 12px">
+      <span class="row-label">模拟保存失败</span>
+      <button type="button" class="switch" id="failSimSw" role="switch" aria-checked="false" aria-label="模拟保存失败">
+        <span class="track"><span class="thumb"></span></span>
+      </button>
+    </div>
+    <ol class="decision-list">
+      <li><strong>已定口径：</strong>筛选栏模式下全部设置列在一页——顶部分类筛选只做跳转定位，滚动到哪个分区筛选栏自动高亮；改动即时生效，失败自动回弹。</li>
+      <li><strong>已做优化：</strong>免点保存、免切确认、滚动联动高亮、跳转后分区标题吸顶、窄屏左右滚动按钮与方向键切换、危险操作二次确认。</li>
+      <li><strong>待确认：</strong>筛选栏分类数量与命名（当前 9 项：外观、下载器、订阅规则、刮削、翻译、媒体库、PT 站点、JavDB 与缓存、功能热更）。</li>
+      <li><strong>待确认：</strong>精简取舍是否先做外观移顶栏、合并默认下载器语义。</li>
+    </ol>
+  </section>
+</main>
+
+<div class="palette-wrap hidden" id="paletteOverlay" role="dialog" aria-modal="true" aria-labelledby="paletteLabel">
+  <div class="palette">
+    <div class="palette-head">
+      <h2 id="paletteLabel" class="hidden">搜索设置</h2>
+      <input class="inp palette-input" id="paletteInput" type="search" placeholder="搜索配置项，比如 代理、密钥、缓存、主题" autocomplete="off" spellcheck="false">
+      <button type="button" class="btn ghost small" id="paletteClose">关闭</button>
+    </div>
+    <div class="palette-results" id="paletteResults"></div>
+  </div>
+</div>
+
+<div class="confirm-wrap hidden" id="confirmOverlay" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+  <div class="confirm">
+    <h2 id="confirmTitle">确认操作</h2>
+    <p id="confirmBody"></p>
+    <div class="confirm-actions">
+      <button type="button" class="btn ghost" id="confirmCancel">取消</button>
+      <button type="button" class="btn danger" id="confirmOk">确认</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+'use strict';
+const $ = (sel, root) => (root || document).querySelector(sel);
+const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+const clone = (v) => JSON.parse(JSON.stringify(v));
+const esc = (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+const PRESETS = {
+  free: [['免费优先', '优先免费种子'], ['分辨率优先', '1080p 优先，其次 720p']],
+  hd: [['1080p 优先', '优先 1080p 与 4K'], ['中文字幕优先', '优先内嵌中文字幕']],
+  uncensored: [['无码优先', '优先无码作品'], ['AI 修复优先', '优先 AI 修复版本'], ['高清优先', '优先 1080p 以上']]
+};
+function rulesFor(preset) {
+  return (PRESETS[preset] || PRESETS.free).map((r, i) => ({ id: i + 1, label: r[0], text: r[1] }));
+}
+function siteSeed(id, name, slug, active, note) {
+  return { id: id, name: name, domain: slug + '.example', url: 'https://' + slug + '.example', apikey: '', cookie: '', token: '', ua: '', active: active, proxy: false, proxy_url: '', timeout: 20, note: note || '' };
+}
+const DEFAULTS = {
+  theme: 'dark', failSim: false,
+  preset: 'free', trigger: 'notify',
+  s_enabled: true, t_enabled: true, l_enabled: true,
+  risk_mode: 'balanced',
+  downloaders: [
+    { id: 1, name: '家里的 qB', type: 'qbittorrent', host: 'http://192.168.1.10:8080', username: 'admin', cred: '', hasPassword: true, is_default: true, enabled: true },
+    { id: 2, name: 'NAS Transmission', type: 'transmission', host: 'http://192.168.1.10:9091', username: '', cred: '', hasPassword: false, is_default: false, enabled: false }
+  ],
+  d_downloader: '家里的 qB',
+  d_savePath: '/vol1/1000/Downloads/待整理',
+  d_category: 'teaching',
+  d_downloadTags: '教材, 自动',
+  d_sites: ['全部'],
+  d_prefSites: ['M-Team', 'Pter'],
+  d_btMode: 'fallback',
+  d_preferPtOverBt: true,
+  d_maxPerDay: 3,
+  d_minIntervalMin: 30,
+  d_rules: rulesFor('free'),
+  s_archive: true, s_archive_mode: 'hardlink', s_keep_on_fail: true,
+  s_interval: 300, s_download_dir: '', s_archive_dir: '/vol1/1000/Media/教材',
+  s_sidecar_dir: '/vol1/1000/Media/封面', s_actor_thumb_base: '',
+  s_naming_template: '{番号} {中文标题}', s_folder_title_zh: true, s_folder_actor_mode: 'first',
+  s_translate: true,
+  s_sources: ['javbus', 'javdb', 'avsox'],
+  s_proxy: '', s_fs_use_proxy: true, s_javdb_fs_url: 'https://javdb.example.com',
+  s_fc2_fs_url: '', s_missav_enabled: false, s_missav_base: '',
+  s_status: '运行中',
+  s_recent: [
+    { code: 'ABC-123', title: '示例影片一', time: '12:30' },
+    { code: 'XYZ-908', title: '示例影片二', time: '12:18' }
+  ],
+  t_provider: 'mymemory',
+  t_mymemory_emails: ['demo@example.com'],
+  t_baidu_appid: '202400001', t_baidu_secret: '',
+  t_base_url: 'https://api.example.com/v1', t_model: 'qwen-plus', t_api_key: '',
+  t_timeout: 30,
+  l_providers: ['emby', 'folder'], l_refresh_minutes: 15, l_use_emby_poster: true,
+  l_emby_url: 'http://192.168.1.10:8096', l_emby_api_key: '', l_emby_user_id: '',
+  l_folders: ['/vol1/1000/Media/教材'], library_linked: true,
+  sites: [
+    siteSeed(1, 'M-Team', 'mteam', true, '主力站点'),
+    siteSeed(2, 'Pter', 'pter', true, ''),
+    siteSeed(3, 'OurBits', 'ourbits', true, ''),
+    siteSeed(4, 'CHDBits', 'chdbits', true, ''),
+    siteSeed(5, 'FRDS', 'frds', true, ''),
+    siteSeed(6, 'HDSky', 'hdsky', true, ''),
+    siteSeed(7, 'TTG', 'ttg', false, ''),
+    siteSeed(8, 'OpenCD', 'opencd', false, '')
+  ],
+  p_url: 'http://192.168.1.10:7890', p_no_proxy: 'localhost,127.0.0.1,192.168.0.0/16',
+  j_proxy: true, j_logged_in: true, j_account: 'demo_account',
+  j_cli_model: 'standard', j_cli_version: '1.2.0', j_cli_latest: '1.2.1',
+  c_cache_root: '/vol1/@appdata/teaching/cache', c_max_gb: 2, c_used_mb: 320,
+  u_version: '1.3.2', u_remote: '1.3.3', u_available: true,
+  u_notes: ['改进设置页常用项保存反馈', '修复长路径在窄屏换行', '统一连接测试结果提示'],
+  _test_code: 'ABC-123', _new_email: '', _new_folder: '',
+  _j_web_account: '', _j_web_cred: ''
+};
+let V = clone(DEFAULTS);
+let panel = null;
+let pendingConfirm = null;
+let toastTimer = null;
+
+const RISK_LABEL = { conservative: '保守模式', balanced: '均衡模式', relaxed: '宽松模式' };
+const PROVIDER_LABEL = { mymemory: 'MyMemory', baidu: '百度翻译', llm: '大模型接口' };
+const SOURCE_OPTS = [['javbus', 'JavBus'], ['javdb', 'JavDB'], ['avsox', 'AVSOX'], ['avmoo', 'AVMOO'], ['fc2', 'FC2'], ['dmm', 'DMM']];
+const SITE_NAMES = ['M-Team', 'Pter', 'OurBits', 'CHDBits', 'FRDS', 'HDSky', 'TTG', 'OpenCD'];
+
+function toast(msg, kind) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.className = 'toast show ' + (kind || 'ok');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.className = 'toast ' + (kind || 'ok'); }, 2400);
+}
+function updateThemeUI() {
+  document.documentElement.dataset.theme = V.theme;
+  const btn = $('#themeBtn');
+  btn.textContent = V.theme === 'dark' ? '☾' : '☀';
+  btn.setAttribute('aria-label', V.theme === 'dark' ? '切换到浅色主题' : '切换到深色主题');
+}
+function setTheme(val) {
+  V.theme = val;
+  updateThemeUI();
+  const seg = $('#commonList .seg[data-key="theme"]');
+  if (seg) paintSeg(seg, val);
+  toast(val === 'dark' ? '已切换为深色主题' : '已切换为浅色主题');
+}
+function formatMB(mb) {
+  const n = Number(mb) || 0;
+  return n >= 1024 ? (n / 1024).toFixed(1) + ' GB' : Math.round(n) + ' MB';
+}
+function cachePct(mb, gb) {
+  const total = Math.max(1, Number(gb) || 1) * 1024;
+  return Math.max(0, Math.min(100, Math.round((Number(mb) || 0) / total * 100)));
+}
+function defaultDownloaderName() {
+  const d = V.downloaders.find(x => x.is_default) || V.downloaders[0];
+  return d && d.name ? d.name : '未配置';
+}
+function activeSiteCount() { return V.sites.filter(s => s.active).length; }
+
+function liveCommit(key, val) {
+  if (V.failSim) {
+    toast('保存失败，已恢复原值', 'err');
+    return false;
+  }
+  V[key] = val;
+  renderFilter();
+  updateAdvSummaries();
+  return true;
+}
+
+function switchHTML(key, on, label) {
+  return '<button type="button" class="switch" data-key="' + esc(key) + '" role="switch" aria-checked="' + (on ? 'true' : 'false') + '" aria-label="' + esc(label) + '"><span class="track"><span class="thumb"></span></span></button>';
+}
+function segHTML(key, options, cur, opts) {
+  opts = opts || {};
+  const multi = !!opts.multi;
+  const vals = multi ? (Array.isArray(cur) ? cur : []) : [cur];
+  return '<div class="seg" data-key="' + esc(key) + '"' + (multi ? ' data-multi="1"' : '') + '>' +
+    options.map(o => {
+      const on = vals.indexOf(o[0]) !== -1;
+      return '<button type="button" class="seg-btn' + (on ? ' on' : '') + '" data-val="' + esc(o[0]) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + esc(o[1]) + '</button>';
+    }).join('') + '</div>';
+}
+function paintSeg(seg, value) {
+  const multi = seg.dataset.multi === '1';
+  const vals = multi ? (Array.isArray(value) ? value : []) : [value];
+  $$('.seg-btn', seg).forEach(b => {
+    const on = vals.indexOf(b.dataset.val) !== -1;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+function paintSwitch(btn, on) {
+  btn.setAttribute('aria-checked', on ? 'true' : 'false');
+  btn.classList.toggle('on', !!on);
+}
+function inputTag(attrs, val, opts) {
+  opts = opts || {};
+  const type = opts.type || 'text';
+  return '<input class="inp' + (type === 'number' ? ' num' : '') + '" type="' + type + '" ' + attrs +
+    ' value="' + esc(val == null ? '' : val) + '" placeholder="' + esc(opts.ph || '') + '"' +
+    (opts.min != null ? ' min="' + opts.min + '"' : '') + (opts.max != null ? ' max="' + opts.max + '"' : '') +
+    ' autocomplete="off" spellcheck="false">';
+}
+function row(label, ctl, hint, extra, cls) {
+  return '<div class="row' + (cls ? ' ' + cls : '') + '" data-label="' + esc(label) + '" ' + (extra || '') + '>' +
+    '<div class="row-main"><div class="row-label">' + esc(label) + '</div>' +
+    (hint ? '<div class="row-hint">' + hint + '</div>' : '') + '</div>' +
+    '<div class="row-ctl">' + ctl + '</div></div>';
+}
+function selectHTML(key, options, cur) {
+  return '<select class="inp" data-key="' + esc(key) + '">' + options.map(o =>
+    '<option value="' + esc(o[0]) + '"' + (String(o[0]) === String(cur) ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('') + '</select>';
+}
+function showResult(el, text, kind) {
+  if (!el) return;
+  el.textContent = text;
+  el.className = 'result ' + (kind || 'ok');
+}
+function flashEl(el) {
+  if (!el) return;
+  el.classList.add('flash');
+  setTimeout(() => el.classList.remove('flash'), 1400);
+}
+
+const FILTER_ITEMS = [
+  { p: 'appearance', name: '外观主题' },
+  { p: 'downloader', name: '下载器' },
+  { p: 'rules', name: '订阅规则' },
+  { p: 'scrape', name: '刮削' },
+  { p: 'translate', name: '翻译' },
+  { p: 'library', name: '媒体库' },
+  { p: 'sites', name: 'PT 站点' },
+  { p: 'javdb', name: 'JavDB 与缓存' },
+  { p: 'update', name: '功能热更' }
+];
+function filterDot(p) {
+  if (p === 'scrape') return V.s_status === '运行中' ? 'ok' : 'warn';
+  if (p === 'translate') return V.t_enabled ? 'ok' : 'idle';
+  if (p === 'library') return V.l_enabled ? 'ok' : 'idle';
+  if (p === 'javdb') return V.j_logged_in ? 'ok' : 'warn';
+  if (p === 'update') return V.u_available ? 'warn' : 'ok';
+  return 'ok';
+}
+function renderFilter() {
+  const cur = activeSection || (panel && panel.id) || '';
+  $('#filterRow').innerHTML = FILTER_ITEMS.map(f =>
+    '<button type="button" role="tab" aria-selected="' + (cur === f.p ? 'true' : 'false') + '"' +
+    ' class="filter-chip' + (cur === f.p ? ' on' : '') + '" data-open-panel="' + f.p + '">' +
+    '<span class="dot ' + filterDot(f.p) + '"></span>' + esc(f.name) + '</button>'
+  ).join('');
+  const active = $('#filterRow .filter-chip.on');
+  if (active) active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+function updateFilterArrows() {
+  const row = $('#filterRow');
+  if (!row) return;
+  const prev = $('#filterPrev'), next = $('#filterNext');
+  prev.classList.toggle('show', row.scrollLeft > 4);
+  next.classList.toggle('show', row.scrollLeft + row.clientWidth < row.scrollWidth - 4);
+}
+
+function renderCommon() {
+  const dl = segHTML('d_downloader', V.downloaders.map(d => [d.name, d.name]), V.d_downloader);
+  const rows = [
+    row('外观主题', segHTML('theme', [['dark', '深色'], ['light', '浅色']], V.theme), '深色适合影院档案风，浅色适合日间阅读。', 'id="common-theme"', 'common-row'),
+    row('下载时机', segHTML('trigger', [['notify', '等我确认'], ['auto', '直接下载']], V.trigger), '找到合适资源后，是先让你确认还是直接加入下载器。', '', 'common-row'),
+    row('挑片优先级', segHTML('preset', [['free', '免费优先'], ['hd', '1080p 优先'], ['uncensored', '无码 AI 优先']], V.preset), '一键套用常用规则组合，完整规则在下载面板里编辑。', '', 'common-row'),
+    row('启用刮削', switchHTML('s_enabled', V.s_enabled, '启用刮削'), '关闭后不再自动整理和刮削新文件。', '', 'common-row'),
+    row('启用翻译', switchHTML('t_enabled', V.t_enabled, '启用翻译'), '开启后按翻译来源把标题和简介转成中文。', '', 'common-row'),
+    row('启用入库标记', switchHTML('l_enabled', V.l_enabled, '启用入库标记'), '开启后会把整理好的内容通知已关联的媒体库。', '', 'common-row'),
+    row('JavDB 访问模式', segHTML('risk_mode', [['conservative', '保守'], ['balanced', '均衡'], ['relaxed', '宽松']], V.risk_mode), '保守最稳但慢，宽松更快但更容易触发封禁。', '', 'common-row')
+  ];
+  $('#commonList').innerHTML = rows.join('');
+}
+
+function getScope(el) {
+  return { kind: 'live', obj: V };
+}
+function handleSwitch(btn) {
+  if (btn.dataset.dlSw) {
+    const dl = V.downloaders.find(x => x.id === Number(btn.dataset.dlId));
+    if (!dl) return;
+    dl[btn.dataset.dlSw] = btn.getAttribute('aria-checked') !== 'true';
+    paintSwitch(btn, dl[btn.dataset.dlSw]);
+    markDirty();
+    return;
+  }
+  if (btn.dataset.siteSw) {
+    const s = V.sites.find(x => x.id === Number(btn.dataset.siteId));
+    if (!s) return;
+    s[btn.dataset.siteSw] = btn.getAttribute('aria-checked') !== 'true';
+    paintSwitch(btn, s[btn.dataset.siteSw]);
+    markDirty();
+    return;
+  }
+  if (!btn.dataset.key) return;
+  const key = btn.dataset.key;
+  const scope = getScope(btn);
+  const old = !!scope.obj[key];
+  const nv = !old;
+  paintSwitch(btn, nv);
+  if (scope.kind === 'draft') {
+    scope.obj[key] = nv;
+    markDirty();
+    return;
+  }
+  if (liveCommit(key, nv)) {
+    renderFilter();
+    updateAdvSummaries();
+  } else {
+    paintSwitch(btn, old);
+  }
+}
+function handleSeg(btn) {
+  const seg = btn.closest('.seg');
+  if (!seg) return;
+  if (seg.dataset.dlSeg) {
+    const dl = V.downloaders.find(x => x.id === Number(seg.dataset.dlId));
+    if (!dl) return;
+    dl.type = btn.dataset.val;
+    paintSeg(seg, dl.type);
+    markDirty();
+    return;
+  }
+  const key = seg.dataset.key;
+  const multi = seg.dataset.multi === '1';
+  const scope = getScope(btn);
+  if (scope.kind === 'live' && key === 'theme') { setTheme(btn.dataset.val); return; }
+  if (multi) {
+    const arr = Array.isArray(scope.obj[key]) ? scope.obj[key].slice() : [];
+    const val = btn.dataset.val;
+    let next;
+    if (key === 'd_sites') {
+      if (val === '全部') next = ['全部'];
+      else {
+        next = arr.filter(x => x !== '全部');
+        if (next.indexOf(val) !== -1) next = next.filter(x => x !== val);
+        else next.push(val);
+        if (next.length === 0) { toast('至少保留一个选项', 'err'); return; }
+      }
+    } else {
+      if (arr.indexOf(val) !== -1) next = arr.filter(x => x !== val);
+      else next = arr.concat([val]);
+      if (next.length === 0) { toast('至少保留一个选项', 'err'); return; }
+    }
+    paintSeg(seg, next);
+    if (scope.kind === 'draft') {
+      scope.obj[key] = next;
+      markDirty();
+    } else if (liveCommit(key, next)) {
+      renderFilter();
+      updateAdvSummaries();
+    } else {
+      paintSeg(seg, arr);
+    }
+    return;
+  }
+  const old = scope.obj[key];
+  const val = btn.dataset.val;
+  if (old === val) return;
+  paintSeg(seg, val);
+  if (scope.kind === 'draft') {
+    scope.obj[key] = val;
+    markDirty();
+    afterDraftChange(scope.obj, key);
+    return;
+  }
+  if (liveCommit(key, val)) {
+    if (key === 'preset') V.d_rules = rulesFor(val);
+    renderFilter();
+    updateAdvSummaries();
+  } else {
+    paintSeg(seg, old);
+  }
+}
+function readInput(el) {
+  if (el.type === 'number') {
+    if (el.value === '') return el.min !== '' ? Number(el.min) : 0;
+    const n = Number(el.value);
+    if (Number.isNaN(n)) return el.min !== '' ? Number(el.min) : 0;
+    return n;
+  }
+  return el.value;
+}
+function handleChange(el) {
+  if (el.id === 'siteSearch') return;
+  const scope = getScope(el);
+  if (el.dataset.dlField) {
+    const dl = V.downloaders.find(x => x.id === Number(el.dataset.dlId));
+    if (!dl) return;
+    dl[el.dataset.dlField] = readInput(el);
+    markDirty();
+    return;
+  }
+  if (el.dataset.siteField) {
+    const s = V.sites.find(x => x.id === Number(el.dataset.siteId));
+    if (!s) return;
+    s[el.dataset.siteField] = readInput(el);
+    markDirty();
+    return;
+  }
+  if (el.dataset.ruleField) {
+    const r = V.d_rules.find(x => x.id === Number(el.dataset.ruleId));
+    if (!r) return;
+    r[el.dataset.ruleField] = readInput(el);
+    markDirty();
+    return;
+  }
+  if (!el.dataset.key) return;
+  const key = el.dataset.key;
+  const val = readInput(el);
+  if (scope.kind === 'draft') {
+    scope.obj[key] = val;
+    markDirty();
+    afterDraftChange(scope.obj, key);
+    return;
+  }
+  const old = scope.obj[key];
+  if (liveCommit(key, val)) {
+    renderFilter();
+    updateAdvSummaries();
+    afterLiveChange(key);
+  } else {
+    el.value = old == null ? '' : old;
+  }
+}
+function updateAdvSummaries() {
+  const s = $('#sum-dl'); if (s) s.textContent = V.downloaders.length + ' 个 · 默认 ' + defaultDownloaderName();
+  const p = $('#sum-sites'); if (p) p.textContent = V.sites.length + ' 个 · ' + activeSiteCount() + ' 可用';
+  const j = $('#sum-javdb'); if (j) j.textContent = (V.j_logged_in ? '已登录' : '未登录') + ' · ' + RISK_LABEL[V.risk_mode];
+  const c = $('#sum-cache'); if (c) c.textContent = formatMB(V.c_used_mb) + ' / ' + V.c_max_gb + ' GB';
+  const u = $('#sum-update'); if (u) u.textContent = V.u_available ? 'v' + V.u_version + ' · 有更新 v' + V.u_remote : 'v' + V.u_version + ' · 已是最新';
+}
+function afterLiveChange(key) {
+  if (key === 'c_max_gb' || key === 'c_used_mb') updateCacheMeters();
+}
+function afterDraftChange(d, key) {
+  if (key === 'theme') updateThemeUI();
+  if (key === 's_naming_template') updateTemplatePreview();
+  if (key === 'c_max_gb') updateSheetCacheMeter();
+  if (key === 'd_btMode') { /* hints stay visible */ }
+}
+</script>
+<script>
+function renderDownloaderPanel(d) {
+  let h = '';
+  const editing = d.downloaders[0];
+  h += '<section class="p-sec" id="sec-downloaders"><div class="sec-head"><h3>下载器管理</h3><button type="button" class="btn small" data-act="add-dl">新增下载器</button></div>';
+  h += '<p class="sec-desc">每个下载器保存一份连接信息，可以单独测试、启用或停用。</p>';
+  h += d.downloaders.map(dl =>
+    '<div class="list-item"><div class="li-main"><div class="li-title">' + esc(dl.name || '未命名下载器') +
+    (dl.is_default ? '<span class="badge ok">默认</span>' : '') +
+    (dl.enabled ? '' : '<span class="badge">已停用</span>') +
+    '</div><div class="li-sub">' + (dl.type === 'qbittorrent' ? 'qBittorrent' : 'Transmission') + ' · ' + esc(dl.host || '未填写地址') + '</div></div>' +
+    '<div class="li-actions">' +
+    '<button type="button" class="btn small" data-act="test-dl" data-id="' + dl.id + '" data-res="res-dl">测试</button>' +
+    '<button type="button" class="btn small" data-act="edit-dl" data-id="' + dl.id + '">编辑</button>' +
+    '<button type="button" class="btn small danger-ghost" data-act="delete-dl" data-id="' + dl.id + '">删除</button>' +
+    '</div></div>'
+  ).join('');
+  if (!d.downloaders.length) h += '<p class="sec-desc">还没有下载器，点右上角新增一个。</p>';
+  if (editing) {
+    h += '<div class="subcard" id="dl-editor"><h4>编辑下载器</h4>' +
+      row('名称', inputTag('data-dl-field="name" data-dl-id="' + editing.id + '"', editing.name), '', '', '') +
+      row('类型', '<div class="seg" data-dl-seg="type" data-dl-id="' + editing.id + '">' +
+        '<button type="button" class="seg-btn' + (editing.type === 'qbittorrent' ? ' on' : '') + '" data-val="qbittorrent" aria-pressed="' + (editing.type === 'qbittorrent') + '">qBittorrent</button>' +
+        '<button type="button" class="seg-btn' + (editing.type === 'transmission' ? ' on' : '') + '" data-val="transmission" aria-pressed="' + (editing.type === 'transmission') + '">Transmission</button>' +
+        '</div>', '按正在运行的下载器类型选择。', '', '') +
+      row('WebUI 地址', inputTag('data-dl-field="host" data-dl-id="' + editing.id + '"', editing.host, { ph: 'http://地址:端口' }), '', '', '') +
+      row('用户名', inputTag('data-dl-field="username" data-dl-id="' + editing.id + '"', editing.username), '', '', '') +
+      row('密码', inputTag('data-dl-field="cred" data-dl-id="' + editing.id + '"', '', { type: 'password', ph: editing.hasPassword ? '已配置，输入新值可替换' : '输入密码，保存后不回显' }), '凭据不会在预览里显示。', '', '') +
+      row('设为默认', '<button type="button" class="switch" data-dl-sw="is_default" data-dl-id="' + editing.id + '" role="switch" aria-checked="' + (editing.is_default ? 'true' : 'false') + '" aria-label="设为默认"><span class="track"><span class="thumb"></span></span></button>', '', '', '') +
+      row('启用', '<button type="button" class="switch" data-dl-sw="enabled" data-dl-id="' + editing.id + '" role="switch" aria-checked="' + (editing.enabled ? 'true' : 'false') + '" aria-label="启用"><span class="track"><span class="thumb"></span></span></button>', '', '', '') +
+      '</div>';
+  }
+  h += '<div id="res-dl" class="result hidden"></div></section>';
+
+  const dlOpts = d.downloaders.map(x => [x.name, x.name]);
+  if (!dlOpts.length) dlOpts.push(['未配置', '未配置']);
+  if (d.d_downloader && !dlOpts.some(o => o[0] === d.d_downloader)) dlOpts.unshift([d.d_downloader, d.d_downloader]);
+  h += '<section class="p-sec" id="sec-download-prefs"><h3>下载到哪</h3>' +
+    row('用哪个下载器', segHTML('d_downloader', dlOpts, d.d_downloader), '下载任务会提交到这里的下载器。', '', '') +
+    row('保存位置', inputTag('data-key="d_savePath"', d.d_savePath, { ph: '/下载目录/子目录' }), '刮削的下载目录留空时会继承这里的保存位置。', '', '') +
+    row('下载器分类', inputTag('data-key="d_category"', d.d_category), '下载器里自动打的分类名。', '', '') +
+    row('下载标签', inputTag('data-key="d_downloadTags"', d.d_downloadTags), '多个标签用逗号分隔。', '', '') +
+    '</section>';
+  return h;
+}
+
+function renderRulesPanel(d) {
+  let h = '';
+  h += '<section class="p-sec" id="sec-download-sites"><h3>去哪找片</h3>' +
+    row('限定站点', segHTML('d_sites', [['全部', '全部']].concat(SITE_NAMES.map(n => [n, n])), d.d_sites, { multi: true }), '不选等于不限站点，选「全部」会清空其他选项。', '', '') +
+    row('优先站点', segHTML('d_prefSites', SITE_NAMES.map(n => [n, n]), d.d_prefSites, { multi: true }), '挑片时优先在这些站点里找。', '', '') +
+    '</section>';
+
+  h += '<section class="p-sec" id="sec-bt"><h3>BT 补充搜索</h3>' +
+    row('BT 补充搜索', segHTML('d_btMode', [['off', '关闭'], ['fallback', '找不到再搜'], ['always', '每次都搜']], d.d_btMode), 'PT 站点找不到合适资源时，是否去 BT 搜索补充。', '', '') +
+    row('优先用 PT 种子', switchHTML('d_preferPtOverBt', d.d_preferPtOverBt, '优先用 PT 种子'), d.d_btMode === 'off' ? 'BT 补充搜索关闭时这一项不生效。' : '两种来源都有时，优先使用 PT 种子。', '', '') +
+    '</section>';
+
+  h += '<section class="p-sec" id="sec-presets"><h3>一键选择</h3><p class="sec-desc">先套用一个预设组合，需要细调时再到下一节编辑完整规则。</p>';
+  Object.keys(PRESETS).forEach(pk => {
+    const names = { free: '免费优先', hd: '1080p 优先', uncensored: '无码 AI 优先' };
+    const desc = PRESETS[pk].map(x => x[0] + '，' + x[1]).join('；');
+    h += '<div class="rule-card"><div class="li-title">' + esc(names[pk]) + (d.preset === pk ? '<span class="badge ok">当前预设</span>' : '') + '</div>' +
+      '<p class="row-hint">' + esc(desc) + '</p>' +
+      '<div><button type="button" class="btn small' + (d.preset === pk ? '' : ' primary') + '" data-act="apply-preset" data-preset="' + pk + '">' + (d.preset === pk ? '重新套用' : '套用这个预设') + '</button></div></div>';
+  });
+  h += '</section>';
+
+  h += '<section class="p-sec" id="sec-rule-rules"><div class="sec-head"><h3>挑片优先级</h3><button type="button" class="btn small" data-act="add-rule">新增规则</button></div>' +
+    '<p class="sec-desc">规则从上到下依次判断，排在前面的条件优先命中。</p>';
+  d.d_rules.forEach((r, idx) => {
+    h += '<div class="rule-card" data-label="挑片优先级"><div class="li-title">规则 ' + (idx + 1) +
+      '<span style="flex:1"></span><button type="button" class="btn small danger-ghost" data-act="remove-rule" data-id="' + r.id + '">移除</button></div>' +
+      row('规则名称', inputTag('data-rule-id="' + r.id + '" data-rule-field="label"', r.label), '', '', '') +
+      row('规则内容', inputTag('data-rule-id="' + r.id + '" data-rule-field="text"', r.text), '', '', '') +
+      '</div>';
+  });
+  if (!d.d_rules.length) h += '<p class="sec-desc">当前没有规则，点右上角新增一条。</p>';
+  h += '</section>';
+
+  h += '<section class="p-sec" id="sec-download-when"><h3>下载时机</h3>' +
+    row('下载时机', segHTML('trigger', [['notify', '等我确认'], ['auto', '直接下载']], d.trigger), d.trigger === 'auto' ? '找到合适资源后自动加入下载器。' : '找到合适资源后先放进待确认列表。', '', '') +
+    row('每天最多下载', inputTag('data-key="d_maxPerDay"', d.d_maxPerDay, { type: 'number', min: 1, max: 99 }), '控制每天自动下载的数量上限。', '', '') +
+    row('两次检查间隔', inputTag('data-key="d_minIntervalMin"', d.d_minIntervalMin, { type: 'number', min: 0, max: 1440 }), '单位分钟，填 0 表示不限制间隔。', '', '') +
+    '</section>';
+  return h;
+}
+
+function updateTemplatePreview() {
+  const el = $('#tplPreview');
+  if (!el) return;
+  const d = V;
+  let s = d.s_naming_template || '';
+  s = s.replace(/\{番号\}/g, 'ABC-123').replace(/\{中文标题\}/g, '示例标题').replace(/\{演员\}/g, '示例演员').replace(/\{年份\}/g, '2026').replace(/\{分辨率\}/g, '1080p');
+  el.textContent = '文件夹名称预览：' + (s || '还没有填写模板');
+}
+
+function renderScrapePanel(d) {
+  let h = '';
+  h += '<section class="p-sec" id="sec-scrape-status"><h3>运行状态</h3>' +
+    '<div class="status-panel"><span class="dot ' + (d.s_status === '运行中' ? 'ok' : 'warn') + '"></span><div class="status-main"><div class="status-name">' + esc(d.s_status) + '</div><div class="status-text">每 ' + esc(d.s_interval) + ' 秒检查一次，最近一条处理于 ' + esc(d.s_recent.length ? d.s_recent[0].time : '暂无') + '</div></div>' +
+    '<button type="button" class="btn small" data-act="s-check" data-res="res-scrape">立即检查</button></div>' +
+    '<div id="res-scrape" class="result hidden"></div></section>';
+
+  h += '<section class="p-sec" id="sec-scrape-settings"><h3>刮削设置</h3>' +
+    row('启用刮削', switchHTML('s_enabled', d.s_enabled, '启用刮削'), '总开关，关闭后不处理新文件。', '', '') +
+    row('归档到媒体库', switchHTML('s_archive', d.s_archive, '归档到媒体库'), '整理完成后归档到片库目录。', '', '') +
+    row('归档方式', segHTML('s_archive_mode', [['hardlink', '硬链接'], ['copy', '复制'], ['move', '移动']], d.s_archive_mode), d.s_archive_mode === 'move' ? '移动会把源文件从下载目录挪走。' : '源文件留在下载目录，整理成媒体库结构。', '', '') +
+    row('图片不全就先不归档', switchHTML('s_keep_on_fail', d.s_keep_on_fail, '图片不全就先不归档'), '海报或封面缺失时先跳过，下次再试。', '', '') +
+    '</section>';
+
+  h += '<section class="p-sec" id="sec-scrape-scope"><h3>任务范围</h3>' +
+    row('检查间隔', inputTag('data-key="s_interval"', d.s_interval, { type: 'number', min: 10, max: 86400 }), '单位秒，建议不少于 300 秒。', '', '') +
+    row('下载目录', inputTag('data-key="s_download_dir"', d.s_download_dir, { ph: '留空继承下载偏好的保存位置' }), '留空时自动继承下载偏好里的保存位置。', '', '') +
+    row('片库目录', inputTag('data-key="s_archive_dir"', d.s_archive_dir), '整理好的影片归档到这里。', '', '') +
+    row('海报镜像目录', inputTag('data-key="s_sidecar_dir"', d.s_sidecar_dir), '单独保存海报和封面图片的位置。', '', '') +
+    row('演员头像外链前缀', inputTag('data-key="s_actor_thumb_base"', d.s_actor_thumb_base, { ph: 'https://图片前缀' }), '演员头像使用外链地址时填写前缀。', '', '') +
+    '</section>';
+
+  h += '<section class="p-sec" id="sec-scrape-naming"><h3>命名方案</h3>' +
+    row('命名模板', inputTag('data-key="s_naming_template"', d.s_naming_template), '可用占位符：{番号}、{中文标题}、{演员}、{年份}、{分辨率}。', '', '') +
+    '<div class="chip-row" style="padding:4px 0 8px">' +
+    '<button type="button" class="chip" data-act="tpl-chip" data-chip="{番号} {中文标题}">{番号} {中文标题}</button>' +
+    '<button type="button" class="chip" data-act="tpl-chip" data-chip="{番号} {中文标题} {演员}">{番号} {中文标题} {演员}</button>' +
+    '<button type="button" class="chip" data-act="tpl-chip" data-chip="{番号} {中文标题} [{分辨率}]">{番号} {中文标题} [{分辨率}]</button>' +
+    '</div><div class="result" id="tplPreview"></div>' +
+    row('用中文片名', switchHTML('s_folder_title_zh', d.s_folder_title_zh, '用中文片名'), '关闭后文件夹名称使用原名。', '', '') +
+    row('多名演员时', segHTML('s_folder_actor_mode', [['first', '只用第一位演员'], ['all', '列出全部演员']], d.s_folder_actor_mode), '控制文件夹名称里演员部分的写法。', '', '') +
+    '</section>';
+
+  h += '<section class="p-sec" id="sec-scrape-translate"><h3>翻译联动</h3>' +
+    row('翻译标题和简介', switchHTML('s_translate', d.s_translate, '翻译标题和简介'), '关闭后只刮削不翻译，翻译总开关在常用设置里。', '', '') +
+    '</section>';
+
+  h += '<section class="p-sec" id="sec-scrape-sources"><h3>资料来源</h3>' +
+    row('刮削来源', segHTML('s_sources', SOURCE_OPTS, d.s_sources, { multi: true }), '至少保留一个来源，按列表顺序依次尝试。', '', '') +
+    row('专用代理', inputTag('data-key="s_proxy"', d.s_proxy, { ph: 'http://代理地址:端口' }), '刮削请求使用的代理，留空表示直连。', '', '') +
+    row('过盾也走代理', switchHTML('s_fs_use_proxy', d.s_fs_use_proxy, '过盾也走代理'), '访问过盾服务时是否也经过上面的专用代理。', '', '') +
+    row('JavDB 过盾服务', inputTag('data-key="s_javdb_fs_url"', d.s_javdb_fs_url), '访问 JavDB 遇到验证时使用的过盾地址。', '', '') +
+    row('FC2 过盾服务', inputTag('data-key="s_fc2_fs_url"', d.s_fc2_fs_url), '访问 FC2 遇到验证时使用的过盾地址。', '', '') +
+    row('启用 MissAV 备用源', switchHTML('s_missav_enabled', d.s_missav_enabled, '启用 MissAV 备用源'), '其他来源都失败时尝试备用来源。', '', '') +
+    row('MissAV 自定义域名', inputTag('data-key="s_missav_base"', d.s_missav_base), '开启备用源后生效，留空使用默认域名。', '', '') +
+    '</section>';
+
+  h += '<section class="p-sec" id="sec-scrape-test"><h3>试一个番号</h3>' +
+    row('试一个番号', inputTag('data-key="_test_code"', d._test_code, { ph: '例如 ABC-123' }) + '<button type="button" class="btn" data-act="test-scrape" data-res="res-scrape-test">测试刮削</button>', '只做一次模拟刮削，不会写入媒体库。', '', '') +
+    '<div id="res-scrape-test" class="result hidden"></div></section>';
+
+  h += '<section class="p-sec" id="sec-scrape-recent"><h3>最近处理</h3><p class="sec-desc">重来一次会忘记这条处理记录，下次检查重新处理。</p>';
+  h += d.s_recent.map(r => '<div class="list-item"><div class="li-main"><div class="li-title">' + esc(r.code) + '</div><div class="li-sub">' + esc(r.title) + ' · ' + esc(r.time) + '</div></div>' +
+    '<div class="li-actions"><button type="button" class="btn small" data-act="recent-forget" data-code="' + esc(r.code) + '">重来一次</button></div></div>').join('');
+  if (!d.s_recent.length) h += '<p class="sec-desc">最近没有处理记录。</p>';
+  h += '</section>';
+  return h;
+}
+
+function renderTranslatePanel(d) {
+  let h = '';
+  h += '<section class="p-sec" id="sec-translate-main"><h3>标题翻译</h3>' +
+    row('启用翻译', switchHTML('t_enabled', d.t_enabled, '启用翻译'), '总开关，关闭后刮削不再翻译标题和简介。', '', '') +
+    row('翻译来源', segHTML('t_provider', [['mymemory', 'MyMemory'], ['baidu', '百度翻译'], ['llm', '大模型接口']], d.t_provider), '三种来源任选其一，凭据填在下一节。', '', '') +
+    '<div class="status-panel"><span class="dot ok"></span><div class="status-main"><div class="status-name">今日额度</div><div class="status-text">MyMemory 今日已用 1200 / 50000 字符，0 点重置</div></div></div></section>';
+
+  h += '<section class="p-sec" id="sec-translate-sources"><h3>翻译来源</h3>';
+  h += '<div class="subcard"><div class="group-title">MyMemory' + (d.t_provider === 'mymemory' ? '<span class="badge ok">当前来源</span>' : '') + '</div>' +
+    row('MyMemory 邮箱', '<button type="button" class="btn small" data-act="add-email">添加邮箱</button>', '最多填 20 个邮箱，用来提升每日额度，每个邮箱占一行。', '', '') +
+    d.t_mymemory_emails.map((em, i) => '<div class="list-item"><div class="li-main"><div class="li-title">' + esc(em) + '</div></div><div class="li-actions"><button type="button" class="btn small danger-ghost" data-act="remove-email" data-idx="' + i + '">移除</button></div></div>').join('') +
+    '<div class="row"><div class="row-main"><div class="row-label">新邮箱</div></div><div class="row-ctl">' + inputTag('data-key="_new_email"', d._new_email, { ph: 'name@example.com' }) + '</div></div></div>';
+  h += '<div class="subcard"><div class="group-title">百度翻译' + (d.t_provider === 'baidu' ? '<span class="badge ok">当前来源</span>' : '') + '</div>' +
+    row('百度 APP ID', inputTag('data-key="t_baidu_appid"', d.t_baidu_appid), '', '', '') +
+    row('百度密钥', inputTag('data-key="t_baidu_secret"', d.t_baidu_secret, { type: 'password', ph: '已配置，输入新值可替换' }) + '<button type="button" class="btn small danger-ghost" data-act="clear-secret" data-key="t_baidu_secret">清除</button>', '清除会标记为待删除，保存后生效。', '', '') +
+    '</div>';
+  h += '<div class="subcard"><div class="group-title">大模型接口' + (d.t_provider === 'llm' ? '<span class="badge ok">当前来源</span>' : '') + '</div>' +
+    row('自定义接口地址', inputTag('data-key="t_base_url"', d.t_base_url, { ph: 'https://接口地址/v1' }), '', '', '') +
+    row('模型', inputTag('data-key="t_model"', d.t_model, { ph: '模型名称' }), '', '', '') +
+    row('接口 API Key', inputTag('data-key="t_api_key"', d.t_api_key, { type: 'password', ph: '输入凭据，保存后不回显' }) + '<button type="button" class="btn small danger-ghost" data-act="clear-secret" data-key="t_api_key">清除</button>', '清除会标记为待删除，保存后生效。', '', '') +
+    '</div></section>';
+
+  h += '<section class="p-sec" id="sec-translate-interface"><h3>接口</h3>' +
+    row('超时', inputTag('data-key="t_timeout"', d.t_timeout, { type: 'number', min: 5, max: 120 }), '单位秒，三种来源共用。', '', '') +
+    row('测试翻译', '<button type="button" class="btn" data-act="test-translate" data-res="res-translate-test">测试翻译</button>', '用当前来源翻译一句测试文本，不会保存。', '', '') +
+    '<div id="res-translate-test" class="result hidden"></div></section>';
+  return h;
+}
+
+function renderLibraryPanel(d) {
+  let h = '';
+  h += '<section class="p-sec" id="sec-library-main"><h3>媒体库关联</h3>' +
+    row('启用入库标记', switchHTML('l_enabled', d.l_enabled, '启用入库标记'), '总开关，关闭后不再通知媒体库。', '', '') +
+    row('媒体库来源', segHTML('l_providers', [['emby', 'Emby'], ['folder', '文件夹'], ['fnos', '飞牛影视']], d.l_providers, { multi: true }), '至少选择一种来源，下面的 Emby 配置区只对 Emby 生效。', '', '') +
+    row('刷新间隔', inputTag('data-key="l_refresh_minutes"', d.l_refresh_minutes, { type: 'number', min: 1, max: 1440 }), '单位分钟，控制自动刷新入库标记的频率。', '', '') +
+    row('Emby 主图兜底', switchHTML('l_use_emby_poster', d.l_use_emby_poster, 'Emby 主图兜底'), '没有本地海报时使用 Emby 里的主图。', '', '') +
+    '<div class="status-panel"><span class="dot ' + (d.library_linked ? 'ok' : 'idle') + '"></span><div class="status-main"><div class="status-name" id="libLinkStatus">' + (d.library_linked ? '已关联媒体库' : '尚未关联媒体库') + '</div><div class="status-text">' + d.l_providers.length + ' 个来源已勾选</div></div>' +
+    '<button type="button" class="btn small" data-act="library-link">关联</button>' +
+    '<button type="button" class="btn small danger-ghost" data-act="library-unlink">取消关联</button></div></section>';
+
+  h += '<section class="p-sec" id="sec-library-emby"><h3>Emby</h3>' +
+    row('Emby 地址', inputTag('data-key="l_emby_url"', d.l_emby_url, { ph: 'http://地址:8096' }), '', '', '') +
+    row('Emby API Key', inputTag('data-key="l_emby_api_key"', d.l_emby_api_key, { type: 'password', ph: '已配置，输入新值可替换' }) + '<button type="button" class="btn small danger-ghost" data-act="clear-secret" data-key="l_emby_api_key">清除</button>', '清除会标记为待删除，保存后生效。', '', '') +
+    row('Emby UserId', inputTag('data-key="l_emby_user_id"', d.l_emby_user_id), '用于读取该用户的媒体库信息。', '', '') +
+    row('测试连接', '<button type="button" class="btn" data-act="test-library" data-res="res-library-test">测试连接</button>', '使用当前填写的地址和密钥测试，不会保存。', '', '') +
+    '<div id="res-library-test" class="result hidden"></div></section>';
+
+  h += '<section class="p-sec" id="sec-library-folders"><h3>媒体目录</h3><p class="sec-desc">这些目录会参与入库扫描，可以随时添加或移除。</p>';
+  h += d.l_folders.map((f, i) => '<div class="list-item"><div class="li-main"><div class="li-title">' + esc(f) + '</div></div><div class="li-actions"><button type="button" class="btn small danger-ghost" data-act="remove-folder" data-idx="' + i + '">移除</button></div></div>').join('');
+  if (!d.l_folders.length) h += '<p class="sec-desc">还没有媒体目录。</p>';
+  h += '<div class="row"><div class="row-main"><div class="row-label">新增目录</div></div><div class="row-ctl">' + inputTag('data-key="_new_folder"', d._new_folder, { ph: '/媒体库/目录' }) + '<button type="button" class="btn small" data-act="add-folder">添加目录</button></div></div>';
+  h += '</section>';
+  return h;
+}
+</script>
+<script>
+function renderSitesPanel(d) {
+  let h = '';
+  const editing = d.sites[0];
+  h += '<section class="p-sec" id="sec-sites"><div class="sec-head"><h3>PT 站点</h3><button type="button" class="btn small" data-act="add-site">新增站点</button></div>';
+  h += '<input class="inp search-inp" id="siteSearch" type="search" value="' + esc(panel && panel.siteQuery || '') + '" placeholder="按站名或域名筛选" autocomplete="off" spellcheck="false">';
+  h += '<div id="res-sites" class="result hidden"></div>';
+  h += '<div id="siteList">' + d.sites.map(s =>
+    '<div class="list-item" data-site-row data-search="' + esc((s.name + ' ' + s.domain).toLowerCase()) + '">' +
+    '<div class="li-main"><div class="li-title">' + esc(s.name || '未命名站点') +
+    (s.active ? '<span class="badge ok">已启用</span>' : '<span class="badge">已停用</span>') +
+    (s.proxy ? '<span class="badge verd">走代理</span>' : '') +
+    '</div><div class="li-sub">' + esc(s.domain || '未填写域名') + ' · 超时 ' + esc(s.timeout) + ' 秒</div></div>' +
+    '<div class="li-actions">' +
+    '<button type="button" class="btn small" data-act="site-toggle" data-id="' + s.id + '">' + (s.active ? '停用' : '启用') + '</button>' +
+    '<button type="button" class="btn small" data-act="edit-site" data-id="' + s.id + '">编辑</button>' +
+    '<button type="button" class="btn small" data-act="test-site" data-id="' + s.id + '" data-res="res-sites">测试</button>' +
+    '<button type="button" class="btn small danger-ghost" data-act="delete-site" data-id="' + s.id + '">删除</button>' +
+    '</div></div>'
+  ).join('') + '</div>';
+  if (!d.sites.length) h += '<p class="sec-desc">还没有 PT 站点，点右上角新增一个。</p>';
+
+  if (editing) {
+    h += '<div class="subcard" id="site-editor"><h4>编辑站点</h4>' +
+      '<div class="group-title">基本信息</div>' +
+      row('站点名称', inputTag('data-site-field="name" data-site-id="' + editing.id + '"', editing.name), '', '', '') +
+      row('域名', inputTag('data-site-field="domain" data-site-id="' + editing.id + '"', editing.domain, { ph: '站点域名' }), '', '', '') +
+      row('访问地址', inputTag('data-site-field="url" data-site-id="' + editing.id + '"', editing.url, { ph: 'https://站点地址' }), '', '', '') +
+      '<div class="group-title">凭证</div>' +
+      row('API Key', inputTag('data-site-field="apikey" data-site-id="' + editing.id + '"', '', { type: 'password', ph: '已配置，输入新值可替换' }), '', '', '') +
+      row('Cookie', inputTag('data-site-field="cookie" data-site-id="' + editing.id + '"', '', { type: 'password', ph: '已配置，输入新值可替换' }), '', '', '') +
+      row('Token', inputTag('data-site-field="token" data-site-id="' + editing.id + '"', '', { type: 'password', ph: '已配置，输入新值可替换' }), '', '', '') +
+      row('浏览器标识 UA', inputTag('data-site-field="ua" data-site-id="' + editing.id + '"', editing.ua), '高级选项，没有特殊要求留空即可。', '', '') +
+      '<div class="group-title">访问设置</div>' +
+      row('启用这个站', '<button type="button" class="switch" data-site-sw="active" data-site-id="' + editing.id + '" role="switch" aria-checked="' + (editing.active ? 'true' : 'false') + '" aria-label="启用这个站"><span class="track"><span class="thumb"></span></span></button>', '', '', '') +
+      row('这个站走代理', '<button type="button" class="switch" data-site-sw="proxy" data-site-id="' + editing.id + '" role="switch" aria-checked="' + (editing.proxy ? 'true' : 'false') + '" aria-label="这个站走代理"><span class="track"><span class="thumb"></span></span></button>', '', '', '') +
+      row('站点代理地址', inputTag('data-site-field="proxy_url" data-site-id="' + editing.id + '"', editing.proxy_url, { ph: 'http://代理地址:端口' }), '只有开启走代理后才生效。', '', '') +
+      row('超时', inputTag('data-site-field="timeout" data-site-id="' + editing.id + '"', editing.timeout, { type: 'number', min: 5, max: 120 }), '单位秒。', '', '') +
+      '<div class="group-title">备注</div>' +
+      row('备注', inputTag('data-site-field="note" data-site-id="' + editing.id + '"', editing.note, { ph: '给自己看的说明' }), '', '', '') +
+      '</div>';
+  } else if (d.sites.length) {
+    h += '<p class="sec-desc">点站点行右侧的编辑可以查看全部字段。</p>';
+  }
+  h += '</section>';
+
+  h += '<section class="p-sec" id="sec-proxy"><h3>代理设置</h3>' +
+    row('代理地址', inputTag('data-key="p_url"', d.p_url, { ph: 'http://代理地址:端口' }), '所有需要走全局代理的功能都会使用这个地址。', '', '') +
+    row('不走代理的地址', inputTag('data-key="p_no_proxy"', d.p_no_proxy), '多个地址用逗号分隔，内网地址通常填在这里。', '', '') +
+    row('测试连接', '<button type="button" class="btn" data-act="test-proxy" data-res="res-proxy">测试代理</button>', '用当前填写的代理测试出口是否可用。', '', '') +
+    '<div id="res-proxy" class="result hidden"></div></section>';
+  return h;
+}
+
+function updateSheetCacheMeter() {
+  const bar = $('#cacheBar'); const txt = $('#cacheText');
+  if (!bar) return;
+  const d = V;
+  bar.style.width = cachePct(d.c_used_mb, d.c_max_gb) + '%';
+  if (txt) txt.textContent = '已占用 ' + formatMB(d.c_used_mb) + ' / 最多 ' + d.c_max_gb + ' GB';
+}
+
+function renderJavdbPanel(d) {
+  let h = '';
+  h += '<section class="p-sec" id="sec-javdb-main"><h3>访问保护</h3>' +
+    row('访问模式', segHTML('risk_mode', [['conservative', '保守'], ['balanced', '均衡'], ['relaxed', '宽松']], d.risk_mode), '保守最稳但慢，宽松更快但更容易触发封禁。', '', '') +
+    row('走代理访问', switchHTML('j_proxy', d.j_proxy, '走代理访问'), '需要先在代理设置里填写可用代理。', '', '') +
+    '</section>';
+
+  h += '<section class="p-sec" id="sec-javdb-login"><h3>登录态</h3>' +
+    '<div class="status-panel"><span class="dot ' + (d.j_logged_in ? 'ok' : 'warn') + '"></span><div class="status-main"><div class="status-name">' + (d.j_logged_in ? '已登录' : '未登录') + '</div><div class="status-text">' + (d.j_logged_in ? '当前账号 ' + esc(d.j_account) : '登录后才能读取需要账号的内容') + '</div></div>' +
+    '<button type="button" class="btn small danger-ghost" data-act="j-logout">退出登录</button></div>' +
+    row('网页登录账号', inputTag('data-key="_j_web_account"', d._j_web_account, { ph: '账号，仅本次登录使用' }), '网页登录凭据只在本次使用，不会保存到设置。', '', '') +
+    row('网页登录密码', inputTag('data-key="_j_web_cred"', d._j_web_cred, { type: 'password', ph: '密码，仅本次登录使用' }), '', '', '') +
+    row('网页登录', '<button type="button" class="btn" data-act="j-web-login" data-res="res-javdb">登录</button><button type="button" class="btn ghost" data-act="j-captcha" data-res="res-javdb">验证码登录</button>', '', '', '') +
+    row('解除封禁', '<button type="button" class="btn ghost" data-act="j-clear-ban" data-res="res-javdb">解除封禁状态</button>', '清除本机记录的封禁提示，不会绕过站点限制。', '', '') +
+    '<div id="res-javdb" class="result hidden"></div></section>';
+
+  h += '<section class="p-sec" id="sec-javdb-cli"><h3>命令行通道</h3>' +
+    row('命令行模型', selectHTML('j_cli_model', [['standard', '标准命令行模型'], ['quality', '高精度命令行模型']], d.j_cli_model), '切换后新任务使用所选模型。', '', '') +
+    row('当前版本', '<span class="badge">v' + esc(d.j_cli_version) + '</span>', '命令行通道独立于应用版本更新。', '', '') +
+    row('当前账号', '<span class="badge">' + esc(d.j_account) + '</span>', '', '', '') +
+    row('更新与维护', '<button type="button" class="btn" data-act="j-cli-check" data-res="res-cli">检查更新</button><button type="button" class="btn danger-ghost" data-act="j-cli-update" data-res="res-cli">更新 CLI</button>', '', '', '') +
+    '<div id="res-cli" class="result hidden"></div></section>';
+
+  h += '<section class="p-sec" id="sec-cache-usage"><h3>缓存占用</h3>' +
+    '<div class="usage-bar"><div class="usage-fill" id="cacheBar" style="width:' + cachePct(d.c_used_mb, d.c_max_gb) + '%"></div></div>' +
+    '<p class="sec-desc" id="cacheText">已占用 ' + formatMB(d.c_used_mb) + ' / 最多 ' + d.c_max_gb + ' GB</p>' +
+    '<div class="chip-row">' +
+    '<button type="button" class="btn" data-act="cache-clean" data-res="res-cache">腾出空间</button>' +
+    '<button type="button" class="btn danger-ghost" data-act="cache-purge" data-res="res-cache">全部清空</button>' +
+    '</div><div id="res-cache" class="result hidden"></div></section>';
+
+  h += '<section class="p-sec" id="sec-cache-settings"><h3>缓存设置</h3>' +
+    row('缓存文件夹', inputTag('data-key="c_cache_root"', d.c_cache_root), '修改后会自动迁移已有缓存。', '', '') +
+    row('最多占多少空间', inputTag('data-key="c_max_gb"', d.c_max_gb, { type: 'number', min: 1, max: 100 }), '超过上限时自动清理最早的缓存。', '', '') +
+    '<p class="sec-desc">上次迁移完成于今天 12:10。</p></section>';
+  return h;
+}
+
+function updateCacheMeters() {
+  const bar = $('#advCacheBar'); const txt = $('#advCacheText');
+  if (bar) bar.style.width = cachePct(V.c_used_mb, V.c_max_gb) + '%';
+  if (txt) txt.textContent = '已占用 ' + formatMB(V.c_used_mb) + ' / 最多 ' + V.c_max_gb + ' GB';
+}
+
+function renderAdv() {
+  const dlBody = $('#advBodyDl');
+  if (dlBody) {
+    dlBody.innerHTML = V.downloaders.map(dl =>
+      '<div class="list-item"><div class="li-main"><div class="li-title">' + esc(dl.name || '未命名下载器') +
+      (dl.is_default ? '<span class="badge ok">默认</span>' : '') + (dl.enabled ? '' : '<span class="badge">已停用</span>') +
+      '</div><div class="li-sub">' + (dl.type === 'qbittorrent' ? 'qBittorrent' : 'Transmission') + ' · ' + esc(dl.host || '未填写地址') + '</div></div>' +
+      '<div class="li-actions"><button type="button" class="btn small" data-act="test-dl" data-id="' + dl.id + '" data-res="adv-res-dl">测试</button>' +
+      '<button type="button" class="btn small" data-act="edit-dl" data-id="' + dl.id + '">编辑</button></div></div>'
+    ).join('') + '<div id="adv-res-dl" class="result hidden"></div>' +
+      '<div class="chip-row" style="padding-top:8px"><button type="button" class="btn primary" data-open-panel="download" data-anchor="sec-downloaders">打开下载器面板</button></div>';
+  }
+  const stBody = $('#advBodySites');
+  if (stBody) {
+    stBody.innerHTML =
+      '<div class="status-panel"><span class="dot ok"></span><div class="status-main"><div class="status-name">站点概览</div><div class="status-text">' + V.sites.length + ' 个站点，' + activeSiteCount() + ' 个可用，代理地址' + (V.p_url ? '已配置' : '未配置') + '</div></div></div>' +
+      row('代理地址', inputTag('data-key="p_url"', V.p_url, { ph: 'http://代理地址:端口' }), '', '', '') +
+      row('不走代理的地址', inputTag('data-key="p_no_proxy"', V.p_no_proxy), '', '', '') +
+      row('测试连接', '<button type="button" class="btn" data-act="test-proxy" data-res="adv-res-proxy">测试代理</button>', '', '', '') +
+      '<div id="adv-res-proxy" class="result hidden"></div>' +
+      '<div class="chip-row" style="padding-top:8px"><button type="button" class="btn primary" data-open-panel="sites" data-anchor="sec-sites">打开站点与代理面板</button></div>';
+  }
+  const jBody = $('#advBodyJavdb');
+  if (jBody) {
+    jBody.innerHTML =
+      '<div class="status-panel"><span class="dot ' + (V.j_logged_in ? 'ok' : 'warn') + '"></span><div class="status-main"><div class="status-name">' + (V.j_logged_in ? '已登录' : '未登录') + '</div><div class="status-text">' + RISK_LABEL[V.risk_mode] + ' · 命令行通道 v' + esc(V.j_cli_version) + '</div></div>' +
+      '<button type="button" class="btn small" data-open-panel="javdb" data-anchor="sec-javdb-login">去登录</button></div>' +
+      row('走代理访问', switchHTML('j_proxy', V.j_proxy, '走代理访问'), '全局代理需要先在代理设置里填写。', '', '') +
+      row('命令行模型', selectHTML('j_cli_model', [['standard', '标准命令行模型'], ['quality', '高精度命令行模型']], V.j_cli_model), '', '', '') +
+      row('维护操作', '<button type="button" class="btn ghost" data-act="j-clear-ban" data-res="adv-res-javdb">解除封禁</button><button type="button" class="btn" data-act="j-cli-check" data-res="adv-res-cli">检查更新</button><button type="button" class="btn danger-ghost" data-act="j-cli-update" data-res="adv-res-cli">更新 CLI</button>', '', '', '') +
+      '<div id="adv-res-javdb" class="result hidden"></div><div id="adv-res-cli" class="result hidden"></div>' +
+      '<p class="sec-desc">当前账号：' + esc(V.j_account) + '。网页登录和验证码登录在面板的登录态分区里操作。</p>';
+  }
+  const cBody = $('#advBodyCache');
+  if (cBody) {
+    cBody.innerHTML =
+      '<div class="usage-bar"><div class="usage-fill" id="advCacheBar" style="width:' + cachePct(V.c_used_mb, V.c_max_gb) + '%"></div></div>' +
+      '<p class="sec-desc" id="advCacheText">已占用 ' + formatMB(V.c_used_mb) + ' / 最多 ' + V.c_max_gb + ' GB</p>' +
+      row('缓存文件夹', inputTag('data-key="c_cache_root"', V.c_cache_root), '修改后会自动迁移已有缓存。', '', '') +
+      row('最多占多少空间', inputTag('data-key="c_max_gb"', V.c_max_gb, { type: 'number', min: 1, max: 100 }), '', '', '') +
+      row('清理缓存', '<button type="button" class="btn" data-act="cache-clean" data-res="adv-res-cache">腾出空间</button><button type="button" class="btn danger-ghost" data-act="cache-purge" data-res="adv-res-cache">全部清空</button>', '', '', '') +
+      '<div id="adv-res-cache" class="result hidden"></div>' +
+      '<p class="sec-desc">上次迁移完成于今天 12:10。</p>';
+  }
+  const uBody = $('#advBodyUpdate');
+  if (uBody) {
+    uBody.innerHTML =
+      '<div class="status-panel"><span class="dot ' + (V.u_available ? 'warn' : 'ok') + '"></span><div class="status-main"><div class="status-name">' + (V.u_available ? '发现新版本 v' + esc(V.u_remote) : '已是最新版本') + '</div><div class="status-text">当前功能版本 v' + esc(V.u_version) + '</div></div></div>' +
+      '<div class="chip-row" style="padding:8px 0">' +
+      '<button type="button" class="btn" data-act="check-update" data-res="adv-res-update">检查更新</button>' +
+      '<button type="button" class="btn primary" data-act="apply-update" data-res="adv-res-update">立即更新</button>' +
+      '<button type="button" class="btn ghost" data-act="restart-update" data-res="adv-res-update">重试重启</button>' +
+      '</div>' +
+      '<div id="adv-res-update" class="result hidden"></div>' +
+      '<h4 style="margin:10px 0 4px">本次更新说明</h4>' +
+      V.u_notes.map(n => '<p class="sec-desc">' + esc(n) + '</p>').join('');
+  }
+  updateAdvSummaries();
+}
+
+const PANELS = {
+  appearance: {
+    title: '外观主题',
+    sub: '深色影院档案风或浅色日间阅读',
+    anchors: [['sec-appearance', '主题']],
+    render: function (d) {
+      return '<section class="p-sec" id="sec-appearance"><div class="sec-head"><h3>主题</h3></div>' +
+        row('外观主题', segHTML('theme', [['dark', '深色'], ['light', '浅色']], d.theme), '深色适合影院档案风，浅色适合日间阅读。', '', 'common-row') +
+        '</section>';
+    }
+  },
+  update: {
+    title: '功能热更',
+    sub: '检查更新、应用更新与重启',
+    anchors: [['sec-update', '版本与更新']],
+    render: function () {
+      return '<section class="p-sec" id="sec-update"><div class="sec-head"><h3>版本与更新</h3></div>' +
+        '<div class="status-panel"><span class="dot ' + (V.u_available ? 'warn' : 'ok') + '"></span>' +
+        '<div class="status-main"><div class="status-name">' + (V.u_available ? '发现新版本 v' + esc(V.u_remote) : '已是最新版本') + '</div>' +
+        '<div class="status-text">当前功能版本 v' + esc(V.u_version) + '</div></div></div>' +
+        '<div class="chip-row" style="padding:8px 0">' +
+        '<button type="button" class="btn" data-act="check-update" data-res="panel-res-update">检查更新</button>' +
+        '<button type="button" class="btn primary" data-act="apply-update" data-res="panel-res-update">立即更新</button>' +
+        '<button type="button" class="btn ghost" data-act="restart-update" data-res="panel-res-update">重试重启</button>' +
+        '</div><div id="panel-res-update" class="result hidden"></div>' +
+        '<h4 style="margin:10px 0 4px">本次更新说明</h4>' +
+        V.u_notes.map(n => '<p class="sec-desc">' + esc(n) + '</p>').join('') +
+        '</section>';
+    }
+  },
+  downloader: {
+    title: '下载器',
+    sub: '下载器管理、保存位置、分类与标签',
+    anchors: [['sec-downloaders', '下载器管理'], ['sec-download-prefs', '下载到哪']],
+    render: renderDownloaderPanel
+  },
+  rules: {
+    title: '订阅规则',
+    sub: '去哪找片、BT 补充搜索、一键选择、挑片优先级与下载时机',
+    anchors: [['sec-download-sites', '去哪找片'], ['sec-bt', 'BT 搜索'], ['sec-presets', '一键选择'], ['sec-rule-rules', '挑片优先级'], ['sec-download-when', '下载时机']],
+    render: renderRulesPanel
+  },
+  scrape: {
+    title: '刮削与命名',
+    sub: '刮削开关、任务范围、命名模板、资料来源与试番号',
+    anchors: [['sec-scrape-status', '运行状态'], ['sec-scrape-settings', '刮削设置'], ['sec-scrape-scope', '任务范围'], ['sec-scrape-naming', '命名方案'], ['sec-scrape-translate', '翻译联动'], ['sec-scrape-sources', '资料来源'], ['sec-scrape-test', '试一个番号'], ['sec-scrape-recent', '最近处理']],
+    render: renderScrapePanel
+  },
+  translate: {
+    title: '翻译来源与密钥',
+    sub: '翻译开关、来源选择、接口凭据与测试',
+    anchors: [['sec-translate-main', '标题翻译'], ['sec-translate-sources', '翻译来源'], ['sec-translate-interface', '接口']],
+    render: renderTranslatePanel
+  },
+  library: {
+    title: '媒体库来源',
+    sub: '媒体库来源、Emby 配置与媒体目录',
+    anchors: [['sec-library-main', '媒体库关联'], ['sec-library-emby', 'Emby'], ['sec-library-folders', '媒体目录']],
+    render: renderLibraryPanel
+  },
+  sites: {
+    title: 'PT 站点与代理',
+    sub: '站点增删改、凭证、访问设置与代理测试',
+    anchors: [['sec-sites', '站点列表'], ['sec-proxy', '代理设置']],
+    render: renderSitesPanel
+  },
+  javdb: {
+    title: 'JavDB 与缓存',
+    sub: '访问保护、登录态、命令行通道与缓存清理',
+    anchors: [['sec-javdb-main', '访问保护'], ['sec-javdb-login', '登录态'], ['sec-javdb-cli', '命令行通道'], ['sec-cache-usage', '缓存占用'], ['sec-cache-settings', '缓存设置']],
+    render: renderJavdbPanel
+  }
+};
+
+let activeSection = '';
+let scrollSpyTimer = null;
+function updateActiveFromScroll() {
+  const headH = document.querySelector('.filters.cat-card')?.offsetHeight || 60;
+  let cur = '';
+  for (const f of FILTER_ITEMS) {
+    const sec = document.getElementById('all-sec-' + f.p);
+    if (sec && sec.getBoundingClientRect().top <= headH + 8) cur = f.p;
+  }
+  if (cur && cur !== activeSection) {
+    activeSection = cur;
+    renderFilter();
+  }
+}
+function markDirty() {
+  if (V.failSim) {
+    renderAllSections();
+    toast('保存失败，已恢复原值', 'err');
+    return;
+  }
+  renderFilter();
+  updateAdvSummaries();
+  afterLiveChange('');
+}
+function rerenderSheet() {
+  renderAllSections();
+  const p = activeSection ? document.getElementById('all-sec-' + activeSection) : null;
+  if (p) {
+    const headH = document.querySelector('.filters.cat-card')?.offsetHeight || 60;
+    window.scrollTo({ top: window.scrollY + p.getBoundingClientRect().top - headH - 4, behavior: 'auto' });
+  }
+}
+function updateFoot() {}
+function filterSiteRows() {
+  if (!panel) return;
+  const q = (panel.siteQuery || '').trim().toLowerCase();
+  $$('#sheetBody [data-site-row]').forEach(r => {
+    const hay = r.dataset.search || '';
+    r.classList.toggle('hidden', !!q && hay.indexOf(q) === -1);
+  });
+}
+function renderAllSections() {
+  const host = $('#sheetBody');
+  host.innerHTML = FILTER_ITEMS.map(f => {
+    const def = PANELS[f.p];
+    return '<div class="all-sec" id="all-sec-' + f.p + '">' +
+      '<div class="all-sec-head"><h3>' + esc(f.name) + '</h3><span class="dot ' + filterDot(f.p) + '"></span></div>' +
+      def.render(V) + '</div>';
+  }).join('');
+  if ($('#sheetBody .p-sec#sec-scrape-settings')) updateTemplatePreview();
+  updateSheetCacheMeter();
+}
+function renderPanelBody() {
+  renderAllSections();
+}
+function scrollToAnchor(anchorId, fieldLabel) {
+  const body = $('#sheetBody');
+  if (!body) return;
+  let target = null;
+  if (fieldLabel) {
+    target = $$('[data-label]', body).find(el => el.dataset.label === fieldLabel) || null;
+  }
+  if (!target && anchorId) target = document.getElementById(anchorId);
+  if (!target) return;
+  target.scrollIntoView({ block: fieldLabel ? 'center' : 'start', behavior: 'smooth' });
+  flashEl(target.closest('.row') || target);
+}
+function openPanel(id, anchorId, fieldLabel) {
+  if (!PANELS[id]) return;
+  const target = anchorId ? document.getElementById(anchorId) : document.getElementById('all-sec-' + id);
+  if (target) {
+    const headH = document.querySelector('.filters.cat-card')?.offsetHeight || 60;
+    window.scrollTo({ top: window.scrollY + target.getBoundingClientRect().top - headH - 4, behavior: 'smooth' });
+    flashEl(target);
+  } else if (fieldLabel) {
+    scrollToAnchor('', fieldLabel);
+  }
+  activeSection = id;
+  renderFilter();
+}
+function openPanelForce(id, anchorId, fieldLabel) {
+  openPanel(id, anchorId, fieldLabel);
+}
+function closeSheetForce() {
+  panel = null;
+}
+function requestCloseSheet() {}
+function savePanel() { markDirty(); rerenderSheet(); toast('已保存'); }
+function discardPanel() {
+  renderAllSections();
+  if (panel && panel.siteQuery) panel.siteQuery = '';
+  filterSiteRows();
+  toast('已恢复为已保存的值');
+}
+function refreshLiveUI() {
+  renderFilter();
+  updateThemeUI();
+}
+</script>
+<script>
+const SEARCH_INDEX = [
+  { t: '名称', g: '下载与挑片 › 下载器管理', p: 'download', a: 'sec-downloaders' },
+  { t: '类型', g: '下载与挑片 › 下载器管理', p: 'download', a: 'sec-downloaders' },
+  { t: 'WebUI 地址', g: '下载与挑片 › 下载器管理', p: 'download', a: 'sec-downloaders', syn: '下载器 地址 host' },
+  { t: '用户名', g: '下载与挑片 › 下载器管理', p: 'download', a: 'sec-downloaders' },
+  { t: '密码', g: '下载与挑片 › 下载器管理', p: 'download', a: 'sec-downloaders', syn: '密钥 cred' },
+  { t: '设为默认', g: '下载与挑片 › 下载器管理', p: 'download', a: 'sec-downloaders' },
+  { t: '启用', g: '下载与挑片 › 下载器管理', p: 'download', a: 'sec-downloaders' },
+  { t: '用哪个下载器', g: '下载与挑片 › 下载到哪', p: 'download', a: 'sec-download-prefs' },
+  { t: '保存位置', g: '下载与挑片 › 下载到哪', p: 'download', a: 'sec-download-prefs', syn: '目录 savePath' },
+  { t: '下载器分类', g: '下载与挑片 › 下载到哪', p: 'download', a: 'sec-download-prefs', syn: 'category' },
+  { t: '下载标签', g: '下载与挑片 › 下载到哪', p: 'download', a: 'sec-download-prefs', syn: 'tags' },
+  { t: '限定站点', g: '下载与挑片 › 去哪找片', p: 'download', a: 'sec-download-sites', syn: 'sites' },
+  { t: '优先站点', g: '下载与挑片 › 去哪找片', p: 'download', a: 'sec-download-sites', syn: 'prefSites' },
+  { t: 'BT 补充搜索', g: '下载与挑片 › BT 搜索', p: 'download', a: 'sec-bt', syn: 'btMode 磁力' },
+  { t: '优先用 PT 种子', g: '下载与挑片 › BT 搜索', p: 'download', a: 'sec-bt', syn: 'preferPtOverBt' },
+  { t: '下载时机', g: '下载与挑片 › 下载时机', p: 'download', a: 'sec-download-when', syn: 'trigger 自动下载' },
+  { t: '每天最多下载', g: '下载与挑片 › 下载时机', p: 'download', a: 'sec-download-when', syn: 'maxPerDay 上限' },
+  { t: '两次检查间隔', g: '下载与挑片 › 下载时机', p: 'download', a: 'sec-download-when', syn: 'minIntervalMin' },
+  { t: '挑片优先级', g: '下载与挑片 › 挑片优先级', p: 'download', a: 'sec-rule-rules', syn: '规则 priority' },
+  { t: '启用刮削', g: '刮削与命名 › 刮削设置', p: 'scrape', a: 'sec-scrape-settings', syn: 'enabled' },
+  { t: '归档到媒体库', g: '刮削与命名 › 刮削设置', p: 'scrape', a: 'sec-scrape-settings', syn: 'archive' },
+  { t: '归档方式', g: '刮削与命名 › 刮削设置', p: 'scrape', a: 'sec-scrape-settings', syn: '硬链接 复制 移动 archive_mode' },
+  { t: '图片不全就先不归档', g: '刮削与命名 › 刮削设置', p: 'scrape', a: 'sec-scrape-settings', syn: 'keep_on_fail' },
+  { t: '检查间隔', g: '刮削与命名 › 任务范围', p: 'scrape', a: 'sec-scrape-scope', syn: 'interval 秒' },
+  { t: '下载目录', g: '刮削与命名 › 任务范围', p: 'scrape', a: 'sec-scrape-scope', syn: 'download_dir' },
+  { t: '片库目录', g: '刮削与命名 › 任务范围', p: 'scrape', a: 'sec-scrape-scope', syn: 'archive_dir 媒体库' },
+  { t: '海报镜像目录', g: '刮削与命名 › 任务范围', p: 'scrape', a: 'sec-scrape-scope', syn: 'sidecar_dir' },
+  { t: '演员头像外链前缀', g: '刮削与命名 › 任务范围', p: 'scrape', a: 'sec-scrape-scope', syn: 'actor_thumb_base' },
+  { t: '命名模板', g: '刮削与命名 › 命名方案', p: 'scrape', a: 'sec-scrape-naming', syn: 'naming_template 文件夹命名' },
+  { t: '用中文片名', g: '刮削与命名 › 命名方案', p: 'scrape', a: 'sec-scrape-naming', syn: 'folder_title_zh' },
+  { t: '多名演员时', g: '刮削与命名 › 命名方案', p: 'scrape', a: 'sec-scrape-naming', syn: 'folder_actor_mode 演员' },
+  { t: '翻译标题和简介', g: '刮削与命名 › 翻译联动', p: 'scrape', a: 'sec-scrape-translate', syn: 'translate' },
+  { t: '刮削来源', g: '刮削与命名 › 资料来源', p: 'scrape', a: 'sec-scrape-sources', syn: 'sources 来源' },
+  { t: '专用代理', g: '刮削与命名 › 资料来源', p: 'scrape', a: 'sec-scrape-sources', syn: 'proxy 梯子' },
+  { t: '过盾也走代理', g: '刮削与命名 › 资料来源', p: 'scrape', a: 'sec-scrape-sources', syn: 'fs_use_proxy' },
+  { t: 'JavDB 过盾服务', g: '刮削与命名 › 资料来源', p: 'scrape', a: 'sec-scrape-sources', syn: 'javdb_fs_url' },
+  { t: 'FC2 过盾服务', g: '刮削与命名 › 资料来源', p: 'scrape', a: 'sec-scrape-sources', syn: 'fc2_fs_url' },
+  { t: '启用 MissAV 备用源', g: '刮削与命名 › 资料来源', p: 'scrape', a: 'sec-scrape-sources', syn: 'missav_enabled' },
+  { t: 'MissAV 自定义域名', g: '刮削与命名 › 资料来源', p: 'scrape', a: 'sec-scrape-sources', syn: 'missav_base' },
+  { t: '启用翻译', g: '翻译来源与密钥 › 标题翻译', p: 'translate', a: 'sec-translate-main', syn: 'enabled' },
+  { t: '翻译来源', g: '翻译来源与密钥 › 标题翻译', p: 'translate', a: 'sec-translate-main', syn: 'provider 来源' },
+  { t: 'MyMemory 邮箱', g: '翻译来源与密钥 › 翻译来源', p: 'translate', a: 'sec-translate-sources', syn: 'mymemory_emails 额度' },
+  { t: '百度 APP ID', g: '翻译来源与密钥 › 翻译来源', p: 'translate', a: 'sec-translate-sources', syn: 'baidu_appid' },
+  { t: '百度密钥', g: '翻译来源与密钥 › 翻译来源', p: 'translate', a: 'sec-translate-sources', syn: 'baidu_secret 密钥 key' },
+  { t: '自定义接口地址', g: '翻译来源与密钥 › 翻译来源', p: 'translate', a: 'sec-translate-sources', syn: 'base_url 大模型' },
+  { t: '模型', g: '翻译来源与密钥 › 翻译来源', p: 'translate', a: 'sec-translate-sources', syn: 'model' },
+  { t: '接口 API Key', g: '翻译来源与密钥 › 翻译来源', p: 'translate', a: 'sec-translate-sources', syn: 'api_key 密钥 key' },
+  { t: '超时', g: '翻译来源与密钥 › 接口', p: 'translate', a: 'sec-translate-interface', syn: 'timeout 秒' },
+  { t: '启用入库标记', g: '媒体库与数据源 › 媒体库关联', p: 'library', a: 'sec-library-main', syn: 'enabled' },
+  { t: '媒体库来源', g: '媒体库与数据源 › 媒体库关联', p: 'library', a: 'sec-library-main', syn: 'providers Emby 飞牛影视' },
+  { t: '刷新间隔', g: '媒体库与数据源 › 媒体库关联', p: 'library', a: 'sec-library-main', syn: 'refresh_minutes' },
+  { t: 'Emby 主图兜底', g: '媒体库与数据源 › 媒体库关联', p: 'library', a: 'sec-library-main', syn: 'use_emby_poster 封面' },
+  { t: 'Emby 地址', g: '媒体库与数据源 › Emby', p: 'library', a: 'sec-library-emby', syn: 'emby_url' },
+  { t: 'Emby API Key', g: '媒体库与数据源 › Emby', p: 'library', a: 'sec-library-emby', syn: 'emby_api_key 密钥' },
+  { t: 'Emby UserId', g: '媒体库与数据源 › Emby', p: 'library', a: 'sec-library-emby', syn: 'emby_user_id' },
+  { t: '媒体目录', g: '媒体库与数据源 › 媒体目录', p: 'library', a: 'sec-library-folders', syn: '扫描目录 folders 目录' },
+  { t: '站点名称', g: '媒体库与数据源 › PT 站点', p: 'sites', a: 'sec-sites', syn: 'name' },
+  { t: '域名', g: '媒体库与数据源 › PT 站点', p: 'sites', a: 'sec-sites', syn: 'domain' },
+  { t: '访问地址', g: '媒体库与数据源 › PT 站点', p: 'sites', a: 'sec-sites', syn: 'url' },
+  { t: 'API Key', g: '媒体库与数据源 › PT 站点', p: 'sites', a: 'sec-sites', syn: 'apikey 密钥' },
+  { t: 'Cookie', g: '媒体库与数据源 › PT 站点', p: 'sites', a: 'sec-sites', syn: 'cookie 凭证' },
+  { t: 'Token', g: '媒体库与数据源 › PT 站点', p: 'sites', a: 'sec-sites', syn: 'token 密钥' },
+  { t: '浏览器标识 UA', g: '媒体库与数据源 › PT 站点', p: 'sites', a: 'sec-sites', syn: 'ua 浏览器' },
+  { t: '启用这个站', g: '媒体库与数据源 › PT 站点', p: 'sites', a: 'sec-sites', syn: 'active 停用' },
+  { t: '这个站走代理', g: '媒体库与数据源 › PT 站点', p: 'sites', a: 'sec-sites', syn: 'proxy 梯子' },
+  { t: '站点代理地址', g: '媒体库与数据源 › PT 站点', p: 'sites', a: 'sec-sites', syn: 'proxy_url' },
+  { t: '超时', g: '媒体库与数据源 › PT 站点', p: 'sites', a: 'sec-sites', syn: 'timeout 秒' },
+  { t: '备注', g: '媒体库与数据源 › PT 站点', p: 'sites', a: 'sec-sites', syn: 'note' },
+  { t: '代理地址', g: '媒体库与数据源 › 代理设置', p: 'sites', a: 'sec-proxy', syn: 'proxy url 梯子' },
+  { t: '不走代理的地址', g: '媒体库与数据源 › 代理设置', p: 'sites', a: 'sec-proxy', syn: 'no_proxy 白名单' },
+  { t: '访问模式', g: '系统与维护 › 访问保护', p: 'javdb', a: 'sec-javdb-main', syn: 'risk_mode 保守 均衡 宽松' },
+  { t: '走代理访问', g: '系统与维护 › 访问保护', p: 'javdb', a: 'sec-javdb-main', syn: 'proxy 梯子' },
+  { t: '缓存文件夹', g: '系统与维护 › 缓存设置', p: 'javdb', a: 'sec-cache-settings', syn: 'cache_root 目录' },
+  { t: '最多占多少空间', g: '系统与维护 › 缓存设置', p: 'javdb', a: 'sec-cache-settings', syn: 'max_gb 上限' },
+  { t: '外观主题', g: '常用设置 › 外观主题', p: null, k: 'theme', syn: 'theme 深色 浅色 主题' }
+];
+
+function askConfirm(opts) {
+  pendingConfirm = opts.onOk || null;
+  $('#confirmTitle').textContent = opts.title || '确认操作';
+  $('#confirmBody').textContent = opts.body || '';
+  const ok = $('#confirmOk');
+  ok.textContent = opts.okText || '确认';
+  ok.className = 'btn ' + (opts.danger === false ? 'primary' : 'danger');
+  $('#confirmOverlay').classList.remove('hidden');
+  $('#confirmCancel').focus();
+}
+function closeConfirm() {
+  $('#confirmOverlay').classList.add('hidden');
+  pendingConfirm = null;
+}
+
+function rerenderSheet() {
+  if (!panel) return;
+  const st = $('#sheetBody').scrollTop;
+  renderPanelBody();
+  $('#sheetBody').scrollTop = st;
+  updateFoot();
+}
+function showResultById(id, msg, kind) {
+  if (!id) return;
+  showResult(document.getElementById(id), msg, kind || 'ok');
+}
+function handleAct(btn) {
+  const act = btn.dataset.act;
+  if (!act) return;
+  const d = V;
+  const resId = btn.dataset.res || '';
+  const finish = (msg, kind) => {
+    const k = kind || 'ok';
+    markDirty();
+    rerenderSheet();
+    if (resId) showResultById(resId, msg, k);
+    else if (msg) toast(msg, k === 'err' ? 'err' : 'ok');
+  };
+  if (act === 'add-dl') {
+    const id = d.downloaders.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+    d.downloaders.push({ id: id, name: '新下载器', type: 'qbittorrent', host: '', username: '', cred: '', hasPassword: false, is_default: false, enabled: true });
+    markDirty(); rerenderSheet();
+    const ed = $('#dl-editor'); if (ed) ed.scrollIntoView({ block: 'center' });
+    return;
+  }
+  if (act === 'edit-dl') {
+    const id = Number(btn.dataset.id);
+    openPanel('downloader', 'sec-downloaders', '名称');
+    return;
+  }
+  if (act === 'delete-dl') {
+    const id = Number(btn.dataset.id);
+    askConfirm({
+      title: '删除下载器', body: '删除后这个下载器不再可用，改动立即生效。', okText: '删除', danger: true,
+      onOk: function () {
+        d.downloaders = d.downloaders.filter(x => x.id !== id);
+        markDirty(); rerenderSheet();
+      }
+    });
+    return;
+  }
+  if (act === 'test-dl') {
+    const dl = d.downloaders.find(x => x.id === Number(btn.dataset.id));
+    if (!dl || !dl.host) { showResultById(resId, '请先填写 WebUI 地址再测试。', 'err'); return; }
+    showResultById(resId, '连接成功：' + dl.name + ' 可用，耗时 128ms', 'ok');
+    return;
+  }
+  if (act === 'apply-preset') {
+    const pk = btn.dataset.preset;
+    d.preset = pk;
+    d.d_rules = rulesFor(pk);
+    markDirty(); rerenderSheet();
+    toast('已套用预设，保存后生效');
+    return;
+  }
+  if (act === 'add-rule') {
+    const id = d.d_rules.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+    d.d_rules.push({ id: id, label: '新规则', text: '' });
+    markDirty(); rerenderSheet();
+    return;
+  }
+  if (act === 'remove-rule') {
+    if (d.d_rules.length <= 1) { toast('至少保留一条规则', 'err'); return; }
+    const id = Number(btn.dataset.id);
+    d.d_rules = d.d_rules.filter(x => x.id !== id);
+    markDirty(); rerenderSheet();
+    return;
+  }
+  if (act === 'tpl-chip') {
+    const chip = btn.dataset.chip || '';
+    d.s_naming_template = (d.s_naming_template || '').trim();
+    d.s_naming_template = d.s_naming_template ? d.s_naming_template + ' ' + chip : chip;
+    const inp = $('#sheetBody [data-key="s_naming_template"]');
+    if (inp) inp.value = d.s_naming_template;
+    markDirty(); updateTemplatePreview();
+    return;
+  }
+  if (act === 'add-email') {
+    const v = (d._new_email || '').trim();
+    if (!v || v.indexOf('@') === -1) { toast('请先填写有效的邮箱地址', 'err'); return; }
+    if (d.t_mymemory_emails.length >= 20) { toast('最多填写 20 个邮箱', 'err'); return; }
+    if (d.t_mymemory_emails.indexOf(v) !== -1) { toast('这个邮箱已经添加过', 'err'); return; }
+    d.t_mymemory_emails.push(v);
+    d._new_email = '';
+    markDirty(); rerenderSheet();
+    return;
+  }
+  if (act === 'remove-email') {
+    d.t_mymemory_emails.splice(Number(btn.dataset.idx), 1);
+    markDirty(); rerenderSheet();
+    return;
+  }
+  if (act === 'clear-secret') {
+    const key = btn.dataset.key;
+    d[key] = '';
+    d['_clear_' + key] = true;
+    const inp = $('#sheetBody [data-key="' + key + '"]');
+    if (inp) inp.value = '';
+    markDirty();
+    toast('已标记清除，保存后生效');
+    return;
+  }
+  if (act === 'add-folder') {
+    const v = (d._new_folder || '').trim();
+    if (!v) { toast('请先填写目录路径', 'err'); return; }
+    if (d.l_folders.indexOf(v) !== -1) { toast('这个目录已经添加过', 'err'); return; }
+    d.l_folders.push(v);
+    d._new_folder = '';
+    markDirty(); rerenderSheet();
+    return;
+  }
+  if (act === 'remove-folder') {
+    d.l_folders.splice(Number(btn.dataset.idx), 1);
+    markDirty(); rerenderSheet();
+    return;
+  }
+  if (act === 'library-link' || act === 'library-unlink') {
+    d.library_linked = act === 'library-link';
+    finish(d.library_linked ? '已关联媒体库，保存后生效' : '已取消关联媒体库，保存后生效');
+    return;
+  }
+  if (act === 'test-library') {
+    if (!d.l_emby_url) { showResultById(resId, '请先填写 Emby 地址。', 'err'); return; }
+    showResultById(resId, '连接成功：发现 2 个媒体库可用，耗时 156ms', 'ok');
+    return;
+  }
+  if (act === 's-check') {
+    showResultById(resId, '已加入检查队列，预计 10 秒内开始', 'ok');
+    return;
+  }
+  if (act === 'test-scrape') {
+    const code = String(d._test_code || '').trim();
+    if (!code) { showResultById(resId, '请先填写一个番号。', 'err'); return; }
+    showResultById(resId, '番号 ' + code + ' 找到 3 个候选来源，标题匹配成功，耗时 860ms', 'ok');
+    return;
+  }
+  if (act === 'recent-forget') {
+    const code = btn.dataset.code;
+    askConfirm({
+      title: '重来一次', body: '会忘记这条处理记录，下次检查时重新刮削。', okText: '重来一次', danger: false,
+      onOk: function () {
+        V.s_recent = V.s_recent.filter(x => x.code !== code);
+        markDirty(); rerenderSheet();
+        toast('已忘记这条记录');
+      }
+    });
+    return;
+  }
+  if (act === 'test-translate') {
+    showResultById(resId, '翻译接口可用，返回 6 个字，耗时 210ms', 'ok');
+    return;
+  }
+  if (act === 'add-site') {
+    const id = d.sites.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+    d.sites.push(siteSeed(id, '新站点', 'new-site', true, ''));
+    markDirty(); rerenderSheet();
+    const ed = $('#site-editor'); if (ed) ed.scrollIntoView({ block: 'center' });
+    return;
+  }
+  if (act === 'edit-site') {
+    rerenderSheet();
+    const ed = $('#site-editor'); if (ed) ed.scrollIntoView({ block: 'center' });
+    return;
+  }
+  if (act === 'delete-site') {
+    const id = Number(btn.dataset.id);
+    askConfirm({
+      title: '删除站点', body: '删除后这个站点不再参与搜索和下载，改动立即生效。', okText: '删除', danger: true,
+      onOk: function () {
+        d.sites = d.sites.filter(x => x.id !== id);
+        markDirty(); rerenderSheet();
+        toast('已删除站点');
+      }
+    });
+    return;
+  }
+  if (act === 'site-toggle') {
+    const s = d.sites.find(x => x.id === Number(btn.dataset.id));
+    if (!s) return;
+    s.active = !s.active;
+    markDirty(); rerenderSheet();
+    return;
+  }
+  if (act === 'test-site') {
+    const s = d.sites.find(x => x.id === Number(btn.dataset.id));
+    if (!s || !s.domain) { showResultById(resId, '请先填写站点域名再测试。', 'err'); return; }
+    showResultById(resId, '站点 ' + s.name + ' 连接成功，耗时 142ms', 'ok');
+    return;
+  }
+  if (act === 'test-proxy') {
+    if (!d.p_url) { showResultById(resId, '请先填写代理地址。', 'err'); return; }
+    showResultById(resId, '代理可用，出口 203.0.113.8，耗时 96ms', 'ok');
+    return;
+  }
+  if (act === 'j-web-login') {
+    if (!d._j_web_account || !d._j_web_cred) { showResultById(resId, '请先填写网页登录账号和密码。', 'err'); return; }
+    d.j_logged_in = true;
+    d.j_account = d._j_web_account;
+    d._j_web_cred = '';
+    finish('网页登录成功，当前账号 ' + d.j_account);
+    return;
+  }
+  if (act === 'j-captcha') {
+    d.j_logged_in = true;
+    d.j_account = d._j_web_account || 'demo_account';
+    d._j_web_cred = '';
+    finish('验证码登录成功，当前账号 ' + d.j_account);
+    return;
+  }
+  if (act === 'j-clear-ban') {
+    showResultById(resId, '已清除本机记录的封禁提示', 'ok');
+    return;
+  }
+  if (act === 'j-logout') {
+    d.j_logged_in = false;
+    finish('已退出登录');
+    return;
+  }
+  if (act === 'j-cli-check') {
+    const msg = d.j_cli_version !== d.j_cli_latest ? '发现新版本 v' + d.j_cli_latest : '命令行通道已是最新版本';
+    showResultById(resId, msg, 'ok');
+    return;
+  }
+  if (act === 'j-cli-update') {
+    askConfirm({
+      title: '更新命令行通道', body: '将更新到 v' + d.j_cli_latest + '，更新期间命令行通道会短暂停用。', okText: '开始更新', danger: false,
+      onOk: function () {
+        d.j_cli_version = d.j_cli_latest;
+        markDirty(); rerenderSheet(); showResultById(resId, '命令行通道已更新到 v' + d.j_cli_version, 'ok');
+      }
+    });
+    return;
+  }
+  if (act === 'cache-clean') {
+    const used = Number(d.c_used_mb) || 0;
+    const freed = Math.min(120, used);
+    d.c_used_mb = used - freed;
+    finish('已腾出 ' + freed + ' MB 缓存空间');
+    return;
+  }
+  if (act === 'cache-purge') {
+    askConfirm({
+      title: '全部清空缓存', body: '清空后需要重新生成封面和详情缓存，首次打开会变慢。', okText: '全部清空', danger: true,
+      onOk: function () {
+        d.c_used_mb = 0;
+        markDirty(); rerenderSheet(); showResultById(resId, '缓存已全部清空', 'ok');
+      }
+    });
+    return;
+  }
+  if (act === 'check-update') {
+    showResultById(resId, V.u_available ? '检查完成：发现新版本 v' + V.u_remote : '当前已是最新版本', 'ok');
+    return;
+  }
+  if (act === 'apply-update') {
+    askConfirm({
+      title: '立即更新', body: '将下载并应用 v' + V.u_remote + '，更新期间应用会重启，设置页会短暂断开。', okText: '立即更新', danger: false,
+      onOk: function () {
+        V.u_version = V.u_remote;
+        V.u_available = false;
+        refreshLiveUI();
+        showResultById(resId, '更新已应用，正在重启应用…', 'ok');
+        toast('更新已应用，正在重启应用');
+      }
+    });
+    return;
+  }
+  if (act === 'restart-update') {
+    showResultById(resId, '已请求重启，页面将在几秒后恢复', 'ok');
+    return;
+  }
+}
+
+function onControlClick(e) {
+  const btn = e.target.closest('button');
+  if (!btn || !e.currentTarget.contains(btn)) return;
+  if (btn.classList.contains('switch')) { handleSwitch(btn); return; }
+  if (btn.classList.contains('seg-btn')) { handleSeg(btn); return; }
+  if (btn.dataset.act) { handleAct(btn); return; }
+}
+function handleSheetInput(e) {
+  const el = e.target;
+  if (!el || !panel) return;
+  if (el.id === 'siteSearch') {
+    panel.siteQuery = el.value;
+    filterSiteRows();
+    return;
+  }
+  const key = el.dataset.key;
+  if (key && key.charAt(0) === '_') {
+    V[key] = el.value;
+    return;
+  }
+  if (el.dataset.key === 's_naming_template') {
+    V.s_naming_template = el.value;
+    updateTemplatePreview();
+  }
+}
+
+let paletteResults = [];
+let paletteActive = 0;
+function openPalette() {
+  $('#paletteOverlay').classList.remove('hidden');
+  const inp = $('#paletteInput');
+  inp.value = '';
+  applyPaletteFilter('');
+  setTimeout(() => inp.focus(), 0);
+}
+function closePalette() {
+  $('#paletteOverlay').classList.add('hidden');
+}
+function applyPaletteFilter(q) {
+  const query = String(q || '').trim().toLowerCase();
+  paletteResults = query ? SEARCH_INDEX.filter(it => (it.t + ' ' + it.g + ' ' + (it.syn || '')).toLowerCase().indexOf(query) !== -1) : SEARCH_INDEX.slice();
+  paletteActive = 0;
+  renderPaletteResults();
+}
+function renderPaletteResults() {
+  const box = $('#paletteResults');
+  if (!paletteResults.length) {
+    box.innerHTML = '<p class="palette-empty">没有找到匹配的配置项，换个关键词试试。</p>';
+    return;
+  }
+  box.innerHTML = paletteResults.map((it, idx) =>
+    '<button type="button" class="palette-item' + (idx === paletteActive ? ' active' : '') + '" data-idx="' + idx + '">' +
+    '<span class="palette-item-title">' + esc(it.t) + '</span><span class="palette-item-group">' + esc(it.g) + '</span></button>'
+  ).join('');
+  const active = $('.palette-item.active', box);
+  if (active) active.scrollIntoView({ block: 'nearest' });
+}
+function choosePalette(idx) {
+  const it = paletteResults[idx];
+  if (!it) return;
+  closePalette();
+  if (!it.p) {
+    const el = document.getElementById('common-theme');
+    if (el) { el.scrollIntoView({ block: 'center' }); flashEl(el); }
+    return;
+  }
+  openPanel(it.p, it.a, it.t);
+}
+
+function init() {
+  updateThemeUI();
+  $('#failSimSw').setAttribute('aria-checked', 'false');
+  panel = { id: 'downloader', siteQuery: '' };
+  activeSection = 'appearance';
+  renderAllSections();
+  renderFilter();
+  updateFilterArrows();
+  $('#sheetBody').addEventListener('scroll', function () {
+    clearTimeout(scrollSpyTimer);
+    scrollSpyTimer = setTimeout(updateActiveFromScroll, 80);
+  }, { passive: true });
+  window.addEventListener('scroll', function () {
+    clearTimeout(scrollSpyTimer);
+    scrollSpyTimer = setTimeout(updateActiveFromScroll, 80);
+  }, { passive: true });
+
+  $('#filterPrev').addEventListener('click', function () { $('#filterRow').scrollBy({ left: -220, behavior: 'smooth' }); });
+  $('#filterNext').addEventListener('click', function () { $('#filterRow').scrollBy({ left: 220, behavior: 'smooth' }); });
+  $('#filterRow').addEventListener('scroll', updateFilterArrows);
+  $('#filterRow').addEventListener('keydown', function (e) {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const chips = $$('.filter-chip', $('#filterRow'));
+    const i = chips.indexOf(document.activeElement);
+    const next = chips[(i + (e.key === 'ArrowRight' ? 1 : -1) + chips.length) % chips.length];
+    if (next) { next.click(); next.focus(); }
+  });
+  window.addEventListener('resize', updateFilterArrows);
+  $('#themeBtn').addEventListener('click', function () { setTheme(V.theme === 'dark' ? 'light' : 'dark'); });
+  $('#decisionsBtn').addEventListener('click', function () {
+    const el = $('#decisions');
+    const show = el.classList.contains('hidden');
+    el.classList.toggle('hidden', !show);
+    this.setAttribute('aria-expanded', show ? 'true' : 'false');
+    if (show) el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  });
+  $('#failSimSw').addEventListener('click', function () {
+    V.failSim = !V.failSim;
+    paintSwitch(this, V.failSim);
+    toast(V.failSim ? '已开启保存失败演示，改动会回弹' : '已关闭保存失败演示');
+  });
+
+  document.addEventListener('click', function (e) {
+    const op = e.target.closest('[data-open-panel]');
+    if (op) {
+      openPanel(op.dataset.openPanel, op.dataset.anchor || '', op.dataset.field || '');
+      return;
+    }
+    const oa = e.target.closest('[data-open-adv]');
+    if (oa) {
+      const det = document.getElementById(oa.dataset.openAdv);
+      if (det) {
+        det.open = true;
+        det.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        flashEl(det);
+      }
+    }
+  });
+
+  $('#sheetBody').addEventListener('click', onControlClick);
+  $('#sheetBody').addEventListener('change', function (e) {
+    if (e.target.matches('input, select')) handleChange(e.target);
+  });
+  $('#sheetBody').addEventListener('input', handleSheetInput);
+
+  $('#paletteClose').addEventListener('click', closePalette);
+  $('#paletteOverlay').addEventListener('click', function (e) {
+    if (e.target === this) closePalette();
+  });
+  $('#paletteInput').addEventListener('input', function () { applyPaletteFilter(this.value); });
+  $('#paletteInput').addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (!paletteResults.length) return;
+      paletteActive = (paletteActive + 1) % paletteResults.length;
+      renderPaletteResults();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!paletteResults.length) return;
+      paletteActive = (paletteActive - 1 + paletteResults.length) % paletteResults.length;
+      renderPaletteResults();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      choosePalette(paletteActive);
+    }
+  });
+  $('#paletteResults').addEventListener('click', function (e) {
+    const item = e.target.closest('.palette-item');
+    if (!item) return;
+    choosePalette(Number(item.dataset.idx));
+  });
+
+  $('#confirmCancel').addEventListener('click', closeConfirm);
+  $('#confirmOverlay').addEventListener('click', function (e) {
+    if (e.target === this) closeConfirm();
+  });
+  $('#confirmOk').addEventListener('click', function () {
+    const fn = pendingConfirm;
+    $('#confirmOverlay').classList.add('hidden');
+    pendingConfirm = null;
+    if (fn) fn();
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !$('#confirmOverlay').classList.contains('hidden')) closeConfirm();
+  });
+}
+
+init();
+</script>
+</body>
+</html>

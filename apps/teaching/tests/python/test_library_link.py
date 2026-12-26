@@ -22,7 +22,7 @@ from backend.core import secretbox
 from backend.services import library_link
 
 PREFIX = "/app/teaching"
-AUTH = {"x-trim-userid": "1000"}
+AUTH = {}  # 身份由 TestClient 默认 Bearer 提供；显式 headers 不再删除该默认。
 
 
 def _write(path: str, data: bytes = b"x") -> None:
@@ -100,6 +100,9 @@ class LibraryLinkTests(TempDirMixin):
         self.data = os.path.join(self.tmp, "data")
         self.app = main.create_app(self.data, self.ui)
         self.client = TestClient(self.app)
+        with open(os.path.join(self.data, "auth_token"), encoding="utf-8") as fh:
+            token = fh.read().strip()
+        self.client.headers.update({"Authorization": f"Bearer {token}"})
         secretbox._key_cache = None
         _EmbyHandler.records = []
         self._server = None

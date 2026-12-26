@@ -31,7 +31,7 @@ const props = defineProps({
   modelValue: { type: Boolean, default: false },
   title: { type: String, default: '确认' },
   message: { type: String, default: '' },
-  /** 次要说明，灰色小字 */
+  /** 补充说明（正常字号） */
   detail: { type: String, default: '' },
   confirmText: { type: String, default: '确定' },
   cancelText: { type: String, default: '取消' },
@@ -348,7 +348,7 @@ onUnmounted(() => {
 
 .cd-msg {
   margin: 8px 0 0;
-  font-size: var(--fs-footnote);
+  font-size: var(--fs-subhead);
   color: var(--tx-2);
   line-height: 1.5;
   word-break: break-word;
@@ -356,8 +356,8 @@ onUnmounted(() => {
 
 .cd-detail {
   margin: 6px 0 0;
-  font-size: var(--fs-caption1);
-  color: var(--tx-4);
+  font-size: var(--fs-subhead);
+  color: var(--tx-3);
   line-height: 1.45;
 }
 
@@ -414,8 +414,8 @@ onUnmounted(() => {
   opacity: 0.85;
 }
 .cd-ok.is-danger {
-  background: var(--err);
-  color: var(--paper);
+  background: var(--err-text);
+  color: var(--bg-0);
 }
 
 .cd-ok .spinner {

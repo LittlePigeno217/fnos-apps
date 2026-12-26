@@ -223,19 +223,20 @@ function pick(t) {
   gap: 8px;
 }
 
-/* 普通题材：紧凑胶囊，细边浅底，不抢眼 */
+/* 普通题材：统一走全局 .chip 规格（32px 高 / --r-m 圆角 / --fs-caption1），保留题材云的底色差异 */
 .tchip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 32px;
-  padding: 0 12px;
-  border-radius: var(--r-s);
+  position: relative;
+  height: var(--touch-secondary);
+  min-height: 0;
+  padding: 0 11px;
+  border-radius: var(--r-m);
   border: 1px solid var(--bd);
-  background: var(--bg-2);
-  color: var(--tx-1);
-  font-size: var(--fs-footnote);
+  background: var(--bg-1);
+  color: var(--tx-3);
+  font-size: var(--fs-caption1);
+  font-weight: 500;
   line-height: 1.2;
+  white-space: nowrap;
   cursor: pointer;
   transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
     border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
@@ -244,14 +245,11 @@ function pick(t) {
   transform: scale(0.96);
 }
 
-/* 热门题材：实心主色浅底 + 主色字，比普通略大，一眼看到 */
+/* 热门题材：淡金底 + 主色字，比普通更醒目（尺寸与普通 chip 一致） */
 .tchip.hot {
-  min-height: 36px;
-  padding: 0 14px;
   border-color: transparent;
   background: var(--ac-dim);
   color: var(--ac);
-  font-size: var(--fs-subhead);
   font-weight: 600;
 }
 
@@ -268,15 +266,17 @@ function pick(t) {
   .tchip:active { transform: none; }
 }
 
+/* 触屏下视觉保持 32px，命中区用 ::after 扩到 44px */
 @media (pointer: coarse) {
-  .tchip {
-    min-height: 38px;
-    padding: 0 14px;
-    font-size: var(--fs-subhead);
-  }
-  .tchip.hot {
-    min-height: 42px;
-    padding: 0 16px;
+  .tchip::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 100%;
+    min-width: var(--touch-min);
+    height: var(--touch-min);
+    transform: translate(-50%, -50%);
   }
 }
 

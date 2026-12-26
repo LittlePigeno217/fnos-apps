@@ -14,6 +14,8 @@ const props = defineProps({
   showReload: { type: Boolean, default: true },
   moreActive: { type: Boolean, default: false },
   moreOpen: { type: Boolean, default: false },
+  /** 更多筛选已选条件数：>0 时悬浮球显示数字角标 */
+  moreCount: { type: Number, default: 0 },
   reloading: { type: Boolean, default: false },
   reloadDisabled: { type: Boolean, default: false },
   reloadLabel: { type: String, default: '刷新列表' },
@@ -21,10 +23,72 @@ const props = defineProps({
   /** 让最后一行分类铺满整行（如广场的类型行，tab 多需占满宽度） */
   typeRowFull: { type: Boolean, default: false },
 })
-import { ref } from 'vue'
+import { ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
 const emit = defineEmits(['toggle-more', 'reload'])
 /** 折叠（吸顶单行）态下的「展开」悬浮面板：挂在分类栏内、绝对定位贴栏底（top:100%），随栏伸缩自动贴合 */
 const expandOpen = ref(false)
+const morePanel = ref(null)
+const expandPanel = ref(null)
+const moreFab = ref(null)
+let restoreMoreFocus = false
+
+/** 抽屉内部关闭（完成/遮罩/Esc）：emit 后把焦点还给悬浮球；父页主动关闭不抢焦点 */
+function closeMore() {
+  restoreMoreFocus = true
+  if (typeof emit === 'function') emit('toggle-more')
+}
+
+/** FE-24：弹层打开聚焦到面板，Esc 关闭，Tab 在面板内循环 */
+function focusableIn(el) {
+  if (!el || typeof el.querySelectorAll !== 'function') return []
+  return [...el.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+    .filter((n) => !n.disabled && n.getAttribute('aria-hidden') !== 'true')
+}
+function focusFirstIn(el) {
+  const list = focusableIn(el)
+  ;(list[0] || el)?.focus?.()
+}
+function onKeydown(e) {
+  if (e.key === 'Escape') {
+    if (props.moreOpen && typeof emit === 'function') closeMore()
+    else if (expandOpen.value) expandOpen.value = false
+    return
+  }
+  if (e.key !== 'Tab') return
+  const el = props.moreOpen ? morePanel.value : expandOpen.value ? expandPanel.value : null
+  if (!el) return
+  const list = focusableIn(el)
+  if (!list.length) return
+  const first = list[0]
+  const last = list[list.length - 1]
+  const active = typeof document !== 'undefined' ? document.activeElement : null
+  if (e.shiftKey && (active === first || !el.contains(active))) {
+    e.preventDefault()
+    last.focus()
+  } else if (!e.shiftKey && (active === last || !el.contains(active))) {
+    e.preventDefault()
+    first.focus()
+  }
+}
+watch(() => props.moreOpen, (open, was) => {
+  if (open) {
+    restoreMoreFocus = false
+    nextTick(() => focusFirstIn(morePanel.value))
+  } else if (was) {
+    const restore = restoreMoreFocus
+    restoreMoreFocus = false
+    if (restore) nextTick(() => moreFab.value?.focus?.())
+  }
+})
+watch(expandOpen, (open) => {
+  if (open) nextTick(() => focusFirstIn(expandPanel.value))
+})
+onMounted(() => {
+  if (typeof document !== 'undefined') document.addEventListener('keydown', onKeydown)
+})
+onUnmounted(() => {
+  if (typeof document !== 'undefined') document.removeEventListener('keydown', onKeydown)
+})
 </script>
 
 <template>
@@ -50,11 +114,12 @@ const expandOpen = ref(false)
       <div v-if="expandOpen" class="bar-expand-mask" @click.self="expandOpen = false" />
       <button
         v-if="showMore"
+        ref="moreFab"
         class="more-fab"
         :class="{ active: moreActive, open: moreOpen }"
         type="button"
         :aria-expanded="moreOpen"
-        aria-label="更多筛选"
+        :aria-label="moreCount > 0 ? `更多筛选，已选 ${moreCount} 项` : '更多筛选'"
         @click="emit('toggle-more')"
       >
         <svg v-if="!moreOpen" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -63,12 +128,13 @@ const expandOpen = ref(false)
         <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
           <path d="M6 6l12 12M18 6L6 18" stroke-linecap="round" />
         </svg>
+        <span v-if="moreCount > 0" class="more-fab-badge" aria-hidden="true">{{ moreCount }}</span>
       </button>
-      <div v-if="showMore && moreOpen" class="more-fab-mask" @click.self="emit('toggle-more')">
-        <div class="more-fab-panel" role="dialog" aria-label="更多筛选">
+      <div v-if="showMore && moreOpen" class="more-fab-mask" @click.self="closeMore()">
+        <div ref="morePanel" class="more-fab-panel" role="dialog" aria-modal="true" aria-label="更多筛选" tabindex="-1">
           <div class="more-fab-head">
             <span class="more-fab-title">更多筛选</span>
-            <button class="more-fab-done" type="button" @click="emit('toggle-more')">完成</button>
+            <button class="more-fab-done" type="button" @click="closeMore()">完成</button>
           </div>
           <slot name="more" />
         </div>
@@ -90,7 +156,7 @@ const expandOpen = ref(false)
         <path d="M20 4v7h-7" stroke-linecap="round" stroke-linejoin="round" />
       </svg>
     </button>
-    <div v-if="expandOpen" class="bar-expand-drop" role="dialog" aria-label="分类筛选">
+    <div v-if="expandOpen" ref="expandPanel" class="bar-expand-drop" role="dialog" aria-modal="true" aria-label="分类筛选" tabindex="-1">
       <div class="filters-inner bar-expand-inner" :class="{ 'type-row-full': typeRowFull }">
         <slot />
       </div>
@@ -104,7 +170,8 @@ const expandOpen = ref(false)
 .filters {
   position: sticky;
   /* 锚点：更多筛选按钮 absolute 悬浮在此 */
-  top: var(--safe-t);
+  /* 抵消 .app-main 顶部留白（--main-pt），滚动后真正贴到安全区下沿 */
+  top: calc(-1 * var(--main-pt));
   z-index: var(--z-sticky);
   isolation: isolate; /* 独立层叠上下文：吸顶时永远压在海报之上，不被卡片角标盖住 */
   display: flex;
@@ -179,13 +246,15 @@ const expandOpen = ref(false)
 :deep(.dim-tag) {
   flex: none;
   font-size: var(--fs-caption1);
-  color: var(--tx-4);
-  font-weight: 600;
+  color: var(--tx-3);
+  font-weight: 500;
+  padding-right: 2px;
+  white-space: nowrap;
 }
 
-@media (max-width: 899px) {
+@media (max-width: 767px) {
   :deep(.filters-break) { display: none; }
-  /* 手机端筛选栏按钮收小一档，减少占用高度 */
+  /* 手机端筛选栏按钮放大一档到 34px，便于点按（与设置页筛选栏同步） */
   .filters :deep(.chip) {
     height: 34px;
     min-height: 34px;
@@ -248,7 +317,7 @@ const expandOpen = ref(false)
   align-self: center;
 }
 /* 吸顶瞬间从两行切到单行时给内容一个轻微收拢，减少布局跳变感 */
-@media (max-width: 899px) and (prefers-reduced-motion: no-preference) {
+@media (max-width: 767px) and (prefers-reduced-motion: no-preference) {
   .filters.stuck > .filters-inner {
     animation: filters-settle var(--t-view) var(--ease-out) both;
   }
@@ -332,8 +401,7 @@ const expandOpen = ref(false)
 .bar-expand:active { background: var(--bg-3); color: var(--tx-1); }
 .bar-expand-mask {
   position: fixed;
-  /* 只遮罩内容区：768+ 左侧是页签栏，不占用/不盖住页签空间 */
-  inset: 0 0 0 var(--tabbar-w);
+  inset: 0;
   /* 在吸顶栏（z-sticky）之下：吸顶栏不被压暗，与展开面板同色拼成一个整体 */
   z-index: calc(var(--z-sticky) - 1);
   background: rgba(0, 0, 0, 0.25);
@@ -394,6 +462,25 @@ const expandOpen = ref(false)
   -webkit-tap-highlight-color: transparent;
 }
 .more-fab svg { width: 22px; height: 22px; }
+.more-fab-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  background: var(--verd);
+  color: var(--ink);
+  font-size: var(--fs-caption1);
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+}
 .more-fab.active {
   color: var(--ac);
   border-color: var(--ac-dim, var(--ac));
@@ -405,8 +492,7 @@ const expandOpen = ref(false)
 }
 .more-fab-mask {
   position: fixed;
-  /* 只遮罩内容区：左侧页签栏不被压暗/覆盖 */
-  inset: 0 0 0 var(--tabbar-w);
+  inset: 0;
   z-index: calc(var(--z-sticky) + 3);
   background: rgba(0, 0, 0, 0.4);
   display: flex;
@@ -562,11 +648,6 @@ const expandOpen = ref(false)
 /* ---------- 桌面/平板宽屏断点：筛选栏布局与悬浮控件 ---------- */
 @media (min-width: 768px) {
   .more-fab {
-    bottom: calc(20px + var(--safe-b));
-  }
-}
-@media (min-width: 900px) {
-  .more-fab {
     right: calc(20px + env(safe-area-inset-right));
     width: 48px;
     height: 48px;
@@ -585,7 +666,7 @@ const expandOpen = ref(false)
     box-sizing: border-box;
   }
   .more-fab-panel {
-    max-width: 560px;
+    max-width: 640px;
     max-height: min(72vh, calc(100dvh - 48px));
     border: 1px solid var(--bd);
     border-radius: var(--r-l);

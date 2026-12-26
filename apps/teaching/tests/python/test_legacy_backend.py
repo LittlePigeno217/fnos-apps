@@ -10,6 +10,7 @@ from _helpers import TempDirMixin  # noqa: F401 - 先把 server 目录加入 sys
 from fastapi.testclient import TestClient
 
 import main
+from test_audit_auth import UnixGateway
 
 PREFIX = "/app/teaching"
 UI = {"X-Teaching-UI": "1"}
@@ -25,7 +26,7 @@ class LegacyBackendTests(TempDirMixin):
             fh.write("<html>Teaching</html>")
         self.data = os.path.join(self.tmp, "data")
         self.app = main.create_app(self.data, self.ui)
-        self.client = TestClient(self.app)
+        self.client = TestClient(UnixGateway(self.app))
         with open(os.path.join(self.data, "auth_token"), encoding="utf-8") as fh:
             self.token = fh.read().strip()
 
@@ -79,7 +80,7 @@ class LegacyBackendTests(TempDirMixin):
         self.assertEqual(resp.status_code, 200)
 
     def test_compat_accepts_cross_site_ui_header(self):
-        # 内嵌浏览器会把应用内请求标成 cross-site；UI 头本身已足够证明来源。
+        # 只读兼容内嵌浏览器的 cross-site 标记，UI 头不证明写请求身份。
         resp = self.client.get(
             f"{PREFIX}/api/sites",
             headers={**UI, "Sec-Fetch-Site": "cross-site"},

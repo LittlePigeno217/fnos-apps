@@ -346,7 +346,7 @@ async function test(d) {
 .card {
   background: var(--bg-2);
   border: 1px solid var(--bd);
-  border-radius: var(--r-l);
+  border-radius: var(--r-m);
   overflow: hidden;
 }
 
@@ -359,6 +359,24 @@ async function test(d) {
 }
 .dl-row:last-child {
   border-bottom: none;
+}
+@media (max-width: 480px) {
+  .dl-row {
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    padding: 10px 12px;
+  }
+  .dl-main {
+    flex: 1 1 180px;
+  }
+  .dl-actions {
+    margin-left: auto;
+    flex-wrap: wrap;
+  }
+  .dl-host {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 
 .dl-main {
@@ -500,16 +518,15 @@ async function test(d) {
   font-weight: 500;
   color: var(--tx-2);
 }
-/* 对齐全局 .input：44px、6px 圆角、发丝边、聚焦金边 + 提亮底 */
+/* 对齐全局 .input：--input-h 高、8px 圆角、发丝边、聚焦金边 + 提亮底 */
 .input {
   width: 100%;
-  min-height: var(--touch-min);
-  padding: 0 13px;
+  padding: 0 11px;
   border-radius: var(--r-m);
   border: 1px solid var(--bd);
   background: var(--bg-2);
   color: var(--tx-1);
-  font-size: var(--fs-body);
+  font-size: var(--fs-caption1);
   box-sizing: border-box;
   transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }

@@ -2,19 +2,19 @@
 /**
  * 应用根组件。
  *
- * 导航结构随窗口宽度变化（同一份 DOM，纯 CSS 切换）：
- *   <768px    底部索引条
- *   768–1023  左侧图标栏
- *   ≥1024     左侧索引栏（品牌 + 两字标签）
+ * 导航结构：全端统一使用底部页签栏（8 个主栏目：发现/广场/搜索/订阅/下载/片单/演员/设置），
+ * 不再区分宽窄屏的左侧栏。
  *
- * ⚠️ 导航必须是 .app-body 的唯一兄弟节点，且排在它前面 ——
- *    桌面 row 布局下，三个平级节点会被当成三列，内容区被挤没。
+ * ⚠️ 导航必须是 .app-body 的兄弟节点，且排在它前面 ——
+ *    两者是根容器的直接子元素，顺序错了内容区布局会被挤乱。
  */
+import { riskState, riskMessage } from './composables/riskState.js'
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { store, bootstrap, toasts, toast, isErrorToast } from './store'
 import { handleBackNavigation, pushBackLayer, popBackLayer } from './composables/mobileBack'
 import { openTagSearch } from './composables/tagIntent'
-import { api, setToken, apiUrl, setUnauthorizedHandler } from './api'
+import { hasKana, isRefusalTitle } from './composables/posterTitle'
+import { api, setUnauthorizedHandler } from './api'
 import DiscoverView from './views/DiscoverView.vue'
 import PtSquareView from './views/PtSquareView.vue'
 import SearchView from './views/SearchView.vue'
@@ -22,9 +22,10 @@ import DownloadsView from './views/DownloadsView.vue'
 import SettingsView from './views/SettingsView.vue'
 import ActorsView from './views/ActorsView.vue'
 import SubsView from './views/SubsView.vue'
+import ListsView from './views/ListsView.vue'
 import DetailSheet from './components/DetailSheet.vue'
-import ConfirmHost from './components/ConfirmHost.vue'
 import TabIcon from './components/TabIcon.vue'
+import ConfirmHost from './components/ConfirmHost.vue'
 import UpdateNotesDialog from './components/UpdateNotesDialog.vue'
 
 const tab = ref('settings')
@@ -60,6 +61,8 @@ const currentView = computed(() => {
       return SearchView
     case 'subs':
       return SubsView
+    case 'lists':
+      return ListsView
     case 'downloads':
       return DownloadsView
     case 'settings':
@@ -98,15 +101,23 @@ function tabBack() {
   if (k !== tab.value) switchTab(k)
 }
 
+/* 底部页签栏：8 个主栏目各自独立成页（系统页在设置页内进入，详情由列表点开）。
+   页签显示顺序由此数组唯一决定，模板、深链解析与页标题共用。 */
 const TABS = [
   { k: 'discover', label: '发现' },
-  { k: 'search', label: '搜索' },
-  { k: 'actors', label: '演员' },
   { k: 'ptsquare', label: '广场' },
+  { k: 'search', label: '搜索' },
   { k: 'subs', label: '订阅' },
   { k: 'downloads', label: '下载' },
+  { k: 'lists', label: '片单' },
+  { k: 'actors', label: '演员' },
   { k: 'settings', label: '设置' },
 ]
+const activeTop = computed(() => tab.value)
+
+function onTopTab(k) {
+  switchTab(k)
+}
 
 /** 栏目切换动画：短暂把视图类挂上，等定时器复位即淡入 */
 const viewSwapping = ref(false)
@@ -115,60 +126,12 @@ const currentViewLabel = computed(
   () => TABS.find((t) => t.k === tab.value)?.label || '教材管理',
 )
 
-/* 登录 */
-const loginToken = ref('')
-const loginBusy = ref(false)
-const loginErr = ref('')
-
-// 运行中任意接口返回 401（会话失效/令牌被更换）→ 清令牌并退回登录页，
-// 而不是留在主界面反复报错。
+/* 已移除令牌登录页：fnOS 网关身份与同源 UI 头直接放行，不再需要访问令牌输入。 */
 setUnauthorizedHandler(() => {
   store.authFailed = true
   store.booted = false
-  store.authed = false
+  toast('会话已失效，请重新打开应用', 'err')
 })
-
-async function doLogin() {
-  const t = loginToken.value.trim()
-  if (!t) {
-    loginErr.value = '请输入访问令牌'
-    return
-  }
-
-  loginBusy.value = true
-  loginErr.value = ''
-
-  try {
-    // 校验走专用端点：只带 Bearer，不带 X-Teaching-UI（否则后端会按免令牌放行，
-    // 任意非空令牌都能通过，令牌校验形同虚设）。
-    const r = await fetch(apiUrl('/auth/verify'), {
-      headers: { Authorization: `Bearer ${t}` },
-    })
-    if (r.status === 401) {
-      loginErr.value = '令牌无效，请检查后重试'
-      return
-    }
-    let d = null
-    try {
-      d = await r.json()
-    } catch {
-      loginErr.value = `登录失败（HTTP ${r.status}）`
-      return
-    }
-    if (!d || d.ok === false) {
-      loginErr.value = d?.error?.message || '登录失败，请稍后重试'
-      return
-    }
-    setToken(t)
-    store.authFailed = false
-    store.authed = true
-    await bootstrap(true)
-  } catch (e) {
-    loginErr.value = e.message || '网络错误，请检查与 NAS 的连接'
-  } finally {
-    loginBusy.value = false
-  }
-}
 
 /* 详情页点题材标签：关掉详情，去发现页按这个题材搜 */
 function onOpenTag(tag) {
@@ -193,7 +156,8 @@ function openDetail(movie) {
   if (!seed) {
     seed = {}
     if (m.title) seed.title = m.title
-    if (m.title_zh) seed.title_zh = m.title_zh
+    // 与海报共用假名判定，保留中文里的「・」「ー」，不把日文原文带进首帧。
+    if (m.title_zh && !hasKana(m.title_zh) && !isRefusalTitle(m.title_zh)) seed.title_zh = m.title_zh
     if (m.cover) seed.cover = m.cover
     else if (m.cover_url) seed.cover = m.cover_url
     else if (m.thumb) seed.cover = m.thumb
@@ -391,6 +355,8 @@ watch(
   { immediate: true },
 )
 
+const onGoLists = () => switchTab('lists')
+
 onMounted(async () => {
   // 深链：初始 tab 取 hash（无 hash 保持默认 settings），并监听前进后退
   const initial = tabFromHash()
@@ -398,18 +364,17 @@ onMounted(async () => {
   if (!initial) history.replaceState(null, '', '#settings')
   if (initial) tab.value = initial
   window.addEventListener('popstate', onPopState)
+  window.addEventListener('teaching:go-lists', onGoLists)
   if (store.authed) {
     await bootstrap()
     // 版本号可能在 setup 的 watcher 之后才由 bootstrap 填入；这里再显式触发一次，
     // whatsNewChecked 保证每页只弹一次。
     maybeShowWhatsNew()
     /*
-     * 只有明确的鉴权失败才退回登录页。
-     * booted 在加载期间本来就是 false，拿它判断会先闪一下登录页；
-     * 网络错误也不该被当成登出。
+     * 免令牌直接进入：鉴权失败只提示，不退回已移除的令牌登录页。
      */
     if (store.authFailed) {
-      store.authed = false
+      toast('会话已失效，请重新打开应用', 'err')
     }
   }
   // 前端热更新检测：记下基线指纹；切回应用（visibility/focus）时再比对
@@ -420,6 +385,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener('popstate', onPopState)
+  window.removeEventListener('teaching:go-lists', onGoLists)
   document.removeEventListener('visibilitychange', onVisibilityChange)
   window.removeEventListener('focus', onWindowFocus)
   swapSeq++
@@ -432,66 +398,27 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <!-- 登录页 -->
-  <div v-if="!store.authed" class="login">
-    <main class="login-card">
-      <div class="login-mark" aria-hidden="true">教</div>
-      <h1 class="login-title">教材管理</h1>
-      <p class="login-sub">
-        独立版{{ store.version ? ' v' + store.version : '' }}
-      </p>
-
-      <form class="login-form" @submit.prevent="doLogin">
-        <label class="login-label" for="login-token">访问令牌</label>
-        <input
-          id="login-token"
-          v-model="loginToken"
-          type="password"
-          class="input login-input"
-          placeholder="粘贴访问令牌"
-          autocomplete="current-password"
-          :aria-invalid="!!loginErr"
-          aria-describedby="login-hint"
-        />
-
-        <p v-if="loginErr" class="login-err" role="alert">{{ loginErr }}</p>
-
-        <button class="btn btn-primary login-btn" type="submit" :disabled="loginBusy">
-          <span v-if="loginBusy" class="spinner spinner-sm" />
-          {{ loginBusy ? '验证中…' : '进入' }}
-        </button>
-      </form>
-
-      <p id="login-hint" class="login-hint">
-        令牌在 NAS 的 data/auth_token。从飞牛桌面打开应用时通常无需输入。
-      </p>
-    </main>
-  </div>
-
-  <!-- 主应用 -->
-  <div v-else class="app">
+  <!-- 主应用（免令牌直接进入，fnOS 网关身份与同源 UI 头鉴权） -->
+  <div class="app">
     <a class="skip-link" href="#main-content">跳到内容</a>
 
-    <!-- 导航：手机底部索引条 / 平板图标栏 / 桌面索引栏 -->
-    <nav class="tabbar" aria-label="主导航">
+    <!-- 导航：全端统一使用定版新页签，固定在底部（唯一页签栏） -->
+    <nav class="tabbar" role="tablist" aria-label="页面标签">
       <button
         v-for="t in TABS"
-        :key="t.k"
-        class="tab-item"
-        :class="{ active: tab === t.k }"
-        :aria-label="t.label"
-        :aria-current="tab === t.k ? 'page' : undefined"
-        @click="switchTab(t.k)"
-      >
-        <span class="tab-item-icon">
-          <TabIcon :name="t.k" :filled="tab === t.k" />
-        </span>
-        <span class="tab-label">{{ t.label }}</span>
-      </button>
+        :key="'tab-' + t.k"
+        type="button"
+        class="tab"
+        :class="{ on: activeTop === t.k }"
+        role="tab"
+        :aria-selected="activeTop === t.k"
+        @click="onTopTab(t.k)"
+      ><TabIcon :name="t.k" :filled="activeTop === t.k" class="tab-icon" /><span>{{ t.label }}</span></button>
     </nav>
 
-    <!-- 内容区：顶栏已去掉（页名由导航高亮指示，数字在页面内容里），安全区移到 .app-main -->
+    <!-- 内容区 -->
     <div class="app-body">
+      <p v-if="riskState.blocked || riskState.queue_len" class="risk-notice" role="status">{{ riskMessage() }}</p>
       <main id="main-content" class="app-main" :class="{ 'is-swapping': viewSwapping }" ref="mainEl">
         <!-- sr-only 页标题：删顶栏后全站没有 h1，读屏需要结构锚点（视觉零变化） -->
         <h1 class="sr-only">{{ currentViewLabel }}</h1>
@@ -499,7 +426,8 @@ onUnmounted(() => {
           keep-alive 必须包住：否则每次切 Tab 都重新挂载视图，
           已加载的列表和滚动位置全部丢失。
         -->
-        <KeepAlive>
+        <!-- FE-13：最多保留 4 个视图实例，避免 8 个页面常驻内存；视图仍静态导入以兼容单文件内联构建 -->
+        <KeepAlive :max="4">
             <component
               :is="currentView"
               :focus="focusActor"
@@ -578,94 +506,5 @@ onUnmounted(() => {
   transform: translateY(0);
 }
 
-/* ---------- 登录 ---------- */
-.login {
-  height: 100%;
-  height: 100dvh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  background:
-    radial-gradient(ellipse 70% 50% at 50% -10%, rgba(227, 179, 65, 0.1), transparent 70%),
-    var(--ink);
-}
 
-.login-card {
-  width: 100%;
-  max-width: 320px;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-}
-
-.login-mark {
-  width: 52px;
-  height: 52px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--bd-2);
-  border-radius: var(--r-m);
-  font-family: var(--font-code);
-  font-size: 1.5rem;
-  font-weight: 700;
-  color: var(--paper);
-  margin-bottom: 22px;
-}
-
-.login-title {
-  font-size: var(--fs-title1);
-  font-weight: 650;
-  letter-spacing: 0;
-  margin-bottom: 4px;
-}
-
-.login-sub {
-  font-size: var(--fs-footnote);
-  color: var(--tx-4);
-  margin-bottom: 28px;
-  font-family: var(--font-code);
-}
-
-.login-form {
-  display: flex;
-  flex-direction: column;
-}
-
-.login-label {
-  font-size: var(--fs-caption1);
-  color: var(--tx-3);
-  margin-bottom: 7px;
-}
-
-.login-input {
-  height: var(--touch-min);
-}
-
-.login-err {
-  margin-top: 9px;
-  padding: 8px 11px;
-  border-radius: var(--r-s);
-  background: var(--err-dim);
-  border-left: 2px solid var(--err);
-  color: var(--tx-2);
-  font-size: var(--fs-caption1);
-  line-height: 1.5;
-  animation: state-in var(--t-fast) var(--ease-out) both;
-}
-
-.login-btn {
-  height: var(--touch-min);
-  margin-top: 14px;
-  font-size: var(--fs-subhead);
-}
-
-.login-hint {
-  margin-top: 22px;
-  font-size: var(--fs-caption1);
-  color: var(--tx-4);
-  line-height: 1.65;
-  max-width: 34ch;
-}
 </style>

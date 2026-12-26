@@ -1,0 +1,807 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>教材管理 · 全尺寸响应式总览</title>
+<style>
+:root {
+  --ink: #0a0a0b;
+  --bg-1: #111112;
+  --bg-2: #19191a;
+  --bg-3: #202021;
+  --tx-1: #ffffff;
+  --tx-2: #d4d4d8;
+  --tx-3: #a1a1aa;
+  --verd: #e3b341;
+  --verd-dim: rgba(227, 179, 65, 0.14);
+  --bd: rgba(255, 255, 255, 0.12);
+  --bd-2: rgba(255, 255, 255, 0.22);
+  --font-ui: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --font-code: "SF Mono", Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--ink);
+  color: var(--tx-1);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: #2b2b2e; border-radius: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+
+.console { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
+.toolbar {
+  flex: none;
+  max-height: 56vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 10px 14px;
+  background: #141415;
+  border-bottom: 1px solid var(--bd);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tool-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.head-row h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: 0.02em; white-space: nowrap; }
+.status { font-size: 15px; color: var(--tx-1); line-height: 1.4; min-width: 0; word-break: break-word; }
+.spacer { flex: 1; }
+.glabel { flex: none; font-size: 14px; font-weight: 600; color: var(--tx-2); white-space: nowrap; }
+.tbtn, .toolbar select, .toolbar input[type="number"] {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--bd);
+  border-radius: 8px;
+  background: var(--bg-2);
+  color: var(--tx-1);
+  font-size: 14px;
+  line-height: 1;
+}
+.tbtn:hover, .toolbar select:hover, .toolbar input[type="number"]:hover { background: var(--bg-3); }
+.tbtn.primary { background: var(--verd); border-color: var(--verd); color: #1a1407; font-weight: 600; }
+.tbtn.on { border-color: var(--verd); color: var(--verd); background: var(--verd-dim); font-weight: 600; }
+.toolbar select { padding-right: 6px; }
+.toolbar select:disabled { opacity: 0.5; }
+.toolbar input[type="number"] { width: 84px; }
+.toolbar label { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--tx-2); }
+.chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid var(--bd);
+  border-radius: 999px;
+  background: var(--bg-2);
+  color: var(--tx-2);
+  font-size: 14px;
+  white-space: nowrap;
+}
+.chip:hover { background: var(--bg-3); color: var(--tx-1); }
+.chip.on { color: var(--verd); border-color: var(--verd); background: var(--verd-dim); font-weight: 600; }
+.sub-row { align-items: flex-start; }
+.subchips { flex: 1; max-height: 132px; overflow-y: auto; overflow-x: hidden; padding: 2px; gap: 8px 14px; }
+.sub-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.sub-gtitle { font-size: 14px; font-weight: 600; color: var(--tx-3); white-space: nowrap; margin-right: 2px; }
+.css-row { align-items: flex-start; }
+.css-row textarea {
+  flex: 1;
+  min-width: 200px;
+  min-height: 58px;
+  max-height: 140px;
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid var(--bd);
+  border-radius: 8px;
+  background: var(--bg-2);
+  color: var(--tx-1);
+  font-family: var(--font-code);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.css-row .btn-col { display: flex; flex-direction: column; gap: 6px; }
+
+.stage-area { flex: 1; min-height: 0; overflow: auto; background: #08080a; padding: 16px; }
+.stage-area.single { display: flex; align-items: flex-start; justify-content: center; }
+.stage-fit { position: relative; flex: none; margin: 0 auto; }
+.stage-fit iframe { position: absolute; top: 0; left: 0; border: 1px solid var(--bd-2); border-radius: 14px; background: #0d0d0f; transform-origin: top left; display: block; }
+.stage-empty { color: var(--tx-2); font-size: 15px; padding: 24px; }
+
+.multi-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 18px; align-items: start; }
+.pane { border: 1px solid var(--bd); border-radius: 14px; background: #101012; overflow: hidden; min-width: 0; }
+.pane-head { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--bd); background: #161618; }
+.pane-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pane-size { font-size: 15px; font-weight: 700; color: var(--tx-1); white-space: nowrap; }
+.pane-selects { display: flex; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.pane-selects select {
+  height: 30px;
+  padding: 0 6px;
+  border: 1px solid var(--bd);
+  border-radius: 7px;
+  background: var(--bg-2);
+  color: var(--tx-1);
+  font-size: 14px;
+  max-width: 100%;
+}
+.pane-viewport { position: relative; overflow: hidden; background: #08080a; }
+.pane-frame { position: absolute; top: 0; left: 0; border: 0; background: #0d0d0f; transform-origin: top left; display: block; }
+.pane-remove {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--bd);
+  border-radius: 7px;
+  background: var(--bg-2);
+  font-size: 14px;
+  color: var(--tx-2);
+}
+.pane-remove:hover { color: #ff8b8b; border-color: #ff8b8b; }
+
+.inventory-panel {
+  flex: none;
+  max-height: 38vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 10px 14px 12px;
+  background: #0f0f11;
+  border-bottom: 1px solid var(--bd);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.inv-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.inv-title { font-size: 15px; font-weight: 700; color: var(--tx-1); }
+.inv-count { font-size: 14px; color: var(--tx-2); }
+.inv-close { margin-left: auto; }
+.inv-group { display: flex; flex-direction: column; gap: 6px; }
+.inv-gtitle { font-size: 14px; font-weight: 600; color: var(--tx-2); }
+.inv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.inv-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  height: auto;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 14px;
+  text-align: left;
+  white-space: normal;
+}
+.inv-item-label { min-width: 0; }
+.inv-ok { flex: none; font-size: 14px; color: var(--verd); }
+.inv-item.on .inv-ok { color: #1a1407; }
+</style>
+</head>
+<body>
+<div class="console">
+  <header class="toolbar">
+    <div class="tool-row head-row">
+      <h1>教材管理 · 全尺寸响应式总览</h1>
+      <span class="status" id="status">加载中</span>
+      <span class="spacer"></span>
+      <button type="button" class="tbtn on" id="mode-single">单尺寸放大</button>
+      <button type="button" class="tbtn" id="mode-multi">多分辨率并排</button>
+      <button type="button" class="tbtn" id="inventory-toggle" aria-expanded="false">全部注入 · 逐项检视</button>
+    </div>
+
+    <div class="tool-row">
+      <span class="glabel">尺寸</span>
+      <select id="size-select" aria-label="预设尺寸"></select>
+      <label>宽 <input type="number" id="custom-w" min="240" max="4000" value="390"></label>
+      <label>高 <input type="number" id="custom-h" min="240" max="4000" value="844"></label>
+      <button type="button" class="tbtn" id="apply-custom">应用自定义</button>
+      <button type="button" class="tbtn" id="fit-window">自适应窗口</button>
+      <span class="glabel">主题</span>
+      <button type="button" class="tbtn on" id="theme-dark">深色</button>
+      <button type="button" class="tbtn" id="theme-light">浅色</button>
+      <span class="glabel">缩放</span>
+      <select id="zoom-select" aria-label="缩放">
+        <option value="fit">适应窗口</option>
+        <option value="1">100%</option>
+        <option value="0.5">50%</option>
+      </select>
+      <button type="button" class="tbtn" id="sync-all" hidden>同步全部窗口</button>
+      <select id="add-size" aria-label="增加窗口" hidden></select>
+      <button type="button" class="tbtn" id="add-pane" hidden>增加窗口</button>
+    </div>
+
+    <div class="tool-row">
+      <span class="glabel">主页面</span>
+      <div class="chips" id="page-chips"></div>
+    </div>
+
+    <div class="tool-row sub-row">
+      <span class="glabel">子页面 / 浮层</span>
+      <div class="chips subchips" id="sub-chips"></div>
+    </div>
+
+    <div class="tool-row css-row">
+      <span class="glabel">自定义 CSS</span>
+      <textarea id="custom-css" placeholder="输入 CSS 并实时注入当前舞台，例如 .poster { border-radius: 10px; }" spellcheck="false"></textarea>
+      <div class="btn-col">
+        <button type="button" class="tbtn primary" id="css-apply">应用</button>
+        <button type="button" class="tbtn" id="css-clear">清空</button>
+      </div>
+    </div>
+  </header>
+
+  <section class="inventory-panel" id="inventory" hidden aria-label="全部注入清单">
+    <div class="inv-head">
+      <span class="inv-title">全部注入 · 逐项检视</span>
+      <span class="inv-count" id="inv-count"></span>
+      <button type="button" class="tbtn inv-close" id="inventory-close">收起</button>
+    </div>
+    <div id="inventory-body"></div>
+  </section>
+
+  <div class="stage-area single" id="stage-area">
+    <div class="stage-fit" id="stage-fit">
+      <iframe id="stage-frame" title="预览舞台"></iframe>
+    </div>
+    <div class="multi-grid" id="multi-grid" hidden></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var STAGE = "stage.html";
+  var PRESETS = [
+    { w: 320, h: 568, label: "320 × 568" },
+    { w: 360, h: 640, label: "360 × 640" },
+    { w: 375, h: 667, label: "375 × 667" },
+    { w: 390, h: 844, label: "390 × 844" },
+    { w: 414, h: 896, label: "414 × 896" },
+    { w: 480, h: 854, label: "480 × 854" },
+    { w: 640, h: 360, label: "640 × 360" },
+    { w: 768, h: 1024, label: "768 × 1024" },
+    { w: 820, h: 1180, label: "820 × 1180" },
+    { w: 1024, h: 768, label: "1024 × 768" },
+    { w: 1180, h: 820, label: "1180 × 820" },
+    { w: 1280, h: 720, label: "1280 × 720" },
+    { w: 1366, h: 768, label: "1366 × 768" },
+    { w: 1440, h: 900, label: "1440 × 900" },
+    { w: 1600, h: 900, label: "1600 × 900" },
+    { w: 1920, h: 1080, label: "1920 × 1080" },
+    { w: 2560, h: 1440, label: "2560 × 1440" }
+  ];
+  var MULTI_SIZES = [PRESETS[3], PRESETS[11]];
+  var MULTI_DEFAULT = MULTI_SIZES;
+
+  var PAGES = [
+    ["discover", "发现"], ["square", "广场"], ["search", "搜索"], ["subs", "订阅"],
+    ["downloads", "下载"], ["lists", "片单"], ["actors", "演员"], ["settings", "设置"],
+    ["detail", "详情页"], ["system", "系统状态"]
+  ];
+  var SUB_GROUPS = [
+    ["发现页", [["cat-pop", "分类浮层"], ["discover-more", "更多抽屉"], ["top250", "TOP250"]]],
+    ["广场页", [["square-catpop", "分类浮层"], ["square-more", "更多抽屉"], ["square-summary", "分类摘要条"]]],
+    ["详情 / 资源", [["detail-sheet", "影片详情"], ["torrent-detail", "种子详情"], ["pick-dialog", "选种弹层"], ["my-lists", "我的片单"], ["entity-sheet", "演员 / 标签实体"], ["collections", "分类索引"], ["image-search", "以图搜片"]]],
+    ["演员页", [["actor-pick", "演员挑选弹层"]]],
+    ["通用浮层", [["lightbox", "Lightbox"], ["confirm-dialog", "确认弹窗"], ["update-notes", "更新说明"]]],
+    ["设置面板", [["panel-download", "下载与挑片"], ["panel-scrape", "刮削与命名"], ["panel-library", "媒体库来源"], ["panel-translate", "翻译来源与密钥"], ["panel-sites", "PT 站点与代理"], ["panel-system", "JavDB 与缓存"], ["panel-downloader", "下载器管理"], ["panel-rule", "挑片规则"], ["panel-sites-manage", "站点管理"], ["panel-proxy", "代理设置"], ["panel-cache", "缓存管理"], ["panel-update", "更新与说明"]]],
+    ["状态", [["state-empty", "空态"], ["state-error", "错误态"], ["state-loading", "加载态"], ["state-toast", "toast"]]]
+  ];
+  var ALL_SUBS = [];
+  SUB_GROUPS.forEach(function (g) { g[1].forEach(function (s) { ALL_SUBS.push(s[0]); }); });
+  var SUB_LABELS = {};
+  SUB_GROUPS.forEach(function (g) { g[1].forEach(function (s) { SUB_LABELS[s[0]] = s[1]; }); });
+
+  var g = {
+    mode: "single",
+    page: "discover",
+    subpages: [],
+    theme: "dark",
+    css: "",
+    zoom: "fit",
+    size: PRESETS[3],
+    custom: false,
+    panes: [],
+    injected: null
+  };
+
+  var $ = function (id) { return document.getElementById(id); };
+  var statusEl = $("status");
+  var stageArea = $("stage-area");
+  var stageFit = $("stage-fit");
+  var singleFrame = $("stage-frame");
+  var multiGrid = $("multi-grid");
+  var sizeSelect = $("size-select");
+  var zoomSelect = $("zoom-select");
+  var cssInput = $("custom-css");
+  var paneSeq = 0;
+
+  function sizeLabel(w, h) { return w + " × " + h; }
+  function subNames(list) { return list && list.length ? list.map(function (k) { return SUB_LABELS[k] || k; }).join("、") : "无"; }
+  function pageName(k) { for (var i = 0; i < PAGES.length; i++) if (PAGES[i][0] === k) return PAGES[i][1]; return k; }
+
+  function buildToolbar() {
+    sizeSelect.innerHTML = PRESETS.map(function (p, i) {
+      return '<option value="' + i + '">' + p.label + "</option>";
+    }).join("") + '<option value="custom">自定义</option>';
+    sizeSelect.value = String(PRESETS.indexOf(g.size));
+    $("add-size").innerHTML = MULTI_SIZES.map(function (p) {
+      return '<option value="' + PRESETS.indexOf(p) + '">' + p.label + "</option>";
+    }).join("");
+
+    $("page-chips").innerHTML = PAGES.map(function (p) {
+      return '<button type="button" class="chip" data-page="' + p[0] + '">' + p[1] + "</button>";
+    }).join("") + '<button type="button" class="chip" data-page="__none__">无</button>';
+    $("page-chips").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-page]");
+      if (!b) return;
+      var p = b.getAttribute("data-page");
+      if (p === "__none__") return;
+      g.page = p;
+      if (g.mode === "multi") applyGlobalToAllPanes();
+      else sendSingle();
+      syncToolbar();
+    });
+
+    var sc = $("sub-chips");
+    var html = '<div class="sub-group"><button type="button" class="chip" data-sub="__none__">无</button></div>';
+    SUB_GROUPS.forEach(function (grp) {
+      html += '<div class="sub-group"><span class="sub-gtitle">' + grp[0] + "</span>";
+      grp[1].forEach(function (s) {
+        html += '<button type="button" class="chip" data-sub="' + s[0] + '">' + s[1] + "</button>";
+      });
+      html += "</div>";
+    });
+    sc.innerHTML = html;
+    sc.addEventListener("click", function (e) {
+      var b = e.target.closest("[data-sub]");
+      if (!b) return;
+      var k = b.getAttribute("data-sub");
+      if (k === "__none__") g.subpages = [];
+      else {
+        var i = g.subpages.indexOf(k);
+        if (i >= 0) g.subpages.splice(i, 1);
+        else g.subpages.push(k);
+      }
+      if (k === "square-summary" && g.subpages.indexOf(k) >= 0) g.page = "square";
+      if (g.mode === "multi") applyGlobalToAllPanes();
+      else sendSingle();
+      syncToolbar();
+    });
+    buildInventory();
+  }
+
+  function buildInventory() {
+    var body = $("inventory-body");
+    var html = "";
+    html += '<div class="inv-group"><div class="inv-gtitle">主页面 · ' + PAGES.length + ' 项</div><div class="inv-grid">' +
+      PAGES.map(function (p) {
+        return '<button type="button" class="chip inv-item" data-inv-type="page" data-inv-key="' + p[0] + '">' +
+          '<span class="inv-item-label">' + p[1] + '</span><span class="inv-ok">已注入</span></button>';
+      }).join("") + "</div></div>";
+    SUB_GROUPS.forEach(function (grp) {
+      html += '<div class="inv-group"><div class="inv-gtitle">' + grp[0] + " · " + grp[1].length + ' 项</div><div class="inv-grid">' +
+        grp[1].map(function (s) {
+          return '<button type="button" class="chip inv-item" data-inv-type="sub" data-inv-key="' + s[0] + '">' +
+            '<span class="inv-item-label">' + s[1] + '</span><span class="inv-ok">已注入</span></button>';
+        }).join("") + "</div></div>";
+    });
+    body.innerHTML = html;
+    updateInvCount();
+  }
+
+  function updateInvCount() {
+    var panels = ALL_SUBS.filter(function (k) { return k.indexOf("panel-") === 0; }).length;
+    $("inv-count").textContent = "主页面 " + PAGES.length + " · 子页面 / 浮层 " + ALL_SUBS.length + "（含设置子面板 " + panels + "）· 共 " + (PAGES.length + ALL_SUBS.length) + " 项已注入渲染";
+    if (g.injected) {
+      g.injected = {
+        pages: Math.max(g.injected.pages || 0, PAGES.length),
+        subs: Math.max(g.injected.subs || 0, ALL_SUBS.length),
+        panels: Math.max(g.injected.panels || 0, panels)
+      };
+    }
+  }
+
+  $("inventory-toggle").addEventListener("click", function () {
+    var inv = $("inventory");
+    inv.hidden = !inv.hidden;
+    $("inventory-toggle").classList.toggle("on", !inv.hidden);
+    $("inventory-toggle").setAttribute("aria-expanded", inv.hidden ? "false" : "true");
+    if (g.mode === "single") layoutSingle(); else layoutAllPanes();
+  });
+  $("inventory-close").addEventListener("click", function () {
+    $("inventory").hidden = true;
+    $("inventory-toggle").classList.remove("on");
+    $("inventory-toggle").setAttribute("aria-expanded", "false");
+    if (g.mode === "single") layoutSingle(); else layoutAllPanes();
+  });
+  $("inventory-body").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-inv-key]");
+    if (!b) return;
+    var type = b.getAttribute("data-inv-type");
+    var key = b.getAttribute("data-inv-key");
+    if (type === "page") {
+      g.page = key;
+    } else {
+      g.subpages = [key];
+      if (key === "square-summary") g.page = "square";
+    }
+    if (g.mode === "multi") applyGlobalToAllPanes();
+    else sendSingle();
+    syncToolbar();
+  });
+
+  function syncToolbar() {
+    Array.prototype.forEach.call(document.querySelectorAll("[data-page]"), function (b) {
+      b.classList.toggle("on", b.getAttribute("data-page") === g.page);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-sub]"), function (b) {
+      var k = b.getAttribute("data-sub");
+      var on = k === "__none__" ? g.subpages.length === 0 : g.subpages.indexOf(k) >= 0;
+      b.classList.toggle("on", on);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-inv-key]"), function (b) {
+      var type = b.getAttribute("data-inv-type");
+      var key = b.getAttribute("data-inv-key");
+      var on = type === "page" ? key === g.page : g.subpages.indexOf(key) >= 0;
+      b.classList.toggle("on", on);
+    });
+    $("theme-dark").classList.toggle("on", g.theme === "dark");
+    $("theme-light").classList.toggle("on", g.theme === "light");
+    sizeSelect.disabled = g.mode === "multi";
+    $("custom-w").disabled = g.mode === "multi";
+    $("custom-h").disabled = g.mode === "multi";
+    $("apply-custom").disabled = g.mode === "multi";
+    $("fit-window").disabled = g.mode === "multi";
+    zoomSelect.disabled = g.mode === "multi";
+    $("mode-single").classList.toggle("on", g.mode === "single");
+    $("mode-multi").classList.toggle("on", g.mode === "multi");
+    $("sync-all").hidden = g.mode !== "multi";
+    $("add-size").hidden = g.mode !== "multi";
+    $("add-pane").hidden = g.mode !== "multi";
+    var inj = g.injected ? " · 已注入 " + g.injected.pages + " 主页面 / " + g.injected.subs + " 子页面（含 " + g.injected.panels + " 设置面板）" : "";
+    if (g.mode === "single") {
+      statusEl.textContent = "单尺寸 · " + sizeLabel(g.size.w, g.size.h) + " · 页面 " + pageName(g.page) + " · 子页面 " + subNames(g.subpages) + " · 主题 " + (g.theme === "dark" ? "深色" : "浅色") + inj;
+    } else {
+      statusEl.textContent = "多分辨率 " + g.panes.length + " 窗 · 全局页面 " + pageName(g.page) + " · 全局子页面 " + subNames(g.subpages) + " · 主题 " + (g.theme === "dark" ? "深色" : "浅色") + inj;
+    }
+  }
+
+  function stageURL(page, subs, theme) {
+    return STAGE + "?page=" + encodeURIComponent(page) + "&sub=" + encodeURIComponent((subs || []).join(",")) + "&theme=" + encodeURIComponent(theme);
+  }
+
+  /* ---------- 单尺寸 ---------- */
+  var singleReady = false;
+  var singlePending = null;
+
+  function computeSingleScale() {
+    if (g.zoom !== "fit") return parseFloat(g.zoom) || 1;
+    var availW = stageArea.clientWidth - 36;
+    var availH = stageArea.clientHeight - 36;
+    var s = Math.min(availW / g.size.w, availH / g.size.h);
+    if (!isFinite(s) || s <= 0) s = 1;
+    return Math.min(s, 1);
+  }
+
+  function layoutSingle() {
+    if (g.mode !== "single") return;
+    var s = computeSingleScale();
+    stageFit.style.width = Math.round(g.size.w * s) + "px";
+    stageFit.style.height = Math.round(g.size.h * s) + "px";
+    singleFrame.style.width = g.size.w + "px";
+    singleFrame.style.height = g.size.h + "px";
+    singleFrame.style.transform = "scale(" + s + ")";
+  }
+
+  function applySingleFromGlobal() {
+    singlePending = { type: "stage-update", page: g.page, subpages: g.subpages.slice(), theme: g.theme, css: g.css };
+    if (singleFrame.contentWindow) singleFrame.contentWindow.postMessage(singlePending, "*");
+  }
+
+  function sendSingle() {
+    applySingleFromGlobal();
+    layoutSingle();
+  }
+
+  singleFrame.addEventListener("load", function () {
+    singleReady = false;
+    singleFrame.contentWindow.postMessage({ type: "stage-update", page: g.page, subpages: g.subpages.slice(), theme: g.theme, css: g.css, localSheet: null }, "*");
+  });
+
+  /* ---------- 多分辨率并排 ---------- */
+  function makePane(size, page, subs) {
+    var pane = {
+      id: ++paneSeq,
+      w: size.w, h: size.h,
+      page: page || g.page,
+      subpages: (subs || g.subpages).slice(),
+      localSheet: null,
+      ready: false,
+      scale: 1,
+      el: null, iframe: null, viewport: null
+    };
+    var el = document.createElement("div");
+    el.className = "pane";
+    el.setAttribute("data-pane", String(pane.id));
+    el.innerHTML =
+      '<div class="pane-head">' +
+        '<div class="pane-line">' +
+          '<span class="pane-size">' + sizeLabel(pane.w, pane.h) + "</span>" +
+          '<span class="pane-size" data-role="state"></span>' +
+          '<span class="spacer"></span>' +
+          '<button type="button" class="pane-remove" data-pane-remove="' + pane.id + '">移除</button>' +
+        "</div>" +
+        '<div class="pane-selects">' +
+          '<select data-pane-page="' + pane.id + '" aria-label="窗口页面"></select>' +
+          '<select data-pane-sub="' + pane.id + '" aria-label="窗口子页面"></select>' +
+        "</div>" +
+      "</div>" +
+      '<div class="pane-viewport"><iframe class="pane-frame" title="预览 ' + sizeLabel(pane.w, pane.h) + '"></iframe></div>';
+    pane.el = el;
+    pane.viewport = el.querySelector(".pane-viewport");
+    pane.iframe = el.querySelector("iframe");
+    var pageSel = el.querySelector("[data-pane-page]");
+    pageSel.innerHTML = PAGES.map(function (p) {
+      return '<option value="' + p[0] + '">' + p[1] + "</option>";
+    }).join("");
+    pageSel.value = pane.page;
+    var subSel = el.querySelector("[data-pane-sub]");
+    subSel.innerHTML = '<option value="">无</option>' + ALL_SUBS.map(function (k) {
+      return '<option value="' + k + '">' + SUB_LABELS[k] + "</option>";
+    }).join("");
+    subSel.value = pane.subpages.length === 1 ? pane.subpages[0] : "";
+    pageSel.addEventListener("change", function () {
+      pane.page = pageSel.value;
+      pane.subpages = [];
+      subSel.value = "";
+      sendPane(pane, true);
+      updatePaneLabels(pane);
+    });
+    subSel.addEventListener("change", function () {
+      pane.subpages = subSel.value ? [subSel.value] : [];
+      sendPane(pane, true);
+      updatePaneLabels(pane);
+    });
+    el.querySelector("[data-pane-remove]").addEventListener("click", function () {
+      var i = g.panes.indexOf(pane);
+      if (i >= 0) g.panes.splice(i, 1);
+      el.remove();
+      syncToolbar();
+    });
+    pane.iframe.style.width = pane.w + "px";
+    pane.iframe.style.height = pane.h + "px";
+    pane.iframe.src = stageURL(pane.page, pane.subpages, g.theme);
+    pane.iframe.addEventListener("load", function () {
+      pane.ready = false;
+      postPane(pane, false);
+    });
+    updatePaneLabels(pane);
+    return pane;
+  }
+
+  function updatePaneLabels(pane) {
+    var st = pane.el.querySelector('[data-role="state"]');
+    if (st) st.textContent = "· " + pageName(pane.page) + " · " + subNames(pane.subpages);
+    var ps = pane.el.querySelector("[data-pane-page]");
+    var ss = pane.el.querySelector("[data-pane-sub]");
+    if (ps && ps.value !== pane.page) ps.value = pane.page;
+    if (ss) {
+      var want = pane.subpages.length === 1 ? pane.subpages[0] : "";
+      if (ss.value !== want) ss.value = want;
+    }
+  }
+
+  function postPane(pane, clearLocal) {
+    if (!pane.iframe.contentWindow) return;
+    var msg = { type: "stage-update", page: pane.page, subpages: pane.subpages.slice(), theme: g.theme, css: g.css };
+    if (clearLocal) msg.localSheet = null;
+    pane.iframe.contentWindow.postMessage(msg, "*");
+  }
+
+  function sendPane(pane, clearLocal) {
+    postPane(pane, clearLocal);
+    updatePaneLabels(pane);
+  }
+
+  function layoutPane(pane) {
+    var cellW = pane.el.clientWidth - 2;
+    if (!cellW || cellW <= 0) cellW = 340;
+    var s = Math.min(1, cellW / pane.w);
+    pane.scale = s;
+    pane.viewport.style.width = Math.round(pane.w * s) + "px";
+    pane.viewport.style.height = Math.round(pane.h * s) + "px";
+    pane.viewport.style.margin = "0 auto";
+    pane.iframe.style.transform = "scale(" + s + ")";
+  }
+
+  function layoutAllPanes() {
+    g.panes.forEach(layoutPane);
+  }
+
+  function initMulti() {
+    g.panes.forEach(function (p) { p.el.remove(); });
+    g.panes = [];
+    MULTI_DEFAULT.forEach(function (ps) {
+      var pane = makePane(ps, g.page, g.subpages);
+      multiGrid.appendChild(pane.el);
+      g.panes.push(pane);
+    });
+    layoutAllPanes();
+    requestAnimationFrame(layoutAllPanes);
+  }
+
+  function applyGlobalToAllPanes() {
+    g.panes.forEach(function (pane) {
+      pane.page = g.page;
+      pane.subpages = g.subpages.slice();
+      pane.localSheet = null;
+      sendPane(pane, true);
+    });
+  }
+
+  /* ---------- 消息 ---------- */
+  window.addEventListener("message", function (e) {
+    var d = e.data;
+    if (!d) return;
+    if (d.type === "stage-ready" || d.type === "stage-state") {
+      if (g.mode === "single" && e.source === singleFrame.contentWindow) {
+        if (d.injected) g.injected = d.injected;
+        if (d.type === "stage-ready") { singleReady = true; syncToolbar(); return; }
+        if (typeof d.page === "string") g.page = d.page;
+        if (Array.isArray(d.subpages)) g.subpages = d.subpages.slice();
+        if (d.theme === "dark" || d.theme === "light") g.theme = d.theme;
+        syncToolbar();
+        return;
+      }
+      if (g.mode === "multi") {
+        for (var i = 0; i < g.panes.length; i++) {
+          var pane = g.panes[i];
+          if (e.source === pane.iframe.contentWindow) {
+            if (d.injected) { pane.injected = d.injected; g.injected = d.injected; }
+            if (d.type === "stage-ready") { pane.ready = true; syncToolbar(); break; }
+            if (typeof d.page === "string") pane.page = d.page;
+            if (Array.isArray(d.subpages)) pane.subpages = d.subpages.slice();
+            if ("localSheet" in d) pane.localSheet = d.localSheet || null;
+            if (d.theme === "dark" || d.theme === "light") pane.theme = d.theme;
+            updatePaneLabels(pane);
+            break;
+          }
+        }
+      }
+    }
+  });
+
+  /* ---------- 控件 ---------- */
+  sizeSelect.addEventListener("change", function () {
+    if (sizeSelect.value === "custom") {
+      g.custom = true;
+      g.size = { w: parseInt($("custom-w").value, 10) || 390, h: parseInt($("custom-h").value, 10) || 844 };
+      sizeSelect.value = "custom";
+    } else {
+      g.custom = false;
+      var i = parseInt(sizeSelect.value, 10);
+      g.size = PRESETS[i] || PRESETS[3];
+      $("custom-w").value = g.size.w;
+      $("custom-h").value = g.size.h;
+    }
+    singleFrame.style.width = g.size.w + "px";
+    singleFrame.style.height = g.size.h + "px";
+    sendSingle();
+    syncToolbar();
+  });
+
+  $("apply-custom").addEventListener("click", function () {
+    var w = Math.max(240, Math.min(4000, parseInt($("custom-w").value, 10) || 390));
+    var h = Math.max(240, Math.min(4000, parseInt($("custom-h").value, 10) || 844));
+    $("custom-w").value = w;
+    $("custom-h").value = h;
+    g.size = { w: w, h: h };
+    g.custom = true;
+    sizeSelect.value = "custom";
+    singleFrame.style.width = w + "px";
+    singleFrame.style.height = h + "px";
+    sendSingle();
+    syncToolbar();
+  });
+
+  $("fit-window").addEventListener("click", function () {
+    var w = Math.max(240, Math.min(4000, window.innerWidth - 60));
+    var h = Math.max(240, Math.min(4000, stageArea.clientHeight - 32));
+    g.size = { w: w, h: h };
+    g.custom = true;
+    $("custom-w").value = w;
+    $("custom-h").value = h;
+    sizeSelect.value = "custom";
+    singleFrame.style.width = w + "px";
+    singleFrame.style.height = h + "px";
+    sendSingle();
+    syncToolbar();
+  });
+
+  zoomSelect.addEventListener("change", function () {
+    g.zoom = zoomSelect.value;
+    layoutSingle();
+  });
+
+  $("theme-dark").addEventListener("click", function () { setTheme("dark"); });
+  $("theme-light").addEventListener("click", function () { setTheme("light"); });
+  function setTheme(t) {
+    g.theme = t;
+    if (g.mode === "single") sendSingle();
+    else g.panes.forEach(function (p) { postPane(p, false); });
+    syncToolbar();
+  }
+
+  $("mode-single").addEventListener("click", function () {
+    if (g.mode === "single") return;
+    g.mode = "single";
+    multiGrid.hidden = true;
+    stageFit.hidden = false;
+    stageArea.classList.add("single");
+    singleFrame.style.width = g.size.w + "px";
+    singleFrame.style.height = g.size.h + "px";
+    applySingleFromGlobal();
+    layoutSingle();
+    syncToolbar();
+  });
+
+  $("mode-multi").addEventListener("click", function () {
+    if (g.mode === "multi") return;
+    g.mode = "multi";
+    stageFit.hidden = true;
+    multiGrid.hidden = false;
+    stageArea.classList.remove("single");
+    initMulti();
+    syncToolbar();
+  });
+
+  $("sync-all").addEventListener("click", function () {
+    applyGlobalToAllPanes();
+    syncToolbar();
+  });
+
+  $("add-pane").addEventListener("click", function () {
+    if (g.mode !== "multi") return;
+    var idx = parseInt($("add-size").value, 10) || 0;
+    var pane = makePane(PRESETS[idx], g.page, g.subpages);
+    multiGrid.appendChild(pane.el);
+    g.panes.push(pane);
+    layoutPane(pane);
+    syncToolbar();
+  });
+
+  var cssTimer = null;
+  function applyCSS() {
+    g.css = cssInput.value;
+    if (g.mode === "single") applySingleFromGlobal();
+    else g.panes.forEach(function (p) { postPane(p, false); });
+  }
+  cssInput.addEventListener("input", function () {
+    clearTimeout(cssTimer);
+    cssTimer = setTimeout(applyCSS, 200);
+  });
+  $("css-apply").addEventListener("click", applyCSS);
+  $("css-clear").addEventListener("click", function () {
+    cssInput.value = "";
+    applyCSS();
+  });
+
+  window.addEventListener("resize", function () {
+    if (g.mode === "single") layoutSingle();
+    else layoutAllPanes();
+  });
+
+  buildToolbar();
+  syncToolbar();
+  layoutSingle();
+  singleFrame.src = stageURL(g.page, g.subpages, g.theme);
+  applySingleFromGlobal();
+})();
+</script>
+</body>
+</html>

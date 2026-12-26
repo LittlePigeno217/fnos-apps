@@ -64,19 +64,24 @@ _lock = threading.Lock()
 _refreshing: set = set()
 
 
-def _cache_key(page, kind, kw, ai_only, free_only, cnsub_only, res4k, sites) -> str:
+def _cache_key(page, kind, kw, ai_only, free_only, cnsub_only, res4k, sites,
+               tag_key: str = "", limit: int = 0) -> str:
     """
     缓存键：所有筛选位都必须在内。
 
     ⚠️ 漏一个就会串数据 —— 比如只看「免费」却拿到未筛选的缓存，
        用户会看到一堆要计流量的种子标着免费。
     位顺序固定，避免同一组筛选因书写顺序不同而重复回源。
+    tag_key（题材规范键）与 limit 也必须在内：前者区分同名不同组/别名，
+    后者防止「先截断再写缓存」让不同 limit 的调用互相拿到截断后的结果。
+    前缀 pt2: 与旧缓存命名空间隔离，避免新旧键结构碰撞。
     """
     flags = "".join(
         "1" if v else "0"
         for v in (ai_only, free_only, cnsub_only, res4k)
     )
-    return f"pt:{page}:{kind}:{kw}:{flags}:{','.join(sorted(sites or []))}"
+    return (f"pt2:{page}:{kind}:{kw}:{flags}:{','.join(sorted(sites or []))}:"
+            f"{tag_key or '-'}:{int(limit or 0)}")
 
 
 def _cache_get(key: str, allow_stale: bool = False):
@@ -200,6 +205,7 @@ THUMB_KEY = "num2thumb"
 #: 广场/详情读 num2thumb 时遇到空值自然跳过，不会显示假封面。
 THUMB_FAIL_KEY = "num2thumb_fail"
 THUMB_FAIL_TTL = 24 * 60 * 60
+_THUMBS_LOCK = threading.Lock()
 
 
 def _norm_for_thumb(s: str) -> str:
@@ -227,17 +233,30 @@ def _thumbs_save(mapping: Dict[str, str]) -> None:
         logger.debug("封面缓存写入失败", exc_info=True)
 
 
+def _thumbs_put_many(pairs) -> None:
+    """批量写封面缓存：一轮读改写只落盘一次，避免循环里反复全量读写 kv。"""
+    incoming: Dict[str, str] = {}
+    for number, url in pairs:
+        num = _norm_for_thumb(number)
+        text = str(url or "").strip()
+        if num and text:
+            incoming[num] = text
+    if not incoming:
+        return
+    with _THUMBS_LOCK:
+        m = _thumbs_load()
+        changed = False
+        for num, text in incoming.items():
+            if m.get(num) != text:
+                m[num] = text
+                changed = True
+        if changed:
+            _thumbs_save(m)
+
+
 def _thumbs_put(number: str, url: str) -> None:
     """写一条封面缓存（详情页 / 补图成功后调用）。"""
-    num = _norm_for_thumb(number)
-    text = str(url or "").strip()
-    if not num or not text:
-        return
-    m = _thumbs_load()
-    if m.get(num) == text:
-        return
-    m[num] = text
-    _thumbs_save(m)
+    _thumbs_put_many([(number, url)])
 
 
 def _thumb_fails_load() -> Dict[str, float]:
@@ -312,17 +331,34 @@ def _apply_thumb_cache(groups: List[Dict[str, Any]]) -> int:
 DMM_COVER = "https://pics.dmm.co.jp/mono/movie/adult/{n}/{n}pl.jpg"
 _DMM_MIN_BYTES = 12 * 1024  # 小于这个基本是占位图
 
-# 进程内缓存：番号 → 封面 URL（空串表示「确认没有」也要记住，别重复探测）
-_DMM_CACHE: Dict[str, str] = {}
+# 进程内缓存：番号 → (封面 URL, 写入时间)；失败结果带较短 TTL，过期后可重试
+_DMM_CACHE: Dict[str, Tuple[str, float]] = {}
 _DMM_CACHE_MAX = 4000
+_DMM_OK_TTL = 7 * 86400
+_DMM_FAIL_TTL = 6 * 3600
+_DMM_CACHE_LOCK = threading.Lock()
 
 
 def _dmm_remember(key: str, url: str) -> None:
     """写 DMM 探测缓存，超上限时清掉最早的一半（简单够用）。"""
-    if len(_DMM_CACHE) >= _DMM_CACHE_MAX:
-        for k in list(_DMM_CACHE.keys())[: _DMM_CACHE_MAX // 2]:
-            _DMM_CACHE.pop(k, None)
-    _DMM_CACHE[key] = url
+    with _DMM_CACHE_LOCK:
+        if len(_DMM_CACHE) >= _DMM_CACHE_MAX:
+            for k in list(_DMM_CACHE.keys())[: _DMM_CACHE_MAX // 2]:
+                _DMM_CACHE.pop(k, None)
+        _DMM_CACHE[key] = (url, time.time())
+
+
+def _dmm_lookup(key: str) -> Optional[str]:
+    with _DMM_CACHE_LOCK:
+        item = _DMM_CACHE.get(key)
+        if item is None:
+            return None
+        url, ts = item
+        ttl = _DMM_OK_TTL if url else _DMM_FAIL_TTL
+        if time.time() - ts >= ttl:
+            _DMM_CACHE.pop(key, None)
+            return None
+        return url
 
 
 def _dmm_cover_probe(number: str, timeout: int = 8) -> str:
@@ -340,8 +376,9 @@ def _dmm_cover_probe(number: str, timeout: int = 8) -> str:
     # ⚠️ 必须先读缓存。之前只写不读 —— 同一个番号每次补图都要重新发网络探测，
     #    「DMM 没有这张图」的番号（如 SMBD-005）永远在重复探测。
     cache_key = _norm_for_thumb(number)
-    if cache_key in _DMM_CACHE:
-        return _DMM_CACHE[cache_key]
+    cached = _dmm_lookup(cache_key)
+    if cached is not None:
+        return cached
 
     url = DMM_COVER.format(n=norm.lower())
 
@@ -391,6 +428,7 @@ def _fill_by_dmm(groups: List[Dict[str, Any]], limit: int = 40) -> int:
     :return: 补上的组数
     """
     filled = 0
+    pending: List[Tuple[str, str]] = []
     for g in groups:
         if filled >= limit:
             break
@@ -409,9 +447,10 @@ def _fill_by_dmm(groups: List[Dict[str, Any]], limit: int = 40) -> int:
         wrapped = f"/api/img?url={quote(url, safe='')}&number={quote(num, safe='')}&slot=poster"
         g["cover"] = wrapped
         g["cover_from"] = "dmm"
-        _thumbs_put(num, wrapped)
+        pending.append((num, wrapped))
         filled += 1
 
+    _thumbs_put_many(pending)
     return filled
 
 
@@ -442,6 +481,7 @@ def _group_by_number(rows: List[Dict[str, Any]], rule: Dict[str, Any]) -> List[D
     """
     groups: Dict[str, Dict[str, Any]] = {}
     order: List[str] = []
+    pending_thumbs: List[Tuple[str, str]] = []
 
     for it in rows:
         parsed = recognize.enrich_from_site_row(it)
@@ -497,7 +537,7 @@ def _group_by_number(rows: List[Dict[str, Any]], rule: Dict[str, Any]) -> List[D
             # 把图存下来，之后 Rousi 那条同番号的卡就能直接复用，
             # 不必再花 javdb 限流额度。
             if num:
-                _thumbs_put(num, wrapped)
+                pending_thumbs.append((num, wrapped))
 
         # 标题取最长的（信息更全）
         if len(title) > len(g["title"]):
@@ -566,6 +606,7 @@ def _group_by_number(rows: List[Dict[str, Any]], rule: Dict[str, Any]) -> List[D
 
     # 按最新发布时间倒序，对齐网页 /browse/adult 首页
     out.sort(key=lambda x: x.get("latest_created_at") or "", reverse=True)
+    _thumbs_put_many(pending_thumbs)
     return out
 
 
@@ -649,6 +690,7 @@ def fetch(
     #    普通请求走 0，缺图由前端调 /api/pt-square/cover 单独补。
     cover_budget: int = 0,
     limit: int = 0,
+    tag_key: str = "",
 ) -> Dict[str, Any]:
     """
     跨站浏览最新发布，按番号聚合。
@@ -670,9 +712,11 @@ def fetch(
         kind = "all"
     page = max(1, int(page or 1))
     kw = str(keyword or "").strip()
+    tag_key = str(tag_key or "").strip()
 
     # ai_only 必须进缓存键，否则开了筛选会拿到未筛选的缓存
-    ck = _cache_key(page, kind, kw, ai_only, free_only, cnsub_only, res4k, sites)
+    ck = _cache_key(page, kind, kw, ai_only, free_only, cnsub_only, res4k, sites,
+                    tag_key=tag_key, limit=limit)
 
     if not fresh:
         # 先尝试新鲜缓存
@@ -687,7 +731,8 @@ def fetch(
                 ck,
                 {"page": page, "kind": kind, "keyword": kw, "sites": sites,
                  "ai_only": ai_only, "free_only": free_only,
-                 "cnsub_only": cnsub_only, "res4k": res4k},
+                 "cnsub_only": cnsub_only, "res4k": res4k,
+                 "limit": limit, "tag_key": tag_key},
             )
             return stale
 
@@ -695,7 +740,7 @@ def fetch(
         page=page, kind=kind, keyword=kw, sites=sites,
         ai_only=ai_only, free_only=free_only,
         cnsub_only=cnsub_only, res4k=res4k,
-        cover_budget=cover_budget, limit=limit,
+        cover_budget=cover_budget, limit=limit, tag_key=tag_key,
         # 只在有筛选时补页：不筛选时一页 100 条本来就用不完，
         # 补页只会白白多打几个站点请求。
         backfill_pages=2 if (free_only or cnsub_only or res4k or ai_only) else 0,
@@ -960,11 +1005,17 @@ def _backfill_filtered(
         extra_pages += 1
         page_groups = _group_by_number(rows, rule)
         _mark_downloaded(page_groups)
-        page_groups = _drop_western_gay(page_groups)
+        # 与主页相同的完整条件链：kind + 排除欧美/gay + 全套资源 flag
+        page_groups = _filter_groups(
+            page_groups,
+            free_only=free_only,
+            cnsub_only=cnsub_only,
+            res4k=res4k,
+            ai_only=ai_only,
+            kind=kind,
+        )
         added = 0
         for g in page_groups:
-            if not g.get("free"):
-                continue
             k = str(g.get("key") or g.get("number") or "")
             if k in have:
                 continue
@@ -994,13 +1045,16 @@ def _do_fetch(
     #: 筛选后结果不够时，允许自动向后多抓几页补齐。
     #: 只在对**单个逻辑页**做筛选时有意义（见 _backfill_filtered）。
     backfill_pages: int = 0,
+    tag_key: str = "",
 ) -> Dict[str, Any]:
     """真正回源抓取（fetch 的同步路径 / 后台刷新都走这里）。"""
     page = max(1, int(page or 1))
     kw = str(keyword or "").strip()
+    tag_key = str(tag_key or "").strip()
 
     # 缓存键：筛选位必须在内，否则开了筛选会命中未筛选的旧缓存
-    ck = _cache_key(page, kind, kw, ai_only, free_only, cnsub_only, res4k, sites)
+    ck = _cache_key(page, kind, kw, ai_only, free_only, cnsub_only, res4k, sites,
+                    tag_key=tag_key, limit=limit)
 
     usable = _usable_sites()
     if sites:
@@ -1381,6 +1435,7 @@ def _enrich_covers(groups: List[Dict[str, Any]], limit: int = 24) -> None:
     deadline = _time.monotonic() + 25.0
 
     filled = 0
+    pending_thumbs: List[Tuple[str, str]] = []
     for g in groups:
         if filled >= limit:
             break
@@ -1393,7 +1448,7 @@ def _enrich_covers(groups: List[Dict[str, Any]], limit: int = 24) -> None:
             continue
 
         try:
-            d = jc.detail(num)
+            d = jc.detail(num, priority=2)
         except Exception:
             continue
 
@@ -1417,8 +1472,10 @@ def _enrich_covers(groups: List[Dict[str, Any]], limit: int = 24) -> None:
             # ⚠️ 必须落缓存。否则每次刷新都要重新查 javdb，
             #    185 条一页永远只能补 24 个（限流），剩下的一直空着。
             #    写进 num2thumb 后，下次广场直接命中，零请求。
-            _thumbs_put(num, wrapped)
+            pending_thumbs.append((num, wrapped))
             filled += 1
+
+    _thumbs_put_many(pending_thumbs)
 
 def fill_cover_for(number: str) -> str:
     """
@@ -1475,7 +1532,7 @@ def fill_cover_for(number: str) -> str:
     if not _javdb.is_banned():
         try:
             jc = _javdb.get_client()
-            d = jc.detail(num, with_magnets=False)
+            d = jc.detail(num, with_magnets=False, priority=2)
             cover = ""
             if isinstance(d, dict):
                 cover = str(d.get("cover") or d.get("thumb") or "").strip()

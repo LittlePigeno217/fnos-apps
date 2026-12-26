@@ -14,6 +14,7 @@
  *   让用户先「测试一个番号」确认能刮到，再开总开关，
  *   避免开了之后整批失败还找不到原因。
  */
+import { riskState, updateRisk } from '../composables/riskState.js'
 import { ref, computed, onMounted, nextTick } from 'vue'
 import { api } from '../api'
 import { toast } from '../store'
@@ -159,6 +160,7 @@ async function load() {
   loading.value = true
   try {
     const d = await api.scrape()
+    updateRisk(d.budget?.javdb)
     const c = d.conf || {}
     form.value = {
       enabled: !!c.enabled,
@@ -594,6 +596,7 @@ function shortPath(p) {
     <template v-else>
       <!-- 运行状态：状态与主操作置顶 -->
       <section class="sec">
+        <p class="risk-status" v-if="riskState.blocked || riskState.queue_len">{{ riskState.reason_text || 'JavDB 请求排队中' }}；剩余 {{ Math.ceil(riskState.left_sec / 60) }} 分钟，排队 {{ riskState.queue_len }} 个。</p>
         <div class="sec-title" data-anchor="scrape-status">运行状态</div>
         <div class="card status-card">
           <div class="status-top">
@@ -898,7 +901,7 @@ function shortPath(p) {
             <span class="switch-text">
               <span class="switch-label">翻译标题和简介</span>
               <span class="switch-hint">
-                用「标题翻译」里配的接口翻片名和简介，写进 NFO 和文件名；番号不翻。
+                用「标题翻译」里配的接口翻片名和简介，写进 NFO 和文件名；翻过的直接复用；番号不翻。
               </span>
             </span>
           </label>
@@ -1161,7 +1164,7 @@ function shortPath(p) {
 .card {
   background: var(--bg-2);
   border: 1px solid var(--bd);
-  border-radius: var(--r-l);
+  border-radius: var(--r-m);
   overflow: hidden;
 }
 
@@ -1217,16 +1220,15 @@ function shortPath(p) {
   font-weight: 500;
   color: var(--tx-2);
 }
-/* 对齐全局 .input：44px、6px 圆角、发丝边、聚焦金边 + 提亮底 */
+/* 对齐全局 .input：--input-h 高、8px 圆角、发丝边、聚焦金边 + 提亮底 */
 .inp {
   width: 100%;
-  min-height: var(--touch-min);
-  padding: 0 13px;
+  padding: 0 11px;
   border-radius: var(--r-m);
   border: 1px solid var(--bd);
   background: var(--bg-2);
   color: var(--tx-1);
-  font-size: var(--fs-subhead);
+  font-size: var(--fs-caption1);
   box-sizing: border-box;
   transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
@@ -1271,8 +1273,8 @@ function shortPath(p) {
   line-height: 1.4;
 }
 .dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   flex: none;
 }
@@ -1421,20 +1423,22 @@ function shortPath(p) {
   background: var(--bg-3);
 }
 
-/* 分段按钮：与全局 .chip 同一套 32px / r-s / 选中 ac-dim+ac-line+verd */
+/* 分段按钮：与全局 .chip 同一套 32px / --r-m / --fs-caption1 / 选中 ac-dim+ac-line+verd */
 .seg {
   display: flex;
   gap: 8px;
 }
 .seg-btn {
+  position: relative;
   flex: 1;
-  min-height: var(--touch-secondary);
-  padding: 0 12px;
-  border-radius: var(--r-s);
+  height: var(--touch-secondary);
+  min-height: 0;
+  padding: 0 11px;
+  border-radius: var(--r-m);
   border: 1px solid var(--bd);
   background: transparent;
   color: var(--tx-3);
-  font-size: var(--fs-footnote);
+  font-size: var(--fs-caption1);
   font-weight: 500;
   transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
     border-color var(--t-fast) var(--ease);
@@ -1498,12 +1502,13 @@ function shortPath(p) {
   gap: 6px;
 }
 .token-chip {
-  min-height: var(--touch-secondary);
-  padding: 0 10px;
+  height: var(--touch-secondary);
+  min-height: 0;
+  padding: 0 11px;
   display: inline-flex;
   align-items: center;
   border: 1px solid var(--bd);
-  border-radius: var(--r-s);
+  border-radius: var(--r-m);
   background: var(--bg-3);
   color: var(--tx-2);
   font-size: var(--fs-caption1);
@@ -1582,7 +1587,7 @@ function shortPath(p) {
 .pv-sep {
   color: var(--tx-4);
 }
-@media (min-width: 600px) {
+@media (min-width: 640px) {
   .preview-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1777,9 +1782,20 @@ function shortPath(p) {
 
 /* 触屏下小控件放大到触控标准；桌面保持紧凑。 */
 @media (pointer: coarse) {
-  .seg-btn, .rec-forget,
+  .rec-forget,
   .dir-browse, .link-btn, .token-chip, .radio-row, .source-row {
     min-height: var(--touch-min);
     box-sizing: border-box;
   }
+  .seg-btn::after {
+    content: "";
+    position: absolute;
+    inset: -8px -4px;
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
+  }
 }</style>
+
+<style scoped>
+.risk-status { font-size: var(--fs-headline); line-height: 1.5; color: var(--tx-1); }
+</style>

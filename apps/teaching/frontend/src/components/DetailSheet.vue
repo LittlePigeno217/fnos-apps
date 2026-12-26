@@ -9,9 +9,19 @@
  *    按钮带图标和文字，状态直接写在按钮上（无悬停提示也能看懂）。
  * 2. 长图默认折叠到 380px，点击展开；不展开时整页高度可控。
  */
+import { riskState } from '../composables/riskState.js'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { api, imgUrl } from '../api'
-import { hasKana, normalizeTranslateSource, getCachedTitle, setCachedTitle } from '../composables/posterTitle'
+import {
+  hasKana,
+  normalizeTranslateSource,
+  getCachedTitle,
+  setCachedTitle,
+  normalizeNumber,
+  extractNumber,
+  translateCfgReady,
+  isRefusalTitle,
+} from '../composables/posterTitle'
 import { pushBackLayer, popBackLayer } from '../composables/mobileBack'
 import { toast } from '../store'
 import {
@@ -184,15 +194,16 @@ const detailTags = computed(() => {
   return out
 })
 
-const title = computed(
-  () =>
-    detail.value?.title_zh ||
-    props.seed?.title_zh ||
-    detail.value?.title ||
-    detail.value?.origin_title ||
-    props.seed?.title ||
-    '',
-)
+const title = computed(() => {
+  const candidates = [
+    detail.value?.title_zh,
+    props.seed?.title_zh,
+    detail.value?.title,
+    detail.value?.origin_title,
+    props.seed?.title,
+  ].filter((s) => s && !isRefusalTitle(s))
+  return candidates.find((s) => !hasKana(s)) || candidates[0] || ''
+})
 
 /**
  * 待翻译的原文 —— 必须是带日文原名、带番号的那一条。
@@ -213,6 +224,22 @@ const rawSourceTitle = computed(() => {
 /** 送翻译的原文与海报/刮削统一归一化（去番号、方括号、压缩空白），共享后端缓存键 */
 const sourceTitle = computed(() => normalizeTranslateSource(rawSourceTitle.value))
 
+/** 详情翻译身份的番号：显式番号优先，缺失时从原文标题 best-effort 提取 */
+const translateNumber = computed(() => {
+  const candidates = [
+    detail.value?.number,
+    props.number,
+    props.seed?.number,
+    props.seed?.code,
+    props.seed?.display_number,
+  ]
+  for (const raw of candidates) {
+    const n = normalizeNumber(raw)
+    if (n) return n
+  }
+  return extractNumber(rawSourceTitle.value)
+})
+
 /** 只认假名；纯中文/纯英文/汉字标题不显示自动翻译 */
 const canTranslate = computed(() => hasKana(sourceTitle.value))
 
@@ -224,8 +251,12 @@ const translateCfg = ref(null)
 /** 保留原标题的番号前缀、演员名和分隔格式，只把中间的日文描述换成中文。 */
 const formattedZh = computed(() => formatTranslatedTitle(rawSourceTitle.value, zhText.value))
 
+/** 同步读 L1，打开/换片清空 zhText 后首帧仍显示中文。 */
+const cachedZh = computed(() => getCachedTitle(sourceTitle.value, translateNumber.value, 'title'))
+const formattedCachedZh = computed(() => formatTranslatedTitle(rawSourceTitle.value, cachedZh.value))
+
 /** 标题行显示：有译文就替换原标题，不另起一行。 */
-const displayTitle = computed(() => formattedZh.value || title.value)
+const displayTitle = computed(() => formattedZh.value || formattedCachedZh.value || title.value)
 
 /** 换片/重译时让在途请求作废，避免上一部的译文写进这一部。 */
 let translateSeq = 0
@@ -237,18 +268,25 @@ let cfgPromise = null
 function ensureTranslateCfg() {
   if (translateCfg.value) return Promise.resolve(translateCfg.value)
   if (!cfgPromise) {
-    cfgPromise = api
+    const task = api
       .translateCfg()
       .then((d) => {
-        translateCfg.value = d
+        if (cfgPromise === task) translateCfg.value = d
         return d
       })
       .catch(() => null)
       .finally(() => {
-        cfgPromise = null
+        if (cfgPromise === task) cfgPromise = null
       })
+    cfgPromise = task
   }
   return cfgPromise
+}
+
+function onTranslateCfgChanged() {
+  translateCfg.value = null
+  cfgPromise = null
+  void ensureTranslateCfg()
 }
 
 /**
@@ -266,35 +304,59 @@ function scheduleAutoTranslate() {
 
 /**
  * 开启标题翻译后，详情一打开就自动翻原标题。
- * 后端按原文缓存，第二次打开几乎零延迟；失败只给轻提示，不挤占标题位置。
+ * 后端按「番号 + 字段」缓存，同一番号只翻译一次，第二次打开几乎零延迟；
+ * 失败保留原标题，并提供可见的重试入口。
  */
 async function maybeAutoTranslate() {
   const src = sourceTitle.value
   if (!src || !canTranslate.value || zhText.value || zhBusy.value) return
-  // 列表/详情共享缓存：海报已翻过这条原文就直接用，零请求
-  const cached = getCachedTitle(src)
+  const num = translateNumber.value
+  // 列表/详情共享缓存：海报已翻过这个番号就直接用，零请求
+  const cached = getCachedTitle(src, num, 'title')
   if (cached) {
     zhText.value = cached
     return
   }
   // 已有可用中文标题（title_zh 或计算后的 title 已是中文）就不再花额度自动翻
   const zhSeed = String(detail.value?.title_zh || props.seed?.title_zh || '').trim()
-  if (zhSeed && !hasKana(zhSeed)) return
+  if (zhSeed && !hasKana(zhSeed) && !isRefusalTitle(zhSeed)) return
   const cur = String(title.value || '').trim()
   if (cur && !hasKana(cur) && /[\u4e00-\u9fff]/.test(cur)) return
-  const sig = `${props.number || ''}|${props.mid || ''}|${src}`
+  const sig = `${num || ''}|${props.mid || ''}|${src}`
   if (autoKey === sig || autoPendingKey === sig) return
   autoPendingKey = sig
 
   try {
     const seq = translateSeq
     const cfg = await ensureTranslateCfg()
-    if (seq !== translateSeq || !cfg || !cfg.enabled) return
+    if (seq !== translateSeq) return
     if (zhText.value || zhBusy.value || sourceTitle.value !== src) return
     autoKey = sig
-    await doTranslate(false)
+    if (!translateCfgReady(cfg)) await doTranslateCacheOnly()
+    else await doTranslate(false)
   } finally {
     if (autoPendingKey === sig) autoPendingKey = ''
+  }
+}
+
+/** 未就绪只补缓存；miss/异常静默，旧片结果丢弃。 */
+async function doTranslateCacheOnly() {
+  const src = sourceTitle.value
+  if (!src || zhBusy.value) return
+  const num = translateNumber.value
+  const seq = ++translateSeq
+  zhBusy.value = true
+  try {
+    const d = await api.translateTitle(src, false, false, num, 'title', true)
+    if (seq !== translateSeq) return
+    if (d && d.ok && d.zh && !isRefusalTitle(d.zh)) {
+      zhText.value = d.zh
+      setCachedTitle(src, d.zh, num, 'title')
+    }
+  } catch {
+    // 只读缓存未命中/异常不是翻译失败，不写 zhErr、不弹提示。
+  } finally {
+    if (seq === translateSeq) zhBusy.value = false
   }
 }
 
@@ -308,8 +370,8 @@ function clearRetryCooldown() {
   retryCooling.value = false
 }
 
-/** 用户点重新翻译：显式 no_cache + force，并加短冷却防连点反复扣额度 */
-function onRetryClick() {
+/** 重试默认 no_cache + force；首次手动翻译保留缓存，两者共用短冷却。 */
+function onRetryClick(noCache = true) {
   if (zhBusy.value || retryCooling.value) return
   retryCooling.value = true
   clearTimeout(retryCooldownTimer)
@@ -317,23 +379,32 @@ function onRetryClick() {
     retryCooldownTimer = 0
     retryCooling.value = false
   }, RETRY_COOLDOWN_MS)
-  void doTranslate(true, true)
+  void doTranslate(noCache, true)
 }
 
 async function doTranslate(noCache = false, force = false) {
   const src = sourceTitle.value
   if (!src || zhBusy.value) return
+  const num = translateNumber.value
 
   const seq = ++translateSeq
   zhBusy.value = true
   zhErr.value = ''
   try {
     // 自动流程永不传 no_cache；只有用户主动点重译/强制翻译才由按钮传 true
-    const d = await api.translateTitle(src, noCache, force)
+    // 显式重译走 no_cache + force；自动流程命中番号缓存时秒回
+    const d = await api.translateTitle(src, noCache, force, num, 'title')
     if (seq !== translateSeq) return
-    zhText.value = d.zh || ''
-    // 写回共享缓存：详情翻过的片，列表/下次打开详情都零请求
-    if (zhText.value) setCachedTitle(src, zhText.value)
+    const zhOut = d && d.ok ? String(d.zh || '').trim() : ''
+    if (zhOut && isRefusalTitle(zhOut)) {
+      zhText.value = ''
+      zhErr.value = '译文被上游内容审核拦截，未写入缓存，可重试或到设置页更换翻译来源'
+      toast(zhErr.value, 'err', 3000)
+      return
+    }
+    zhText.value = (d && d.zh) || ''
+    // 写回共享缓存：详情翻过的番号，列表/下次打开详情都零请求
+    if (zhText.value) setCachedTitle(src, zhText.value, num, 'title')
     if (!zhText.value) {
       zhErr.value = '未取到译文，稍后可重试'
       toast(zhErr.value, 'err', 3000)
@@ -697,7 +768,7 @@ async function load() {
   if (cached) {
     haveDetail = true
     applyDetail(cached)
-    if (!isDetailFresh(num, mid, FULL_REFRESH_MIN_AGE)) {
+    if (!riskState.blocked && (!isDetailFresh(num, mid, FULL_REFRESH_MIN_AGE) || !Array.isArray(cached.magnets))) {
       fullPromise = requestDetail(num, mid, true)
     }
   } else {
@@ -709,7 +780,7 @@ async function load() {
   }
 
   // 分段读取第一段：只读后端内存缓存（含过期旧值），不触发 javdb 网络。
-  // 与完整详情并发启动：谁先回来先画谁，quick 未命中也不额外拖慢完整请求。
+  // 与完整详情共用单飞请求；已启动 full 时直接复用，不重复请求 quick。
   let quickPromise = null
   if (!cached) {
     quickPromise = requestDetailQuick(num, mid, true)
@@ -1048,6 +1119,24 @@ watch(
   { immediate: true },
 )
 
+/** FE-18：标题指纹变化（换片/详情补全后原文变化）时作废旧译文与在途请求 */
+const titleTranslateFingerprint = computed(
+  () => `${translateNumber.value}|${props.mid || ''}|${sourceTitle.value}`,
+)
+watch(titleTranslateFingerprint, (fp, prev) => {
+  if (fp === prev || !props.modelValue) return
+  translateSeq++
+  clearTimeout(translateTimer)
+  translateTimer = 0
+  autoKey = ''
+  autoPendingKey = ''
+  zhText.value = ''
+  zhErr.value = ''
+  zhBusy.value = false
+  clearRetryCooldown()
+  scheduleAutoTranslate()
+})
+
 /** 打开详情 / 番号确定后同步一次真实下载状态；关闭时停轮询 */
 watch(
   () => [props.modelValue, number.value],
@@ -1173,12 +1262,16 @@ function onDlVisibility() {
   }
 }
 
-onMounted(() => document.addEventListener('visibilitychange', onDlVisibility))
+onMounted(() => {
+  document.addEventListener('visibilitychange', onDlVisibility)
+  window.addEventListener('teaching:translate-cfg-changed', onTranslateCfgChanged)
+})
 onUnmounted(() => {
   stopDlPoll()
   dlReqSeq++
   clearRetryCooldown()
   document.removeEventListener('visibilitychange', onDlVisibility)
+  window.removeEventListener('teaching:translate-cfg-changed', onTranslateCfgChanged)
 })
 
 async function pauseDl() {
@@ -1436,7 +1529,7 @@ function actorAvatar(a) {
 
     <div v-else-if="error" class="errbar">
       <span>{{ error }}</span>
-      <button class="btn btn-sm btn-ghost" @click="load">重试</button>
+      <button class="btn btn-sm btn-ghost" :disabled="riskState.blocked" @click="load">重试</button>
     </div>
 
     <!-- 加载中 + 有种子：先画骨架 -->
@@ -1506,7 +1599,7 @@ function actorAvatar(a) {
               title="重新翻译标题"
               aria-label="重新翻译标题"
               :disabled="zhBusy || retryCooling"
-              @click.stop="onRetryClick"
+              @click.stop="onRetryClick()"
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path d="M20 11a8 8 0 1 0-2.3 5.7" stroke-linecap="round" />
@@ -1517,16 +1610,26 @@ function actorAvatar(a) {
 
           <!-- 翻译关闭时的手动入口 -->
           <button
-            v-if="canTranslate && translateCfg?.enabled === false && !formattedZh"
-            class="btn btn-ghost btn-sm d-zh-btn"
-            :disabled="zhBusy"
-            @click="doTranslate(false, true)"
+            v-if="canTranslate && translateCfg?.enabled === false && !formattedZh && !formattedCachedZh && !zhErr"
+            class="btn btn-ghost d-zh-btn"
+            type="button"
+            :disabled="zhBusy || retryCooling"
+            @click="onRetryClick(false)"
           >
-            {{ zhBusy ? '翻译中…' : '译成中文' }}
+            {{ zhBusy ? '翻译中…' : retryCooling ? '请稍后再翻译' : '译成中文' }}
           </button>
 
-          <!-- 翻译失败只给轻提示，不占标题位置 -->
-          <p v-if="zhErr && !zhBusy" class="sr-only">{{ zhErr }}</p>
+          <div v-if="zhErr && !zhBusy && !formattedZh && !formattedCachedZh" class="d-zh-error">
+            <p>标题翻译失败：{{ zhErr }}</p>
+            <button
+              class="btn btn-ghost d-zh-btn"
+              type="button"
+              :disabled="zhBusy || retryCooling"
+              @click="onRetryClick()"
+            >
+              {{ retryCooling ? '稍后重试翻译' : '重试翻译' }}
+            </button>
+          </div>
 
           <!-- 徽标：中字 / 破解 / 日期 / 时长 -->
           <ul v-if="cnsub || detail.crack || detail.date || detail.duration" class="d-badges">
@@ -2168,10 +2271,12 @@ function actorAvatar(a) {
 .d-top {
   position: relative;
   display: flex;
-  gap: 18px;
+  gap: 20px;
   align-items: flex-start;
-  padding: 20px 22px 18px;
-  border-radius: var(--r-l);
+  padding: 20px;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-xl);
+  background: linear-gradient(120deg, var(--bg-2), var(--bg-1));
   overflow: hidden;
   isolation: isolate;
 }
@@ -2201,15 +2306,16 @@ function actorAvatar(a) {
 }
 /* 前景大海报：卡片无投影，靠发丝边与底色分层 */
 .d-cover {
-  width: min(250px, 34vw);
+  width: 146px;
   flex-shrink: 0;
   align-self: flex-start;
+  aspect-ratio: 2 / 3;
   padding: 0;
   min-height: 0;
   border: 1px solid var(--bd-2);
   border-radius: var(--r-m);
   overflow: hidden;
-  background: var(--bg-2);
+  background: var(--bg-3);
   cursor: zoom-in;
   transition: transform var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
@@ -2240,12 +2346,11 @@ function actorAvatar(a) {
 }
 
 .d-title {
-  font-size: var(--fs-title3);
-  line-height: 1.45;
+  font-size: var(--fs-title2);
+  line-height: 1.3;
   font-weight: 600;
   color: var(--tx-1);
   letter-spacing: 0;
-  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.35);
 }
 
 /* ---------- 标题行内的译文标识：不另起一行 ---------- */
@@ -2294,12 +2399,21 @@ function actorAvatar(a) {
 
 .d-zh-btn {
   align-self: flex-start;
+  font-size: var(--fs-body);
+}
+
+.d-zh-error {
+  font-size: var(--fs-body);
+  color: var(--err-text);
+}
+.d-zh-error p {
+  margin: 0 0 8px;
 }
 
 .d-badges {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 6px;
   list-style: none;
   padding: 0;
   margin: 0;
@@ -2383,6 +2497,7 @@ function actorAvatar(a) {
   padding: 0;
   margin: 0;
 }
+/* 紧凑演员芯片：视觉 34px，触屏命中区由 .d-actor::after 扩到 44px */
 .d-actor {
   position: relative;
   display: inline-flex;
@@ -2442,6 +2557,9 @@ function actorAvatar(a) {
   flex-direction: column;
   gap: 5px;
   margin: 0;
+  font-size: var(--fs-footnote);
+  line-height: 1.9;
+  color: var(--tx-3);
 }
 .d-fact {
   display: flex;
@@ -2509,6 +2627,7 @@ function actorAvatar(a) {
   font-size: var(--fs-caption2);
   color: var(--tx-4);
 }
+/* 紧凑「更多」文字按钮：视觉 26px 高，触屏命中区由 .d-sec-more::after 扩到 44px */
 .d-sec-more {
   position: relative;
   margin-left: auto;
@@ -2569,6 +2688,8 @@ function actorAvatar(a) {
 .d-tags > li {
   flex: none;
 }
+/* 紧凑标签规格：桌面 24px、触屏 28px（信息密度优先，视觉小于全站 chip 32px）；
+   触屏命中区由 .d-tag-link::after 扩到 44px（见下方 coarse 规则）。 */
 .d-tag {
   display: inline-flex;
   align-items: center;
@@ -2757,21 +2878,24 @@ function actorAvatar(a) {
   display: flex;
   flex-direction: column;
   gap: 7px;
+  background: var(--bg-1);
+  border: 1px solid var(--bd);
+  border-radius: var(--r-m);
+  overflow: hidden;
 }
 .d-mag {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 12px;
-  background: var(--bg-2);
-  border: 1px solid var(--bd);
-  border-radius: var(--r-s);
+  min-height: 56px;
+  padding: 12px 16px;
+  border: 0;
+  border-bottom: 1px solid var(--bd);
+  border-radius: 0;
+  background: transparent;
 }
-.d-mag--pt {
-  border-left: 2px solid var(--verd);
-}
-.d-mag--bt {
-  border-left: 2px solid rgba(156, 143, 214, 0.6);
+.d-mag:last-child {
+  border-bottom: 0;
 }
 .d-mag-main {
   /* min-width: 0 是关键：flex 子项默认 min-width:auto，
@@ -2788,8 +2912,9 @@ function actorAvatar(a) {
   align-self: flex-start;
 }
 .d-mag-name {
-  font-size: var(--fs-caption1);
-  color: var(--tx-2);
+  font-size: var(--fs-subhead);
+  font-weight: 500;
+  color: var(--tx-1);
   line-height: 1.45;
 }
 .d-mag-meta {
@@ -2800,8 +2925,8 @@ function actorAvatar(a) {
   margin: 5px 0 0;
   padding: 0;
   list-style: none;
-  font-size: var(--fs-caption2);
-  color: var(--tx-4);
+  font-size: var(--fs-caption1);
+  color: var(--tx-3);
   min-width: 0;
 }
 .d-bt-head {
@@ -2812,7 +2937,7 @@ function actorAvatar(a) {
   font-size: var(--fs-caption1);
 }
 /* 窄屏：种子标签多时按钮整行落到下方 */
-@media (max-width: 400px) {
+@media (max-width: 480px) {
   .d-mag {
     flex-wrap: wrap;
   }
@@ -2836,8 +2961,15 @@ function actorAvatar(a) {
 /* ---------- 主操作条：信息流末尾的通栏按钮组（不悬浮、不遮挡内容） ---------- */
 .d-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  margin-top: 4px;
+  margin-top: 6px;
+}
+.d-actions .btn-primary {
+  background: var(--verd);
+  color: #1c1917;
+  border-color: var(--verd);
+  font-weight: 600;
 }
 .d-sub {
   flex: 0 0 auto;
@@ -3081,12 +3213,12 @@ function actorAvatar(a) {
   flex: none;
 }
 /* 窄屏：体积/速度/来源收进容器 title，不再占用一行宽度 */
-@media (max-width: 559px) {
+@media (max-width: 640px) {
   .d-prog-meta {
     display: none;
   }
 }
-@media (max-width: 400px) {
+@media (max-width: 480px) {
   .d-prog {
     gap: 5px;
     padding: 0 6px 0 8px;
@@ -3098,25 +3230,22 @@ function actorAvatar(a) {
 }
 
 /* ---------- 手机：Hero 纵排，背景仍融进页面 ---------- */
-@media (max-width: 559px) {
+@media (max-width: 640px) {
   .d-wrap {
     gap: 14px;
   }
   .d-top {
     flex-direction: column;
     align-items: stretch;
-    gap: 12px;
-    padding: 14px 12px;
+    gap: 14px;
+    padding: 16px;
   }
   .d-cover {
-    width: min(52vw, 230px);
+    width: 120px;
     align-self: center;
   }
   .d-info {
     width: 100%;
-  }
-  .d-title {
-    font-size: var(--fs-headline);
   }
   .d-hero-bg img {
     filter: blur(26px) saturate(0.85);

@@ -188,6 +188,7 @@ CREATE TABLE IF NOT EXISTS actor_fav (
     zh              TEXT,
     avatar          TEXT,
     jid             TEXT DEFAULT '',
+    works_total     INTEGER NOT NULL DEFAULT 0,
     created_at      TEXT
 );
 
@@ -290,7 +291,15 @@ CREATE TABLE IF NOT EXISTS translate (
     translated_text TEXT,
     model_name      TEXT,
     quality_tier    TEXT,
-    created_at      TEXT
+    created_at      TEXT,
+    key_kind        TEXT DEFAULT 'src',
+    number_norm     TEXT DEFAULT '',
+    field           TEXT DEFAULT '',
+    version         TEXT DEFAULT '',
+    content_hash    TEXT DEFAULT '',
+    src_chars       INTEGER DEFAULT 0,
+    hits            INTEGER DEFAULT 0,
+    last_hit_at     TEXT DEFAULT ''
 );
 
 -- ========== 日志与缓存 ==========
@@ -527,6 +536,19 @@ class Database:
                 "avatar": "TEXT",
                 # 源站演员 id：同名/别名演员必须按 id 定位，不能只靠名字搜
                 "jid": "TEXT DEFAULT ''",
+                # 作品总数：打开作品史无筛选第 1 页时回填，0 表示未知
+                "works_total": "INTEGER NOT NULL DEFAULT 0",
+            },
+            "translate": {
+                # 2026-12-24 番号内容只翻译一次：只加列，旧行视为 key_kind='src'
+                "key_kind": "TEXT DEFAULT 'src'",
+                "number_norm": "TEXT DEFAULT ''",
+                "field": "TEXT DEFAULT ''",
+                "version": "TEXT DEFAULT ''",
+                "content_hash": "TEXT DEFAULT ''",
+                "src_chars": "INTEGER DEFAULT 0",
+                "hits": "INTEGER DEFAULT 0",
+                "last_hit_at": "TEXT DEFAULT ''",
             },
             "media_item": {
                 # 2026-12-19 媒体库关联：补列，兼容旧库（只加列不删表）
@@ -562,6 +584,20 @@ class Database:
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_media_item_number "
                 "ON media_item(normalized_number)"
+            )
+        except sqlite3.Error:
+            pass
+        try:
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_translate_num "
+                "ON translate(number_norm, field, version)"
+            )
+        except sqlite3.Error:
+            pass
+        try:
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_translate_kind_last "
+                "ON translate(key_kind, last_hit_at, created_at)"
             )
         except sqlite3.Error:
             pass
@@ -645,16 +681,21 @@ class Database:
 
     def fav_list(self) -> List[Dict[str, Any]]:
         """全部收藏演员，按收藏时间升序。"""
-        rows = self.query("SELECT name, zh, avatar, jid FROM actor_fav ORDER BY created_at") or []
-        return [
-            {
+        rows = self.query("SELECT name, zh, avatar, jid, works_total FROM actor_fav ORDER BY created_at") or []
+        out = []
+        for r in rows:
+            try:
+                works_total = int(r["works_total"] or 0)
+            except (KeyError, TypeError, ValueError):
+                works_total = 0
+            out.append({
                 "name": r["name"],
                 "zh": r["zh"] or "",
                 "avatar": r["avatar"] or "",
                 "jid": r["jid"] or "",
-            }
-            for r in rows
-        ]
+                "works_total": works_total if works_total > 0 else 0,
+            })
+        return out
 
     def fav_add(self, name: str, zh: str = "", avatar: str = "", jid: str = "") -> None:
         """
@@ -680,6 +721,22 @@ class Database:
             "jid=CASE WHEN excluded.jid='' THEN actor_fav.jid ELSE excluded.jid END",
             (key, str(zh or ""), str(avatar or ""), str(jid or "") or old_jid, now_iso()),
         )
+
+    def fav_set_works_total(self, name: str, total: Any) -> None:
+        """回填收藏演员的作品总数：只写正整数，失败静默。"""
+        key = str(name or "").strip()
+        if not key:
+            return
+        try:
+            n = int(total)
+        except (TypeError, ValueError):
+            return
+        if n <= 0:
+            return
+        try:
+            self.execute("UPDATE actor_fav SET works_total=? WHERE name=?", (n, key))
+        except Exception:
+            pass
 
     def fav_del(self, name: str) -> None:
         """取消收藏。"""
@@ -864,23 +921,25 @@ class Database:
 
         cat = clean_sub_category(category)
 
-        exist = self.query_one("SELECT * FROM sub WHERE keyword = ?", (kw,))
-        if exist:
-            row = dict(exist)
-            row["existed"] = True
-            return row
-
         now = _now()
         sid = uuid.uuid4().hex[:16]
-        self.execute(
-            "INSERT INTO sub (id, type, keyword, hits, last_hit, check_count, "
-            "auto_check, note, category, payload_json, created_at, updated_at) "
-            "VALUES (?, 'keyword', ?, 0, 0, 0, 1, ?, ?, '', ?, ?)",
-            (sid, kw, note or "", cat, now, now),
-        )
-        if cat:
-            self.add_category(cat)
-        row = self.query_one("SELECT * FROM sub WHERE id = ?", (sid,))
+        with self.conn() as c:
+            exist = c.execute(
+                "SELECT * FROM sub WHERE keyword = ?", (kw,)
+            ).fetchone()
+            if exist:
+                out = dict(exist)
+                out["existed"] = True
+                return out
+            c.execute(
+                "INSERT INTO sub (id, type, keyword, hits, last_hit, check_count, "
+                "auto_check, note, category, payload_json, created_at, updated_at) "
+                "VALUES (?, 'keyword', ?, 0, 0, 0, 1, ?, ?, '', ?, ?)",
+                (sid, kw, note or "", cat, now, now),
+            )
+            if cat:
+                self._add_category_conn(c, cat)
+            row = c.execute("SELECT * FROM sub WHERE id = ?", (sid,)).fetchone()
         out = dict(row) if row else {}
         out["existed"] = False
         return out
@@ -898,28 +957,32 @@ class Database:
         if note is None and category is None:
             raise ValueError("至少提供 note 或 category 之一")
 
-        exist = self.query_one("SELECT * FROM sub WHERE id = ?", (sid,))
-        if not exist:
-            return None
-
         sets: List[str] = []
         params: List[Any] = []
+        cat_value = ""
         if note is not None:
             sets.append("note = ?")
             params.append(str(note or ""))
         if category is not None:
-            cat = clean_sub_category(category)
+            cat_value = clean_sub_category(category)
             sets.append("category = ?")
-            params.append(cat)
-            if cat:
-                self.add_category(cat)
+            params.append(cat_value)
         sets.append("updated_at = ?")
         params.append(_now())
         params.append(sid)
-        self.execute(
-            f"UPDATE sub SET {', '.join(sets)} WHERE id = ?", tuple(params)
-        )
-        row = self.query_one("SELECT * FROM sub WHERE id = ?", (sid,))
+
+        with self.conn() as c:
+            exist = c.execute(
+                "SELECT * FROM sub WHERE id = ?", (sid,)
+            ).fetchone()
+            if not exist:
+                return None
+            c.execute(
+                f"UPDATE sub SET {', '.join(sets)} WHERE id = ?", tuple(params)
+            )
+            if cat_value:
+                self._add_category_conn(c, cat_value)
+            row = c.execute("SELECT * FROM sub WHERE id = ?", (sid,)).fetchone()
         return dict(row) if row else None
 
     def batch_sub(
@@ -1036,6 +1099,39 @@ class Database:
             "ON CONFLICT(key) DO UPDATE SET val=excluded.val, expires_at=excluded.expires_at",
             (SUB_CATEGORY_KEY, val, ""),
         )
+
+    def _add_category_conn(self, c: sqlite3.Connection, name: str) -> None:
+        """在当前事务连接内补充分类清单，避免跨连接读写。"""
+        import json
+
+        cat = clean_sub_category(name)
+        if not cat:
+            return
+        row = c.execute(
+            "SELECT val FROM kv WHERE key = ?", (SUB_CATEGORY_KEY,)
+        ).fetchone()
+        names: List[str] = []
+        if row:
+            try:
+                val = json.loads(row["val"] or "[]")
+            except Exception:
+                val = []
+            if isinstance(val, list):
+                for item in val:
+                    s = str(item or "").strip()
+                    if s and s not in names:
+                        names.append(s)
+        rows = c.execute(
+            "SELECT DISTINCT category FROM sub "
+            "WHERE category IS NOT NULL AND category != '' ORDER BY category"
+        ).fetchall()
+        for r in rows:
+            s = str(r["category"] or "").strip()
+            if s and s not in names:
+                names.append(s)
+        if cat not in names:
+            names.append(cat)
+            self._save_categories_conn(c, names)
 
     def get_categories(self) -> List[str]:
         """分类清单（有序）。自愈：sub 表里出现但清单缺失的分类按序补回。"""
@@ -1286,12 +1382,11 @@ class Database:
                 _now(), int(hits), int(hits), int(new_count), _now()
             ]
 
-            if ids is not None or items is not None or meta is not None:
+            with self.conn() as c:
                 payload: Dict[str, Any] = {"ids": [], "items": []}
-                with self.conn() as c:
-                    row = c.execute(
-                        "SELECT payload_json FROM sub WHERE id = ?", (str(sub_id),)
-                    ).fetchone()
+                row = c.execute(
+                    "SELECT payload_json FROM sub WHERE id = ?", (str(sub_id),)
+                ).fetchone()
                 raw = (row["payload_json"] if row else "") or ""
                 if raw:
                     try:
@@ -1321,14 +1416,15 @@ class Database:
                     merged = dict(merged) if isinstance(merged, dict) else {}
                     merged.update(meta)
                     payload["meta"] = merged
-                updates.append("payload_json = ?")
-                params.append(json.dumps(payload, ensure_ascii=False))
+                if ids is not None or items is not None or meta is not None:
+                    updates.append("payload_json = ?")
+                    params.append(json.dumps(payload, ensure_ascii=False))
 
-            params.append(str(sub_id))
-            self.execute(
-                "UPDATE sub SET " + ", ".join(updates) + " WHERE id = ?",
-                tuple(params),
-            )
+                params.append(str(sub_id))
+                c.execute(
+                    "UPDATE sub SET " + ", ".join(updates) + " WHERE id = ?",
+                    tuple(params),
+                )
         except Exception as exc:
             logger.warning("[订阅] touch_sub 写库失败 %s：%s", sub_id, exc)
             raise RuntimeError(f"touch_sub 写入失败：{exc}") from exc

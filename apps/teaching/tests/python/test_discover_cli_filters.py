@@ -7,6 +7,7 @@ import stat
 import sys
 import types
 import unittest
+from unittest import mock
 
 import _helpers  # noqa: F401 - 先把 server 目录加入 sys.path
 
@@ -28,9 +29,10 @@ class _DiscoverCliFilterBase(_helpers.TempDirMixin):
             k: os.environ.get(k) for k in ("JAVDB_WEB_MODE", "DATA_DIR", "JAVDB_CONFIG_DIR")
         }
         os.environ["DATA_DIR"] = self.tmp
+        self.risk_env = mock.patch.dict(os.environ, {"TEACHING_DATA_DIR": self.tmp, "JAVDB_RISK_TEST_MODE": "1"})
+        self.risk_env.start()
+        self.addCleanup(self.risk_env.stop)
         os.environ["JAVDB_WEB_MODE"] = "0"
-        javdb._BAN_UNTIL[0] = 0.0
-        javdb._LAST_CALL_AT[0] = 0.0
 
     def tearDown(self):
         for k, v in self._old_env.items():
@@ -74,15 +76,18 @@ class DiscoverCliFiltersTests(_DiscoverCliFilterBase):
     def test_main_order_tag_args_forwarded_and_repeatable(self):
         client, log = self._client()
         data = client.category_latest(
-            "censored", 2, main=["m", "p", "m"], order="asc",
+            "censored", 2, main=["m", "p"], sort="release", order="asc",
             tags=["c2:158", "c3:3", "c2:158"],
         )
         self.assertEqual(data["movies"][0]["number"], "ABC-001")
         self.assertEqual(
             self._calls(log)[0],
             "browse --zone censored --page 2 --limit 40 "
-            "--main m --main p --order asc --tag c2:158 --tag c3:3 --json",
+            "--sort release --main m --main p --order asc --tag 158 --tag 3 --json",
         )
+        # 方向仅 --sort release 生效，其它排序下不透传 --order
+        client.category_latest("censored", 2, sort="hit", order="asc")
+        self.assertNotIn("--order", self._calls(log)[1])
 
     def test_new_filters_cache_key_isolated_and_order_normalized(self):
         client, log = self._client()
@@ -112,7 +117,7 @@ class DiscoverCliFiltersTests(_DiscoverCliFilterBase):
     def test_invalid_new_filters_are_not_passed_to_cli(self):
         client, log = self._client()
         data = client.category_latest(
-            "censored", 1, main=["x", "z"], order="sideways",
+            "censored", 1, main=["x", "y"], order="sideways",
             tags=["", "a" * 65],
         )
         self.assertIsNotNone(data)
@@ -121,27 +126,54 @@ class DiscoverCliFiltersTests(_DiscoverCliFilterBase):
         for bad in ("--main", "--order", "--tag", "sideways", "a" * 65):
             self.assertNotIn(bad, call)
 
-    def test_new_filters_bypass_web_and_fail_explicitly(self):
+    def test_new_filters_use_web_then_fallback_cli_and_fail_explicitly(self):
         body = 'if [ "$1" = "browse" ]; then exit 1; fi\nexit 1\n'
         client, _log = self._client(body=body, log_name="fail.log")
         called = []
-        client._try_web = lambda: called.append(True) or True
-        self.assertIsNone(client.category_latest("censored", 1, main=["p"]))
-        self.assertEqual(called, [])
-        self.assertIn("命令行通道", client.last_error)
+        from backend.clients import javdb_web
 
-        self.assertIsNone(client.category_latest("censored", 1, tags=["c2:158"]))
-        self.assertEqual(called, [])
-        self.assertIn("命令行通道", client.last_error)
-        self.assertIsNone(client.category_latest("censored", 1, order="asc"))
-        self.assertEqual(called, [])
+        original = javdb_web.category_latest
+
+        def _boom(k, p, **kw):
+            called.append((k, p, kw))
+            raise RuntimeError("web down")
+
+        javdb_web.category_latest = _boom
+        client._try_web = lambda: True
+        try:
+            self.assertIsNone(client.category_latest("censored", 1, main=["p"]))
+            self.assertEqual(
+                called[-1],
+                ("censored", 1, {"year": "", "main": ["p"], "tags": [], "has_magnets": False}),
+            )
+            self.assertIn("命令行通道", client.last_error)
+
+            self.assertIsNone(client.category_latest("censored", 1, tags=["c2:158"]))
+            self.assertEqual(
+                called[-1],
+                ("censored", 1, {"year": "", "main": [], "tags": ["c2:158"], "has_magnets": False}),
+            )
+            self.assertIn("命令行通道", client.last_error)
+
+            # 裸 id 先按固定快照补成 cN:id 再交给官网 /tags
+            with mock.patch.object(javdb, "web_tag_lookup", return_value={"158": "c2:158"}):
+                self.assertIsNone(client.category_latest("censored", 1, tags=["158"]))
+            self.assertEqual(called[-1][2]["tags"], ["c2:158"])
+            self.assertIn("命令行通道", client.last_error)
+
+            # 排序方向官网不承载，不调用网页、直接 CLI
+            n = len(called)
+            self.assertIsNone(client.category_latest("censored", 1, order="asc"))
+            self.assertEqual(len(called), n)
+        finally:
+            javdb_web.category_latest = original
 
     def test_new_filters_cli_missing_fail_explicitly(self):
         client = javdb.JavDBClient(
             binary=os.path.join(self.tmp, "missing-javdb"), config_dir=self.tmp, proxy=""
         )
         self.assertIsNone(client.category_latest("censored", 1, tags=["c2:158"]))
-        self.assertIn("仅支持命令行通道", client.last_error)
+        self.assertIn("命令行通道", client.last_error)
 
     def test_default_behavior_unchanged_without_new_filters(self):
         client, log = self._client()
@@ -218,6 +250,50 @@ class DiscoverCliApiValidationTests(_DiscoverCliFilterBase):
                 "main": ["p", "m"], "order": "asc", "tags": ["c2:158", "c3:3"],
             },
         )
+
+
+class WebCategoryParamMappingTests(_DiscoverCliFilterBase):
+    def test_category_latest_maps_filters_to_web_params(self):
+        from backend.clients import javdb_web
+
+        calls = []
+        soup = object()
+        with mock.patch.object(
+            javdb_web, "_doc", side_effect=lambda path, **kw: calls.append((path, kw)) or soup
+        ), mock.patch.object(
+            javdb_web, "_movies", return_value=[{"number": "X-001"}]
+        ), mock.patch.object(
+            javdb_web, "_pagination_meta", return_value=(True, 3)
+        ):
+            data = javdb_web.category_latest(
+                "uncensored", 2, year="2025", main=("p", "k"),
+                tags=("c2:158", "c2:3", "c9:45-90"), has_magnets=True,
+            )
+        self.assertEqual(
+            calls,
+            [("/tags/uncensored", {
+                "c10": "1,6,8", "c11": "2025", "c2": "158,3", "c9": "45-90", "page": 2,
+            })],
+        )
+        self.assertEqual(data["movies"][0]["number"], "X-001")
+        self.assertEqual(data["page"], 2)
+
+    def test_category_latest_default_c10_and_main_k(self):
+        from backend.clients import javdb_web
+
+        calls = []
+        soup = object()
+        with mock.patch.object(
+            javdb_web, "_doc", side_effect=lambda path, **kw: calls.append((path, kw)) or soup
+        ), mock.patch.object(
+            javdb_web, "_movies", return_value=[{"number": "X-001"}]
+        ), mock.patch.object(
+            javdb_web, "_pagination_meta", return_value=(False, 1)
+        ):
+            javdb_web.category_latest("censored", 1)
+            javdb_web.category_latest("censored", 1, main=("k",))
+        self.assertEqual(calls[0], ("/tags", {"c10": "1"}))
+        self.assertEqual(calls[1], ("/tags", {"c10": "8"}))
 
 
 if __name__ == "__main__":

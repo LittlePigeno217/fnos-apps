@@ -33,6 +33,8 @@ sub 表没有存历史种子 ID 列表。为了不引入新表，用 payload_jso
 }
 """
 
+from ..core.site_budget import Priority, current_priority
+from ..clients.javdb import _background_priority
 import inspect
 import json
 import logging
@@ -233,6 +235,7 @@ class SubScheduler:
 
     # ------------------------------------------------------------------ 单轮
 
+    @_background_priority(Priority.BATCH)
     def check_once(self, force: bool = False) -> Dict[str, Any]:
         """
         跑一轮检查。返回 {checked, hit, new, skipped, errors}。

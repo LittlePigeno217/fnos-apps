@@ -7,6 +7,7 @@ import stat
 import sys
 import types
 import unittest
+from unittest import mock
 
 import _helpers  # noqa: F401 - 先把 server 目录加入 sys.path
 
@@ -28,9 +29,10 @@ class _DiscoverFilterBase(_helpers.TempDirMixin):
             k: os.environ.get(k) for k in ("JAVDB_WEB_MODE", "DATA_DIR", "JAVDB_CONFIG_DIR")
         }
         os.environ["DATA_DIR"] = self.tmp
+        self.risk_env = mock.patch.dict(os.environ, {"TEACHING_DATA_DIR": self.tmp, "JAVDB_RISK_TEST_MODE": "1"})
+        self.risk_env.start()
+        self.addCleanup(self.risk_env.stop)
         os.environ["JAVDB_WEB_MODE"] = "0"
-        javdb._BAN_UNTIL[0] = 0.0
-        javdb._LAST_CALL_AT[0] = 0.0
 
     def tearDown(self):
         for k, v in self._old_env.items():
@@ -95,12 +97,13 @@ class DiscoverFiltersTests(_DiscoverFilterBase):
             "--page 2",
             "--limit 40",
             "--year 2025",
-            "--month 3",
             "--has-magnets",
             "--sort score",
             "--json",
         ):
             self.assertIn(token, call)
+        # --month 实测无效，不再透传给 CLI
+        self.assertNotIn("--month", call)
 
         # 换排序必须重新请求（缓存 key 纳入筛选参数）
         client.category_latest(
@@ -127,22 +130,34 @@ class DiscoverFiltersTests(_DiscoverFilterBase):
         for bad in ("20x5", "13", "bogus", "--year", "--month", "--has-magnets", "--sort"):
             self.assertNotIn(bad, call)
 
-    def test_filters_do_not_use_web_channel(self):
-        body = 'if [ "$1" = "browse" ]; then exit 1; fi\nexit 1\n'
-        client, _log = self._client(body=body, log_name="fail.log")
+    def test_filters_use_web_channel_when_available(self):
+        client, _log = self._client()
         called = []
-        client._try_web = lambda: called.append(True) or True
-        data = client.category_latest("censored", 1, year="2025")
-        self.assertIsNone(data)
-        self.assertEqual(called, [])
-        self.assertIn("命令行通道", client.last_error)
+        from backend.clients import javdb_web
+
+        original = javdb_web.category_latest
+        javdb_web.category_latest = lambda k, p, **kw: (
+            called.append((k, p, kw)) or {"movies": [{"id": "w1", "number": "WEB-001"}]}
+        )
+        client._try_web = lambda: True
+        try:
+            data = client.category_latest(
+                "censored", 1, year="2025", main=["p"], tags=["c2:158"], has_magnets=True
+            )
+        finally:
+            javdb_web.category_latest = original
+        self.assertEqual(
+            called,
+            [("censored", 1, {"year": "2025", "main": ["p"], "tags": ["c2:158"], "has_magnets": True})],
+        )
+        self.assertEqual(data["movies"][0]["number"], "WEB-001")
 
     def test_filters_cli_missing_or_web_only_fail_explicitly(self):
         client = javdb.JavDBClient(
             binary=os.path.join(self.tmp, "missing-javdb"), config_dir=self.tmp, proxy=""
         )
         self.assertIsNone(client.category_latest("censored", 1, sort="hit"))
-        self.assertIn("仅支持命令行通道", client.last_error)
+        self.assertIn("命令行通道", client.last_error)
 
         os.environ["JAVDB_WEB_MODE"] = "only"
         client2, _log = self._client(log_name="only.log")
@@ -157,15 +172,15 @@ class DiscoverFiltersTests(_DiscoverFilterBase):
         from backend.clients import javdb_web
 
         original = javdb_web.category_latest
-        javdb_web.category_latest = lambda k, p: (
-            called.append((k, p)) or {"movies": [{"id": "w1", "number": "WEB-001"}]}
+        javdb_web.category_latest = lambda k, p, **kw: (
+            called.append((k, p, kw)) or {"movies": [{"id": "w1", "number": "WEB-001"}]}
         )
         client._try_web = lambda: True
         try:
             data = client.category_latest("censored", 1)
         finally:
             javdb_web.category_latest = original
-        self.assertEqual(called, [("censored", 1)])
+        self.assertEqual(called, [("censored", 1, {"year": "", "main": [], "tags": [], "has_magnets": False})])
         self.assertEqual(data["movies"][0]["number"], "WEB-001")
 
 
@@ -263,7 +278,9 @@ class DiscoverQueryParamParsingTests(_DiscoverFilterBase):
         try:
             app = FastAPI()
             app.include_router(compat.router)
-            client = TestClient(app)
+            # 此测试仅验证 query 解析；身份拒绝由独立 HTTP 审计用例覆盖。
+            app.dependency_overrides[compat.require_auth] = lambda: True
+            client = self.enterContext(TestClient(app))
             resp = client.get(
                 "/api/discover",
                 params=[
@@ -272,7 +289,6 @@ class DiscoverQueryParamParsingTests(_DiscoverFilterBase):
                     ("tag", "51"), ("tag", "52"),
                     ("order", "asc"),
                 ],
-                headers={"x-trim-userid": "tester"},
             )
             self.assertEqual(resp.status_code, 200, resp.text[:200])
             body = resp.json()

@@ -12,6 +12,13 @@ JavDB CLI 客户端。
 """
 
 import json
+import inspect
+import weakref
+from contextlib import contextmanager
+from functools import wraps
+from ..core import offline_cache
+from ..core.site_budget import (Priority, BudgetBlocked, acquire_javdb, report_javdb,
+    get_budget, parse_unlock_at, is_ban_text, current_priority, record_denial)
 import logging
 import os
 import re
@@ -30,7 +37,7 @@ TTL_ACTOR = 1800        # 演员 30 分钟
 TTL_DETAIL = 3600       # 详情 1 小时
 TTL_SEARCH = 300        # 搜索 5 分钟
 TTL_TAGS = 1800         # 类别标签清单 30 分钟
-TTL_TAG_SEARCH = 300    # 按标签搜影片 5 分钟
+TTL_TAG_SEARCH = 600    # 按标签搜影片 5 分钟
 TTL_COMMENTS = 300      # 影片评论 5 分钟
 TTL_ENTITY = 600        # 番号前缀/系列/片商/导演影片列表 10 分钟
 TTL_COLLECTIONS = 1800  # 实体索引（collections）30 分钟
@@ -44,7 +51,8 @@ COLLECTION_KINDS = ("actors", "series", "codes", "makers", "directors")
 PERSONAL_KINDS = ("want", "watched", "recent")
 LIST_SORTS = ("created", "name", "movies_count", "views_count", "updated", "default")
 ASSET_TYPES = ("", "image", "video")
-MODEL_REF_RE = re.compile(r"^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+$")
+# 模型标识：id 段可含斜杠（如 ddddocr/common-old），revision 为字母数字
+MODEL_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_./-]*@[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
 # 搜索筛选合法取值（以 javdb-cli v0.9.1 `search --help` 实测为准）
 SEARCH_TYPES = ("movie", "code", "series", "actor", "maker", "director", "list")
@@ -54,7 +62,7 @@ SEARCH_MIN_SIZE_RE = re.compile(r"^\d+(?:\.\d+)?(?:[kmgt]?b)?$", re.IGNORECASE)
 
 # 分类 browse 筛选合法取值（以 javdb-cli v0.9.1 `browse --help` 实测为准）
 BROWSE_SORTS = ("hit", "release", "score", "update", "want_watch_count", "watched_count")
-BROWSE_MAINS = ("p", "m", "c", "s", "i", "v")
+BROWSE_MAINS = ("p", "z", "k", "m", "c", "s", "i", "v")
 BROWSE_ORDERS = ("asc", "desc")
 BROWSE_TAG_MAX_LEN = 64
 BROWSE_YEAR_RE = re.compile(r"^\d{4}$")
@@ -113,6 +121,51 @@ def _norm_discover_filters(
     }
 
 
+#: 固定快照的分组 → 官网页签参数名（c1..c7 / c9）
+_WEB_TAG_GROUP = {
+    "subject": "c1",
+    "role": "c2",
+    "cloth": "c3",
+    "body": "c4",
+    "behavior": "c5",
+    "play_method": "c6",
+    "category": "c7",
+    "duration": "c9",
+}
+_WEB_TAG_RE = re.compile(r"^c(?:[1-9]|1[0-2]):[A-Za-z0-9_-]{1,32}$")
+
+
+def web_tag_lookup() -> Dict[str, str]:
+    """裸标签 id → 官网页签参数「cN:id」；快照不可用时返回空表。"""
+    try:
+        from ..core import catalog
+
+        snap = catalog.account_catalog()
+    except Exception:
+        return {}
+    out: Dict[str, str] = {}
+    for t in snap.get("tags") or []:
+        cn = _WEB_TAG_GROUP.get(str(t.get("category_id") or ""))
+        tid = str(t.get("id") or "").strip()
+        if cn and tid:
+            out.setdefault(tid, f"{cn}:{tid}")
+    return out
+
+
+def to_web_tag(raw: Any, lookup: Optional[Dict[str, str]] = None) -> str:
+    """把裸 id / 中文名 / 已带 cN:id 的标签转成官网可用的 cN:值；无法解析返回空串。"""
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    if _WEB_TAG_RE.fullmatch(s):
+        return s
+    if lookup is None:
+        lookup = web_tag_lookup()
+    if s in lookup:
+        return lookup[s]
+    return ""
+
+
 def _norm_search_filters(
     type: str = "",
     zone: str = "",
@@ -146,134 +199,178 @@ def _norm_search_filters(
 # 所以所有 javdb 调用必须：串行 + 间隔。原插件也是这个节奏。
 # ---------------------------------------------------------------------------
 
-#: 全局串行锁：整个进程同时只跑一个 javdb 子进程
-_JAVDB_LOCK = threading.Lock()
-
-#: 上次调用结束时间（单元素列表便于在函数内修改）
-_LAST_CALL_AT = [0.0]
-
-#: 两次调用最小间隔（秒）。1.5s ≈ 每分钟 40 次，远低于触发封禁的速率
-#: 两次 javdb 调用之间的最小间隔（秒）。
-#:
-#: 2026-12-05 从 1.5 提到 2.2：实测 1.5 秒仍然被封
-#: （BannedUser，封了 8 小时，报错原文 "restored automatically at ..."）。
-#: JavDB 的风控看的是**短时间内的请求密度**，不是单纯的平均间隔，
-#: 所以宁可慢一点 —— 封一次 8 小时，比每次多等 0.7 秒代价大得多。
-MIN_INTERVAL = 2.2
-
-#: 检测到封禁后的冷却时间（秒）。期间直接拒绝调用，不打服务器
+# 旧入口保留为代理；所有计数、封禁与等待均由 site_budget 管理。
+MIN_INTERVAL = 4.0
 BAN_COOLDOWN = 1800
-
-#: 熔断到期时间戳（单元素列表便于修改）
-_BAN_UNTIL = [0.0]
-
-#: 封禁状态持久化文件（容器重启后仍生效，避免反复触发）
-def _ban_state_file() -> Path:
-    """封禁状态文件。每次现读环境变量，跟随主入口的数据目录。"""
-    return Path(os.environ.get("DATA_DIR", "/app/data")) / "javdb_ban.json"
-
-
-def _load_ban_state() -> None:
-    """启动时读取封禁状态。"""
-    try:
-        f = _ban_state_file()
-        if f.exists():
-            d = json.loads(f.read_text())
-            until = float(d.get("until") or 0)
-            if until > time.time():
-                _BAN_UNTIL[0] = until
-                logger.warning(
-                    f"JavDB 封禁状态恢复：还有 {int((until - time.time()) // 60)} 分钟"
-                )
-    except Exception:
-        pass
-
-
-def _save_ban_state() -> None:
-    """写入封禁状态（失败不影响主流程）。"""
-    try:
-        f = _ban_state_file()
-        f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(json.dumps({"until": _BAN_UNTIL[0]}))
-    except Exception:
-        pass
 
 
 def _parse_ban_seconds(text: str) -> int:
-    """
-    从封禁错误里解析解封时间，返回剩余秒数。
+    return max(0, int(parse_unlock_at(text) + 300 - time.time()))
 
-    错误样例：
-      It will be restored automatically at 12/05/2026 22:04 (UTC+08:00).
 
-    解析失败返回 BAN_COOLDOWN（默认 30 分钟）。
-    """
-    import re
-    from datetime import datetime, timezone, timedelta
+def site_slot(priority=None, **kw):
+    return acquire_javdb(priority=priority, **kw)
 
-    m = re.search(
-        r"restored automatically at (\d{2})/(\d{2})/(\d{4}) (\d{2}):(\d{2})",
-        text,
-    )
-    if not m:
-        return BAN_COOLDOWN
 
+_READS = weakref.WeakKeyDictionary()
+_READS_LOCK = threading.Lock()
+
+
+@contextmanager
+def _single_read(client, key):
+    """冷缓存同键只执行一次；等待者拿锁后重新读缓存。"""
+    with _READS_LOCK:
+        pool = _READS.setdefault(client, {})
+        item = pool.setdefault(key, [threading.RLock(), 0])
+        item[1] += 1
     try:
-        mo, d, y, hh, mm = (int(x) for x in m.groups())
-        # 报错里给的是 UTC+08:00
-        tz = timezone(timedelta(hours=8))
-        when = datetime(y, mo, d, hh, mm, tzinfo=tz)
-        left = (when - datetime.now(tz)).total_seconds()
-        # 加 2 分钟余量，避免边界时刻立刻又撞
-        return max(int(left) + 120, 60)
-    except Exception:
-        return BAN_COOLDOWN
+        with item[0]:
+            yield
+    finally:
+        with _READS_LOCK:
+            item[1] -= 1
+            if not item[1]:
+                pool.pop(key, None)
+
+
+def _with_priority(fn):
+    @wraps(fn)
+    def call(*args, priority=None, **kwargs):
+        token = current_priority.set(int(priority)) if priority is not None else None
+        bound = inspect.signature(fn).bind(*args, **kwargs)
+        bound.apply_defaults()
+        key = fn.__name__ + json.dumps({k: v for k, v in bound.arguments.items() if k != 'self'}, sort_keys=True, default=str)
+        def read():
+            with _single_read(args[0], key):
+                return fn(*args, **kwargs)
+        cb = offline_cache.refresh_callback.set(read)
+        status = offline_cache.response_status.set(None)
+        try:
+            return read()
+        finally:
+            offline_cache.response_status.reset(status)
+            offline_cache.refresh_callback.reset(cb)
+            if token is not None:
+                current_priority.reset(token)
+    return call
+
+
+def _background_priority(priority):
+    def decorate(fn):
+        if inspect.iscoroutinefunction(fn):
+            @wraps(fn)
+            async def async_call(*args, **kw):
+                token = current_priority.set(priority)
+                try:
+                    return await fn(*args, **kw)
+                finally:
+                    current_priority.reset(token)
+            return async_call
+        @wraps(fn)
+        def call(*args, **kw):
+            token = current_priority.set(priority)
+            try:
+                return fn(*args, **kw)
+            finally:
+                current_priority.reset(token)
+        return call
+    return decorate
 
 
 class _Cache:
-    """线程安全的 TTL 缓存。"""
+    """线程安全的内存/磁盘快照；quick 读取不会创建回源任务。"""
 
-    def __init__(self):
-        self._data: Dict[str, tuple] = {}
-        self._lock = threading.Lock()
+    def __init__(self, persistent=False):
+        self._data = {}
+        self._negative = {}
+        self._lock = threading.RLock()
+        self.persistent = persistent
 
-    def get(self, key: str) -> Optional[Any]:
+    def _disk_enabled(self, key):
+        # 个人数据尚未按账号分键，登录切换后不得复用旧账号的磁盘快照。
+        return self.persistent and not key.startswith(('personal:', 'lists:', 'list_show:', 'lists_search:', 'lists_related:'))
+
+    def _entry(self, key):
+        item = self._data.get(key)
+        if item is None and self._disk_enabled(key):
+            row = offline_cache.load(key)
+            if row and 'value' in row:
+                item = (row['value'], row['expire_at'])
+                self._data[key] = item
+        return item
+
+    def get(self, key):
         with self._lock:
-            item = self._data.get(key)
+            item = self._entry(key)
             if not item:
-                return None
+                return self.get_negative(key)
             value, expire_at = item
-            if time.time() > expire_at:
+            if time.time() <= expire_at:
+                return value
+            if offline_cache.skip_stale.get():
                 return None
+            if time.time() - expire_at > offline_cache.stale_ttl(key):
+                return None
+            refresh = offline_cache.revalidate(key) if key != 'tag_list' else False
+            if isinstance(value, dict):
+                value = dict(value, stale=True, stale_since=expire_at, refresh_deferred=not refresh)
+            get_budget()._event('stale_served', key_type=key.split(':')[0])
             return value
 
-    def get_stale(self, key: str) -> Optional[Any]:
-        """即使过期也返回旧值，给分段读取的首屏用；不删除，后面的完整请求会刷新。"""
+    def get_stale(self, key):
         with self._lock:
-            item = self._data.get(key)
-            return item[0] if item else None
+            item = self._entry(key)
+            if item and time.time() - item[1] <= offline_cache.stale_ttl(key):
+                return item[0]
+            return None
 
-    def set(self, key: str, value: Any, ttl: int) -> None:
+    def set(self, key, value, ttl):
+        if value is None:
+            return
+        # 仅明确空结果写短负缓存；429/403/网络异常从不调用本方法覆盖旧值。
+        if isinstance(value, dict) and value.get('movies') == [] and not value.get('actors'):
+            self.set_negative(key, value, ttl=1800, reason='empty')
+            return
         with self._lock:
-            self._data[key] = (value, time.time() + ttl)
+            expiry = time.time() + ttl
+            self._data[key] = (value, expiry)
+            self._negative.pop(key, None)
+            if len(self._data) > 600:
+                self._data.pop(next(iter(self._data)))
+            if self._disk_enabled(key):
+                offline_cache.save(key, dict(value=value, expire_at=expiry))
 
-    def clean(self) -> int:
+    def set_negative(self, key, value=None, ttl=21600, reason='http_404'):
         with self._lock:
-            now = time.time()
-            dead = [k for k, (_, exp) in self._data.items() if now > exp]
+            row = dict(value=value or {'movies': [], 'negative': True, 'reason': reason},
+                       expire_at=time.time() + ttl, negative=True)
+            self._negative[key] = row
+            if self._disk_enabled(key):
+                offline_cache.save('neg:' + key, row)
+
+    def get_negative(self, key):
+        row = self._negative.get(key)
+        if row is None and self._disk_enabled(key):
+            row = offline_cache.load('neg:' + key)
+        return row['value'] if row and time.time() < row['expire_at'] else None
+
+    def clean(self):
+        with self._lock:
+            dead = [k for k, (_, exp) in self._data.items()
+                    if time.time() - exp > offline_cache.stale_ttl(k)]
             for k in dead:
                 self._data.pop(k, None)
             return len(dead)
 
-    def size(self) -> int:
+    def size(self):
         with self._lock:
             return len(self._data)
 
-    def delete_prefix(self, prefix: str) -> int:
+    def delete_prefix(self, prefix):
         with self._lock:
             keys = [k for k in self._data if k.startswith(prefix)]
-            for k in keys:
-                self._data.pop(k, None)
+            for key in keys:
+                self._data.pop(key, None)
             return len(keys)
 
 
@@ -351,7 +448,7 @@ def _adapt_cli_tags(data: Any) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     seen = set()
     for cat in cats:
-        if not isinstance(cat, dict):
+        if not isinstance(cat, dict) or cat.get("id") == "month":
             continue
         group = str(cat.get("name_zh") or cat.get("name_en") or "").strip()
         tags = cat.get("tags")
@@ -383,10 +480,10 @@ class JavDBClient:
         self.proxy = proxy or _proxy_from_config() or os.environ.get("JAVDB_PROXY", "")
         self.config_dir = config_dir or os.environ.get("JAVDB_CONFIG_DIR", "")
         self.timeout = timeout
-        self.cache = _Cache()
+        self.cache = _Cache(persistent=True)
         #: 详情页分段读取用的「加工后首屏结果」缓存（与原始 cache 分开，
         #: 避免原始 javdb 字段未映射就返回给前端，也避免重新包一层缓存）。
-        self.detail_quick_cache = _Cache()
+        self.detail_quick_cache = _Cache(persistent=False)
         self._last_error = ""
         #: cli 报 UpgradeRequired 的时间戳（0 表示没遇到过）。
         #: 用于「cli 暂时失效 → 顶网页通道」的自动降级，见 _upgrade_active()。
@@ -419,6 +516,20 @@ class JavDBClient:
             env["HOME"] = config_dir
         return env
 
+    def _budget_auth_check(self, *args, **kw):
+        ticket = acquire_javdb()
+        status, text, error = None, '', ''
+        try:
+            r = subprocess.run(*args, **kw)
+            status = 200 if r.returncode == 0 else None
+            text = ((r.stdout or b'') + (r.stderr or b'')).decode('utf-8', 'replace')
+            return r
+        except Exception as e:
+            error = type(e).__name__
+            raise
+        finally:
+            report_javdb(ticket, status=status, text=text, error=error, source='cli')
+
     def cli_logged_in(self) -> bool:
         """CLI 备用通道是否已登录（本地 auth 状态有效，60 秒缓存）。"""
         if not self.cli_available() or self._ban_blocked():
@@ -429,7 +540,7 @@ class JavDBClient:
             return bool(cached[1])
         ok = False
         try:
-            r = subprocess.run(
+            r = self._budget_auth_check(
                 [self.binary, "auth", "check"],
                 capture_output=True,
                 timeout=12,
@@ -496,14 +607,11 @@ class JavDBClient:
 
     def _ban_blocked(self) -> bool:
         """封禁冷却期：命令行与网页读取通道都暂停（登录/验证码除外）。"""
-        if not is_banned():
+        snap = get_budget().snapshot()
+        if not snap["blocked"]:
             return False
-        left = max(1, ban_seconds_left())
-        mins = max(1, (left + 59) // 60)
-        self._last_error = (
-            f"JavDB 账号封禁冷却中，还需 {mins} 分钟；"
-            "网页与命令行读取通道均已暂停，避免延长封禁"
-        )
+        self._last_error = snap["reason_text"]
+        record_denial(BudgetBlocked(snap['reason'], snap['left_sec']))
         return True
 
     def _try_web(self) -> bool:
@@ -585,7 +693,7 @@ class JavDBClient:
         logger.debug("JavDB CLI 失败，回落网页：%s", label)
         return True
 
-    def _run(self, args: List[str], timeout: int = 0) -> Optional[Any]:
+    def _run(self, args: List[str], timeout: int = 0, *, priority=None) -> Optional[Any]:
         """
         执行 javdb 命令，返回解析后的 JSON。
 
@@ -601,23 +709,28 @@ class JavDBClient:
             self._last_error = f"javdb 二进制不可用：{self.binary or '(未配置)'}"
             return None
 
+        login = args[:2] == ["auth", "login"]
         # 熔断：检测到封禁后直接拒绝，不再打服务器（CLI 与网页读取都暂停）
-        if self._ban_blocked():
+        if not login and self._ban_blocked():
             return None
 
-        # 全局限流：同一时刻只允许一个 javdb 进程，且间隔不小于 MIN_INTERVAL
-        with _JAVDB_LOCK:
-            wait = self._min_interval - (time.time() - _LAST_CALL_AT[0])
-            if wait > 0:
-                time.sleep(wait)
-
-            try:
-                return self._run_locked(args, timeout)
-            finally:
-                _LAST_CALL_AT[0] = time.time()
+        ticket = None
+        try:
+            ticket = site_slot(priority=Priority.USER if login else priority,
+                               count_quota=not login, allow_during_ban=login)
+            self._risk_result = (None, '', '')
+            return self._run_locked(args, timeout)
+        except BudgetBlocked as e:
+            record_denial(e)
+            self._last_error = e.message
+            return None
+        finally:
+            if ticket:
+                status, text, error = self._risk_result
+                report_javdb(ticket, status=status, text=text, error=error, source='login' if login else 'cli')
 
     def _run_locked(self, args: List[str], timeout: int = 0) -> Optional[Any]:
-        """真正执行（调用方必须已持有 _JAVDB_LOCK）。"""
+        """真正执行（调用方必须已获得统一预算票据）。"""
         cmd = [self.binary] + args
         env = self._cli_env()
         config_dir = getattr(self, "config_dir", "")
@@ -636,6 +749,7 @@ class JavDBClient:
                 env=env,
             )
         except subprocess.TimeoutExpired:
+            self._risk_result = (None, '', 'timeout')
             self._last_error = f"javdb 超时（{timeout or self.timeout}s）：{' '.join(args[:3])}"
             logger.warning(self._last_error)
             return None
@@ -650,16 +764,15 @@ class JavDBClient:
 
         # 账号被封：立刻熔断，避免继续请求把封禁时间延长
         combined = out + " " + err_text
-        if "BannedUser" in combined or "temporarily suspended" in combined:
+        self._risk_result = (200 if r.returncode == 0 else None, combined, "" if r.returncode == 0 else "cli_error")
+        if is_ban_text(combined):
             # 从错误里解析解封时间，拿不到就用默认冷却
-            _BAN_UNTIL[0] = time.time() + _parse_ban_seconds(combined)
-            _save_ban_state()
             self._last_error = (
                 "JavDB 账号已被临时封禁（访问过于频繁，被判为异常抓取）。"
                 "已停止所有请求以避免加重封禁。"
                 "解封后会自动恢复；也可在「设置」页查看状态。"
             )
-            logger.error(f"JavDB BANNED：{combined[:300]}")
+            logger.error("JavDB BANNED：所有读取通道已暂停")
             return None
 
         # ⚠️ 2026-12-15：上游协议变动时 cli 会报 UpgradeRequired
@@ -708,6 +821,7 @@ class JavDBClient:
 
     # ---------------------------------------------------------------- 榜单
 
+    @_with_priority
     def rankings(self, period: str = "week", kind: str = "censored") -> Optional[Dict]:
         """
         榜单。period=day/week/month，kind=censored/uncensored/western/fc2
@@ -726,7 +840,7 @@ class JavDBClient:
                 from . import javdb_web
 
                 data = javdb_web.rankings(period, kind)
-                if data and data.get("movies"):
+                if isinstance(data, dict) and isinstance(data.get("movies"), list):
                     self.cache.set(key, data, TTL_RANK)
                     return data
             except Exception:
@@ -747,7 +861,7 @@ class JavDBClient:
                 from . import javdb_web
 
                 wdata = javdb_web.rankings(period, kind)
-                if wdata and wdata.get("movies"):
+                if isinstance(wdata, dict) and isinstance(wdata.get("movies"), list):
                     wdata.setdefault("source", "web")
                     self.cache.set(key, wdata, TTL_RANK)
                     return wdata
@@ -757,15 +871,17 @@ class JavDBClient:
             self.cache.set(key, data, TTL_RANK)
         return data
 
-    def tag_list(self) -> Dict:
+    def tag_list(self, refresh=False) -> Dict:
         """
         类别标签清单（CLI 优先）：
         CLI `tags --zone censored --json` → 网页 `/tags` 兜底 → 内置热门清单兜底。
         """
+        if not refresh:
+            # 本地读取只有一个入口，不用内存/裸 JSON 绕过完整性校验。
+            from ..core import catalog
+            return catalog.account_catalog()
+
         key = "tag_list"
-        hit = self.cache.get(key)
-        if hit is not None:
-            return hit
 
         # 网页优先/仅网页模式：保持现有优先级，CLI 不抢
         if self._try_web():
@@ -802,41 +918,70 @@ class JavDBClient:
             from . import javdb_web
 
             fallback = {"tags": [dict(t) for t in javdb_web._HOT_TAGS], "source": "builtin"}
-            self.cache.set(key, fallback, TTL_TAGS)
             return fallback
         except Exception:
             return {"tags": [], "source": "builtin"}
 
+    @_with_priority
+    def _web_ready(self, javdb_web: Any) -> bool:
+        """网页通道是否可优先用于发现页列表/标签搜索。
+
+        · JAVDB_WEB_MODE 优先/降级窗口（_try_web 为真）→ 走网页；
+        · 默认 CLI 主线但本机已有官网登录会话（javdb-web.json）→ 官网页面是
+          分区/分类/子分类一一对应基准，优先走网页，避免与 CLI 结果错位。
+        """
+        if self._try_web():
+            return True
+        if self._ban_blocked():
+            return False
+        if not self.web_available():
+            return False
+        try:
+            return bool(javdb_web.has_session())
+        except Exception:
+            return False
+
     def tag_search(self, tag_id: str, page: int = 1, kind: str = "censored") -> Optional[Dict]:
-        """按类别标签搜影片。tag_id 支持「cN:数字」（网页/CLI）、纯数字 id 或中文名（CLI）。"""
+        """按类别标签搜影片。
+
+        tag_id 支持「cN:值」、裸数字 id、中文名/英文名：
+        · 网页通道需要 cN:值，裸 id 先用固定快照反查分组补齐（subject→c1 …
+          duration→c9），拿不到 cN:值或网页失败时回退 CLI；
+        · CLI 只接受裸 id / 中文名 / 英文名，不接受 cN:id，回退时取冒号后的值。
+        """
         from . import javdb_web
 
         raw_tag = str(tag_id or "").strip()
-        parsed = javdb_web._parse_tag_id(raw_tag)
-        # CLI tags 适配出的 id 是纯数字（如「20」），网页通道只认 cN:数字；
-        # 纯数字/中文名走 CLI browse --tag（实测两者都可用），跳过网页。
         if not raw_tag:
             return None
-        cli_tag = parsed[1] if parsed else raw_tag
         k = javdb_web._normalize_kind(kind)
-        key = f"tagsearch:{raw_tag}:{page}:{k}"
+        parsed = javdb_web._parse_tag_id(raw_tag)
+        if _WEB_TAG_RE.fullmatch(raw_tag):
+            cli_tag = raw_tag.split(":", 1)[1]
+            web_tag = raw_tag
+        else:
+            cli_tag = parsed[1] if parsed else raw_tag
+            web_tag = to_web_tag(raw_tag)
+        key = f"tagsearch:{raw_tag}:{web_tag}:{page}:{k}"
         hit = self.cache.get(key)
         if hit is not None:
             return hit
         web_failed = False
-        if parsed and self._try_web():
+        if web_tag and self._web_ready(javdb_web):
             try:
-                data = javdb_web.tag_search(raw_tag, page, k)
-                if data and data.get("movies"):
+                data = javdb_web.tag_search(web_tag, page, k)
+                if isinstance(data, dict) and isinstance(data.get("movies"), list):
                     self.cache.set(key, data, TTL_TAG_SEARCH)
                     return data
             except Exception:
                 logger.debug("网页标签搜索失败", exc_info=True)
             if self._web_mode_failed("标签搜索"):
                 return None
+            if os.environ.get("JAVDB_WEB_MODE", "").strip().lower() == "only":
+                self._last_error = "标签搜索暂时不可用：网页通道失败（当前为仅网页模式）"
+                return None
             web_failed = True
 
-        parsed = javdb_web._parse_tag_id(raw_tag)
         try:
             pg = max(1, int(page))
         except (TypeError, ValueError):
@@ -858,11 +1003,11 @@ class JavDBClient:
             if web_failed
             else self._run(args, timeout=40)
         )
-        # CLI 主线下 CLI 失败 → 网页兜底一次（网页此前未失败过才兜）
-        if data is None and not web_failed and self._cli_failed_use_web("标签搜索"):
+        # CLI 主线下 CLI 失败 → 网页兜底一次（网页此前未失败过，且能补齐 cN:值才兜）
+        if data is None and not web_failed and web_tag and self._cli_failed_use_web("标签搜索"):
             try:
-                wdata = javdb_web.tag_search(tag_id, page, k)
-                if wdata and wdata.get("movies"):
+                wdata = javdb_web.tag_search(web_tag, page, k)
+                if isinstance(wdata, dict) and isinstance(wdata.get("movies"), list):
                     wdata.setdefault("source", "web")
                     self.cache.set(key, wdata, TTL_TAG_SEARCH)
                     return wdata
@@ -872,6 +1017,7 @@ class JavDBClient:
             self.cache.set(key, data, TTL_TAG_SEARCH)
         return data
 
+    @_with_priority
     def category_latest(
         self,
         kind: str = "censored",
@@ -884,11 +1030,14 @@ class JavDBClient:
         order: str = "",
         tags: Any = None,
     ) -> Optional[Dict]:
-        """分类最新列表（可分页；官网 /tags?c10=1 每页约 40 部）。
+        """分类最新列表（可分页；官网 /tags 分类页每页约 40 部）。
 
-        筛选参数全部可选：不传时行为与旧版完全一致（网页优先/CLI 兜底不变）。
-        网页通道不支持年份/月份/是否有磁力/排序/主分类/方向/内容标签，带筛选时仅走 CLI；
-        CLI 不可用/未登录时给出明确提示，不返回未筛选结果冒充筛选结果。
+        筛选参数全部可选：不传时行为与旧版兼容。官网 /tags 页是分区/分类/子分类
+        一一对应基准，网页会话可用时优先走网页并把 year/main/tags/has_magnets 翻译为
+        官网参数（c11 / c10 / cN / c10 含 1）；官网无月份筛选、/tags 固定按发行时间
+        倒序（sort_type 无效），带 month/sort/order 或标签无法映射到 cN:值时才走 CLI。
+        网页失败或仅 CLI 通道时回退命令行；CLI 也用不了时给出明确提示，不拿未筛选
+        结果冒充筛选结果。
         """
         from . import javdb_web
 
@@ -905,6 +1054,20 @@ class JavDBClient:
             f["year"] or f["month"] or f["has_magnets"] or f["sort"]
             or f["main"] or f["order"] or f["tags"]
         )
+        web_tags: List[str] = []
+        web_tags_ok = True
+        lookup: Optional[Dict[str, str]] = None
+        for tv in f["tags"]:
+            if lookup is None:
+                lookup = web_tag_lookup()
+            w = to_web_tag(tv, lookup)
+            if w:
+                web_tags.append(w)
+            else:
+                web_tags_ok = False
+                logger.debug("标签 %s 无法映射为官网 cN:值，回退命令行通道", tv)
+        # 官网 /tags 不支持月份/排序参数（sort_type 实测被忽略），这些筛选只能用 CLI
+        web_supported = web_tags_ok and not f["month"] and not f["sort"] and not f["order"]
         key = (
             f"catlatest:{k}:{pg}:{f['year']}:{f['month']}:{int(f['has_magnets'])}:{f['sort']}"
             f":{','.join(f['main'])}:{f['order']}:{','.join(f['tags'])}"
@@ -915,15 +1078,38 @@ class JavDBClient:
         if hit is not None:
             return hit
 
+        web_failed = False
+        if web_supported and self._web_ready(javdb_web):
+            # ---- 官网 /tags 通道：分区/分类/子分类与源站页面一一对应 ----
+            try:
+                data = javdb_web.category_latest(
+                    k, pg, year=f["year"], main=f["main"], tags=web_tags,
+                    has_magnets=f["has_magnets"],
+                )
+                if isinstance(data, dict) and isinstance(data.get("movies"), list):
+                    data.setdefault("page", pg)
+                    data.setdefault("kind", k)
+                    data.setdefault("source", "web")
+                    self.cache.set(key, data, (600 if has_filters else 1800))
+                    return data
+            except Exception:
+                logger.debug("网页分类列表失败", exc_info=True)
+            if self._web_mode_failed("分类列表"):
+                return None
+            if os.environ.get("JAVDB_WEB_MODE", "").strip().lower() == "only":
+                self._last_error = "分类列表暂时不可用：网页通道失败（当前为仅网页模式）"
+                return None
+            web_failed = True
+
         if has_filters:
-            # ---- 带筛选：仅命令行通道（网页通道无对应筛选实现）----
+            # ---- 带筛选且网页通道不可用/不支持该筛选：命令行通道 ----
             if self._ban_blocked():
                 return None
             if os.environ.get("JAVDB_WEB_MODE", "").strip().lower() == "only":
-                self._last_error = "筛选分类仅支持命令行通道，当前为仅网页模式，暂不可用"
+                self._last_error = "筛选分类当前无法由官网 /tags 承载，当前为仅网页模式，暂不可用"
                 return None
             if not self.cli_available():
-                self._last_error = "筛选分类仅支持命令行通道，当前命令行通道不可用"
+                self._last_error = "筛选分类需要命令行通道或官网登录会话，当前都不可用"
                 return None
 
             args = [
@@ -937,18 +1123,24 @@ class JavDBClient:
             ]
             if f["year"]:
                 args += ["--year", f["year"]]
+            # --month 实测无效（--year 2020 --month 1 等同仅 --year 2020），不再透传
             if f["month"]:
-                args += ["--month", str(f["month"])]
+                logger.debug("忽略 CLI 不支持的月份筛选 month=%s", f["month"])
             if f["has_magnets"]:
                 args += ["--has-magnets"]
             if f["sort"]:
                 args += ["--sort", f["sort"]]
             for mv in f["main"]:
                 args += ["--main", mv]
-            if f["order"]:
+            # --order 实测仅 --sort release 生效，其它排序下不透传，避免误导
+            if f["order"] and f["sort"] == "release":
                 args += ["--order", f["order"]]
+            elif f["order"]:
+                logger.debug("忽略无效排序方向组合 sort=%s order=%s", f["sort"], f["order"])
             for tv in f["tags"]:
-                args += ["--tag", tv]
+                # CLI --tag 不接受 cN:id（实测 unknown tag），回落时取冒号后的值
+                cli_tv = tv.split(":", 1)[1] if _WEB_TAG_RE.fullmatch(tv) else tv
+                args += ["--tag", cli_tv]
             args += ["--json"]
             data = self._run(args, timeout=40)
             if data is None:
@@ -959,21 +1151,7 @@ class JavDBClient:
                 )
                 return None
         else:
-            # ---- 默认行为（无筛选，保持原链路不变）----
-            web_failed = False
-            if self._try_web():
-                try:
-                    data = javdb_web.category_latest(k, pg)
-                    if data and data.get("movies"):
-                        self.cache.set(key, data, TTL_RANK)
-                        return data
-                except Exception:
-                    logger.debug("网页分类列表失败", exc_info=True)
-                if self._web_mode_failed("分类列表"):
-                    return None
-                web_failed = True
-
-            # CLI 兜底：browse 按 zone 分类取列表（网页失败/额度用尽时走这里）
+            # CLI 通道：browse 按 zone 分类取列表（网页不可用/失败时走这里）
             args = [
                 "browse",
                 "--zone",
@@ -993,9 +1171,9 @@ class JavDBClient:
             if data is None and not web_failed and self._cli_failed_use_web("分类列表"):
                 try:
                     wdata = javdb_web.category_latest(k, pg)
-                    if wdata and wdata.get("movies"):
+                    if isinstance(wdata, dict) and isinstance(wdata.get("movies"), list):
                         wdata.setdefault("source", "web")
-                        self.cache.set(key, wdata, TTL_RANK)
+                        self.cache.set(key, wdata, (600 if has_filters else 1800))
                         return wdata
                 except Exception:
                     logger.debug("网页分类列表兜底失败", exc_info=True)
@@ -1016,7 +1194,7 @@ class JavDBClient:
                     out["total_pages"] = pg + (1 if out["has_more"] else 0)
                 data = out
         if data:
-            self.cache.set(key, data, TTL_RANK)
+            self.cache.set(key, data, (600 if has_filters else 1800))
         return data
 
     def actors_rank(self) -> Optional[Dict]:
@@ -1097,6 +1275,7 @@ class JavDBClient:
 
     # ---------------------------------------------------------------- 演员 / 搜索 / 详情
 
+    @_with_priority
     def actor(
         self, name: str, page: int = 1, limit: int = 30, tag: str = "", jid: str = ""
     ) -> Optional[Dict]:
@@ -1163,6 +1342,7 @@ class JavDBClient:
             self.cache.set(key, data, TTL_ACTOR)
         return data
 
+    @_with_priority
     def search(
         self,
         keyword: str,
@@ -1263,7 +1443,7 @@ class JavDBClient:
                 from . import javdb_web
 
                 data = javdb_web.search(keyword)
-                if data and (data.get("movies") or data.get("actors")):
+                if isinstance(data, dict) and ("movies" in data or "actors" in data):
                     self.cache.set(key, data, TTL_SEARCH)
                     return data
             except Exception:
@@ -1284,7 +1464,7 @@ class JavDBClient:
                 from . import javdb_web
 
                 wdata = javdb_web.search(keyword)
-                if wdata and (wdata.get("movies") or wdata.get("actors")):
+                if isinstance(wdata, dict) and ("movies" in wdata or "actors" in wdata):
                     wdata.setdefault("source", "web")
                     self.cache.set(key, wdata, TTL_SEARCH)
                     return wdata
@@ -1405,6 +1585,7 @@ class JavDBClient:
             return []
         return None
 
+    @_with_priority
     def _entity_movies(
         self,
         kind: str,
@@ -1543,6 +1724,7 @@ class JavDBClient:
         self.cache.set(key, out, TTL_COLLECTIONS)
         return out
 
+    @_with_priority
     def top250(
         self,
         page: int = 1,
@@ -1606,6 +1788,7 @@ class JavDBClient:
         self.cache.set(key, out, TTL_RANK)
         return out
 
+    @_with_priority
     def personal_list(self, kind: str, has_magnets: bool = False) -> Optional[Dict[str, Any]]:
         """个人片单只读：want / watched / recent（需要登录）。"""
         kind = str(kind or "").strip().lower()
@@ -1640,6 +1823,7 @@ class JavDBClient:
         self.cache.set(key, out, TTL_PERSONAL)
         return out
 
+    @_with_priority
     def lists(self, page: int = 1, limit: int = 20, sort_by: str = "") -> Optional[Dict[str, Any]]:
         """用户清单列表（只读，需要登录）。"""
         label = "用户清单"
@@ -1687,6 +1871,7 @@ class JavDBClient:
         self.cache.set(key, out, TTL_PERSONAL)
         return out
 
+    @_with_priority
     def list_show(self, ref: str) -> Optional[Dict[str, Any]]:
         """清单详情（只读，需要登录）。"""
         ref = str(ref or "").strip()
@@ -1716,6 +1901,7 @@ class JavDBClient:
         self.cache.set(key, out, TTL_PERSONAL)
         return out
 
+    @_with_priority
     def lists_search(self, keyword: str, page: int = 1, limit: int = 20, zone: str = "all") -> Optional[Dict[str, Any]]:
         """搜索用户清单（只读，需要登录）。"""
         keyword = str(keyword or "").strip()
@@ -1757,6 +1943,7 @@ class JavDBClient:
         self.cache.set(key, out, TTL_PERSONAL)
         return out
 
+    @_with_priority
     def lists_related(self, number: str, page: int = 1, limit: int = 20, use_id: bool = False) -> Optional[Dict[str, Any]]:
         """相关清单（只读，需要登录）。"""
         number = str(number or "").strip()
@@ -1799,6 +1986,7 @@ class JavDBClient:
         self.cache.set(key, out, TTL_PERSONAL)
         return out
 
+    @_with_priority
     def assets(self, number: str, asset_type: str = "", selector: str = "") -> Optional[Dict[str, Any]]:
         """影片素材 URL 清单（assets list）。"""
         number = str(number or "").strip()
@@ -1863,25 +2051,25 @@ class JavDBClient:
             return None
         if self._ban_blocked():
             return None
-        with _JAVDB_LOCK:
-            wait = self._min_interval - (time.time() - _LAST_CALL_AT[0])
-            if wait > 0:
-                time.sleep(wait)
-            try:
-                r = subprocess.run(
-                    [self.binary] + args,
-                    capture_output=True,
-                    timeout=timeout or self.timeout,
-                    env=self._cli_env(),
-                )
-            except subprocess.TimeoutExpired:
-                self._last_error = f"javdb 超时：{' '.join(args[:2])}"
-                return None
-            except Exception as e:
-                self._last_error = f"javdb 执行失败：{type(e).__name__}: {e}"
-                return None
-            finally:
-                _LAST_CALL_AT[0] = time.time()
+        ticket = None
+        status, text, error = None, '', ''
+        try:
+            ticket = site_slot(count_quota=False)
+            r = subprocess.run([self.binary] + args, capture_output=True,
+                               timeout=timeout or self.timeout, env=self._cli_env())
+            status = 200 if r.returncode == 0 else None
+            text = ((r.stdout or b'') + (r.stderr or b'')).decode('utf-8', 'replace')
+        except (BudgetBlocked, subprocess.TimeoutExpired) as e:
+            self._last_error = str(e)
+            error = type(e).__name__
+            return None
+        except Exception as e:
+            self._last_error = 'javdb 执行失败：' + type(e).__name__
+            error = type(e).__name__
+            return None
+        finally:
+            if ticket:
+                report_javdb(ticket, status=status, text=text, error=error, source='cli')
         out = (r.stdout or b"").decode("utf-8", "replace").strip()
         err = (r.stderr or b"").decode("utf-8", "replace").strip()
         return r.returncode, out, err
@@ -2059,6 +2247,7 @@ class JavDBClient:
 
 
 
+    @_with_priority
     def detail(self, number: str, mid: str = "", with_magnets: bool = False) -> Optional[Dict]:
         """
         番号详情，可选带磁力。
@@ -2073,6 +2262,9 @@ class JavDBClient:
         key = f"detail:{number}:{mid}:{int(with_magnets)}"
         hit = self.cache.get(key)
         if hit is not None:
+            if isinstance(hit, dict) and hit.get("negative"):
+                self._last_error = "JavDB 无此条目，本地记录暂不重复查询"
+                return None
             return hit
 
         # mid 非空 → 按内部 id 查；否则按番号查
@@ -2145,6 +2337,8 @@ class JavDBClient:
             data = self._web_detail(number, with_magnets=with_magnets)
             if data:
                 self.cache.set(key, data, TTL_DETAIL)
+        if data is None and offline_cache.response_status.get() == 404:
+            self.cache.set_negative(key)
         return data
 
     def _normalize_web_detail(self, w: Dict, with_magnets: bool = False) -> Dict[str, Any]:
@@ -2219,6 +2413,7 @@ class JavDBClient:
         logger.info(f"网页兜底成功：{number}（{out.get('magnets_count', 0)} 条磁力）")
         return out
 
+    @_with_priority
     def magnets(self, number: str, cnsub: bool = True) -> Optional[Dict]:
         """磁力列表。"""
         key = f"magnets:{number}:{int(cnsub)}"
@@ -2316,12 +2511,11 @@ class JavDBClient:
             return {"ok": False, "logged_in": False, "message": "登录异常：%s" % type(e).__name__}
 
         if res.get("ok"):
-            # 登录成功顺手清封禁熔断：能登录说明账号可用
-            clear_ban()
+            # 登录成功仍保留站点冷却；会话可用不代表读取风控已解除
             # 清缓存：旧缓存可能来自失效会话
-            self.cache = _Cache()
-            self.detail_quick_cache = _Cache()
-            logger.info("JavDB 网页登录成功，已清除封禁熔断与缓存")
+            self.cache = _Cache(persistent=True)
+            self.detail_quick_cache = _Cache(persistent=False)
+            logger.info("JavDB 网页登录成功，已有冷却与预算保持不变")
         else:
             logger.warning("JavDB 网页登录失败：%s", res.get("message") or res.get("reason"))
         return res
@@ -2465,10 +2659,9 @@ class JavDBClient:
                     "reason": "invalid_captcha",
                     "message": msg[:200] or "验证码错误或已过期，请重新获取"}
 
-        # 登录成功：清封禁熔断 + 清缓存（旧缓存可能来自失效会话）
-        clear_ban()
-        self.cache = _Cache()
-        self.detail_quick_cache = _Cache()
+        # 登录成功只重建内存缓存，保留预算、冷却与磁盘快照
+        self.cache = _Cache(persistent=True)
+        self.detail_quick_cache = _Cache(persistent=False)
         self._last_error = ""
         self._cli_auth_checked = (time.time(), True)
         logger.info("JavDB 登录成功（cli 验证码流程）")
@@ -2506,9 +2699,8 @@ class JavDBClient:
 
         if isinstance(data, dict) and (data.get("ok") or data.get("status") == "ok"
                                        or data.get("logged_in")):
-            clear_ban()
-            self.cache = _Cache()
-            self.detail_quick_cache = _Cache()
+            self.cache = _Cache(persistent=True)
+            self.detail_quick_cache = _Cache(persistent=False)
             self._cli_auth_checked = (time.time(), True)
             return {"ok": True, "logged_in": True, "source": "cli",
                     "message": f"登录成功（{data.get('account') or user}）"}
@@ -2662,7 +2854,7 @@ class JavDBClient:
             pass
 
         try:
-            r = subprocess.run(
+            r = self._budget_auth_check(
                 [self.binary, "auth", "check"],
                 capture_output=True,
                 timeout=20,
@@ -2686,8 +2878,7 @@ class JavDBClient:
             }
 
 
-# 启动时恢复封禁状态（容器重启后仍生效）
-_load_ban_state()
+
 
 
 # 单例
@@ -2718,39 +2909,20 @@ def reset_client() -> None:
 
 
 def is_banned() -> bool:
-    """账号是否处于封禁冷却中。"""
-    return _BAN_UNTIL[0] > time.time()
+    return get_budget().snapshot()['reason'] == 'banned'
 
 
 def ban_seconds_left() -> int:
-    """封禁剩余秒数（未封禁时返回 0）。"""
-    left = _BAN_UNTIL[0] - time.time()
-    return int(left) if left > 0 else 0
+    return get_budget().cooldown_left()
 
 
 def ban_until_text() -> str:
-    """解封时刻的可读文案（本地时区），未封禁返回空串。"""
-    if not is_banned():
-        return ""
-    try:
-        from datetime import datetime
-
-        return datetime.fromtimestamp(_BAN_UNTIL[0]).strftime("%m-%d %H:%M")
-    except Exception:
-        return ""
+    return get_budget().snapshot()['until_text']
 
 
 def clear_ban() -> None:
-    """手动清除熔断（用户确认已解封后调用）。"""
-    _BAN_UNTIL[0] = 0.0
-    _save_ban_state()
+    get_budget().reset()
 
 
 def ban_reason_code() -> str:
-    """
-    给前端的状态码，便于显示不同提示。
-
-    banned   = 冷却中（我方熔断）
-    ok       = 正常
-    """
-    return "banned" if is_banned() else "ok"
+    return get_budget().snapshot()['reason'] or 'ok'

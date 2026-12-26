@@ -1,77 +1,105 @@
 /**
- * 设置分组定义。
- *
- * 层级：设置 → 具体面板（分组名只作归类，卡片直接铺在设置页）
- *
- * 分组回答不同的问题：
- *   下载   —— 怎么挑片、下到哪、下完怎么处理
- *   数据源 —— 去哪儿找资源
- *   系统   —— 运行状态与维护
- *
- * ⚠️ 2026-12-08：原「媒体库」分组已整个移除
- * ------------------------------------------------------------
- * 用户明确要求去掉媒体库设置（不需要这部分代码）。
- * 该组原有两项：「媒体服务器」（已删）和「通知推送」。
- * 「通知推送」是独立功能（下载完成推送到 Telegram 等），与媒体库无关，
- * 所以移到「系统」组保留 —— 否则会剩下一个只有一项的分组，很怪。
- *
- * 契约来源：原插件 `components/settings/panels.ts` + 7 个 Panel.vue（2026-12-04）。
+ * 设置页 9 个分区定义（设置页单页全列，顶部吸顶筛选栏只做跳转定位）。
+ * 分区标题统一名词短语；入口行标签统一「XX设置」句式，详细编辑走原面板。
  */
-
 export const GROUPS = [
   {
-    slug: 'g-download',
-    title: '下载',
+    key: 'appearance',
+    slug: 'g-appearance',
+    title: '外观主题',
+    items: [],
+  },
+  {
+    key: 'downloader',
+    slug: 'g-downloader',
+    title: '下载器',
     items: [
       {
-        k: 'download',
-        label: '下载设置',
+        k: 'downloader',
+        summary: 'downloader',
+        label: '下载器与保存位置设置',
         icon: 'download',
       },
     ],
   },
   {
+    key: 'rules',
+    slug: 'g-rules',
+    title: '订阅规则',
+    items: [
+      {
+        k: 'rules',
+        summary: 'rules',
+        label: '订阅规则明细设置',
+        icon: 'list',
+      },
+    ],
+  },
+  {
+    key: 'scrape',
     slug: 'g-scrape',
     title: '刮削',
     items: [
       {
         k: 'scrape',
-        label: '刮削设置',
+        label: '刮削与命名设置',
         icon: 'film',
       },
-      {
-        k: 'library',
-        label: '媒体库关联',
-        icon: 'library',
-      },
+    ],
+  },
+  {
+    key: 'translate',
+    slug: 'g-translate',
+    title: '翻译',
+    items: [
       {
         k: 'translate',
-        label: '标题翻译',
+        label: '翻译来源与密钥',
         icon: 'language',
       },
     ],
   },
   {
-    slug: 'g-source',
-    title: '数据源',
+    key: 'library',
+    slug: 'g-library',
+    title: '媒体库',
+    items: [
+      {
+        k: 'library',
+        label: '媒体库来源设置',
+        icon: 'library',
+      },
+    ],
+  },
+  {
+    key: 'sites',
+    slug: 'g-sites',
+    title: 'PT 站点',
     items: [
       {
         k: 'sites',
-        label: '数据源',
+        label: 'PT 站点与代理',
         icon: 'server',
       },
     ],
   },
   {
-    slug: 'g-system',
-    title: '系统',
+    key: 'javdb',
+    slug: 'g-javdb',
+    title: 'JavDB 与缓存',
     items: [
       {
         k: 'system',
-        label: '系统',
+        label: 'JavDB 与缓存维护',
         icon: 'gear',
       },
     ],
+  },
+  {
+    key: 'update',
+    slug: 'g-update',
+    title: '功能热更',
+    items: [],
   },
 ]
 

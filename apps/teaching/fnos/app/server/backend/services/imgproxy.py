@@ -7,6 +7,10 @@
 Referer 映射表照抄原插件 imgproxy.py（实测数据，勿改）。
 """
 
+from contextlib import contextmanager
+from ..core.site_budget import (is_javdb_host, acquire_javdb, report_javdb,
+                                BudgetBlocked, Priority, request_denial)
+from ..core import offline_cache
 import hashlib
 import http.client
 import ipaddress
@@ -19,6 +23,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -304,6 +309,8 @@ def _host_allowed(host: str) -> bool:
     """host 是否在白名单内（只判域名，不判路径）。"""
     if not host:
         return False
+    if is_javdb_host(host):
+        return True
     if any(_host_matches(host, item) for item in ALLOWED_HOSTS):
         return True
     return any(_host_matches(host, sfx) for sfx in ALLOWED_SUFFIXES)
@@ -356,6 +363,8 @@ def is_allowed(url: str) -> bool:
         return False
     host = (parts.hostname or "").lower().rstrip(".")
     if not _host_allowed(host):
+        return False
+    if is_javdb_host(host) and not parts.path.lower().endswith(_IMAGE_EXTS):
         return False
     return _generic_path_ok(host, parts.path)
 
@@ -423,7 +432,7 @@ def _cache_set(key: str, data: bytes, ctype: str) -> None:
 # 没带就退回 sha1 命名 —— 不强求，但带了就能复用。
 
 #: 磁盘缓存 TTL，和内存一致
-DISK_TTL = 86400
+DISK_TTL = 7 * 86400
 
 #: 单个文件超过这个大小不进磁盘缓存（长图偶尔几 MB，不值得占配额）
 DISK_MAX_BYTES = 3 * 1024 * 1024
@@ -524,6 +533,13 @@ def _disk_tag(key: str) -> str:
     return hashlib.sha1(k.encode("utf-8")).hexdigest()[:8]
 
 
+_VALID_SLOT_RE = re.compile(r"[A-Za-z0-9_-]{1,32}")
+
+
+def _valid_slot(slot: str) -> bool:
+    return bool(slot) and _VALID_SLOT_RE.fullmatch(str(slot)) is not None
+
+
 def _resolve_target(number: str, slot: str, key: str, ctype: str) -> Optional[Tuple[str, str]]:
     """
     把 (number, slot, key) 解析成 (目录名, 文件名)。返回 None 表示只能走 sha1 兜底。
@@ -534,6 +550,9 @@ def _resolve_target(number: str, slot: str, key: str, ctype: str) -> Optional[Tu
       只有番号没 slot             → (<番号>, <完整sha1>.jpg)（本身就按 URL 区分）
       都没有                      → sha1 分桶
     """
+    slot = str(slot or "")
+    if slot and not _valid_slot(slot):
+        return None
     raw = str(number or "").strip()
     ext = _EXT_BY_CTYPE.get(ctype or "image/jpeg", ".jpg")
     tag = _disk_tag(key)
@@ -565,6 +584,8 @@ def _disk_path(key: str, ctype: str = "", number: str = "", slot: str = "") -> O
     :param number: 番号（有则用番号做目录名并直接用固定文件名）
     :param slot:   poster / thumb / fanart / long / sample-1 等用途名
     """
+    if slot and not _valid_slot(slot):
+        return None
     root = cache_root()
     if root is None:
         return None
@@ -586,6 +607,8 @@ def _disk_candidates(root: Path, key: str, number: str = "", slot: str = ""):
     _disk_get 却只找 .jpg，写进去的图永远读不回来。
     没番号时退回 sha1 分桶，规则相同。
     """
+    if slot and not _valid_slot(slot):
+        return
     hit = _resolve_target(number, slot, key, "image/jpeg")
     if hit:
         d, fname = hit
@@ -621,6 +644,8 @@ def _disk_get(key: str, number: str = "", slot: str = "") -> Optional[Tuple[byte
         try:
             st = f.stat()
         except OSError:
+            continue
+        if not f.is_file() or st.st_size <= 0 or st.st_size > DISK_MAX_BYTES:
             continue
         if now - st.st_mtime > DISK_TTL:
             continue
@@ -682,16 +707,29 @@ def _fix_mode(path: Path) -> None:
        失败不抛异常（缓存不是关键路径，权限修不了也不能让图片请求失败）。
     """
     try:
-        os.chown(path.parent, _CACHE_UID, _CACHE_GID)
+        root = cache_root()
+        if root is None:
+            return
+        base = root.resolve()
+        target = path.resolve(strict=False)
+        parent = target.parent.resolve(strict=False)
+        if target != base and base not in target.parents:
+            return
+        if parent != base and base not in parent.parents:
+            return
+    except Exception:
+        return
+    try:
+        os.chown(parent, _CACHE_UID, _CACHE_GID)
     except Exception:
         pass
     try:
-        os.chmod(path.parent, 0o755)
+        os.chmod(parent, 0o755)
     except Exception:
         pass
     try:
-        os.chown(path, _CACHE_UID, _CACHE_GID)
-        os.chmod(path, 0o644)
+        os.chown(target, _CACHE_UID, _CACHE_GID)
+        os.chmod(target, 0o644)
     except Exception:
         pass
 
@@ -708,9 +746,16 @@ def _disk_set(key: str, data: bytes, ctype: str, number: str = "", slot: str = "
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         # 先写临时文件再 rename：避免并发读到写了一半的图（裂图）
-        tmp = target.with_suffix(target.suffix + ".tmp")
-        tmp.write_bytes(data)
-        tmp.replace(target)
+        tmp = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            tmp.write_bytes(data)
+            tmp.replace(target)
+        finally:
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
         # 同一 URL 的旧文件可能是另一种扩展名（图床改了返回格式）：
         # 删掉兄弟扩展名，避免读取时按探测顺序撞回旧图。
         try:
@@ -748,6 +793,8 @@ class _CheckedRedirectHandler(urllib.request.HTTPRedirectHandler):
         # P2-3：逐跳按完整 URL 校验 —— 相对跳转先拼成绝对地址。
         # 通用域（raw.githubusercontent.com）的跨路径跳转也要过路径前缀。
         abs_url = urllib.parse.urljoin(req.full_url, newurl)
+        if is_javdb_host(_host_of(abs_url)) or is_javdb_host(_host_of(req.full_url)):
+            self._reject(newurl, msg, "JavDB 图片跳转需重新排队", headers, fp)
         if not is_allowed(abs_url):
             self._reject(newurl, msg, "redirect URL not allowed", headers, fp)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
@@ -776,7 +823,77 @@ def _build_opener(proxy: str = "") -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(*handlers)
 
 
-def fetch(url: str, proxy: str = "", number: str = "", slot: str = "") -> Tuple[Optional[bytes], str, str]:
+_image_flights = {}
+_image_cv = threading.Condition()
+
+
+def fetch(url, proxy='', number='', slot=''):
+    key = _cache_key(url)
+    neg = offline_cache.load('neg:img:' + key)
+    if neg and time.time() < neg.get('expire_at', 0):
+        return None, '', neg['error']
+    with _image_cv:
+        existing = _image_flights.get(key)
+        if existing is not None:
+            if not _image_cv.wait_for(lambda: 'result' in existing, timeout=UPSTREAM_WAIT):
+                return None, '', '图片请求排队中'
+            return existing['result']
+        flight = {}
+        _image_flights[key] = flight
+    result = (None, '', '图片请求中断')
+    try:
+        result = _fetch_single(url, proxy, number, slot)
+        if result[2] in ('HTTP 403', 'HTTP 404'):
+            ttl = 600 if result[2] == 'HTTP 403' else 86400
+            offline_cache.save('neg:img:' + key, dict(error=result[2], expire_at=time.time() + ttl))
+        return result
+    finally:
+        with _image_cv:
+            flight['result'] = result
+            _image_flights.pop(key, None)
+            _image_cv.notify_all()
+
+
+@contextmanager
+def _image_open(opener, req, timeout):
+    ticket = None
+    if is_javdb_host(_host_of(req.full_url)):
+        # 图片拒绝走缓存/占位，不把内部预算拒绝变成页面请求的 429。
+        token = request_denial.set(None)
+        try:
+            ticket = acquire_javdb(priority=Priority.PREFETCH, timeout=0)
+        finally:
+            request_denial.reset(token)
+    status, error = None, ''
+    captured = []
+    class Response:
+        def __init__(self, response):
+            self.response = response
+            ctype = getattr(response, 'headers', {}).get('Content-Type', '').split(';')[0].strip().lower()
+            self.is_text = ctype.startswith('text/') or ctype == 'application/xhtml+xml'
+        def __getattr__(self, key):
+            return getattr(self.response, key)
+        def read(self, *args):
+            data = self.response.read(*args)
+            if ticket and self.is_text:
+                captured.append(data[:8000].decode('utf-8', 'replace'))
+            return data
+    try:
+        with opener.open(req, timeout=timeout) as response:
+            status = getattr(response, 'status', 200)
+            yield Response(response)
+    except urllib.error.HTTPError as e:
+        status = e.code
+        raise
+    except Exception as e:
+        error = type(e).__name__
+        raise
+    finally:
+        if ticket:
+            report_javdb(ticket, status=status, text=''.join(captured), error=error, source='image')
+
+
+def _fetch_single(url: str, proxy: str = "", number: str = "", slot: str = "") -> Tuple[Optional[bytes], str, str]:
     """
     取图片。返回 (bytes, content_type, error)。
 
@@ -822,17 +939,34 @@ def fetch(url: str, proxy: str = "", number: str = "", slot: str = "") -> Tuple[
         _cache_set(key, disk[0], disk[1])
         return disk[0], disk[1], ""
 
-    # 拿闸门（缓存未命中才走这里，避免命中时也占名额）
+    return _fetch_uncached(url, host, proxy, key, number=number, slot=slot)
+
+
+def _acquire_upstream_slot(url: str) -> bool:
     acquired = _upstream_sem.acquire(timeout=UPSTREAM_WAIT)
     if not acquired:
-        # 等太久了 —— 说明回源严重拥塞，这时候宁可快速失败让前端走占位图，
-        # 也不要让请求无限堆积把整个服务拖死。
         logger.warning(f"图片回源排队超时（{UPSTREAM_WAIT}s），放弃：{url[:80]}")
-        return None, "", "回源拥塞"
-    try:
-        return _fetch_uncached(url, host, proxy, key, number=number, slot=slot)
-    finally:
-        _upstream_sem.release()
+    return acquired
+
+
+def _read_image_body(r) -> bytes:
+    headers = getattr(r, 'headers', None) or {}
+    declared = None
+    raw_len = headers.get('Content-Length')
+    if raw_len:
+        try:
+            declared = int(str(raw_len).strip())
+        except (TypeError, ValueError):
+            declared = None
+    if declared is not None and declared > MAX_BYTES:
+        raise ValueError("响应过大")
+    data = r.read(MAX_BYTES + 1)
+    if len(data) >= MAX_BYTES:
+        raise ValueError("响应过大")
+    encoding = (headers.get('Content-Encoding') or '').strip().lower()
+    if declared is not None and not encoding and len(data) != declared:
+        raise ValueError("响应不完整")
+    return data
 
 
 def _fetch_uncached(
@@ -873,9 +1007,12 @@ def _fetch_uncached(
         wait = _take_token()
         if wait > 0:
             time.sleep(wait)
+        if not _acquire_upstream_slot(url):
+            return None, "", "回源拥塞"
+        retry_delay = None
         try:
             req = urllib.request.Request(url, headers=headers)
-            with opener.open(req, timeout=TIMEOUT) as r:
+            with _image_open(opener, req, timeout=TIMEOUT) as r:
                 # 纵深校验：读 body 前核对最终 URL（域名 + 路径）。
                 # 重定向处理器已逐跳校验，这里再兜一层，防处理器被绕过/替换。
                 final_url = r.geturl()
@@ -884,27 +1021,32 @@ def _fetch_uncached(
                         f"取图最终 URL 不在白名单（疑似重定向绕过）：{final_url[:80]}"
                     )
                     return None, "", f"URL 不允许：{_host_of(final_url) or '(空)'}"
-                data = r.read(MAX_BYTES)
+                data = _read_image_body(r)
             last_err = ""
-            break
+        except BudgetBlocked as e:
+            return None, "", e.message
         except urllib.error.HTTPError as e:
             # HTTP 错误：按状态码决定退避多久
             last_err = f"HTTP {e.code}"
             delay = _RETRY_STATUS.get(e.code)
             if delay is not None and attempt < 3:
                 logger.info(f"取图 {host} 返回 {e.code}，{delay}s 后重试（第 {attempt} 次）")
-                time.sleep(delay)
-                continue
-            logger.warning(f"取图失败 {host}: {last_err}（不重试）")
-            break
+                retry_delay = delay
+            else:
+                logger.warning(f"取图失败 {host}: {last_err}（不重试）")
         except Exception as e:
             last_err = f"{type(e).__name__}: {e}"
             if attempt < 3 and _retryable(e):
                 logger.info(f"取图重试 {host}: {last_err}（第 {attempt} 次）")
-                time.sleep(0.4 * attempt)
-                continue
-            logger.warning(f"取图失败 {host}: {last_err}")
-            break
+                retry_delay = 0.4 * attempt
+            else:
+                logger.warning(f"取图失败 {host}: {last_err}")
+        finally:
+            _upstream_sem.release()
+        if retry_delay is not None:
+            time.sleep(retry_delay)
+            continue
+        break
 
     # ---------------------------------------------------------------
     # 2026-12-12：走代理失败时，回落直连再试一次。
@@ -915,16 +1057,21 @@ def _fetch_uncached(
     if not data and use_proxy:
         logger.info(f"代理取图失败，回落直连 {host}")
         try:
-            direct = _build_opener()
-            req = urllib.request.Request(url, headers=headers)
-            with direct.open(req, timeout=TIMEOUT) as r:
-                final_url = r.geturl()
-                if not is_allowed(final_url):
-                    logger.warning(
-                        f"直连兜底最终 URL 不在白名单（疑似重定向绕过）：{final_url[:80]}"
-                    )
-                    return None, "", f"URL 不允许：{_host_of(final_url) or '(空)'}"
-                data = r.read(MAX_BYTES)
+            if not _acquire_upstream_slot(url):
+                return None, "", "回源拥塞"
+            try:
+                direct = _build_opener()
+                req = urllib.request.Request(url, headers=headers)
+                with _image_open(direct, req, timeout=TIMEOUT) as r:
+                    final_url = r.geturl()
+                    if not is_allowed(final_url):
+                        logger.warning(
+                            f"直连兜底最终 URL 不在白名单（疑似重定向绕过）：{final_url[:80]}"
+                        )
+                        return None, "", f"URL 不允许：{_host_of(final_url) or '(空)'}"
+                    data = _read_image_body(r)
+            finally:
+                _upstream_sem.release()
             last_err = ""
         except Exception as e:
             last_err = f"{type(e).__name__}: {e}"

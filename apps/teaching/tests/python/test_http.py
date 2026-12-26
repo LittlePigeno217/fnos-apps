@@ -7,6 +7,7 @@ from _helpers import TempDirMixin  # noqa: F401 - 先把 server 目录加入 sys
 from fastapi.testclient import TestClient
 
 import main
+from test_audit_auth import UnixGateway
 from version import VERSION
 
 PREFIX = "/app/teaching"
@@ -23,7 +24,8 @@ class HttpTests(TempDirMixin):
             fh.write("console.log('ok')")
         self.data = os.path.join(self.tmp, "data")
         self.app = main.create_app(self.data, self.ui)
-        self.client = TestClient(self.app)
+        self.client = TestClient(UnixGateway(self.app))
+        self.auth = {"x-trim-userid": "1000", "x-trim-isadmin": "true"}
         with open(os.path.join(self.data, "auth_token"), encoding="utf-8") as fh:
             self.token = fh.read().strip()
 
@@ -65,8 +67,8 @@ class HttpTests(TempDirMixin):
         self.assertEqual(resp.status_code, 403)
         self.assertEqual(resp.json()["error"]["code"], "cross_site_forbidden")
 
-    def test_ui_header_bypasses_cross_site_origin(self):
-        # 飞书内嵌浏览器会带跨站 Origin + UI 头，不能再被中间件 403。
+    def test_ui_header_does_not_bypass_cross_site_origin(self):
+        # UI 标记仅兼容只读，不能代替写请求身份或豁免跨站来源。
         resp = self.client.put(
             f"{PREFIX}/api/config",
             headers={
@@ -76,12 +78,12 @@ class HttpTests(TempDirMixin):
             },
             json={"mediaRoot": "/vol1/media"},
         )
-        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.status_code, 403)
 
     def test_same_origin_write_allowed(self):
         resp = self.client.put(
             f"{PREFIX}/api/config",
-            headers={"x-trim-userid": "1000", "Origin": "http://nas.local:5666", "Host": "nas.local:5666"},
+            headers={**self.auth, "Origin": "http://nas.local:5666", "Host": "nas.local:5666"},
             json={"mediaRoot": "/vol1/media"},
         )
         self.assertEqual(resp.status_code, 200)
@@ -90,7 +92,7 @@ class HttpTests(TempDirMixin):
     def test_config_public_view_hides_secrets(self):
         self.client.put(
             f"{PREFIX}/api/config",
-            headers={"x-trim-userid": "1000"},
+            headers=self.auth,
             json={
                 "sites": [{"id": "s1", "type": "mteam", "apiKey": "secret-key", "cookie": "secret-cookie"}],
                 "downloader": {"host": "1.2.3.4", "port": 8080, "password": "secret-pass"},
@@ -136,7 +138,7 @@ class HttpTests(TempDirMixin):
 
         self.client.put(
             f"{PREFIX}/api/config",
-            headers={"x-trim-userid": "1000"},
+            headers=self.auth,
             json={"github": {"token": "ghp-http-secret"}},
         )
         seen = {}
@@ -153,7 +155,7 @@ class HttpTests(TempDirMixin):
              mock.patch.object(hotfix, "apply_hotfix", fake_apply):
             resp = self.client.get(f"{PREFIX}/api/update/check", headers={"x-trim-userid": "1000"})
             self.assertEqual(resp.status_code, 200)
-            resp = self.client.post(f"{PREFIX}/api/update/apply", headers={"x-trim-userid": "1000"}, json={})
+            resp = self.client.post(f"{PREFIX}/api/update/apply", headers=self.auth, json={})
             self.assertEqual(resp.status_code, 200)
         self.assertEqual(seen["check"], "ghp-http-secret")
         self.assertEqual(seen["apply"], "ghp-http-secret")
@@ -168,7 +170,9 @@ class HttpTests(TempDirMixin):
         from backend.services import cache as cache_service
 
         saved_env = os.environ.get("CACHE_ROOT")
-        headers = {"x-teaching-ui": "1"}
+        saved_boot = cache_service._BOOT_CACHE_ROOT
+        cache_service._BOOT_CACHE_ROOT = ""
+        headers = {"Authorization": f"Bearer {self.token}"}
         try:
             before = self.client.get(f"{PREFIX}/api/cache", headers=headers)
             self.assertEqual(before.status_code, 200)
@@ -207,6 +211,7 @@ class HttpTests(TempDirMixin):
             # 新约定：留空返回空串（前端显示"留空"），实际生效目录回落到 default_root
             self.assertEqual(reset.json()["data"]["cache_root"], "")
         finally:
+            cache_service._BOOT_CACHE_ROOT = saved_boot
             if saved_env is None:
                 os.environ.pop("CACHE_ROOT", None)
             else:

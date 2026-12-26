@@ -10,7 +10,6 @@ import { api } from '../api'
 import { syncPosterTitleScope } from '../composables/posterTitle'
 import { posterBadgeItems, posterPromo } from '../composables/posterBadges'
 import { toast } from '../store'
-import { openFolder } from '../settings/useDirPicker'
 import {
   normalizeState,
   ACTIVE_STATES,
@@ -163,6 +162,7 @@ async function doClearDeleted() {
   }
 }
 
+
 /** 左上角标：下载状态放在最前，其余内容角标由共用口径补齐 */
 function badgeItemsOf(it) {
   const ns = normalizeState(it)
@@ -230,7 +230,12 @@ function warmVisibleCards() {
   }
 }
 
+let loadInFlight = false
+
 async function load(silent = false) {
+  // FE-25：轮询/手动刷新在途保护，避免慢接口回来叠加并发与列表闪烁
+  if (loadInFlight) return
+  loadInFlight = true
   if (!silent) loading.value = true
   try {
     const d = await api.downloads(200)
@@ -241,6 +246,7 @@ async function load(silent = false) {
     // 自动轮询失败不覆盖已有列表，只有首次加载才显示错误
     if (!silent || !items.value.length) error.value = e.message
   } finally {
+    loadInFlight = false
     if (!silent) loading.value = false
     lastLoadAt = Date.now()
   }
@@ -430,26 +436,6 @@ function openDetail(it) {
   })
 }
 
-/** 打开这条下载任务对应的资源目录（历史记录 path 为空时由后端从归档目录解析）。 */
-async function doOpenFolder(it) {
-  let target = String(it.path || '').trim()
-  if (!target) {
-    try {
-      const d = await api.downloadResourceDir(it.key || it.hash || '')
-      target = String(d?.path || '').trim()
-    } catch (e) {
-      toast(e.message || '没找到这条任务的资源目录', 'err')
-      return
-    }
-  }
-  if (!target) {
-    toast('没找到这条任务的资源目录', 'err')
-    return
-  }
-  const r = await openFolder(target)
-  if (!r.ok && r.msg) toast(r.msg, 'err')
-}
-
 /** 只有活跃状态才展示实时速度，终态不显示 */
 function showSpeed(it) {
   return ACTIVE_STATES.includes(normalizeState(it))
@@ -552,18 +538,6 @@ function showSpeed(it) {
 
         <template #acts>
           <span class="card-acts">
-            <button
-              class="act is-folder"
-              type="button"
-              aria-label="打开资源目录"
-              title="打开资源目录"
-              data-tip="打开资源目录"
-              @click="doOpenFolder(it)"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
-                <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4.2l1.6 2h9.2A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" stroke-linejoin="round" />
-              </svg>
-            </button>
             <button
               v-if="canPause(it)"
               class="act"
@@ -693,9 +667,10 @@ function showSpeed(it) {
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+/* 选中页签的计数底色退回卡片底色、数字用金色，深浅两主题都清晰可读 */
 .chip.active .tab-n {
-  background: rgba(12, 10, 9, 0.22);
-  color: var(--ink);
+  background: var(--bg-1);
+  color: var(--verd);
 }
 
 /* 「已删除」分页的批量清空条 */
@@ -749,7 +724,7 @@ function showSpeed(it) {
   display: block;
   border-radius: var(--r-s);
   overflow: hidden;
-  background: rgba(0, 0, 0, 0.42);
+  background: var(--media-glass-deep);
   pointer-events: none;
 }
 .prog-track {
@@ -763,7 +738,7 @@ function showSpeed(it) {
   display: block;
   position: relative;
   height: 100%;
-  background: rgba(124, 191, 142, 0.38);
+  background: var(--media-ok-dim);
   border-radius: 0;
   transition: width var(--t-mid) var(--ease-out);
 }
@@ -774,13 +749,13 @@ function showSpeed(it) {
   right: 0;
   bottom: 0;
   width: 2px;
-  background: rgba(255, 255, 255, 0.5);
+  background: var(--media-border-strong);
 }
 .prog-fill.is-paused {
   background: repeating-linear-gradient(
     45deg,
-    rgba(255, 255, 255, 0.22) 0 4px,
-    rgba(255, 255, 255, 0.08) 4px 8px
+    var(--media-border) 0 4px,
+    var(--media-frost) 4px 8px
   );
 }
 .prog-fill.is-paused::after {
@@ -793,8 +768,8 @@ function showSpeed(it) {
   font-size: var(--fs-caption2);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  color: #fff;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  color: var(--on-media);
+  text-shadow: 0 1px 2px var(--media-shadow);
 }
 
 /* 浮层末行：规格 + 操作键（几何走标准 .poster-foot） */
@@ -810,7 +785,7 @@ function showSpeed(it) {
   font-family: var(--font-code);
   font-variant-numeric: tabular-nums;
   font-size: var(--fs-caption2);
-  color: rgba(255, 255, 255, 0.9);
+  color: var(--on-media-strong);
   text-overflow: ellipsis;
   white-space: nowrap;
   transition: padding-right var(--t-fast) var(--ease);
@@ -819,7 +794,7 @@ function showSpeed(it) {
   flex: none;
   padding: 0 4px;
   border-radius: var(--r-s);
-  background: rgba(255, 255, 255, 0.16);
+  background: var(--media-tint);
   white-space: nowrap;
 }
 .card-acts {
@@ -856,8 +831,8 @@ function showSpeed(it) {
   font-size: var(--fs-caption2);
   line-height: 1.35;
   font-variant-numeric: tabular-nums;
-  color: rgba(255, 255, 255, 0.86);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  color: var(--on-media-86);
+  text-shadow: 0 1px 2px var(--media-shadow);
   white-space: nowrap;
   overflow: hidden;
 }
@@ -865,7 +840,7 @@ function showSpeed(it) {
   color: var(--ok);
 }
 .sp-up {
-  color: #f0b072;
+  color: var(--on-media-warn-text);
 }
 /* 手机卡片窄，一行里只留下载速度；上传数值仍在提示里 */
 @media (max-width: 480px) {
@@ -890,10 +865,15 @@ function showSpeed(it) {
   .dl-card:focus-within .card-acts {
     opacity: 1;
   }
-  /* 浮现时给操作键让位，避免盖住速度文字 */
+  /* 浮现时给操作键让位：两个操作键 = 26×2 + 4 间距 + 6 右距 + 6 间隔 = 68px；
+     三个操作键再加一键宽与间距，共 98px，避免盖住速度/进度 */
   .dl-card:hover .card-meta,
   .dl-card:focus-within .card-meta {
-    padding-right: 32px;
+    padding-right: 68px;
+  }
+  .dl-card:has(.card-acts .act:nth-child(3)):hover .card-meta,
+  .dl-card:has(.card-acts .act:nth-child(3)):focus-within .card-meta {
+    padding-right: 98px;
   }
   .dl-card:hover .card-acts .act,
   .dl-card:focus-within .card-acts .act {
@@ -916,22 +896,22 @@ function showSpeed(it) {
   min-height: 24px;
   height: 24px;
   padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.22);
+  border: 1px solid var(--media-border);
   border-radius: var(--r-s);
-  background: rgba(0, 0, 0, 0.18);
-  color: rgba(255, 255, 255, 0.75);
+  background: var(--media-glass);
+  color: var(--on-media-75);
   pointer-events: auto;
   cursor: pointer;
   transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
     border-color var(--t-fast) var(--ease);
 }
 .act:active:not(:disabled) {
-  background: rgba(0, 0, 0, 0.42);
+  background: var(--media-glass-deep);
 }
 .act:hover {
-  color: #fff;
-  border-color: rgba(255, 255, 255, 0.5);
-  background: rgba(0, 0, 0, 0.32);
+  color: var(--on-media);
+  border-color: var(--media-border-strong);
+  background: var(--media-glass-strong);
 }
 .act svg {
   width: 13px;
@@ -949,8 +929,8 @@ function showSpeed(it) {
   z-index: var(--z-overlay);
   padding: 4px 7px;
   border-radius: var(--r-s);
-  background: rgba(6, 8, 10, 0.84);
-  color: #fff;
+  background: var(--media-tip-bg);
+  color: var(--on-media);
   font-size: var(--fs-caption2);
   line-height: 1.3;
   white-space: nowrap;
@@ -968,18 +948,14 @@ function showSpeed(it) {
   cursor: default;
 }
 .act.is-primary {
-  /* 动作键用纸白：卡片底是深色半透明，深墨色在这里几乎看不见（同 is-folder） */
-  color: var(--ink);
+  /* 动作键用纸白：卡片底是深色半透明，深墨色在这里几乎看不见 */
+  color: var(--on-media);
 }
 .act.is-danger {
-  color: #ff9298;
-}
-.act.is-folder {
-  /* 纸白图标：卡片底是深色半透明，深墨色在这里几乎看不见（用户反馈「图标不见了」） */
-  color: var(--ink);
+  color: var(--on-media-danger);
 }
 
-/* 触屏：视觉加大到 32px（命中区仍用伪元素扩到 44px），按钮更明显 */
+/* 触屏：视觉加大到 32px（命中区用伪元素扩到 44px），按钮更明显 */
 @media (pointer: coarse) {
   .act {
     position: relative;
@@ -996,7 +972,8 @@ function showSpeed(it) {
     position: absolute;
     left: 50%;
     top: 50%;
-    width: var(--touch-min);
+    /* 横向只扩 2px/侧：32px 按钮 + gap 4px，相邻命中区正好相接不重叠 */
+    width: calc(var(--touch-secondary) + 4px);
     height: var(--touch-min);
     transform: translate(-50%, -50%);
   }
@@ -1011,7 +988,7 @@ function showSpeed(it) {
   height: var(--touch-secondary);
   min-height: var(--touch-secondary);
 }
-@media (max-width: 899px) {
+@media (max-width: 767px) {
   /* 手机端筛选栏按钮统一 34px（对齐 FilterBar 的 .reload / .chip） */
   .manage-btn {
     height: 34px;

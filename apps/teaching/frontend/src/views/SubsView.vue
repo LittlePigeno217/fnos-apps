@@ -1,12 +1,12 @@
 <script setup>
 /**
- * 订阅 — 番号卡片墙 + 状态页签（全部 / 下载中 / 已完成）+ 定时检查。
+ * 订阅 — 番号卡片墙 + 状态页签（订阅中 / 已完成 / 全部）+ 定时检查。
  *
  * 设计约定（用户明确要求过）：
  *   · 订阅了就一定要出现在墙上，不管有没有种子（无种子出占位卡）
  *   · 卡片下面只显示番号 + 种子数，不显示体积/做种
  *   · 不显示顶部统计
- * 状态分组只看是否下载完成：下载中＝还没下好，已完成＝已下载完成。
+ * 状态分组只看是否下载完成：订阅中＝还没下好，已完成＝已下载完成。
  * 卡片/封面/详情复用广场那套：coverQueue 串行补图 + emit('open') → 详情抽屉。
  */
 import { ref, computed, onMounted, onActivated, onDeactivated, onUnmounted, nextTick, watch } from 'vue'
@@ -149,6 +149,9 @@ const displayCards = computed(() => {
   if (!src) return cards.value
   return cards.value.filter((c) => Array.isArray(c.sources) && c.sources.includes(src))
 })
+
+const activeCards = computed(() => displayCards.value.filter((c) => !c.downloaded))
+const doneCards = computed(() => displayCards.value.filter((c) => c.downloaded))
 
 watch(displayCards, (list) => { syncPosterTitleScope(list || []) }, { immediate: true })
 
@@ -381,23 +384,13 @@ onUnmounted(() => {
       <div class="filters-row" role="group" aria-label="按下载状态筛选订阅">
         <button
           class="chip"
-          :class="{ active: activeTab === TAB_ALL }"
-          type="button"
-          aria-label="全部订阅"
-          :aria-pressed="activeTab === TAB_ALL"
-          @click="activeTab = TAB_ALL"
-        >
-          全部
-        </button>
-        <button
-          class="chip"
           :class="{ active: activeTab === TAB_ACTIVE }"
           type="button"
-          aria-label="下载中：还没下载好"
+          aria-label="订阅中：还没下载好"
           :aria-pressed="activeTab === TAB_ACTIVE"
           @click="activeTab = TAB_ACTIVE"
         >
-          下载中
+          订阅中
         </button>
         <button
           class="chip"
@@ -408,6 +401,16 @@ onUnmounted(() => {
           @click="activeTab = TAB_DONE"
         >
           已完成
+        </button>
+        <button
+          class="chip"
+          :class="{ active: activeTab === TAB_ALL }"
+          type="button"
+          aria-label="全部订阅"
+          :aria-pressed="activeTab === TAB_ALL"
+          @click="activeTab = TAB_ALL"
+        >
+          全部
         </button>
       </div>
       <template #tag>
@@ -428,7 +431,7 @@ onUnmounted(() => {
       </template>
     </FilterBar>
 
-    <p class="subs-note">下载中＝订阅后还没下载好；已完成＝已下载完成；已入库＝媒体库里已有。</p>
+    <p class="subs-note">订阅中＝订阅后还没下载好；已完成＝已下载完成；已入库＝媒体库里已有。</p>
 
     <!-- 检查进行中：无论从哪打开弹层，墙面都保持可见反馈 -->
     <div v-if="checking" class="checking-bar" role="status">
@@ -451,6 +454,9 @@ onUnmounted(() => {
         看全部
       </button>
     </div>
+
+    <!-- 卡片墙计数标题（对齐预览 view-subs） -->
+    <h2 v-if="!loading && !loadError && displayCards.length" class="sec-title subs-count">{{ activeTab === TAB_ACTIVE ? '订阅中' : activeTab === TAB_DONE ? '已完成' : '全部' }} · {{ displayCards.length }} 部</h2>
 
     <!-- 卡片墙 -->
     <div v-if="loading" class="loading-row">
@@ -488,9 +494,14 @@ onUnmounted(() => {
       </button>
     </div>
 
-    <ul v-else :key="activeTab + '|' + (wallSource || '')" class="pt-grid archive-grid">
+    <template v-else>
+    <ul
+      v-if="(activeTab === TAB_ACTIVE || activeTab === TAB_ALL) && activeCards.length"
+      :key="'active|' + activeTab + '|' + (wallSource || '')"
+      class="pt-grid archive-grid"
+    >
       <PosterCard
-        v-for="(c, i) in displayCards"
+        v-for="(c, i) in activeCards"
         :key="c.number"
         tag="li"
         class="pt-card has-acts"
@@ -504,6 +515,7 @@ onUnmounted(() => {
         :promo="posterPromo(c)"
         :spec="specOf(c)"
         :use-library-title="true"
+        :hide-lib-chip="true"
         :show-duration="false"
         :aria-label="c.empty ? '查看订阅 ' + c.number : '查看 ' + c.number + ' 详情'"
         @tap="onCardClick(c)"
@@ -539,6 +551,62 @@ onUnmounted(() => {
         </template>
       </PosterCard>
     </ul>
+
+    <!-- 已完成海报墙（与订阅中一致的海报格式，带「已完成」状态角标） -->
+    <section v-if="(activeTab === TAB_DONE || activeTab === TAB_ALL) && doneCards.length" class="subs-done">
+      <h2 class="sec-title">已完成</h2>
+      <ul class="pt-grid archive-grid">
+        <PosterCard
+          v-for="(c, i) in doneCards"
+          :key="'done-' + c.number"
+          tag="li"
+          class="pt-card has-acts"
+          :movie="c"
+          :cover="coverOf(c)"
+          :eager="i < 6"
+          :priority="i === 0"
+          :show-badges="false"
+          :badge-items="posterBadgeItems(c, { status: { text: '已完成', tone: 'st-ok' } })"
+          :promo="posterPromo(c)"
+          :spec="specOf(c)"
+          :use-library-title="true"
+          :hide-lib-chip="true"
+          :show-duration="false"
+          :aria-label="'查看 ' + c.number + ' 详情'"
+          @tap="onCardClick(c)"
+        >
+          <template #acts>
+            <span class="poster-acts">
+              <button
+                class="poster-act"
+                type="button"
+                title="搜索资源"
+                :aria-label="'搜索 ' + c.number + ' 的资源'"
+                @click.stop="onSearchCard(c)"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7" />
+                  <path d="M20 20l-4.2-4.2" stroke-linecap="round" />
+                </svg>
+              </button>
+              <button
+                class="poster-act"
+                type="button"
+                title="取消订阅"
+                :aria-label="'取消订阅 ' + c.number"
+                @click.stop="onUnsubCard(c)"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M7 4h10v16l-5-3.2L7 20V4z" stroke-linejoin="round" />
+                  <path d="M10 9.5l4 4m0-4l-4 4" stroke-linecap="round" />
+                </svg>
+              </button>
+            </span>
+          </template>
+        </PosterCard>
+      </ul>
+    </section>
+    </template>
 
     <!-- 两个弹层：各自接入 useBackLayer，系统返回先关最上层 -->
     <SubsSchedSheet
@@ -641,7 +709,7 @@ onUnmounted(() => {
   height: var(--touch-secondary);
   min-height: var(--touch-secondary);
 }
-@media (max-width: 899px) {
+@media (max-width: 767px) {
   /* 手机端筛选栏按钮统一 34px（对齐 FilterBar 的 .reload / .chip） */
   .head-icon {
     width: 34px;

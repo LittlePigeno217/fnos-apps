@@ -34,7 +34,8 @@
  *    Esc / 系统返回都让路，不再用 DOM 选择器嗅探确认框。
  */
 import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import DownloadSettingsPanel from './DownloadSettingsPanel.vue'
+import DownloaderPanel from './DownloaderPanel.vue'
+import RulePanel from './RulePanel.vue'
 import ScrapeSettingsPanel from './ScrapeSettingsPanel.vue'
 import LibrarySettingsPanel from './LibrarySettingsPanel.vue'
 import TranslateSettingsPanel from './TranslateSettingsPanel.vue'
@@ -55,16 +56,17 @@ const emit = defineEmits(['close'])
 
 /** 面板 key → 组件与标题 */
 const PANELS = {
-  download: { comp: DownloadSettingsPanel, title: '下载设置' },
-  scrape: { comp: ScrapeSettingsPanel, title: '刮削设置' },
-  library: { comp: LibrarySettingsPanel, title: '媒体库关联' },
-  translate: { comp: TranslateSettingsPanel, title: '标题翻译' },
-  sites: { comp: DataSourcePanel, title: '数据源' },
-  system: { comp: SystemPanel, title: '系统' },
+  downloader: { comp: DownloaderPanel, title: '下载器与保存位置' },
+  rules: { comp: RulePanel, title: '订阅规则明细' },
+  scrape: { comp: ScrapeSettingsPanel, title: '刮削与命名' },
+  library: { comp: LibrarySettingsPanel, title: '媒体库来源' },
+  translate: { comp: TranslateSettingsPanel, title: '翻译来源与密钥' },
+  sites: { comp: DataSourcePanel, title: 'PT 站点与代理' },
+  system: { comp: SystemPanel, title: 'JavDB 与缓存' },
 }
 
 /** 兜底面板：传空或未知 key 时打开它 */
-const FALLBACK_PANEL = 'download'
+const FALLBACK_PANEL = 'downloader'
 
 function resolvePanel(init) {
   return PANELS[init] ? init : FALLBACK_PANEL
@@ -369,7 +371,7 @@ onBeforeUnmount(() => {
 
 /* 桌面：遮罩 + 居中卡片。nav 和 body 同属一张卡，宽度一致、有圆角边框阴影。
    点卡片外的遮罩（.sheet-full 自身）由 @click.self 关闭。 */
-@media (min-width: 900px) {
+@media (min-width: 768px) {
   .sheet-full {
     background: rgba(0, 0, 0, 0.6);
     backdrop-filter: blur(6px);
@@ -384,9 +386,9 @@ onBeforeUnmount(() => {
     max-width: 100%;
     height: min(840px, 88vh);
     background: var(--bg-0);
-    border: 1px solid var(--bd-2);
+    border: 1px solid var(--bd);
     border-radius: var(--r-xl);
-    box-shadow: 0 24px 80px rgba(0, 0, 0, 0.5);
+    box-shadow: var(--sh-float);
     overflow: hidden;
   }
 }
@@ -504,4 +506,5 @@ onBeforeUnmount(() => {
   from { opacity: 0; transform: translateX(-20px); }
   to { opacity: 1; transform: translateX(0); }
 }
+
 </style>

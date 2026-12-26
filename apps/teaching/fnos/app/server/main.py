@@ -2,8 +2,8 @@
 
 职责：
 - 统一网关把 /app/teaching 前缀透传进来，中间件先剥掉；无前缀的本地直连兼容。
-- 身份：x-trim-userid 非空视为网关已认证；否则允许 Authorization: Bearer
-  <data/auth_token>（首次启动生成），其余 401。
+- 身份：可信 Unix Socket 来源的规范 UID 或有效 Bearer；UI 只兼容只读。
+  全局管理写接口需管理员或应用访问令牌。
 - 写请求（POST/PUT/PATCH/DELETE）校验 Origin/Referer 与 Host 同源；无来源头
   （本地 socket 直连）放行，由身份头把关；跨站 403。
 - 统一响应：成功 {ok:true,data}，失败 {ok:false,error:{code,message}}。
@@ -19,17 +19,18 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
-import hmac
 import json
 import logging
 import os
 import platform
-import secrets
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
+from backend.core.site_budget import BudgetBlocked
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException
 from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -127,6 +128,26 @@ class GatewayMiddleware:
     def __init__(self, app: ASGIApp):
         self.app = app
 
+    @staticmethod
+    def log_cross_site(scope: Scope) -> None:
+        """记录被拒来源（仅主机名类头，不含令牌/Cookie）；uvicorn 自定义格式化器
+        对普通 logger 记录会报 ValueError，故直接写独立诊断文件。"""
+        try:
+            import os as _os
+            from pathlib import Path as _Path
+            _h = lambda k: _header(scope, k)
+            _line = (
+                f"path={scope.get('path','')} host={_h(b'host')!r} origin={_h(b'origin')!r} "
+                f"referer={_h(b'referer')!r} x_forwarded_host={_h(b'x-forwarded-host')!r} "
+                f"x_forwarded_proto={_h(b'x-forwarded-proto')!r} "
+                f"client={scope.get('client')!r} server={scope.get('server')!r}\n"
+            )
+            _root = _os.environ.get('TEACHING_DATA_DIR') or _os.environ.get('DATA_DIR') or '/app/data'
+            with (_Path(_root) / 'cross-site-debug.log').open('a', encoding='utf-8') as _f:
+                _f.write(_line)
+        except Exception:
+            pass
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
@@ -142,6 +163,7 @@ class GatewayMiddleware:
                 scope["raw_path"] = stripped.encode("latin-1")
 
         if scope["method"].upper() in WRITE_METHODS and not same_origin_ok(scope):
+            GatewayMiddleware.log_cross_site(scope)
             response = err(403, "cross_site_forbidden", "跨站请求被拒绝")
             await response(scope, receive, send)
             return
@@ -169,93 +191,37 @@ def _hostname(value: str) -> str:
 
 
 def same_origin_ok(scope: Scope) -> bool:
-    """写请求同源校验：Origin（缺失回退 Referer）与 Host 主机名一致。
-
-    无 Origin/Referer 的本地 socket 客户端放行（身份头另有关卡）。
-    带 X-Teaching-UI: 1 的应用内请求也放行：飞书/内置 WebView 会发
-    跨站 Origin，再拦一次会让验证码等 POST 全部 403。
-    """
-    if (_header(scope, b"x-teaching-ui") or "").strip() == "1":
-        return True
-    origin = _header(scope, b"origin")
-    referer = _header(scope, b"referer")
-    host = _header(scope, b"host")
-    source = origin or referer
-    if not source:
-        return True
-    src_host = _hostname(source)
-    dst_host = _hostname(host)
-    if not src_host or not dst_host:
-        return False
-    return src_host == dst_host
+    """统一同源校验，不信任 UI 标记。"""
+    from backend.auth import same_origin_ok as check
+    return check(scope)
 
 
 # ── 应用工厂 ──────────────────────────────────────────────────────────────
 
 def _load_auth_token(data_dir: Path) -> str:
-    """返回访问令牌。
-
-    来源优先级与 backend/auth.py::get_token 保持一致（同一令牌源）：
-        1. 环境变量 AUTH_TOKEN —— compose 里写死，容器重建也不变
-        2. data/auth_token 文件 —— 主入口首次启动生成（0600）
-
-    两边都配时以环境变量为准，磁盘文件只作回退。
-    """
-    env_token = (os.environ.get("AUTH_TOKEN") or "").strip()
-    if env_token:
-        return env_token
-
-    token_file = data_dir / "auth_token"
-    try:
-        existing = token_file.read_text(encoding="utf-8").strip()
-        if existing:
-            return existing
-    except OSError:
-        pass
-    token = secrets.token_hex(32)
-    data_dir.mkdir(parents=True, exist_ok=True)
-    fd = os.open(token_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(token + "\n")
-    try:
-        os.chmod(token_file, 0o600)
-    except OSError:
-        pass
-    return token
+    """所有入口共用安全令牌读写函数，含旧 auth_token.txt。"""
+    from backend.config import ensure_auth_token
+    return ensure_auth_token(data_dir)
 
 
 def _provided_token(request: Request) -> str:
-    """只从 Authorization: Bearer / X-Auth-Token 头取令牌。"""
-    auth = request.headers.get("authorization", "").strip()
-    if auth.lower().startswith("bearer "):
-        return auth[7:].strip()
-    return (request.headers.get("x-auth-token", "") or "").strip()
+    from backend.auth import provided_token
+    return provided_token(request)
 
 
 def _token_matches(provided: str, token: str) -> bool:
-    if not token or not provided:
-        return False
-    return hmac.compare_digest(provided, token)
+    from backend.auth import token_matches
+    return token_matches(provided, token)
 
 
 def _authorized(request: Request, token: str) -> bool:
-    userid = request.headers.get(AUTH_HEADER, "").strip()
-    if userid:
-        return True
-    return _token_matches(_provided_token(request), token)
+    from backend.auth import is_gateway_authenticated
+    return is_gateway_authenticated(request) or _token_matches(_provided_token(request), token)
 
-
-#: fnOS 内置 WebView 调接口时携带的标记头（与 backend/auth.py 同一约定）。
-UI_HEADER = "x-teaching-ui"
-# 不再按 Sec-Fetch-Site 二次拦截：内嵌浏览器常把应用内请求标成 cross-site。
 
 def _same_origin_ui(request: Request) -> bool:
-    """X-Teaching-UI: 1 即视为应用内请求，不再看 Sec-Fetch-Site。
-
-    内置 WebView / 飞书内嵌浏览器常把应用内请求标成 cross-site，
-    旧判定会把合法请求 401；跨站 fetch 带自定义头会被 CORS 预检拦下。
-    """
-    return (request.headers.get(UI_HEADER) or "").strip() == "1"
+    from backend.auth import is_same_origin_ui
+    return is_same_origin_ui(request)
 
 
 def _downloader_base(host: str, port) -> str:
@@ -312,12 +278,16 @@ async def _test_downloader(overrides: dict, config: dict) -> dict:
 
 
 def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathLike | None = None) -> FastAPI:
+    from backend.services.siteconfig import install_proxy_log_redaction
+    install_proxy_log_redaction()
     data_path = Path(
         data_dir
         or os.environ.get("TEACHING_DATA_DIR")
         or os.environ.get("TRIM_PKGVAR")
         or "/tmp/teaching_data"
     )
+    # 目录已由 fnOS 应用框架建好并带 ACL（teaching 用户需访问）；
+    # 仅在目录不存在时补建，且不动已有目录的权限/ACL（GW-03：不强制 0700）。
     data_path.mkdir(parents=True, exist_ok=True)
     # ⚠️ 必须在导入 backend 之前设置：原版后端的 config.py 在导入时读取该变量，
     # 决定数据库 / 图片缓存 / token / 刮削状态的落盘位置（fnOS 下即 @appdata）。
@@ -367,6 +337,26 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
     )
     app.add_middleware(GatewayMiddleware)
 
+    @app.exception_handler(HTTPException)
+    async def _on_http_exception(_request: Request, exc: HTTPException):
+        codes = {400: "bad_request", 401: "unauthorized", 403: "forbidden",
+                 404: "not_found", 405: "method_not_allowed", 422: "validation_error",
+                 429: "rate_limited"}
+        detail = exc.detail
+        payload = dict(detail) if isinstance(detail, dict) else {}
+        code = str(payload.get("code") or codes.get(exc.status_code, "http_error"))
+        message = str(payload.get("message") or (detail if isinstance(detail, str) else "请求被拒绝"))
+        # 保留 reason/budget、兼容信封字段和 Retry-After；BudgetRoute 的429不改写。
+        payload.update(ok=False, error={"code": code, "message": message})
+        headers = dict(exc.headers or {})
+        headers["Cache-Control"] = "no-store"
+        return JSONResponse(payload, status_code=exc.status_code, headers=headers)
+
+    @app.exception_handler(RequestValidationError)
+    async def _on_request_validation(_request: Request, _exc: RequestValidationError):
+        # 不回显校验输入，避免请求凭据出现在错误体中。
+        return err(422, "validation_error", "请求参数格式不正确")
+
     @app.exception_handler(config_store.ConfigValidationError)
     async def _on_validation(_request: Request, exc: config_store.ConfigValidationError):
         return err(400, "invalid_config", str(exc))
@@ -377,8 +367,19 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
             return err(502, "hotfix_files_pending", str(exc))
         return err(502, "hotfix_failed", str(exc))
 
+    @app.exception_handler(Exception)
+    async def _on_unhandled(_request: Request, _exc: Exception):
+        logger.exception("未处理异常")
+        return err(500, "internal_error", "服务内部错误，请稍后重试")
+
+    @app.exception_handler(BudgetBlocked)
+    async def _on_budget_blocked(_request: Request, exc: BudgetBlocked):
+        return err(429, exc.reason, exc.message or "站点预算受限，请稍后重试")
+
+
     @app.middleware("http")
     async def _auth_gate(request: Request, call_next):
+        from backend.auth import is_admin_write, is_gateway_admin
         # 本中间件比 GatewayMiddleware 更外层，路径可能仍带网关前缀
         path = strip_app_prefix(request.url.path).rstrip("/") or "/"
         if path == "/api/health":
@@ -391,12 +392,18 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
         # 手动令牌校验独立端点：自己校验 Bearer，不允许被 UI 头/网关头绕过。
         if path == "/api/auth/verify":
             return await call_next(request)
-        # 原版契约路由自带 Depends(require_auth)：网关身份（x-trim-userid）与
-        # 同源 UI 头由 backend/auth.py 一并放行，这里只保留 Bearer 兜底。
+        # UI 只兼容只读；来源校验不被 UI/Bearer 豁免。
+        if request.method.upper() in WRITE_METHODS and not same_origin_ok(request.scope):
+            GatewayMiddleware.log_cross_site(request.scope)
+            return err(403, "cross_site_forbidden", "跨站请求被拒绝")
         if path.startswith("/api/") and not (
             _authorized(request, auth_token) or _same_origin_ui(request)
         ):
             return err(401, "unauthorized", "未登录：请从 fnOS 桌面打开应用，或提供有效令牌")
+        if path.startswith("/api/") and is_admin_write(request) and not (
+            _token_matches(_provided_token(request), auth_token) or is_gateway_admin(request)
+        ):
+            return err(403, "admin_required", "此操作需要管理员身份")
         return await call_next(request)
 
     @app.get("/api/health")
@@ -455,7 +462,7 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
             return err(400, "bad_request", "请求体不是合法 JSON")
         if not isinstance(patch, dict):
             return err(400, "invalid_config", "请求体必须是 JSON 对象")
-        saved = store.update(patch)
+        saved = await asyncio.to_thread(store.update, patch)
         return ok(config_store.public_config(saved))
 
     @app.post("/api/config/test-downloader")
@@ -566,7 +573,9 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
                 return err(400, "bad_request", "请求体不是合法 JSON")
             if isinstance(body, dict):
                 creds = {"username": body.get("username", ""), "password": body.get("password", "")}
-        result = await asyncio.to_thread(hotfix.restart_apply, str(data_path), creds)
+        result = await asyncio.to_thread(
+            hotfix.restart_apply, str(data_path), creds, app_dir=str(app_dir)
+        )
         if isinstance(result, dict) and result.get("success") is False:
             msg = str(result.get("message") or "重启失败")
             status = 409 if "已有热更任务" in msg else 400
@@ -697,9 +706,18 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
         if not target.is_file():
             return err(404, "not_found", "资源不存在")
         media_type = MIME_TYPES.get(target.suffix.lower(), "application/octet-stream")
-        headers = {"Cache-Control": "no-store"}
+        headers = {
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "same-origin",
+            # fnOS 桌面端把应用页放进 /appview 的 iframe；X-Frame-Options: DENY
+            # 会让 Chromium 拒帧并显示「10.10.10.3 拒绝连接」，故不设 XFO
+            # （与同机正常运行的 p115assistant 一致）。
+        }
         if target.name == "index.html":
+            headers["Cache-Control"] = "no-store"
             headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'"
+        else:
+            headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return FileResponse(target, media_type=media_type, headers=headers)
 
     @app.api_route("/{full_path:path}", methods=["POST", "PUT", "PATCH", "DELETE"])

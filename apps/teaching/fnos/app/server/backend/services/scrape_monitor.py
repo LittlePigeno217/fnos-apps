@@ -28,11 +28,14 @@
 """
 
 from __future__ import annotations
+from ..core.site_budget import Priority, current_priority
+from ..clients.javdb import _background_priority
 
 import asyncio
 import json
 import logging
 import os
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -66,6 +69,8 @@ class ScrapeMonitor:
         self.db = db
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
+        #: 扫描互斥锁：定时线程与手动「立即扫描」并发时只允许一轮进入
+        self._scan_lock = threading.Lock()
         #: {台账key 或 文件路径: {state, at, attempts, code, error, ...}}
         self._state: Dict[str, Dict[str, Any]] = {}
         #: 已刮过的任务标识（台账 key），避免重复
@@ -102,20 +107,32 @@ class ScrapeMonitor:
             self._done = set()
 
     def _save_state(self) -> None:
+        tmp = ""
         try:
             p = self._state_path()
             p.parent.mkdir(parents=True, exist_ok=True)
-            tmp = p.with_suffix(".tmp")
-            tmp.write_text(
-                json.dumps(
-                    {"items": self._state, "done": sorted(self._done)},
-                    ensure_ascii=False, indent=1,
-                ),
-                encoding="utf-8",
+            fd, tmp = tempfile.mkstemp(
+                prefix=p.name + ".", suffix=".tmp", dir=str(p.parent)
             )
-            tmp.replace(p)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(
+                    {"items": self._state, "done": sorted(self._done)},
+                    fh,
+                    ensure_ascii=False,
+                    indent=1,
+                )
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, p)
+            tmp = ""
         except Exception as e:
             logger.warning(f"[刮削] 保存状态失败：{e}")
+        finally:
+            if tmp:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
 
     # ---------------------------------------------------------------- 下载器
 
@@ -291,7 +308,17 @@ class ScrapeMonitor:
 
     # ---------------------------------------------------------------- 扫描
 
+    @_background_priority(Priority.SCRAPE)
     def scan_once(self, force: bool = False) -> Dict[str, Any]:
+        """入口互斥：已有扫描在跑时立刻返回 skipped，不排队不重复刮削。"""
+        if not self._scan_lock.acquire(blocking=False):
+            return {"skipped": True, "reason": "上一轮扫描仍在进行"}
+        try:
+            return self._scan_once_locked(force=force)
+        finally:
+            self._scan_lock.release()
+
+    def _scan_once_locked(self, force: bool = False) -> Dict[str, Any]:
         """
         扫描一轮：从 downloads 台账取已完成任务 → 硬链接 + 刮削。
 

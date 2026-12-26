@@ -25,6 +25,8 @@
 """
 
 from __future__ import annotations
+from ..core.site_budget import Priority, current_priority
+from ..clients.javdb import _background_priority
 
 import logging
 import os
@@ -1130,10 +1132,10 @@ class Scraper:
                 movie_title_zh = ""
 
             info = title_translate.ready_info()
-            if not info.get("ready"):
+            cache_only = not info.get("ready")
+            if cache_only:
                 self._last_translate_error = str(info.get("reason") or "标题翻译不可用")
-                logger.info(f"[刮削] 跳过翻译：{info.get('reason') or '标题翻译不可用'}")
-                return movie_title_zh, ""
+                logger.info(f"[刮削] 仅复用已有译文：{info.get('reason') or '标题翻译不可用'}")
 
             if movie_title_zh:
                 title_zh = movie_title_zh
@@ -1146,10 +1148,12 @@ class Scraper:
                         raw_title = ""
                     else:
                         raw_title = stripped
-                raw_title = title_translate.normalize_translate_source(raw_title)
+                raw_title = title_translate.clean_source_for_translate(raw_title)
                 # 无假名的标题（纯中文/英文）直接跳过，不送上游
                 if raw_title and title_translate.has_kana(raw_title):
-                    r = title_translate.translate_title(raw_title)
+                    r = title_translate.translate_title(
+                        raw_title, number=code, field="title", cache_only=cache_only
+                    )
                     if r.get("ok") and r.get("zh"):
                         title_zh = str(r["zh"]).strip()
                     elif r.get("error") and not self._last_translate_error:
@@ -1159,16 +1163,19 @@ class Scraper:
             # 简介已经是中文（无假名）不翻；中日混杂含假名仍翻。
             # 超长简介（>1500 字）按标点截到 ~1000 字再翻：常规简介保持完整（NFO 完整度优先），
             # 只防极端长文本一次吃掉太多免费额度。
-            if raw_desc and len(raw_desc) > 10 and title_translate.has_kana(raw_desc):
+            if raw_desc and len(raw_desc) > 10:
                 if len(raw_desc) > 1500:
                     raw_desc = _clip_overlong_desc(raw_desc, 1000)
-                r = title_translate.translate_title(
-                    title_translate.normalize_translate_source(raw_desc)
-                )
-                if r.get("ok") and r.get("zh"):
-                    plot_zh = str(r["zh"]).strip()
-                elif r.get("error") and not self._last_translate_error:
-                    self._last_translate_error = str(r["error"])
+                clean_desc = title_translate.clean_source_for_translate(raw_desc)
+                # 简介按 plot 字段单独缓存，与片名（title）互不串
+                if clean_desc and title_translate.has_kana(clean_desc):
+                    r = title_translate.translate_title(
+                        clean_desc, number=code, field="plot", cache_only=cache_only
+                    )
+                    if r.get("ok") and r.get("zh"):
+                        plot_zh = str(r["zh"]).strip()
+                    elif r.get("error") and not self._last_translate_error:
+                        self._last_translate_error = str(r["error"])
 
         except Exception as e:
             self._last_translate_error = f"翻译失败：{e}"
@@ -1197,12 +1204,18 @@ class Scraper:
         """
         if not url:
             return False
+        try:
+            from . import imgproxy
+        except Exception:
+            logger.warning("[刮削] 图片白名单模块不可用，拒绝下载")
+            return False
+        if not imgproxy.is_allowed(url):
+            logger.warning(f"[刮削] 图片 URL 不在白名单，拒绝：{url[:80]}")
+            return False
 
         # ---- 缓存命中就直接用（不碰网络）----
         if number or slot:
             try:
-                from . import imgproxy
-
                 hit = imgproxy.lookup_cached(url, number=number, slot=slot)
                 if hit:
                     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -1226,15 +1239,42 @@ class Scraper:
                               "Chrome/120.0.0.0 Safari/537.36",
                 "Referer": _referer_for(url),
             }
+            timeout = httpx.Timeout(connect=5.0, read=20.0, write=10.0, pool=5.0)
             async with httpx.AsyncClient(
                 headers=headers, proxy=proxy or None,
-                timeout=30, follow_redirects=True,
+                timeout=timeout, follow_redirects=True,
             ) as client:
-                resp = await client.get(url)
-                if resp.status_code != 200:
-                    logger.warning(f"[刮削] 图片 HTTP {resp.status_code}：{url[:80]}")
-                    return False
-                data = resp.content
+                async with client.stream("GET", url) as resp:
+                    if resp.status_code != 200:
+                        logger.warning(f"[刮削] 图片 HTTP {resp.status_code}：{url[:80]}")
+                        return False
+                    final_url = str(resp.url)
+                    if not imgproxy.is_allowed(final_url):
+                        logger.warning(
+                            f"[刮削] 图片最终 URL 不在白名单（疑似重定向绕过）：{final_url[:80]}"
+                        )
+                        return False
+                    max_bytes = int(imgproxy.MAX_BYTES)
+                    try:
+                        content_length = int(resp.headers.get("content-length") or "0")
+                    except (TypeError, ValueError):
+                        content_length = 0
+                    if content_length > max_bytes:
+                        logger.warning(
+                            f"[刮削] 图片声明过大（{content_length}B > {max_bytes}B）：{url[:80]}"
+                        )
+                        return False
+                    buf = bytearray()
+                    async for chunk in resp.aiter_bytes():
+                        if not chunk:
+                            continue
+                        buf.extend(chunk)
+                        if len(buf) > max_bytes:
+                            logger.warning(
+                                f"[刮削] 图片超出大小上限（>{max_bytes}B），已丢弃：{url[:80]}"
+                            )
+                            return False
+                    data = bytes(buf)
                 if len(data) < 1024:
                     logger.warning(f"[刮削] 图片太小（{len(data)}B）：{url[:80]}")
                     return False
@@ -1343,6 +1383,7 @@ class Scraper:
 
     # ---------------------------------------------------------------- 主流程
 
+    @_background_priority(Priority.SCRAPE)
     async def scrape_one(self, video: Path, conf: Optional[Dict[str, Any]] = None,
                          code_hint: str = "") -> Dict[str, Any]:
         """

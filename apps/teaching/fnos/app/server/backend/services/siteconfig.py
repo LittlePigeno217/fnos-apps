@@ -19,9 +19,70 @@
 from __future__ import annotations
 
 import logging
+import re
+import traceback
+from urllib.parse import urlsplit
 from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
+
+
+def redact_proxy_url(value: Any) -> str:
+    """展示专用；运行时仍使用原始地址，账号和密码均不出后端。"""
+    value = str(value or "")
+    if "@" not in value:
+        return value
+    try:
+        parts = urlsplit(value)
+        if not parts.scheme or "@" not in parts.netloc or not parts.hostname:
+            return "代理地址无效"
+        parts.port  # 同时校验畸形端口，不返回其中的敏感文本。
+        host = parts.netloc.rsplit("@", 1)[1]
+        return parts._replace(netloc="***:***@" + host).geturl()
+    except ValueError:
+        return "代理地址无效"
+
+
+def public_proxy(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    return {**cfg, "url": redact_proxy_url(cfg.get("url"))}
+
+
+def resolve_proxy_url(value: Any, previous: str) -> str:
+    """脱敏值只能回填原地址，避免把旧凭据发送到新主机。空串仍为清空。"""
+    value = str(value or "").strip()
+    if "***:***@" in value:
+        if previous and value == redact_proxy_url(previous):
+            return previous
+        raise ValueError("代理地址已脱敏；修改地址时请重新填写账号密码")
+    return value
+
+
+_URL_USERINFO = re.compile(r'([a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/?#]*@')
+
+
+def redact_proxy_text(value: Any) -> str:
+    return _URL_USERINFO.sub(r'\1***:***@', str(value))
+
+
+def install_proxy_log_redaction() -> None:
+    """在日志格式化前统一清理消息、参数和异常链，覆盖子日志器。"""
+    previous = logging.getLogRecordFactory()
+    if getattr(previous, '_teaching_proxy_redaction', False):
+        return
+
+    def factory(*args, **kwargs):
+        record = previous(*args, **kwargs)
+        record.msg = redact_proxy_text(record.getMessage())
+        record.args = ()
+        if record.exc_info:
+            record.exc_text = redact_proxy_text(''.join(traceback.format_exception(*record.exc_info)))
+            record.exc_info = None
+        if record.stack_info:
+            record.stack_info = redact_proxy_text(record.stack_info)
+        return record
+
+    factory._teaching_proxy_redaction = True
+    logging.setLogRecordFactory(factory)
 
 
 def _db():
@@ -147,7 +208,7 @@ def global_proxy() -> Dict[str, Any]:
 
 def save_global_proxy(cfg: Dict[str, Any]) -> Dict[str, Any]:
     payload = {
-        "url": str(cfg.get("url") or "").strip(),
+        "url": resolve_proxy_url(cfg.get("url"), global_proxy().get("url", "")),
         "no_proxy": str(cfg.get("no_proxy") or "").strip(),
     }
     _db().set_setting("proxy", payload)

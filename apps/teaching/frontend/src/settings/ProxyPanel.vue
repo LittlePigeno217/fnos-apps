@@ -155,7 +155,7 @@ async function test() {
 .card {
   background: var(--bg-2);
   border: 1px solid var(--bd);
-  border-radius: var(--r-l);
+  border-radius: var(--r-m);
   overflow: hidden;
 }
 
@@ -174,16 +174,15 @@ async function test() {
   font-weight: 500;
   color: var(--tx-2);
 }
-/* 对齐全局 .input：44px、6px 圆角、发丝边、聚焦金边 + 提亮底 */
+/* 对齐全局 .input：--input-h 高、8px 圆角、发丝边、聚焦金边 + 提亮底 */
 .inp {
   width: 100%;
-  min-height: var(--touch-min);
-  padding: 0 13px;
+  padding: 0 11px;
   border-radius: var(--r-m);
   border: 1px solid var(--bd);
   background: var(--bg-2);
   color: var(--tx-1);
-  font-size: var(--fs-subhead);
+  font-size: var(--fs-caption1);
   box-sizing: border-box;
   transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }

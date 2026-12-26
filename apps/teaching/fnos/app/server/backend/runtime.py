@@ -103,6 +103,16 @@ def rebind(data_dir: str) -> bool:
         return False
 
     stop_background()
+    try:
+        from .core import crypto as _core_crypto
+        _core_crypto.reset_key_cache()
+    except Exception:
+        pass
+    try:
+        import crypto as _top_crypto
+        _top_crypto.reset_key_cache()
+    except Exception:
+        pass
     os.environ["DATA_DIR"] = target
     os.environ["TEACHING_DATA_DIR"] = target
     config.DATA_DIR = __import__("pathlib").Path(target)
@@ -126,7 +136,13 @@ def rebind(data_dir: str) -> bool:
 
 
 def start_background() -> None:
-    """启动后台线程：推送队列 / 订阅调度 / 刮削监控。单个失败不影响其它。"""
+    """启动后台线程：推送队列 / 订阅调度 / 刮削监控 / 演员榜日更。单个失败不影响其它。"""
+    try:
+        from .services import actor_rank
+
+        actor_rank.start_daily_scheduler()
+    except Exception:  # noqa: BLE001
+        logger.warning("演员榜日更调度启动失败", exc_info=True)
     for name, obj in (
         ("push_queue", push_queue),
         ("sub_scheduler", sub_scheduler),

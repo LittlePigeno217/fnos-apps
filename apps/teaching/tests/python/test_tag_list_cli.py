@@ -57,12 +57,12 @@ class TagListCliTests(_helpers.TempDirMixin):
             k: os.environ.get(k) for k in ("JAVDB_WEB_MODE", "DATA_DIR", "JAVDB_CONFIG_DIR")
         }
         os.environ["DATA_DIR"] = self.tmp
+        self.risk_env = mock.patch.dict(os.environ, {"TEACHING_DATA_DIR": self.tmp, "JAVDB_RISK_TEST_MODE": "1"})
+        self.risk_env.start()
+        self.addCleanup(self.risk_env.stop)
         os.environ["JAVDB_WEB_MODE"] = "0"
-        javdb._BAN_UNTIL[0] = 0.0
-        javdb._LAST_CALL_AT[0] = 0.0
 
     def tearDown(self):
-        javdb._BAN_UNTIL[0] = 0.0
         for k, v in self._old_env.items():
             if v is None:
                 os.environ.pop(k, None)
@@ -97,7 +97,7 @@ class TagListCliTests(_helpers.TempDirMixin):
     def test_cli_tags_adapted_to_flat_contract_and_cached(self):
         client, log = self._client(self._cli_body_for_tags())
         with mock.patch.object(javdb_web, "tag_list") as web_tags:
-            data = client.tag_list()
+            data = client.tag_list(refresh=True)
             self.assertEqual(
                 data,
                 {
@@ -109,15 +109,18 @@ class TagListCliTests(_helpers.TempDirMixin):
                     "source": "cli",
                 },
             )
-            # 第二次命中缓存，不再起子进程
-            self.assertEqual(client.tag_list(), data)
+            # 日常读取统一走校验过的静态目录，不再起子进程。
+            local = client.tag_list()
+            self.assertTrue(local['available'])
+            self.assertEqual(local['source'], 'cli-snapshot')
+            self.assertEqual(len(local['tags']), 346)
             web_tags.assert_not_called()
         self.assertEqual(self._calls(log), ["tags --zone censored --json"])
 
     def test_cli_failure_falls_back_to_web(self):
         client, log = self._client("exit 1\n")
         with mock.patch.object(javdb_web, "tag_list", return_value=WEB_TAGS) as web_tags:
-            data = client.tag_list()
+            data = client.tag_list(refresh=True)
         self.assertEqual(data, WEB_TAGS)
         self.assertEqual(data["source"], "web")
         web_tags.assert_called_once_with()
@@ -131,13 +134,13 @@ class TagListCliTests(_helpers.TempDirMixin):
             'if [ "$1" = "tags" ]; then cat "' + fixture + '"; exit 0; fi\nexit 1\n'
         )
         with mock.patch.object(javdb_web, "tag_list", return_value=WEB_TAGS):
-            data = client.tag_list()
+            data = client.tag_list(refresh=True)
         self.assertEqual(data, WEB_TAGS)
 
     def test_web_failure_falls_back_to_builtin(self):
         client, _log = self._client("exit 1\n")
         with mock.patch.object(javdb_web, "tag_list", side_effect=RuntimeError("web down")):
-            data = client.tag_list()
+            data = client.tag_list(refresh=True)
         self.assertEqual(data["source"], "builtin")
         self.assertEqual(
             [t["id"] for t in data["tags"]],
@@ -145,10 +148,10 @@ class TagListCliTests(_helpers.TempDirMixin):
         )
 
     def test_ban_skips_cli_and_web(self):
-        javdb._BAN_UNTIL[0] = time.time() + 3600
+        javdb.get_budget().trigger_ban("javdb", "BannedUser", source="test")
         client, log = self._client(self._cli_body_for_tags())
         with mock.patch.object(javdb_web, "tag_list") as web_tags:
-            data = client.tag_list()
+            data = client.tag_list(refresh=True)
         self.assertEqual(data["source"], "builtin")
         self.assertEqual(self._calls(log), [])
         web_tags.assert_not_called()
@@ -157,7 +160,7 @@ class TagListCliTests(_helpers.TempDirMixin):
         os.environ["JAVDB_WEB_MODE"] = "only"
         client, log = self._client(self._cli_body_for_tags())
         with mock.patch.object(javdb_web, "tag_list", return_value=WEB_TAGS) as web_tags:
-            data = client.tag_list()
+            data = client.tag_list(refresh=True)
         self.assertEqual(data, WEB_TAGS)
         web_tags.assert_called_once_with()
         self.assertEqual(self._calls(log), [])

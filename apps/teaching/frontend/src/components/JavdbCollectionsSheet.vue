@@ -184,16 +184,11 @@ watch(
   gap: 8px;
   margin-bottom: 12px;
 }
-.col-tabs .chip {
-  position: relative;
-  min-height: 34px;
-}
 .col-search {
   margin-bottom: 12px;
 }
 .col-search .inp {
   width: 100%;
-  min-height: 40px;
   box-sizing: border-box;
 }
 .col-list {
@@ -234,17 +229,5 @@ watch(
   color: var(--tx-4);
   font-family: var(--font-code);
   font-size: var(--fs-caption1);
-}
-@media (pointer: coarse) {
-  .col-tabs .chip::after {
-    content: "";
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    width: 100%;
-    min-width: var(--touch-min);
-    height: var(--touch-min);
-    transform: translate(-50%, -50%);
-  }
 }
 </style>

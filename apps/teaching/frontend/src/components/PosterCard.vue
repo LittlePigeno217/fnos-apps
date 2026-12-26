@@ -17,6 +17,7 @@
  *   · #acts       右下悬浮操作组（演员页 / 订阅页 / 下载页）
  *   · eager / priority      首屏加载策略（订阅页始终 eager，避免 WebView 不触发懒加载）
  */
+import { claimClick } from '../composables/riskPolicy.js'
 import {
   computed,
   ref,
@@ -29,7 +30,7 @@ import {
 } from 'vue'
 import { dlMeta, dlDisabled } from '../dlState'
 import { imgUrl } from '../api'
-import { posterTitle, ensurePosterTitles } from '../composables/posterTitle'
+import { posterTitle, enqueuePosterTitle, isRefusalTitle, isReleaseName, hasKana } from '../composables/posterTitle'
 import { posterBadgeItems, posterPromo } from '../composables/posterBadges'
 import { titleFor as libraryTitleFor } from '../composables/useLibraryBadges'
 import { useDetailPrefetch } from '../composables/useDetailPrefetch'
@@ -79,6 +80,8 @@ const props = defineProps({
   prefetch: { type: Boolean, default: true },
   /** 已入库时优先显示媒体库里的片名（订阅页/下载页开；零额外请求） */
   useLibraryTitle: { type: Boolean, default: false },
+  /** 订阅页左下角已有「已入库」规格行，隐藏海报里的重复「已入库」角标 */
+  hideLibChip: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['tap', 'download', 'hover', 'leave'])
@@ -92,12 +95,17 @@ const imgLoaded = ref(false)
 // 否则预热走「按番号搜索+详情」两次请求，点开却按 id 查，白白多耗额度。
 const number = computed(() => props.movie?.number || props.movie?.id || '')
 const mid = computed(() => props.movie?.mid || props.movie?.id || '')
+const taps = new Map()
+function tapMovie(event) {
+  const key = String(number.value || props.movie?.id || '').toUpperCase()
+  if (claimClick(taps, key)) emit(event, props.movie)
+}
 const { prefetchEl } = useDetailPrefetch(
   () => (props.prefetch ? number.value : ''),
   () => mid.value,
 )
 
-// 标题懒翻译：卡片进入视口附近才触发这一条的 ensurePosterTitles，
+// 标题懒翻译：卡片进入视口附近先进入 50ms 收集队列，批量触发 ensurePosterTitles，
 // 不再在列表整批加载时把所有日文标题一次发出去；根元素同一个 ref 同时喂给
 // useDetailPrefetch 和这里的观察器，卸载时自动断开避免泄漏。
 let transObserver = null
@@ -111,7 +119,7 @@ function hasLibraryTitle() {
 
 function triggerCardTranslate() {
   if (!transVisible || hasLibraryTitle()) return
-  void ensurePosterTitles([props.movie])
+  enqueuePosterTitle(props.movie)
 }
 
 function setCardEl(node) {
@@ -179,20 +187,27 @@ const title = computed(() => posterTitle(props.movie))
 /**
  * 订阅/下载页：已入库的片用媒体库里的中文片名（status.title），零额外请求。
  * 媒体库标题带番号前缀，喂给 posterTitle 复用它的清理逻辑（去番号/方括号）。
+ * 后端已按番号补过 title_zh 时优先用它（如只有种子发布名的 JUL-665），
+ * 库标题含假名时保留日文原标题，绝不让种子发布名顶替片名。
  */
 const displayTitle = computed(() => {
   if (props.useLibraryTitle && number.value) {
+    const zh = String(props.movie?.title_zh || '').trim()
+    if (zh && !hasKana(zh) && !isRefusalTitle(zh) && !isReleaseName(zh)) {
+      return posterTitle(props.movie) || zh
+    }
     const libTitle = libraryTitleFor(number.value)
-    if (libTitle) {
+    if (libTitle && !isRefusalTitle(libTitle)) {
       return posterTitle({ ...props.movie, title_zh: libTitle }) || libTitle
     }
   }
-  return title.value || (props.titleFallback ? number.value : '')
+  const t = title.value
+  return t && !isReleaseName(t) ? t : (props.titleFallback ? number.value : '')
 })
 watch(
   () => props.movie,
   (m) => {
-    if (m && transVisible && !hasLibraryTitle()) void ensurePosterTitles([m])
+    if (m && transVisible && !hasLibraryTitle()) enqueuePosterTitle(m)
   },
 )
 watch(cover, () => {
@@ -247,7 +262,7 @@ const hitLabel = computed(
       class="pcard-hit"
       type="button"
       :aria-label="hitLabel"
-      @click="emit('tap', movie)"
+      @click="tapMovie('tap')"
       @mouseenter="emit('hover', movie)"
       @mouseleave="emit('leave')"
       @focus="emit('hover', movie)"
@@ -255,7 +270,7 @@ const hitLabel = computed(
     >
       <!-- 底部信息浮层：状态 / 标题 / 番号 / 规格 -->
       <span class="poster-overlay">
-        <PosterStatus :number="String(number || '')" />
+        <PosterStatus :number="String(number || '')" :hide-lib-chip="hideLibChip" />
         <span v-if="showTitle && displayTitle" class="poster-title" :title="displayTitle">{{ displayTitle }}</span>
         <span class="poster-num-row">
           <span class="poster-num">{{ number || '—' }}<template v-if="showDuration && duration"> · {{ duration }}分钟</template></span>
@@ -312,7 +327,7 @@ const hitLabel = computed(
       :disabled="dlOff"
       :title="dl.hint"
       :aria-label="dl.hint || '下载'"
-      @click="emit('download', movie)"
+      @click="tapMovie('download')"
     >
       <span v-if="dlState === 'busy'" class="spinner spinner-sm" />
       <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">

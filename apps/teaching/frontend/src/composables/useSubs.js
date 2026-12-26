@@ -180,7 +180,7 @@ export function useSubs() {
   const busy = ref(false)
   const checking = ref(false)
   const checkingIds = ref(new Set())
-  const activeTab = ref(TAB_ALL)
+  const activeTab = ref(TAB_ACTIVE)
   const wallQuery = ref('')
 
   const enabled = computed(() => !!status.value?.conf?.enabled)

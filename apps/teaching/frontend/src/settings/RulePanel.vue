@@ -381,9 +381,9 @@ async function save() {
 .token-grid { display: flex; flex-wrap: wrap; gap: 6px; }
 .token-chip {
   position: relative;
-  min-height: 32px; padding: 0 10px;
+  height: var(--touch-secondary); min-height: 0; padding: 0 11px;
   display: inline-flex; align-items: center; gap: 4px;
-  border: 1px solid var(--bd); border-radius: var(--r-s);
+  border: 1px solid var(--bd); border-radius: var(--r-m);
   background: var(--bg-3); color: var(--tx-2);
   font-size: var(--fs-caption1); font-weight: 500; cursor: pointer;
   -webkit-tap-highlight-color: transparent; box-sizing: border-box;
@@ -394,7 +394,7 @@ async function save() {
 .token-chip.none .token-mark { display: none; }
 .token-chip:not(.none) { padding-left: 8px; }
 .token-chip.require {
-  border-color: var(--ac-line); background: var(--ac-dim); color: var(--tx-1);
+  border-color: var(--ac-line); background: var(--ac-dim); color: var(--verd);
   font-weight: 600;
 }
 .token-chip.exclude {
@@ -430,11 +430,11 @@ async function save() {
   font-size: var(--fs-caption1); line-height: 1.55; color: var(--err);
 }
 
-/* 通用设置卡片 —— 与全站卡片同款：bg-2 + 1px 发丝边 + 10px 圆角 */
+/* 通用设置卡片 —— 与全站卡片同款：bg-2 + 1px 发丝边 + 8px 圆角 */
 .setting-card {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   min-height: var(--row-h); padding: 10px 14px; margin-bottom: 8px;
-  border: 1px solid var(--bd); border-radius: var(--r-l);
+  border: 1px solid var(--bd); border-radius: var(--r-m);
   background: var(--bg-2); box-sizing: border-box;
 }
 .setting-card:last-child { margin-bottom: 0; }
@@ -462,9 +462,9 @@ async function save() {
 /* 与全局 .chip 同一筛选语言 */
 .choice-chip {
   position: relative;
-  min-height: 32px; padding: 0 12px;
-  border: 1px solid var(--bd); border-radius: var(--r-s);
-  background: transparent; color: var(--tx-3); font-size: var(--fs-footnote); font-weight: 500;
+  height: var(--touch-secondary); min-height: 0; padding: 0 11px;
+  border: 1px solid var(--bd); border-radius: var(--r-m);
+  background: transparent; color: var(--tx-3); font-size: var(--fs-caption1); font-weight: 500;
   cursor: pointer; -webkit-tap-highlight-color: transparent; box-sizing: border-box;
 }
 .choice-chip::after { content: ""; position: absolute; inset: -6px; }
@@ -495,7 +495,7 @@ async function save() {
   .preset-card, .token-chip, .choice-chip, .switch-card { transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease); }
   .rule-op, .add-rule, .stepper button { transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease); }
 }
-@media (max-width: 560px) {
+@media (max-width: 640px) {
   .setting-card { align-items: flex-start; }
   .setting-row { align-items: flex-start; }
   .chip-row { justify-content: flex-start; }

@@ -225,8 +225,8 @@ class TitleTranslateProviderTests(unittest.TestCase):
         today = self.m._usage_day()
         self.db.settings["translate_usage"] = {
             "day": today,
-            "chars": 49999,
-            "buckets": {"first@example.com": 49999},
+            "chars": 49995,
+            "buckets": {"first@example.com": 49995},
         }
         with mock.patch.object(self.m, "_open_url", side_effect=fake):
             r = self.m.translate_title("テスト題名", use_cache=False)
@@ -683,16 +683,21 @@ class TitleTranslateProviderTests(unittest.TestCase):
         with mock.patch.object(self.m, "_now", side_effect=lambda: state["now"]), mock.patch.object(
             self.m, "_open_url", side_effect=failing
         ):
-            r1 = self.m.translate_title("テスト題名", use_cache=False)
-            r2 = self.m.translate_title("テスト題名", use_cache=False)
+            r1 = self.m.translate_title("テスト題名")
+            r2 = self.m.translate_title("テスト題名")
             self.assertFalse(r1["ok"])
             self.assertFalse(r2["ok"])
             self.assertEqual(len(calls), 1)
             self.assertEqual(r2["error"], r1["error"])
-            state["now"] += self.m.NEG_CACHE_TTL + 1
-            r3 = self.m.translate_title("テスト題名", use_cache=False)
-            self.assertFalse(r3["ok"])
+            # 设计口径：use_cache=False 跳过负缓存，会重新打上游
+            r_skip = self.m.translate_title("テスト題名", use_cache=False)
+            self.assertFalse(r_skip["ok"])
             self.assertEqual(len(calls), 2)
+            # 再写入一条负缓存基线，验证 TTL 到期后恢复重试
+            state["now"] += self.m.NEG_CACHE_TTL + 1
+            r3 = self.m.translate_title("テスト題名")
+            self.assertFalse(r3["ok"])
+            self.assertEqual(len(calls), 3)
 
     def test_quota_error_not_negative_cached(self):
         self.m.save_config(

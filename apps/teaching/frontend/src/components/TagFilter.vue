@@ -12,6 +12,7 @@ import { api } from '../api'
 import TagCloud from './TagCloud.vue'
 
 const props = defineProps({
+  catalog: { type: Object, default: null },
   /** 当前选中的题材 id（云里高亮） */
   active: { type: String, default: '' },
   /** 只显示该 CLI 分组标签（空串=全部分组） */
@@ -31,8 +32,15 @@ const state = reactive({
   tagsLoaded: false,
 })
 let tagsSeq = 0
+watch(() => props.catalog, (value) => { if (value) void loadTags(true) })
 
 async function loadTags(force = false) {
+  if (props.catalog) {
+    state.tags = Array.isArray(props.catalog.tags) ? props.catalog.tags : []
+    state.tagsLoaded = true
+    state.tagsError = ''
+    return
+  }
   if (state.tagsLoading) return
   if (state.tagsLoaded && !force) return
   const token = ++tagsSeq
@@ -53,19 +61,10 @@ async function loadTags(force = false) {
   }
 }
 
-/**
- * 「基本」组中 --main 白名单没有直接对应的标签：
- * z（中字可播放）改走 main=p+c、k 无对应，浮层统一不展示。
- */
-const HIDDEN_TAG_IDS = new Set(['z', 'k'])
-/** 按分组过滤后的标签（空 group 保留全部，隐藏「基本」组的 z/k） */
+/** 按分组过滤后的标签（空 group 保留全部；「基本」组 8 个标签与源站一致，不再隐藏 z/k） */
 const filteredTags = computed(() => {
-  const list = props.group
-    ? state.tags.filter((t) => (t?.group || '其他') === props.group)
-    : state.tags
-  return list.filter(
-    (t) => !((t?.group || '其他') === '基本' && HIDDEN_TAG_IDS.has(String(t?.id || ''))),
-  )
+  if (!props.group) return state.tags
+  return state.tags.filter((t) => (t?.group || '其他') === props.group)
 })
 
 const cloudNote = computed(() => {

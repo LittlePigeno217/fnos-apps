@@ -1,11 +1,21 @@
 """刮削命名方案、翻译联动与配置归一化的单元测试。"""
 
+import json
+import os
+import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import _helpers  # noqa: F401  （统一 sys.path / 测试环境）
+
+# 本地测试机没装 bs4；这里只测纯逻辑，注入最小桩即可（test_scrape_host_path 等模块同理）
+if "bs4" not in sys.modules:
+    _bs4 = types.ModuleType("bs4")
+    _bs4.BeautifulSoup = object
+    sys.modules["bs4"] = _bs4
 
 from backend.services import scrape, title_translate
 
@@ -462,8 +472,8 @@ class ScrapeTranslateTests(unittest.TestCase):
     def test_code_prefix_stripped_before_translate(self):
         calls = []
 
-        def fake_translate(text, use_cache=True, force=False):
-            calls.append(text)
+        def fake_translate(text, use_cache=True, force=False, number="", field="title", cache_only=False):
+            calls.append({"text": text, "number": number, "field": field})
             return {"ok": True, "zh": "中文片名" if text == "テスト題名" else "中文简介"}
 
         with mock.patch.object(title_translate, "ready_info", return_value={"ready": True}), \
@@ -478,9 +488,14 @@ class ScrapeTranslateTests(unittest.TestCase):
             )
         self.assertEqual(title_zh, "中文片名")
         self.assertEqual(plot_zh, "中文简介")
-        self.assertEqual(calls[0], "テスト題名")
+        self.assertEqual(calls[0]["text"], "テスト題名")
+        # 标题 / 简介分别以 field=title / plot、number=番号 调用，供后端按番号去重
+        self.assertEqual(calls[0]["number"], "SSIS-334")
+        self.assertEqual(calls[0]["field"], "title")
+        self.assertEqual(calls[1]["number"], "SSIS-334")
+        self.assertEqual(calls[1]["field"], "plot")
         for c in calls:
-            self.assertNotIn("SSIS-334", c)
+            self.assertNotIn("SSIS-334", c["text"])
 
     def test_code_only_title_is_not_translated(self):
         with mock.patch.object(title_translate, "ready_info", return_value={"ready": True}), \
@@ -505,7 +520,7 @@ class ScrapeTranslateTests(unittest.TestCase):
     def test_prefers_movie_title_zh_without_translating_title(self):
         calls = []
 
-        def fake_translate(text, use_cache=True, force=False):
+        def fake_translate(text, use_cache=True, force=False, number="", field="title", cache_only=False):
             calls.append(text)
             return {"ok": True, "zh": "中文简介"}
 
@@ -527,6 +542,109 @@ class ScrapeTranslateTests(unittest.TestCase):
                 mock.patch.object(title_translate, "translate_title") as tt:
             self.assertEqual(self.scraper._translate(movie, self.conf, "SSIS-334"), ("", ""))
             tt.assert_not_called()
+
+
+class ScrapeTranslateOnceCacheTests(unittest.TestCase):
+    """刮削侧按番号缓存：番号键命中零上游，简介不串标题缓存。"""
+
+    class _Resp:
+        def __init__(self, body: bytes):
+            self._body = body
+
+        def read(self):
+            return self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(prefix="teaching-scrape-translate-")
+        self._env = mock.patch.dict(
+            os.environ,
+            {"TEACHING_DATA_DIR": self._tmp.name, "DATA_DIR": self._tmp.name},
+            clear=False,
+        )
+        self._env.start()
+        from backend.db.conn import Database
+
+        title_translate.clear_transient_state()
+        self.db = Database(os.path.join(self._tmp.name, "translate.db"))
+        self._dbp = mock.patch.object(title_translate, "_db", return_value=self.db)
+        self._dbp.start()
+        self._proxyp = mock.patch.object(title_translate, "_global_proxy", return_value="")
+        self._proxyp.start()
+        self.scraper = scrape.Scraper()
+        self.conf = scrape.default_conf()
+        self.version = f"{title_translate.PROMPT_VER}|mymemory"
+
+    def tearDown(self):
+        title_translate.clear_transient_state()
+        self._proxyp.stop()
+        self._dbp.stop()
+        self._env.stop()
+        self._tmp.cleanup()
+
+    def test_title_num_cache_hit_does_not_call_upstream(self):
+        title_translate.cache_put_num(
+            "SSIS334", "title", self.version, "テスト題名", "已缓存中文标题",
+            model_name="mymemory",
+        )
+        calls = []
+
+        def fake_open(req, timeout, proxy=""):
+            calls.append(req.full_url)
+            raise AssertionError("命中番号缓存后不应触发上游")
+
+        movie = {"title": "SSIS-334 テスト題名", "description": ""}
+        with mock.patch.object(title_translate, "_open_url", side_effect=fake_open):
+            title_zh, plot_zh = self.scraper._translate(movie, self.conf, "SSIS-334")
+        self.assertEqual(title_zh, "已缓存中文标题")
+        self.assertEqual(plot_zh, "")
+        self.assertEqual(calls, [])
+        rows = self.db.query("SELECT key_kind, COUNT(*) AS n FROM translate WHERE number_norm='SSIS334' GROUP BY key_kind")
+        self.assertEqual([(r["key_kind"], r["n"]) for r in rows], [("num", 1)])
+
+    def test_plot_does_not_reuse_title_cache(self):
+        title_translate.cache_put_num(
+            "SSIS334", "title", self.version, "テスト題名", "标题译文",
+            model_name="mymemory",
+        )
+        calls = []
+
+        def fake_open(req, timeout, proxy=""):
+            calls.append(req.full_url)
+            return self._Resp(
+                json.dumps({"responseStatus": 200, "responseData": {"translatedText": "剧情译文"}}).encode("utf-8")
+            )
+
+        movie = {"title": "SSIS-334 テスト題名", "description": "これは十日以上ある日本語の紹介文です"}
+        with mock.patch.object(title_translate, "_open_url", side_effect=fake_open):
+            title_zh, plot_zh = self.scraper._translate(movie, self.conf, "SSIS-334")
+        self.assertEqual(title_zh, "标题译文")
+        self.assertEqual(plot_zh, "剧情译文")
+        self.assertEqual(len(calls), 1)
+        fields = {
+            r["field"] for r in self.db.query(
+                "SELECT field FROM translate WHERE key_kind='num' AND number_norm='SSIS334'"
+            )
+        }
+        self.assertEqual(fields, {"title", "plot"})
+
+
+    def test_not_ready_reuses_title_plot_cache_and_miss_stays_empty(self):
+        title_translate.cache_put_num("SSIS334", "title", self.version, "かな片名", "片名中文", model_name="mymemory")
+        title_translate.cache_put_num("SSIS334", "plot", self.version, "かな紹介", "简介中文", model_name="mymemory")
+        movie = {"title": "SSIS-334 かな片名", "description": "これは十日以上ある日本語の紹介文です"}
+        with mock.patch.object(title_translate, "ready_info", return_value={"ready": False, "reason": "额度耗尽"}), \
+                mock.patch.object(title_translate, "_dispatch") as dispatch:
+            self.assertEqual(self.scraper._translate(movie, self.conf, "SSIS-334"), ("片名中文", "简介中文"))
+            self.assertEqual(self.scraper._translate(movie, self.conf, "MISS-1"), ("", ""))
+            self.assertEqual(self.scraper._translate(movie, {**self.conf, "translate": False}, "SSIS-334"), ("", ""))
+            self.assertEqual(self.scraper._translate({**movie, "title_zh": "源数据中文"}, self.conf, "SSIS-334"), ("源数据中文", "简介中文"))
+            dispatch.assert_not_called()
 
 
 class ReadyInfoTests(unittest.TestCase):

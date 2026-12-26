@@ -680,7 +680,7 @@ async function toggleActive(s) {
 .card {
   background: var(--bg-2);
   border: 1px solid var(--bd);
-  border-radius: var(--r-l);
+  border-radius: var(--r-m);
   overflow: hidden;
 }
 
@@ -707,11 +707,11 @@ async function toggleActive(s) {
   opacity: 0.55;
 }
 
-/* 状态点：与设置总览 / 刮削状态同一套 8px + 光晕 */
+/* 状态点：与设置总览 / 刮削状态同一套 7px + 光晕 */
 .dot {
   flex: none;
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   margin-top: 1px;
 }
@@ -849,6 +849,34 @@ async function toggleActive(s) {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
+.site-pick-name,
+.site-pick-domain {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 480px) {
+  .site-pick {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .site-row {
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    padding: 10px 12px;
+  }
+  .site-main {
+    flex: 1 1 160px;
+  }
+  .site-name,
+  .site-domain {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .site-sub {
+    flex-wrap: wrap;
+  }
+  .site-actions {
+    margin-left: auto;
+  }
+}
 .site-pick-btn {
   position: relative;
   display: flex;
@@ -947,13 +975,12 @@ async function toggleActive(s) {
 .input,
 .inp {
   width: 100%;
-  min-height: var(--touch-min);
-  padding: 0 13px;
+  padding: 0 11px;
   border-radius: var(--r-m);
   border: 1px solid var(--bd);
   background: var(--bg-2);
   color: var(--tx-1);
-  font-size: var(--fs-subhead);
+  font-size: var(--fs-caption1);
   box-sizing: border-box;
   transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }

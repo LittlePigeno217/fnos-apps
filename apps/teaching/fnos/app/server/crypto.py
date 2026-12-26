@@ -65,11 +65,39 @@ def derive_key() -> bytes:
                     raise ValueError(f"密钥文件长度异常：{len(raw)} 字节（应为 {KEY_BYTES}）")
                 path.parent.mkdir(parents=True, exist_ok=True)
                 raw = secrets.token_bytes(KEY_BYTES)
-                path.write_bytes(raw)
                 try:
-                    os.chmod(path, 0o600)
-                except OSError:
-                    pass
+                    fd = os.open(
+                        path,
+                        os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                        0o600,
+                    )
+                except FileExistsError:
+                    raw = path.read_bytes()
+                    if len(raw) != KEY_BYTES:
+                        raise ValueError(
+                            f"密钥文件长度异常：{len(raw)} 字节（应为 {KEY_BYTES}）"
+                        )
+                    _key_cache = raw
+                    return raw
+                try:
+                    os.fchmod(fd, 0o600)
+                    fh = os.fdopen(fd, "wb")
+                    fd = -1
+                    with fh:
+                        fh.write(raw)
+                        fh.flush()
+                        os.fsync(fh.fileno())
+                except Exception:
+                    if fd >= 0:
+                        try:
+                            os.close(fd)
+                        except OSError:
+                            pass
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    raise
                 _key_cache = raw
                 return raw
             except Exception as exc:

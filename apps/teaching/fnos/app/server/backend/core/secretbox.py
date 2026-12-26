@@ -32,6 +32,7 @@ from __future__ import annotations
 import base64
 import os
 import secrets
+import threading
 from pathlib import Path
 from typing import Optional
 
@@ -39,6 +40,7 @@ _PREFIX = "v1:"
 _KEY_LEN = 32          # AES-256
 _NONCE_LEN = 12        # GCM 推荐 96 bit
 
+_key_lock = threading.Lock()
 _key_cache: Optional[bytes] = None
 
 
@@ -58,28 +60,59 @@ def _load_key() -> Optional[bytes]:
     global _key_cache
     if _key_cache is not None:
         return _key_cache
+    with _key_lock:
+        if _key_cache is not None:
+            return _key_cache
 
-    path = _key_path()
-    try:
-        if path.is_file():
-            raw = path.read_bytes().strip()
-            if len(raw) == _KEY_LEN:
+        path = _key_path()
+        try:
+            if path.is_file():
+                raw = path.read_bytes()
+                if len(raw) == _KEY_LEN:
+                    _key_cache = raw
+                    return raw
+                # 长度不对说明文件坏了，不能猜，直接报错让用户处理
+                raise ValueError(f"密钥文件长度异常：{len(raw)} 字节（应为 {_KEY_LEN}）")
+
+            path.parent.mkdir(parents=True, exist_ok=True)
+            raw = secrets.token_bytes(_KEY_LEN)
+            try:
+                fd = os.open(
+                    path,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                    0o600,
+                )
+            except FileExistsError:
+                raw = path.read_bytes()
+                if len(raw) != _KEY_LEN:
+                    raise ValueError(
+                        f"密钥文件长度异常：{len(raw)} 字节（应为 {_KEY_LEN}）"
+                    )
                 _key_cache = raw
                 return raw
-            # 长度不对说明文件坏了，不能猜，直接报错让用户处理
-            raise ValueError(f"密钥文件长度异常：{len(raw)} 字节（应为 {_KEY_LEN}）")
-
-        path.parent.mkdir(parents=True, exist_ok=True)
-        raw = secrets.token_bytes(_KEY_LEN)
-        path.write_bytes(raw)
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
-        _key_cache = raw
-        return raw
-    except Exception:
-        return None
+            try:
+                os.fchmod(fd, 0o600)
+                fh = os.fdopen(fd, "wb")
+                fd = -1
+                with fh:
+                    fh.write(raw)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+            except Exception:
+                if fd >= 0:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
+            _key_cache = raw
+            return raw
+        except Exception:
+            return None
 
 
 def available() -> bool:
@@ -152,10 +185,17 @@ def mask(value: str, keep: int = 4) -> str:
     """
     给界面展示用的脱敏。凭证绝不完整回传前端。
 
-    短值（<= keep*2）全打码，避免「前4后4」把 8 位的值全暴露。
+    短值（<= keep*2+1）全打码，避免「前4后4」把 9 位的值暴露 8 位。
     """
     if not value:
         return ""
-    if len(value) <= keep * 2:
+    if len(value) <= keep * 2 + 1:
         return "*" * len(value)
     return f"{value[:keep]}...{value[-keep:]}"
+
+
+def reset_key_cache() -> None:
+    """切换数据目录时清掉内存密钥缓存，避免沿用上一个实例的 key。"""
+    global _key_cache
+    with _key_lock:
+        _key_cache = None

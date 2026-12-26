@@ -81,23 +81,15 @@ const title = computed(() => {
 @media (prefers-reduced-motion: reduce) {
   .tag-entry { transition: none; }
 }
-@media (max-width: 899px) {
+@media (max-width: 767px) {
   .filters .tag-entry {
     height: 34px;
     min-height: 34px;
     padding: 0 8px;
   }
 }
-.more-panel .tag-entry {
-  height: 30px;
-  min-height: 30px;
-}
 @media (pointer: coarse) {
-  .tag-entry {
-    height: var(--touch-min);
-    min-height: var(--touch-min);
-    box-sizing: border-box;
-  }
+  /* 视觉保持 32/34px，命中区用 ::after 扩到 44px */
   .tag-entry::after {
     content: "";
     position: absolute;

@@ -708,7 +708,8 @@ class ScrapeConfigTests(TempDirMixin):
         store = self._store()
         saved = store.update({"scrape": {"proxy": "http://user:pass@127.0.0.1:7890"}})
         self.assertTrue(saved["scrape"]["proxyEnc"].startswith("enc:v1:"))
-        raw_text = open(os.path.join(self.tmp, "config.json"), encoding="utf-8").read()
+        with open(os.path.join(self.tmp, "config.json"), encoding="utf-8") as fh:
+            raw_text = fh.read()
         self.assertNotIn("user:pass", raw_text)
         self.assertEqual(config_store.scrape_proxy(saved), "http://user:pass@127.0.0.1:7890")
 

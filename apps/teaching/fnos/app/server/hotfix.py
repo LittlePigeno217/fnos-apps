@@ -280,6 +280,9 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
 
         # 复制原头，跨主机时剔除敏感头
         new_headers = dict(req.headers or {})
+        has_auth = any(str(k).lower() == "authorization" for k in new_headers)
+        if has_auth and scheme != "https":
+            raise HotfixError("带令牌请求禁止跳转到非 https 地址")
         if not same_host:
             new_headers.pop("Authorization", None)
             new_headers.pop("Accept", None)
@@ -317,6 +320,8 @@ def _fetch(url: str, max_bytes: int, token: str = "") -> bytes:
 
     跳转走 _SafeRedirectHandler：跨主机不携带令牌，非法协议/超次数直接失败。
     """
+    if token and urllib.parse.urlsplit(url).scheme.lower() != "https":
+        raise HotfixError("带令牌请求仅允许 https 地址")
     headers = {"User-Agent": _UA, "Cache-Control": "no-cache"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
@@ -676,7 +681,9 @@ def apply_hotfix(app_dir: str, data_dir: str, creds: dict | None = None, token: 
             rolled = _rollback(app_dir, backup_dir, applied)
             raise HotfixError(f"写入版本清单失败，已回滚 {len(rolled)} 个文件：{exc}") from exc
 
-        restart_ok, restart_reason = _restart(data_dir, creds, version=manifest["version"])
+        restart_ok, restart_reason = _restart(
+            data_dir, creds, version=manifest["version"], app_dir=app_dir
+        )
         if restart_ok:
             return {
                 "success": True,
@@ -807,27 +814,34 @@ def pending_restart(data_dir: str) -> dict | None:
     return None
 
 
-def _restart(data_dir: str, creds: dict | None, version: str = "") -> tuple[bool, str]:
+def _restart(data_dir: str, creds: dict | None, version: str = "", app_dir: str = "") -> tuple[bool, str]:
     """优先 appcenter-cli，回退 trim-cli；结果写入状态文件供下次检查读取。"""
     _write_restart_state(data_dir, "pending", version)
     cli = _appcenter_cli()
     if cli:
         state_path = _restart_state_path(data_dir)
-        sock = f"/vol1/@appcenter/{APP_NAME}/app.sock"
-        probe = f'curl -sf --unix-socket {sock} -H "X-Teaching-UI: 1" http://localhost/api/health >/dev/null 2>&1'
+        base_app = (app_dir or os.environ.get("TRIM_APPDEST")
+                    or f"/vol1/@appcenter/{APP_NAME}")
+        sock = os.path.join(base_app, "app.sock")
         script = (
-            f'"{cli}" stop {APP_NAME} >/dev/null 2>&1; sleep 2; '
-            f'"{cli}" start {APP_NAME} >/dev/null 2>&1; '
-            f'ok=0; for i in 1 2 3 4 5 6; do if {probe}; then ok=1; break; fi; sleep 2; done; '
-            f'if [ "$ok" -eq 0 ]; then s=$("{cli}" status {APP_NAME} 2>/dev/null | tr -d "\r"); '
-            f'[ "$s" = "running" ] && ok=1; fi; '
-            f'if [ "$ok" -eq 1 ]; then printf \'{{"state":"ok","version":"%s"}}\n\' "{version}" > "{state_path}"; '
-            f'else printf \'{{"state":"failed","version":"%s","reason":"health-check-failed"}}\n\' "{version}" > "{state_path}"; fi'
+            'cli="$1"; app="$2"; sock="$3"; state="$4"; ver="$5"; '
+            '"$cli" stop "$app" >/dev/null 2>&1; sleep 2; '
+            '"$cli" start "$app" >/dev/null 2>&1; '
+            'ok=0; for i in 1 2 3 4 5 6; do '
+            'if curl -sf --unix-socket "$sock" -H "X-Teaching-UI: 1" '
+            'http://localhost/api/health >/dev/null 2>&1; then ok=1; break; fi; '
+            'sleep 2; done; '
+            'if [ "$ok" -eq 0 ]; then s=$("$cli" status "$app" 2>/dev/null | tr -d "\r"); '
+            '[ "$s" = "running" ] && ok=1; fi; '
+            'if [ "$ok" -eq 1 ]; then '
+            'printf \'{"state":"ok","version":"%s"}\\n\' "$ver" > "$state"; '
+            'else printf \'{"state":"failed","version":"%s","reason":"health-check-failed"}\\n\' '
+            '"$ver" > "$state"; fi'
         )
         try:
             # detached：stop 会杀掉本进程，脚本由 appcenter 后台服务保留；子进程独立于进程组
             subprocess.Popen(
-                ["/bin/sh", "-c", script],
+                ["/bin/sh", "-c", script, "sh", cli, APP_NAME, sock, state_path, version],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -909,7 +923,7 @@ def _restart(data_dir: str, creds: dict | None, version: str = "") -> tuple[bool
     return ok, ("trim-cli" if ok else f"trim-cli 重启返回 {result.returncode}")
 
 
-def restart_apply(data_dir: str, creds: dict | None = None) -> dict:
+def restart_apply(data_dir: str, creds: dict | None = None, app_dir: str = "") -> dict:
     """仅重试自动重启（上次更新已完成但重启失败时使用）。"""
     if not _apply_lock.acquire(timeout=5):
         return {"success": False, "restarting": False, "message": "已有热更任务在执行"}
@@ -918,7 +932,7 @@ def restart_apply(data_dir: str, creds: dict | None = None) -> dict:
         if not state:
             return {"success": False, "restarting": False, "message": "没有待重启的更新"}
         version = str(state.get("version", ""))
-        ok, reason = _restart(data_dir, creds, version=version)
+        ok, reason = _restart(data_dir, creds, version=version, app_dir=app_dir)
         return {
             "success": ok,
             "restarting": ok,

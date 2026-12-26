@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 SERVER_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "fnos", "app", "server")
 if SERVER_DIR not in sys.path:
@@ -18,9 +19,15 @@ class TempDirMixin(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory(prefix="teaching-test-")
         self.tmp = self._tmp.name
+        self._risk_env = mock.patch.dict(os.environ, {
+            'TEACHING_DATA_DIR': self.tmp, 'DATA_DIR': self.tmp,
+            'CACHE_ROOT': os.path.join(self.tmp, 'cache'), 'JAVDB_RISK_TEST_MODE': '1',
+        })
+        self._risk_env.start()
         super().setUp()
 
     def tearDown(self):
+        self._risk_env.stop()
         self._tmp.cleanup()
         super().tearDown()
 

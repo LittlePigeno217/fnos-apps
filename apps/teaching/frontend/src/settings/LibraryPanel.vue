@@ -365,7 +365,7 @@ async function save() {
   gap: 12px;
   padding: 14px;
   border: 1px solid var(--bd);
-  border-radius: var(--r-l);
+  border-radius: var(--r-m);
   background: var(--bg-2);
 }
 

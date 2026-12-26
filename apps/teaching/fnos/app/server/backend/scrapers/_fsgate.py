@@ -341,7 +341,20 @@ def split_proxy_auth(proxy: str) -> tuple:
 # ──────────────────────────────────────────────
 # 单地址请求（快失败 + 区分「连没连上」「实例健不健康」）
 # ──────────────────────────────────────────────
-async def _request_one(endpoint: str, url: str, proxy: Optional[str],
+async def _request_one(endpoint, url, proxy, cookies, max_timeout, read_timeout):
+    from urllib.parse import urlsplit
+    from ..core.site_budget import async_javdb_slot, is_javdb_host, Priority, current_priority
+    if not is_javdb_host(urlsplit(url).hostname):
+        return await _request_one_raw(endpoint, url, proxy, cookies, max_timeout, read_timeout)
+    priority = current_priority.get() or Priority.SCRAPE
+    async with async_javdb_slot(priority) as outcome:
+        result = await _request_one_raw(endpoint, url, proxy, cookies, max_timeout, read_timeout)
+        html, status, error, _, _ = result
+        outcome.update(status=status, text=html, error=error)
+        return result
+
+
+async def _request_one_raw(endpoint: str, url: str, proxy: Optional[str],
                        cookies: Optional[dict], max_timeout: int,
                        read_timeout: float) -> tuple:
     """

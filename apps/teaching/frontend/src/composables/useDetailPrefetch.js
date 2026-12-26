@@ -6,22 +6,25 @@
  *   · 详情页 full 请求冷番要 4-8 秒（javdb 搜索+详情两次网页请求）；
  *   · 后端详情已落盘，重启后 quick 也能命中 → 优先用零额度的 quick 预热。
  *
- * 额度保护（JavDB 网页通道每日 300 次，冷番一部要 2 次）：
+ * 额度保护（所有通道共用后端预算，保守档不做完整详情预热）：
  *   1. 进入视口先只探 quick（只读缓存，0 次网页请求）；命中即填前端缓存；
- *   2. quick 未命中且卡片在视口里停留够久（用户真在看），才做一次 full 预热；
- *   3. 全局并发上限 2，按天封顶 SESSION_DAILY_CAP 部，同一番号只预热一次，
+ *   2. 仅均衡/宽松档、预算允许且页面仍可见时考虑 full 预热；
+ *   3. 全局并发上限 1，按天封顶 SESSION_DAILY_CAP 部，同一番号只预热一次，
  *      计数写 sessionStorage 跨天自动重置。刷一页不会把当日额度耗光。
  */
-import { onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue'
+import { riskState } from './riskState.js'
+import { pageVisible, canPrefetch, CONCURRENCY, DWELL_MS, SESSION_DAILY_CAP } from './riskPolicy.js'
+import { usePageVisibility } from './usePageVisibility.js'
+import { onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import {
   getDetail,
+  isDetailFresh,
   prefetchDetail,
   prefetchDetailQuick,
 } from './detailCache'
 
-const CONCURRENCY = 2
-const DWELL_MS = 700
-const SESSION_DAILY_CAP = 30
+let lastFullAt = 0
+const queued = new Set()
 const SESSION_KEY = 'teaching.detailPrefetch'
 
 function today() {
@@ -62,6 +65,7 @@ function persist() {
 function pump() {
   while (active.value < CONCURRENCY && queue.length) {
     const job = queue.shift()
+    if (!pageVisible()) { job.cancel(); continue }
     active.value += 1
     job()
       .catch(() => {})
@@ -73,22 +77,24 @@ function pump() {
 }
 
 /**
- * 预热一部片：先 quick（0 额度），未命中才 full（限量）。
+ * 预热一部片：先 quick（0 额度），均衡/宽松档且预算允许时才 full（限量）。
  */
-export function warmDetail(number, mid = '') {
-  const num = String(number || '').trim()
+export function warmDetail(number, mid = '', opts = {}) {
+  const num = String(number || '').trim().toUpperCase()
+  if (!pageVisible()) return Promise.resolve(false)
+  if (state.day !== today()) { state.day = today(); warmed.clear(); persist() }
   if (!num) return Promise.resolve(false)
   const cacheKey = num.toUpperCase()
-  if (warmed.has(cacheKey)) return Promise.resolve(false)
+  if (warmed.has(cacheKey) || queued.has(cacheKey)) return Promise.resolve(false)
   // 前端已有缓存：不占预热额度，也不用再发任何请求
-  if (getDetail(num, mid)) return Promise.resolve(false)
-  if (warmed.size >= SESSION_DAILY_CAP) return Promise.resolve(false)
+  const cached = getDetail(num, mid)
+  if (cached && !cached.stale && isDetailFresh(num, mid) && Array.isArray(cached.magnets)) return Promise.resolve(false)
 
   return new Promise((resolve) => {
-    warmed.add(cacheKey)
-    persist()
-    queue.push(async () => {
+    queued.add(cacheKey)
+    const job = async () => {
       try {
+        if (!pageVisible() || opts.isActive?.() === false) { resolve(false); return }
         // 第一段只读缓存：命中（含落盘 stale）就不用回源，0 次网页请求
         const quick = await prefetchDetailQuick(num, mid).catch(() => null)
         if (quick?.hit && quick?.data) {
@@ -96,13 +102,24 @@ export function warmDetail(number, mid = '') {
           return
         }
         // 冷番才回源，且已受并发/日上限约束
+        if (warmed.size >= SESSION_DAILY_CAP || !canPrefetch(riskState, pageVisible(), Date.now(), lastFullAt)
+            || opts.isActive?.() === false) { resolve(false); return }
+        lastFullAt = Date.now()
         const full = await prefetchDetail(num, mid).catch(() => null)
-        resolve(!!full)
+        // 失败兜底的 stale 不是成功预热，不占每日额度。
+        if (full && !full.stale) {
+          warmed.add(cacheKey)
+          persist()
+        }
+        resolve(!!full && !full.stale)
       } catch {
         // 同步抛错也要 resolve，避免等待方永久挂起
         resolve(false)
-      }
-    })
+      } finally { queued.delete(cacheKey) }
+    }
+    job.owner = opts.owner
+    job.cancel = () => { queued.delete(cacheKey); resolve(false) }
+    queue.push(job)
     pump()
   })
 }
@@ -111,75 +128,79 @@ export function warmDetail(number, mid = '') {
  * 在海报根元素上挂视口观察：进入视口并停留 DWELL_MS 才预热。
  * 组件卸载自动断开观察。
  */
+function cancelOwned(owner) {
+  for (let i = queue.length - 1; i >= 0; i--) {
+    if (queue[i].owner === owner) queue.splice(i, 1)[0].cancel()
+  }
+}
+
 export function useDetailPrefetch(number, mid = '') {
   let el = null
   let observer = null
   let timer = 0
   let deactivated = false
+  let observedKey = ''
+  const owner = Symbol('detail-card')
 
-  // number 可能是 computed/ref/普通串：进视口时取当前值，兼容列表节点复用
-  const resolveNumber = () => {
-    const v = typeof number === 'function' ? number() : (number && number.value !== undefined ? number.value : number)
-    return String(v || '').trim()
+  const resolveValue = value => String((typeof value === 'function' ? value()
+    : value && value.value !== undefined ? value.value : value) || '').trim()
+  const resolveNumber = () => resolveValue(number)
+  const resolveMid = () => resolveValue(mid)
+  const currentKey = () => `${resolveNumber().toUpperCase()}|${resolveMid()}`
+  const stop = () => {
+    clearTimeout(timer)
+    if (observer && el) observer.unobserve(el)
+    cancelOwned(owner)
   }
-  const resolveMid = () => {
-    const v = typeof mid === 'function' ? mid() : (mid && mid.value !== undefined ? mid.value : mid)
-    return String(v || '').trim()
+  const observe = () => {
+    if (!observer || !el || deactivated || !pageVisible()) return
+    observer.unobserve(el)
+    observedKey = currentKey()
+    observer.observe(el)
   }
+  usePageVisibility(stop, observe)
 
-  // 模板里的 :ref 会对 ref 对象自动解包成 .value（初始为 null），必须用函数 ref 才能拿到元素；
-  // 节点被替换（如动态 tag / 列表复用）时同步改观察目标，避免继续盯着旧节点。
+  // 函数 ref 与番号变化分别重绑，DOM 节点不变也不能漏掉新卡片。
   const prefetchEl = (node) => {
     const next = node || null
-    if (next === el) return
-    if (observer && el) observer.unobserve(el)
-    clearTimeout(timer)
+    if (next === el && observedKey === currentKey()) return
+    stop()
     el = next
-    if (observer && el) observer.observe(el)
+    observe()
   }
+  watch([resolveNumber, resolveMid], () => { stop(); observe() }, { flush: 'post' })
 
   onMounted(() => {
-    if (!el || typeof IntersectionObserver === 'undefined') return
+    if (typeof IntersectionObserver === 'undefined') return
     observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (!entry.isIntersecting) {
-            clearTimeout(timer)
-            continue
-          }
+          if (entry.target !== el) continue
           clearTimeout(timer)
+          if (!entry.isIntersecting) { cancelOwned(owner); continue }
+          const key = currentKey()
           timer = window.setTimeout(() => {
-            if (deactivated || !observer || !el || !el.isConnected) return
-            // 到点再取当前番号：节点/数据复用后也能预热正确的一部
+            if (!pageVisible() || deactivated || !observer || !el || !el.isConnected || key !== currentKey()) return
             const num = resolveNumber()
             if (!num) return
-            warmDetail(num, resolveMid()).catch(() => {})
+            warmDetail(num, resolveMid(), { owner,
+              isActive: () => !deactivated && pageVisible() && !!el?.isConnected && key === currentKey() }).catch(() => {})
             observer.unobserve(el)
           }, DWELL_MS)
         }
       },
       { rootMargin: '0px', threshold: 0.6 },
     )
-    observer.observe(el)
+    observe()
   })
 
-  // KeepAlive 切走时组件不卸载，但元素已离屏；清掉挂起定时器避免后台误触发
-  onDeactivated(() => {
-    deactivated = true
-    clearTimeout(timer)
-  })
-  onActivated(() => {
-    deactivated = false
-  })
-
+  onDeactivated(() => { deactivated = true; stop() })
+  onActivated(() => { deactivated = false; observe() })
   onBeforeUnmount(() => {
-    clearTimeout(timer)
-    if (observer) {
-      observer.disconnect()
-      observer = null
-    }
+    deactivated = true
+    stop()
+    if (observer) { observer.disconnect(); observer = null }
     el = null
   })
-
   return { prefetchEl }
 }

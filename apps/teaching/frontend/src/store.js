@@ -4,6 +4,7 @@
 
 import { reactive, ref } from 'vue'
 import { api, setToken, clearToken } from './api'
+import { THEME_KEY } from './composables/storageKeys.js'
 
 /* ---------------- Toast ---------------- */
 
@@ -65,7 +66,6 @@ export function login(token) {
 
 export function logout() {
   clearToken()
-  store.authed = false
   store.booted = false
   store.authFailed = false
 }
@@ -97,10 +97,9 @@ export async function bootstrap(force = false) {
     loadSettingsSummary()
   } catch (e) {
     if (isAuthError(e)) {
-      // 明确的鉴权失败：清掉本地令牌并置失败标记，由 App.vue 退回登录页
+      // 明确的鉴权失败：清掉本地令牌并置失败标记，由 App.vue 提示重新打开应用
       store.authFailed = true
       clearToken()
-      store.authed = false
     } else {
       // 网络错误 / 后端未就绪：保持登录态，只提示，不登出
       toast(e.message, 'err')
@@ -145,4 +144,46 @@ export async function loadSites(force = false) {
   const d = await api.sites()
   store.sitesCache = d.sites || []
   return store.sitesCache
+}
+
+/* ---------------- 主题 ---------------- */
+
+/** 当前主题：默认深色（定版预览），用户手动切换后持久化 */
+export const theme = ref('dark')
+
+function readStoredTheme() {
+  try {
+    const v = localStorage.getItem(THEME_KEY)
+    return v === 'light' || v === 'dark' ? v : ''
+  } catch {
+    return ''
+  }
+}
+
+/** 把主题写到根节点 data-theme（CSS 令牌按此切换），并同步浏览器顶栏颜色 */
+export function applyTheme(next) {
+  const t = next === 'light' ? 'light' : 'dark'
+  theme.value = t
+  try {
+    document.documentElement.dataset.theme = t
+  } catch {}
+  try {
+    const meta = document.querySelector?.('meta[name="theme-color"]')
+    meta?.setAttribute('content', t === 'light' ? '#f5f2ec' : '#0a0a0b')
+  } catch {}
+}
+
+/** 首次进入：读取偏好；没有偏好时默认深色 */
+export function initTheme() {
+  applyTheme(readStoredTheme() || 'dark')
+}
+
+/** 深/浅切换并记住选择 */
+export function toggleTheme() {
+  const next = theme.value === 'light' ? 'dark' : 'light'
+  applyTheme(next)
+  try {
+    localStorage.setItem(THEME_KEY, next)
+  } catch {}
+  return next
 }

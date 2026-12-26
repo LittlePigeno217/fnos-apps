@@ -1,23 +1,23 @@
 {
   "version": "1.3.2",
-  "commit": "18828e8",
-  "generated_at": "2026-12-22T09:24:14Z",
+  "commit": "3329ebc",
+  "generated_at": "2026-12-26T08:00:03Z",
   "files": {
     "server/config_store.py": {
-      "sha256": "b31d1f0c87ecc62d3314add412ed998bcbae9dbc8f96f4bc7e601fb0624027b9",
-      "size": 23745
+      "sha256": "1d0450fbc8911b219366901932ec677119782116918cecf8554897567e31d8c8",
+      "size": 23841
     },
     "server/crypto.py": {
-      "sha256": "419e078d885d689db251a66c2ef864b3b8936cab10477a1e86ff94cdbf47caab",
-      "size": 4833
+      "sha256": "d99c46a49f87fce7985387521830162db5bfbd709ccfc443cb1328167bff64e3",
+      "size": 5902
     },
     "server/hotfix.py": {
-      "sha256": "f6a21bf53a20aa61e4685246b621e9376e60065d3e1258781ef58d38b954e226",
-      "size": 36759
+      "sha256": "a3843346cbfa5acd502c7cf98cb9e6663df07fedec0e5136c12286ed66be89ec",
+      "size": 37424
     },
     "server/main.py": {
-      "sha256": "441a72b5dead0534dc53c8df6107e5f972a047ce90c88d66ff9e19a885967dbc",
-      "size": 29949
+      "sha256": "996696dec1bbc233eb3295590fac5e3e5974a4e7563f8f69aae66922df17c6a5",
+      "size": 31969
     },
     "server/ptsearch.py": {
       "sha256": "1b7f3df363e73ef82a4bc8d6d25171fd1e7f574cd4a5895f111fc809e509754f",
@@ -40,12 +40,12 @@
       "size": 0
     },
     "server/backend/auth.py": {
-      "sha256": "cdcb4e7e16778fc0de30ed880894a50ecb8f6c87255d054b94334557b800bf4d",
-      "size": 3824
+      "sha256": "65cd8e6fd81db77572f28b7e0175acde2b468014b0109054dedab9e74f5e939c",
+      "size": 7635
     },
     "server/backend/config.py": {
-      "sha256": "00cb9fc0f5cab90a01847c01086fc16146e4f36cf530684173d4aab785347f47",
-      "size": 3855
+      "sha256": "84610f1c90bc4e46c674722d4b14ab63bde4a998ac862ac0326fc6c4b7738778",
+      "size": 4256
     },
     "server/backend/fnos_api.py": {
       "sha256": "0386f6456495bf42c91fde25d19275f237ae732c100c75359df2aafa8981b98d",
@@ -56,16 +56,16 @@
       "size": 1962
     },
     "server/backend/runtime.py": {
-      "sha256": "7582e706a86ce67c6d76f86ebc1943b58a8c62c516b1c2e69fa52b91a9cab168",
-      "size": 6481
+      "sha256": "ab6be292feba02614edbcb7f6906d1d56bc9ad75c5fdbad0b78841ec6b24f03e",
+      "size": 6957
     },
     "server/backend/api/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "size": 0
     },
     "server/backend/api/compat.py": {
-      "sha256": "ad51d32392535838dcd709c753b7039f5d7802ecc080b1e0b5b3de40453861a0",
-      "size": 180962
+      "sha256": "b877ed55c3d565b7309260a600d97c6ac32dd75bcb7d3c1dd4716e73065e6e32",
+      "size": 201390
     },
     "server/backend/clients/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -76,12 +76,12 @@
       "size": 16735
     },
     "server/backend/clients/javdb.py": {
-      "sha256": "7246357289cbedf54c05e4f6cd1c210513c123aa46ce7295569ad9445a259ea5",
-      "size": 110809
+      "sha256": "8a7fac6ab82d58820efc7ac1a5ffae3c5982a27bd02d642a03bb88e822eae9fb",
+      "size": 118908
     },
     "server/backend/clients/javdb_web.py": {
-      "sha256": "2b142ffceb2e8dbef4d233c81e83b64be27897c3a343ec3dbed1182347c61585",
-      "size": 58019
+      "sha256": "22dc0125548322b86c4ca66741af349c027695a467d1f48511829a367dca2e83",
+      "size": 58538
     },
     "server/backend/clients/qbittorrent.py": {
       "sha256": "478491929c6ab99a5be8ee6b1986aabe2b21015f3d0c74da3b9cd091d992f055",
@@ -103,9 +103,17 @@
       "sha256": "e9f32aa14af64cbed85713bcc73e4ccd80db462c7193d4b97f837037ce8f41bd",
       "size": 3916
     },
+    "server/backend/core/catalog.py": {
+      "sha256": "41eb5089d238f9a8c54415600ee89253f2a64fee18b0ae0bc83cf9f39f063b75",
+      "size": 12173
+    },
     "server/backend/core/filters.py": {
       "sha256": "7e41274b2c78bdaaf55e86625434ee467036f237b29a92e0129af418f654dcd9",
       "size": 5307
+    },
+    "server/backend/core/offline_cache.py": {
+      "sha256": "f52e78bac273486c480ae16894a97bbd7208df234afa23fd93410cce98ae92a9",
+      "size": 3587
     },
     "server/backend/core/recognize.py": {
       "sha256": "d8c27ef382fb0f3f5df3fdfa3b140984fc4984b64aed15e0414663a4ac13861b",
@@ -124,16 +132,20 @@
       "size": 13094
     },
     "server/backend/core/secretbox.py": {
-      "sha256": "d7ae59a7becb4d865e078b4b998a584d9d35af5f6e3d59e7cefa876930506b4f",
-      "size": 5244
+      "sha256": "3051bf38f824764cbb9ee1e29fb69b0473c6c0057cd5ce53bbbfeed256274df5",
+      "size": 6608
+    },
+    "server/backend/core/site_budget.py": {
+      "sha256": "cc5cbe5b771c6689b5c33e3d2b6226acf464ee72a2bc4d3bdc83285b8a41abb9",
+      "size": 34408
     },
     "server/backend/db/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "size": 0
     },
     "server/backend/db/conn.py": {
-      "sha256": "804a22e90688349108e6b1a00d009b9c69c933c6199ec275f646e3348b7804b8",
-      "size": 63095
+      "sha256": "e355473254be0c58c8e742ba3662b3a76551403683fa5e08ad0ffba99e35f93b",
+      "size": 66828
     },
     "server/backend/scrapers/__init__.py": {
       "sha256": "bab4d81aca69e33616cd2eceb6bd1bd278904b908a053107bcbfe1857f5dbb19",
@@ -144,12 +156,16 @@
       "size": 2861
     },
     "server/backend/scrapers/_detailcache.py": {
-      "sha256": "107cbfc385c1b90056c3297fc1029eeb7ea83705424218093cea3af1e49e1a71",
-      "size": 2900
+      "sha256": "084c29413552fa3eca2acd879efa09f7d2d194fac58f15c10659f37222209847",
+      "size": 3065
     },
     "server/backend/scrapers/_fsgate.py": {
-      "sha256": "4ee83eeb5064a724772293ba786cf0428066f9c5956504b49dc5cd3eea7e3a0e",
-      "size": 26548
+      "sha256": "67a53244e6d4eb2d49e9876ee33756edf193ea5c2fd90d9dafdf6cc9ae4b02b4",
+      "size": 27251
+    },
+    "server/backend/scrapers/_gate.py": {
+      "sha256": "808ed20f42843c922d89641c904a69696f6b7ee6d5638bcf28be280174d19447",
+      "size": 3279
     },
     "server/backend/scrapers/_javbus_base.py": {
       "sha256": "7890d651d15a47f0b660c9482c48155ac5f5cbba6a928700299e74a1d447287a",
@@ -192,20 +208,28 @@
       "size": 2857
     },
     "server/backend/scrapers/javdb.py": {
-      "sha256": "96ed368cf7945a33d96d12a096c590ea6e117fef0bc5b5d2fa48c079b255b926",
-      "size": 40019
+      "sha256": "0fd590bcf07472c8580f8e38a218874e35facc55006c5ffdb0f148036c3d1c41",
+      "size": 40856
     },
     "server/backend/services/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "size": 0
+    },
+    "server/backend/services/actor_rank.py": {
+      "sha256": "96451f499d735ea551db380f13d6c99c7eda313616cd592137cda3f1e6d2fbcb",
+      "size": 8054
+    },
+    "server/backend/services/anon_source.py": {
+      "sha256": "1f93e7383582b924fe936de8d27f7f687cd6147f37f02137149443f3866417fe",
+      "size": 3640
     },
     "server/backend/services/btsources.py": {
       "sha256": "6f3e3a373699eb2892f582df3c6bdd29e52701068aa1f708b25758bf80ffc2b9",
       "size": 25940
     },
     "server/backend/services/cache.py": {
-      "sha256": "a2385bf77a110796a6c86b9b6b7f6ba4908862444383d8afc6035d7df4e9274f",
-      "size": 22612
+      "sha256": "f267df7caa4dc968705ef3cd4c6f842eb74407c36e8fb0d3e37e0da0f4241a8e",
+      "size": 22760
     },
     "server/backend/services/download.py": {
       "sha256": "6a4683a8ed4290bd14cdd10fb5171e5765d9016db882e7aacc5949e3d0b8cb3d",
@@ -216,12 +240,12 @@
       "size": 4571
     },
     "server/backend/services/imgproxy.py": {
-      "sha256": "08af5553d185c540e2d6dad03af35800ea81a7620d227c7385e7ce4bfaf5e782",
-      "size": 41453
+      "sha256": "244bf9e6380aa6f3a51108fb7ff420023447ed2a239ddd3d926f46aaefead928",
+      "size": 46627
     },
     "server/backend/services/library_link.py": {
-      "sha256": "f9024d2473c29e67fc2c3cb7f157058547f8e590e91b3b222e076a0aff1e7855",
-      "size": 59736
+      "sha256": "d0813b3f578d841748cceab5db6afb8d8f255814343ddac4d664955c714d54d4",
+      "size": 61152
     },
     "server/backend/services/longimage.py": {
       "sha256": "5e29319a865579eed848251228552c4728c209bfc85a143fa9ef81acf0150e71",
@@ -232,45 +256,117 @@
       "size": 9001
     },
     "server/backend/services/pt_square.py": {
-      "sha256": "2cb4a93323bfb768ebbe97a6a34e92212c4b3dbb498da3c970eea5cce836a417",
-      "size": 70659
+      "sha256": "af2c3030d3b749b7a1c5c46afed0ca87b1336b7b568694f4f16d6a56bbddcb88",
+      "size": 72844
     },
     "server/backend/services/push_queue.py": {
       "sha256": "a47b3f511e1e0b54e498c8f69371a06297047b451e9ae3823e76d1a3af5008eb",
       "size": 24410
     },
     "server/backend/services/scrape.py": {
-      "sha256": "a9cd1064dc222cf7f9dc34e3c7e755c37101540d9147f5aadbba5e8c65290d44",
-      "size": 65451
+      "sha256": "796f44130f4be433c5e7376b970e957f9ffa8ffddfe24e7ef22438cd7999b8c3",
+      "size": 67699
     },
     "server/backend/services/scrape_monitor.py": {
-      "sha256": "abd5235c49e98e328aa3778140375933d1b4b258604c1d9777428df4d42a4f96",
-      "size": 24681
+      "sha256": "ede45453f64300a24363ce4f55b619c81041320b1a3ceb4877d427bcb8092a0d",
+      "size": 25788
     },
     "server/backend/services/search.py": {
       "sha256": "2dc407a79f84a4aa96e60bd17bfa0e09d7be4c0190b9109c308e6e42453bc00d",
       "size": 14272
     },
     "server/backend/services/siteconfig.py": {
-      "sha256": "ad91bb93f826b3a1e4f75c2e6d8fe1d7bd5b05da2d893d2332f30c698300e7c1",
-      "size": 6386
+      "sha256": "00cb91ab64ca245de3a21d54d570ea5112f64fcb8499dcaad6d07493846aa875",
+      "size": 8619
     },
     "server/backend/services/sub_scheduler.py": {
-      "sha256": "f396e1e8ca2fc49e5e71d262d9f8c95b235af29752058a8c6763a79a65d46800",
-      "size": 57677
+      "sha256": "4c9ff68bae16f0b7552e31d43ef0bbc4599a4efd8e3be8e43b778f5e59e2219f",
+      "size": 57826
     },
     "server/backend/services/title_translate.py": {
-      "sha256": "518889a82f2a62fb8bf1ad8ff36bf932a617b463f2c12c34255cc35d5cb5189a",
-      "size": 49309
+      "sha256": "47b4562c19c0acb5bd037a7cddf2a51acfd2ed739a11f1f59fe4105ae7542aa1",
+      "size": 100044
     },
     "www/index.html": {
-      "sha256": "7281e6ad7bbe5b871ffd19b65be21bf68deef69530277ec2a14cc532652f5aba",
-      "size": 755584
+      "sha256": "58e5b70f67dca795cbc7833d5ed5fd4af65754bceefc24582ce4a7fcea92a098",
+      "size": 839991
     }
   },
   "notes_schema": 1,
   "notes_url": "https://github.com/LittlePigeno217/fnos-apps/blob/main/apps/teaching/release-notes.json",
   "notes": [
+    {
+      "version": "1.3.4",
+      "date": "2026-12-26",
+      "title": "设置页重构与入库状态修复",
+      "summary": "设置页改成单页分类直达，演员榜本地化，入库状态修复，界面细节全面统一。",
+      "items": [
+        {
+          "kind": "new",
+          "text": "设置页单页分类直达更顺手"
+        },
+        {
+          "kind": "new",
+          "text": "演员榜每天自动更新到本地"
+        },
+        {
+          "kind": "fix",
+          "text": "影片放在授权目录即算已入库"
+        },
+        {
+          "kind": "fix",
+          "text": "验证码模型安装失败已修复"
+        },
+        {
+          "kind": "improve",
+          "text": "演员页新增作品史与档案"
+        },
+        {
+          "kind": "improve",
+          "text": "各页面按钮和字号全面统一"
+        }
+      ]
+    },
+    {
+      "version": "1.3.3",
+      "date": "2026-12-25",
+      "title": "分类固定与全站界面优化",
+      "summary": "分类一次固定不再联网同步，各页排版与海报显示统一，浏览更稳更顺手。",
+      "items": [
+        {
+          "kind": "new",
+          "text": "发现页新增动漫分区"
+        },
+        {
+          "kind": "new",
+          "text": "点分类才展开子分类"
+        },
+        {
+          "kind": "improve",
+          "text": "分类一次固定，不再联网同步"
+        },
+        {
+          "kind": "improve",
+          "text": "分区与分类分行显示更清楚"
+        },
+        {
+          "kind": "improve",
+          "text": "订阅页默认打开订阅中"
+        },
+        {
+          "kind": "improve",
+          "text": "各页面排版与海报样式统一"
+        },
+        {
+          "kind": "improve",
+          "text": "已登录状态自动识别，不用手动切换"
+        },
+        {
+          "kind": "fix",
+          "text": "修复未登录时分类提示不清的问题"
+        }
+      ]
+    },
     {
       "version": "1.3.2",
       "date": "2026-12-22",

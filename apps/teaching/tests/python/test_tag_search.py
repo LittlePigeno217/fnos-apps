@@ -125,13 +125,14 @@ class TagListTests(unittest.TestCase):
         self.assertNotIn("c11:2026", ids)
 
 
-class ClientWrapperTests(unittest.TestCase):
+class ClientWrapperTests(_helpers.TempDirMixin):
     def test_tag_list_falls_back_even_when_web_disabled(self):
         c = javdb.JavDBClient()
         with mock.patch.object(c, "_try_web", return_value=False):
             data = c.tag_list()
-        self.assertTrue(data.get("tags"))
-        self.assertEqual(data.get("source"), "builtin")
+        self.assertTrue(data.get("available"))
+        self.assertEqual(len(data.get("tags", [])), 346)
+        self.assertEqual(data.get("source"), "cli-snapshot")
 
     def test_tag_search_rejects_bad_id(self):
         c = javdb.JavDBClient()

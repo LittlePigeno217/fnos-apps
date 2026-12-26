@@ -16,6 +16,7 @@ import json
 import os
 import re
 import tempfile
+import threading
 
 import crypto
 # P2-4：功能版本单一事实源在 version.py；config_store 只读它，不再与 schema 版本混用。
@@ -507,6 +508,7 @@ class ConfigStore:
         self.data_dir = data_dir
         self.file_path = os.path.join(data_dir, "config.json")
         self._cache: dict | None = None
+        self._lock = threading.Lock()
 
     def load(self) -> dict:
         """读取：缺失→写默认；损坏→坏文件改名留证 + 重写默认。返回含密文的完整配置。"""
@@ -549,7 +551,8 @@ class ConfigStore:
     def update(self, patch) -> dict:
         if not _is_obj(patch):
             raise ConfigValidationError("请求体必须是 JSON 对象")
-        current = self._cache or self.load()
-        nxt = normalize_config(patch, current, mode="update")
-        self.save(nxt)
-        return nxt
+        with self._lock:
+            current = self._cache or self.load()
+            nxt = normalize_config(patch, current, mode="update")
+            self.save(nxt)
+            return nxt

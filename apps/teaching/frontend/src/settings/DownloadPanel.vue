@@ -227,7 +227,7 @@ function listOf(key) {
 .card {
   background: var(--bg-2);
   border: 1px solid var(--bd);
-  border-radius: var(--r-l);
+  border-radius: var(--r-m);
   overflow: hidden;
 }
 
@@ -292,27 +292,13 @@ function listOf(key) {
   gap: 6px;
 }
 
-/* 与全站 .chip 同一筛选语言：32px、小圆角、激活金边金字 */
+/* 复用全站 .chip 基准规格（app.css），这里只声明面板差异：透明底 + 按压微缩 */
 .chip {
-  position: relative;
-  min-height: 32px;
-  padding: 0 12px;
-  border-radius: var(--r-s);
-  border: 1px solid var(--bd);
   background: transparent;
-  color: var(--tx-3);
-  font-size: var(--fs-footnote);
-  font-weight: 500;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
     border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
-}
-.chip.active {
-  background: var(--ac-dim);
-  border-color: var(--ac-line);
-  color: var(--verd);
-  font-weight: 600;
 }
 
 .seg {
@@ -322,13 +308,14 @@ function listOf(key) {
 }
 .seg-btn {
   position: relative;
-  min-height: 32px;
-  padding: 0 12px;
-  border-radius: var(--r-s);
+  height: var(--touch-secondary);
+  min-height: 0;
+  padding: 0 11px;
+  border-radius: var(--r-m);
   border: 1px solid var(--bd);
   background: transparent;
   color: var(--tx-3);
-  font-size: var(--fs-footnote);
+  font-size: var(--fs-caption1);
   font-weight: 500;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
@@ -348,16 +335,15 @@ function listOf(key) {
   }
 }
 
-/* 输入框对齐全局 .input：44px、bg-2、聚焦金边 */
+/* 输入框对齐全局 .input：--input-h 高、bg-2、聚焦金边 */
 .input {
   width: 100%;
-  min-height: var(--touch-min);
-  padding: 0 13px;
+  padding: 0 11px;
   border-radius: var(--r-m);
   border: 1px solid var(--bd);
   background: var(--bg-2);
   color: var(--tx-1);
-  font-size: var(--fs-subhead);
+  font-size: var(--fs-caption1);
   box-sizing: border-box;
   transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }
@@ -376,7 +362,7 @@ function listOf(key) {
 
 
 /* 窄屏：多按钮行（BT方式/站点选择）改回竖排，控件占满一行，避免中文说明竖排 */
-@media (max-width: 560px) {
+@media (max-width: 640px) {
   .row:has(.seg), .row:has(.chips) {
     grid-template-columns: 1fr;
     gap: 8px;
@@ -394,9 +380,8 @@ function listOf(key) {
   }
 }
 
-/* 触屏下视觉保持紧凑，命中区用 ::after 扩到 44px。 */
+/* 触屏下视觉保持紧凑，命中区用 ::after 扩到 44px（.chip 命中区由全局规则统一提供）。 */
 @media (pointer: coarse) {
-  .chip::after,
   .seg-btn::after {
     content: '';
     position: absolute;

@@ -1,26 +1,46 @@
 <script>
 /**
  * 设置项状态摘要与状态灯 —— 唯一实现。
- * 设置总览（本文件）与旧分组页（GroupPage.vue）共用同一套规则，
- * 避免两处各抄一份后失步（分组页曾缺 scrape/proxy/translate/cache/log）。
+ * 设置页直接展示常用配置，各场景卡片沿用同一套状态口径，
+ * 避免两处各抄一份后失步。
  */
-import { ref, computed, watch, onMounted, nextTick, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onActivated, onDeactivated, nextTick, onBeforeUnmount } from 'vue'
 import { api } from '../api'
-import { store } from '../store'
-import { RULE_PRESETS } from '../settings/meta'
+import { store, theme, toggleTheme, toast } from '../store'
+import { RULE_PRESETS, TRIGGER_OPTIONS } from '../settings/meta'
 
 export function usePanelSummary() {
-  /** proxy/translate/scrape 配置不在 bootstrap 里，单独拉一次供摘要与状态灯判定（失败按未配置处理） */
+  /** 配置不在 bootstrap 里，单独拉一次供摘要、状态灯与常用开关判定（失败按默认处理） */
   const proxyCfg = ref({ url: '' })
   const translateCfg = ref({ enabled: false, has_api_key: false })
   const scrapeCfg = ref({ enabled: false })
   const libraryCfg = ref({ enabled: false, providers: [], emby_api_key_configured: false })
-  onMounted(() => {
-    api.proxy().then((d) => { proxyCfg.value = d || {} }).catch(() => {})
-    api.translateCfg().then((d) => { translateCfg.value = d || {} }).catch(() => {})
-    api.scrape().then((d) => { scrapeCfg.value = d?.conf || {} }).catch(() => {})
-    api.libraryConfig().then((d) => { libraryCfg.value = d?.conf || d || {} }).catch(() => {})
-  })
+  const javdbCfg = ref({ risk_mode: 'conservative', proxy: false })
+  /** FE-26：配置并行拉取，KeepAlive 返回时按 5s 新鲜度刷新，避免重复挂载请求与旧摘要 */
+  let cfgLoading = null
+  let cfgLoadedAt = 0
+  function loadPanelConfigs(force = false) {
+    if (cfgLoading) return cfgLoading
+    if (!force && Date.now() - cfgLoadedAt < 5000) return Promise.resolve()
+    const safe = (p) => Promise.resolve(p).catch(() => null)
+    cfgLoading = Promise.all([
+      safe(api.proxy()),
+      safe(api.translateCfg()),
+      safe(api.scrape()),
+      safe(api.libraryConfig()),
+      safe(api.javdbSettings()),
+    ]).then(([proxy, translate, scrape, library, javdb]) => {
+      if (proxy) proxyCfg.value = proxy || {}
+      if (translate) translateCfg.value = translate || {}
+      if (scrape) scrapeCfg.value = scrape?.conf || {}
+      if (library) libraryCfg.value = library?.conf || library || {}
+      if (javdb) javdbCfg.value = javdb || {}
+      cfgLoadedAt = Date.now()
+    }).finally(() => { cfgLoading = null })
+    return cfgLoading
+  }
+  onMounted(() => { void loadPanelConfigs() })
+  onActivated(() => { void loadPanelConfigs() })
 
   /** 每个设置项右侧的状态摘要（key 用面板 k），不点进去也能看出配没配好 */
   const summary = computed(() => {
@@ -63,14 +83,24 @@ export function usePanelSummary() {
           : 'JavDB 离线'
     const proxyText = proxyCfg.value.url ? '代理已配置' : '代理未配置'
     const siteText = sites.length ? `${sites.length} 个 · ${usable} 可用` : '未配置站点'
+    const defaultDl = dls.find((d) => d.is_default)
+    const downloaderText = dls.length
+      ? `${dls.length} 个下载器${defaultDl ? ` · 默认 ${defaultDl.name}` : ' · 未设默认'}`
+      : '未配置下载器'
+    const triggerText = r.trigger === 'auto' ? '直接下载' : '等我确认'
 
     return {
+      appearance: theme.value === 'light' ? '浅色' : '深色',
+      downloader: downloaderText,
       download: `${ruleName} · ${dls.length ? `${dls.length} 个下载器` : '未配置下载器'}`,
+      rules: `${triggerText} · ${ruleName}`,
       scrape: scrapeText,
       library: libraryText,
       translate: translateText,
       sites: `${siteText} · ${proxyText}`,
       system: javdbText,
+      javdb: javdbText,
+      update: store.version ? `v${store.version}` : '—',
     }
   })
 
@@ -82,7 +112,7 @@ export function usePanelSummary() {
    *   idle = 可选增强项未配置/已关闭，或尚无信息（低饱和 --tx-4）
    * 未配置的可选项（刮削、媒体库、翻译）标 idle 而不是红色，避免全新安装满屏红点；
    * 数据来自 bootstrap（rule/javdb）+ store 异步加载（sites/downloaders）
-   * + onMounted 单独拉取的 proxy/translate/scrape。
+   * + onMounted 单独拉取的 proxy/translate/scrape/library/javdb。
    */
   const tone = computed(() => {
     const r = store.rule || {}
@@ -103,7 +133,10 @@ export function usePanelSummary() {
     const translateOk = translateOn && !!translateCfg.value.has_api_key
 
     return {
+      appearance: 'ok',
+      downloader: dlOk ? 'ok' : 'warn',
       download: dlOk && hasRule ? 'ok' : 'warn',
+      rules: hasRule ? 'ok' : 'warn',
       scrape: scrapeOn ? 'ok' : 'idle',
       library: libraryOn || libraryCfg.value.emby_api_key_configured ? 'ok' : 'idle',
       translate: translateOn && !translateOk
@@ -113,40 +146,204 @@ export function usePanelSummary() {
           : 'idle',
       sites: siteOk ? 'ok' : 'warn',
       system: javdbBanned ? 'warn' : javdbOk ? 'ok' : 'idle',
+      javdb: javdbBanned ? 'warn' : javdbOk ? 'ok' : 'idle',
+      update: store.version ? 'ok' : 'idle',
     }
   })
 
-  return { summary, tone }
+  return {
+    summary,
+    tone,
+    proxyCfg,
+    translateCfg,
+    scrapeCfg,
+    libraryCfg,
+    javdbCfg,
+    loadPanelConfigs,
+  }
 }
 </script>
 
 <script setup>
 /**
- * 设置 — 运行状态 + 设置直达 + 账号操作。
+ * 设置 — 全部配置收进场景卡片，常用项直接改，次要项入口直达原面板。
  *
- * 2026-12-16 交互重做：设置项直接平铺在这里，点一下就进对应面板，
- * 返回一下就回「设置」。原来「设置 → 分组 → 分组页 → 面板」三级，
- * 现在压成「设置 → 面板」两级，少点两次、返回不用逐层退。
- * 视觉语言（分组标题 / 卡片 / 状态灯 / 摘要 / 箭头）沿用原设计，未重塑。
+ * 常用配置（外观、下载时机、挑片优先级、三个功能开关、JavDB 访问模式/登录态、功能热更）
+ * 直接在设置页操作，改完即保存，失败提示并回弹；各场景卡片内直接列出原面板入口，
+ * 点按进入原面板编辑，返回一次回到设置页。视觉语言（分组标题 / 卡片 / 状态灯 / 摘要 / 箭头）沿用原设计。
  */
 import SettingsSheet from '../settings/SettingsSheet.vue'
 import { pushBackLayer, popBackLayer } from '../composables/mobileBack'
 import UpdateSection from '../settings/UpdateSection.vue'
-import { logout as storeLogout } from '../store'
 import { GROUPS } from '../settings/meta'
-import { confirmDialog } from '../components/confirm'
+import { invalidateLibraryBadges } from '../composables/useLibraryBadges'
+import { riskState } from '../composables/riskState.js'
 
-/** 设置项摘要与四态状态灯（实现见上方 usePanelSummary，与 GroupPage 共用） */
-const { summary: panelSummary, tone: panelTone } = usePanelSummary()
-/** 页脚版本号 */
-const version = computed(() => store.version)
+/** 设置项摘要与四态状态灯（实现见上方 usePanelSummary） */
+const {
+  summary: panelSummary,
+  tone: panelTone,
+  translateCfg,
+  scrapeCfg,
+  libraryCfg,
+  javdbCfg,
+} = usePanelSummary()
 
+/* ---------- 常用配置：直接读写，改完即保存 ---------- */
+const RISK_MODES = [
+  { v: 'conservative', label: '保守' },
+  { v: 'balanced', label: '均衡' },
+  { v: 'relaxed', label: '宽松' },
+]
+
+const ruleSaving = ref(false)
+const switchBusy = ref('')
+const javdbSaving = ref(false)
+
+const currentTrigger = computed(() => (store.rule?.trigger === 'auto' ? 'auto' : 'notify'))
+const activePresetId = computed(() => {
+  const lines = Array.isArray(store.rule?.priority?.rules) ? store.rule.priority.rules : []
+  const p = RULE_PRESETS.find(
+    (x) => x.rules.length === lines.length && x.rules.every((v, i) => v === lines[i]),
+  )
+  return p ? p.id : ''
+})
+
+function setTheme(next) {
+  if (theme.value !== next) toggleTheme()
+}
+
+async function setTrigger(v) {
+  if (ruleSaving.value || currentTrigger.value === v) return
+  const prev = store.rule
+  ruleSaving.value = true
+  store.rule = { ...store.rule, trigger: v }
+  try {
+    const d = await api.saveRule({ trigger: v })
+    store.rule = { ...d }
+    toast(v === 'auto' ? '找到就自动下载' : '找到后等你确认', 'ok')
+  } catch (e) {
+    store.rule = prev
+    toast(e.message || '保存失败', 'err')
+  } finally {
+    ruleSaving.value = false
+  }
+}
+
+async function pickPreset(p) {
+  if (ruleSaving.value || activePresetId.value === p.id) return
+  ruleSaving.value = true
+  try {
+    const d = await api.saveRule({ priority: { rules: [...p.rules] } })
+    store.rule = { ...d }
+    toast(`挑片优先级：${p.label}`, 'ok')
+  } catch (e) {
+    toast(e.message || '保存失败', 'err')
+  } finally {
+    ruleSaving.value = false
+  }
+}
+
+async function toggleScrape(next, el) {
+  if (switchBusy.value) return
+  const prev = !!scrapeCfg.value.enabled
+  scrapeCfg.value = { ...scrapeCfg.value, enabled: next }
+  switchBusy.value = 'scrape'
+  try {
+    const cur = await api.scrape()
+    const base = cur?.conf || scrapeCfg.value || {}
+    const d = await api.saveScrape({ ...base, enabled: next })
+    scrapeCfg.value = { ...base, ...(d?.conf || {}), enabled: next }
+    toast(next ? '已开启刮削' : '已关闭刮削', 'ok')
+  } catch (e) {
+    scrapeCfg.value = { ...scrapeCfg.value, enabled: prev }
+    if (el) el.checked = prev
+    toast(e.message || '保存失败', 'err')
+  } finally {
+    switchBusy.value = ''
+  }
+}
+
+async function toggleTranslate(next, el) {
+  if (switchBusy.value) return
+  const prev = !!translateCfg.value.enabled
+  translateCfg.value = { ...translateCfg.value, enabled: next }
+  switchBusy.value = 'translate'
+  try {
+    const cur = await api.translateCfg()
+    const d = await api.saveTranslateCfg({
+      enabled: next,
+      provider: cur.provider || 'mymemory',
+      base_url: cur.base_url || '',
+      model: cur.model || '',
+      timeout: cur.timeout || 40,
+      api_key: '',
+      mymemory_emails: Array.isArray(cur.mymemory_emails) ? cur.mymemory_emails : [],
+      baidu_appid: cur.baidu_appid || '',
+      baidu_secret: '',
+    })
+    translateCfg.value = { ...cur, ...d, enabled: next }
+    toast(next ? '已开启翻译' : '已关闭翻译', 'ok')
+  } catch (e) {
+    translateCfg.value = { ...translateCfg.value, enabled: prev }
+    if (el) el.checked = prev
+    toast(e.message || '保存失败', 'err')
+  } finally {
+    switchBusy.value = ''
+  }
+}
+
+async function toggleLibrary(next, el) {
+  if (switchBusy.value) return
+  const prev = !!libraryCfg.value.enabled
+  libraryCfg.value = { ...libraryCfg.value, enabled: next }
+  switchBusy.value = 'library'
+  try {
+    const d = await api.saveLibraryConfig({ enabled: next })
+    const conf = d?.conf || {}
+    libraryCfg.value = { ...libraryCfg.value, ...conf, enabled: conf.enabled ?? next }
+    invalidateLibraryBadges()
+    toast(next ? '已开启入库标记' : '已关闭入库标记', 'ok')
+  } catch (e) {
+    libraryCfg.value = { ...libraryCfg.value, enabled: prev }
+    if (el) el.checked = prev
+    toast(e.message || '保存失败', 'err')
+  } finally {
+    switchBusy.value = ''
+  }
+}
+
+const riskMode = computed(() => javdbCfg.value?.risk_mode || 'conservative')
+
+async function pickRiskMode(m) {
+  if (javdbSaving.value || riskMode.value === m) return
+  const prev = riskMode.value
+  javdbSaving.value = true
+  javdbCfg.value = { ...javdbCfg.value, risk_mode: m }
+  try {
+    const d = await api.saveJavdbSettings({ risk_mode: m })
+    const mode = d?.risk_mode || m
+    javdbCfg.value = { ...javdbCfg.value, ...d, risk_mode: mode }
+    riskState.mode = mode
+    await api.check().catch(() => null)
+    toast('访问模式已更新', 'ok')
+  } catch (e) {
+    javdbCfg.value = { ...javdbCfg.value, risk_mode: prev }
+    toast(e.message || '保存失败', 'err')
+  } finally {
+    javdbSaving.value = false
+  }
+}
+
+/* ---------- 进入原面板 ---------- */
 const showSettings = ref(false)
-/** 直接打开的面板 key（download / scrape / sites / system） */
+/** 直接打开的面板 key（download / scrape / library / translate / sites / system） */
 const settingsInitial = ref('')
 const settingsRef = ref(null)
+onMounted(() => window.addEventListener('teaching:open-panel', onOpenPanelEvent))
 onBeforeUnmount(() => {
   if (settingsLeaveTimer) clearTimeout(settingsLeaveTimer)
+  window.removeEventListener('teaching:open-panel', onOpenPanelEvent)
 })
 /** 设置浮层的系统返回层 id */
 let settingsLayerId = null
@@ -186,6 +383,11 @@ function openPanel(k) {
   settingsLayerId = pushBackLayer(onSettingsBack)
 }
 
+function onOpenPanelEvent(e) {
+  const k = String(e?.detail || '')
+  if (k) openPanel(k)
+}
+
 function closeSettings() {
   showSettings.value = false
   settingsInitial.value = ''
@@ -195,66 +397,378 @@ function closeSettings() {
   }
 }
 
-async function logout() {
-  const ok = await confirmDialog({
-    title: '退出登录',
-    message: '退出后需要重新输入访问令牌才能进入。',
-    okText: '退出',
-    danger: true,
-  })
-  if (!ok) return
-  storeLogout()
+/* ---------- 吸顶筛选栏：点击跳转分区 + 滚动时高亮当前分区 ---------- */
+const activeSection = ref(GROUPS[0]?.key || '')
+const filterBar = ref(null)
+const filterRow = ref(null)
+const showPrevArrow = ref(false)
+const showNextArrow = ref(false)
+
+let scrollRoot = null
+let boundRoot = null
+let windowBound = false
+let spyTimer = null
+let spyLockTimer = null
+let spyFallbackTimer = null
+let spyLocked = false
+let lastSpyAt = 0
+
+function getScrollRoot() {
+  if (!scrollRoot) scrollRoot = document.querySelector('.app-main')
+  return scrollRoot
 }
+
+function updateFilterArrows() {
+  const row = filterRow.value
+  if (!row) return
+  showPrevArrow.value = row.scrollLeft > 4
+  showNextArrow.value = row.scrollLeft + row.clientWidth < row.scrollWidth - 4
+}
+
+function scrollFilterChips(dir) {
+  const row = filterRow.value
+  if (!row) return
+  row.scrollBy({ left: dir * Math.max(160, row.clientWidth * 0.6), behavior: 'smooth' })
+}
+
+function ensureActiveChipVisible() {
+  const row = filterRow.value
+  const el = row?.querySelector('.filter-chip.on')
+  if (!row || !el) return
+  const rr = row.getBoundingClientRect()
+  const er = el.getBoundingClientRect()
+  if (er.left < rr.left) row.scrollLeft -= rr.left - er.left + 8
+  else if (er.right > rr.right) row.scrollLeft += er.right - rr.right + 8
+  updateFilterArrows()
+}
+
+function updateActiveFromScroll() {
+  const bar = filterBar.value
+  if (!bar) return
+  const barBottom = bar.getBoundingClientRect().bottom
+  let cur = ''
+  for (const g of GROUPS) {
+    const sec = document.getElementById('sec-' + g.key)
+    if (!sec) continue
+    if (sec.getBoundingClientRect().top <= barBottom + 12) cur = g.key
+  }
+  const root = getScrollRoot()
+  if (root && root.scrollHeight - root.scrollTop - root.clientHeight < 2) {
+    cur = GROUPS[GROUPS.length - 1]?.key || cur
+  }
+  if (!cur) cur = GROUPS[0]?.key || ''
+  if (cur && cur !== activeSection.value) {
+    activeSection.value = cur
+    ensureActiveChipVisible()
+  }
+}
+
+function onSettingsScroll() {
+  if (spyLocked) {
+    if (spyLockTimer) clearTimeout(spyLockTimer)
+    spyLockTimer = setTimeout(() => {
+      spyLockTimer = null
+      spyLocked = false
+      updateActiveFromScroll()
+    }, 160)
+    return
+  }
+  if (spyTimer) return
+  const wait = Math.max(0, 80 - (Date.now() - lastSpyAt))
+  spyTimer = setTimeout(() => {
+    spyTimer = null
+    lastSpyAt = Date.now()
+    updateActiveFromScroll()
+  }, wait)
+}
+
+function onSettingsResize() {
+  updateFilterArrows()
+  ensureActiveChipVisible()
+}
+
+function jumpToSection(key) {
+  if (!GROUPS.some((g) => g.key === key)) return
+  const sec = document.getElementById('sec-' + key)
+  if (!sec) return
+  activeSection.value = key
+  spyLocked = true
+  if (spyTimer) {
+    clearTimeout(spyTimer)
+    spyTimer = null
+  }
+  if (spyLockTimer) clearTimeout(spyLockTimer)
+  if (spyFallbackTimer) clearTimeout(spyFallbackTimer)
+  spyFallbackTimer = setTimeout(() => {
+    spyFallbackTimer = null
+    spyLocked = false
+  }, 1400)
+  const barH = filterBar.value?.offsetHeight || 50
+  const root = getScrollRoot()
+  if (root) {
+    const top = sec.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop - barH - 4
+    root.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+  } else {
+    const top = sec.getBoundingClientRect().top + window.scrollY - barH - 4
+    window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+  }
+  nextTick(ensureActiveChipVisible)
+}
+
+function bindSettingsScroll() {
+  if (!windowBound) {
+    window.addEventListener('scroll', onSettingsScroll, { passive: true })
+    window.addEventListener('resize', onSettingsResize)
+    windowBound = true
+  }
+  const root = getScrollRoot()
+  if (root && boundRoot !== root) {
+    if (boundRoot) boundRoot.removeEventListener('scroll', onSettingsScroll)
+    root.addEventListener('scroll', onSettingsScroll, { passive: true })
+    boundRoot = root
+  }
+}
+
+function unbindSettingsScroll() {
+  if (windowBound) {
+    window.removeEventListener('scroll', onSettingsScroll)
+    window.removeEventListener('resize', onSettingsResize)
+    windowBound = false
+  }
+  if (boundRoot) {
+    boundRoot.removeEventListener('scroll', onSettingsScroll)
+    boundRoot = null
+  }
+  if (spyTimer) clearTimeout(spyTimer)
+  if (spyLockTimer) clearTimeout(spyLockTimer)
+  if (spyFallbackTimer) clearTimeout(spyFallbackTimer)
+  spyTimer = spyLockTimer = spyFallbackTimer = null
+  spyLocked = false
+}
+
+onMounted(() => {
+  bindSettingsScroll()
+  nextTick(() => {
+    updateFilterArrows()
+    updateActiveFromScroll()
+  })
+})
+onActivated(() => {
+  bindSettingsScroll()
+  nextTick(() => {
+    updateFilterArrows()
+    updateActiveFromScroll()
+  })
+})
+onDeactivated(unbindSettingsScroll)
+onBeforeUnmount(unbindSettingsScroll)
 </script>
 
 <template>
   <div class="view">
-    <!-- 设置项：按 meta 的分组（下载 / 刮削 / 数据源 / 系统）分区，点一下直达面板 -->
-    <nav class="groups" aria-label="设置">
-      <section v-for="g in GROUPS" :key="g.slug" class="group">
-        <div class="sec-title group-title">
-          <span>{{ g.title }}</span>
-        </div>
-        <div class="group-card">
+    <!-- 吸顶筛选栏：9 个分类只做分区跳转，滚动时高亮当前分区 -->
+    <div ref="filterBar" class="settings-filterbar">
+      <div class="settings-filter-inner">
+        <button
+          v-if="showPrevArrow"
+          type="button"
+          class="filter-arrow"
+          aria-label="向左滚动分类"
+          @click="scrollFilterChips(-1)"
+        >‹</button>
+        <div
+          ref="filterRow"
+          class="filter-row"
+          role="tablist"
+          aria-label="设置分类"
+          @scroll.passive="updateFilterArrows"
+        >
           <button
-            v-for="it in g.items"
-            :key="it.k"
-            class="row"
-            @click="openPanel(it.k)"
+            v-for="g in GROUPS"
+            :key="'chip-' + g.key"
+            type="button"
+            role="tab"
+            class="filter-chip"
+            :class="{ on: activeSection === g.key }"
+            :aria-selected="activeSection === g.key"
+            @click="jumpToSection(g.key)"
           >
-            <span class="tone" :class="'tone-' + panelTone[it.k]" aria-hidden="true"></span>
-            <span class="row-main">
-              <span class="row-label">{{ it.label }}</span>
-              <span class="row-value">{{ panelSummary[it.k] }}</span>
-            </span>
-            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="M9 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
+            <span class="tone" :class="'tone-' + panelTone[g.key]" aria-hidden="true"></span>
+            <span>{{ g.title }}</span>
           </button>
+        </div>
+        <button
+          v-if="showNextArrow"
+          type="button"
+          class="filter-arrow"
+          aria-label="向右滚动分类"
+          @click="scrollFilterChips(1)"
+        >›</button>
+      </div>
+    </div>
+
+    <!-- 9 个分区纵向连排在一页，分区标题两层吸顶 -->
+    <nav class="groups" aria-label="设置">
+      <section
+        v-for="g in GROUPS"
+        :key="g.slug"
+        :id="'sec-' + g.key"
+        class="group scene"
+        :data-section="g.key"
+      >
+        <div class="group-card">
+          <div class="card-head">
+            <h2 class="card-title">{{ g.title }}</h2>
+            <span class="tone" :class="'tone-' + panelTone[g.key]" aria-hidden="true"></span>
+          </div>
+
+          <!-- 常用控件：改完即保存 -->
+          <template v-if="g.key === 'appearance'">
+            <div class="row common-row">
+              <span class="row-label">外观</span>
+              <div class="seg" role="group" aria-label="外观">
+                <button
+                  type="button"
+                  :class="{ on: theme === 'dark' }"
+                  :aria-pressed="theme === 'dark'"
+                  @click="setTheme('dark')"
+                >深色</button>
+                <button
+                  type="button"
+                  :class="{ on: theme === 'light' }"
+                  :aria-pressed="theme === 'light'"
+                  @click="setTheme('light')"
+                >浅色</button>
+              </div>
+            </div>
+          </template>
+
+          <template v-else-if="g.key === 'rules'">
+            <div class="row common-row">
+              <span class="row-label">下载时机</span>
+              <div class="seg" role="group" aria-label="下载时机">
+                <button
+                  v-for="t in TRIGGER_OPTIONS"
+                  :key="t.v"
+                  type="button"
+                  :class="{ on: currentTrigger === t.v }"
+                  :aria-pressed="currentTrigger === t.v"
+                  :disabled="ruleSaving"
+                  @click="setTrigger(t.v)"
+                >{{ t.label }}</button>
+              </div>
+            </div>
+
+            <div class="row common-col">
+              <span class="row-label">挑片优先级</span>
+              <div class="choice-row" role="group" aria-label="挑片优先级预设">
+                <button
+                  v-for="p in RULE_PRESETS"
+                  :key="p.id"
+                  type="button"
+                  class="choice-chip"
+                  :class="{ on: activePresetId === p.id }"
+                  :aria-pressed="activePresetId === p.id"
+                  :title="p.hint"
+                  :disabled="ruleSaving"
+                  @click="pickPreset(p)"
+                >{{ p.label }}</button>
+              </div>
+            </div>
+          </template>
+
+          <template v-else-if="g.key === 'scrape'">
+            <label class="row switch-row">
+              <span class="row-main">
+                <span class="row-label">启用刮削</span>
+                <span class="row-value">{{ panelSummary.scrape }}</span>
+              </span>
+              <input
+                class="sw"
+                type="checkbox"
+                :checked="!!scrapeCfg.enabled"
+                :disabled="switchBusy !== ''"
+                @change="toggleScrape($event.target.checked, $event.target)"
+              />
+            </label>
+          </template>
+
+          <template v-else-if="g.key === 'translate'">
+            <label class="row switch-row">
+              <span class="row-main">
+                <span class="row-label">启用翻译</span>
+                <span class="row-value">{{ panelSummary.translate }}</span>
+              </span>
+              <input
+                class="sw"
+                type="checkbox"
+                :checked="!!translateCfg.enabled"
+                :disabled="switchBusy !== ''"
+                @change="toggleTranslate($event.target.checked, $event.target)"
+              />
+            </label>
+          </template>
+
+          <template v-else-if="g.key === 'library'">
+            <label class="row switch-row">
+              <span class="row-main">
+                <span class="row-label">启用入库标记</span>
+                <span class="row-value">{{ panelSummary.library }}</span>
+              </span>
+              <input
+                class="sw"
+                type="checkbox"
+                :checked="!!libraryCfg.enabled"
+                :disabled="switchBusy !== ''"
+                @change="toggleLibrary($event.target.checked, $event.target)"
+              />
+            </label>
+          </template>
+
+          <template v-else-if="g.key === 'system'">
+            <div class="row common-row">
+              <span class="row-label">JavDB 访问模式</span>
+              <div class="seg" role="group" aria-label="JavDB 访问模式">
+                <button
+                  v-for="m in RISK_MODES"
+                  :key="m.v"
+                  type="button"
+                  :class="{ on: riskMode === m.v }"
+                  :aria-pressed="riskMode === m.v"
+                  :disabled="javdbSaving"
+                  @click="pickRiskMode(m.v)"
+                >{{ m.label }}</button>
+              </div>
+            </div>
+          </template>
+
+          <!-- 详细设置入口：打开对应面板 -->
+          <template v-if="g.items.length">
+            <button
+              v-for="it in g.items"
+              :key="it.k + '-' + g.key"
+              type="button"
+              class="row"
+              @click="openPanel(it.k)"
+            >
+              <span class="tone" :class="'tone-' + panelTone[it.k]" aria-hidden="true"></span>
+              <span class="row-main">
+                <span class="row-label">{{ it.label }}</span>
+                <span class="row-value">{{ panelSummary[it.summary || it.k] }}</span>
+              </span>
+              <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M9 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+          </template>
+
+          <!-- 功能热更直接内嵌 -->
+          <div v-if="g.key === 'update'" class="update-wrap">
+            <UpdateSection />
+          </div>
         </div>
       </section>
     </nav>
-
-    <!-- 功能热更：放在账户操作上方，检查/更新入口更顺手 -->
-    <UpdateSection />
-
-    <!-- 账号操作 -->
-    <section class="account">
-      <div class="sec-title group-title">
-        <span>账户</span>
-      </div>
-      <div class="menu">
-        <button class="menu-item is-danger" @click="logout">
-          <span class="menu-label">退出登录</span>
-          <span class="menu-hint">清除本机保存的访问令牌</span>
-          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path d="M9 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-        </button>
-      </div>
-    </section>
-
-    <p class="foot">教材管理{{ version ? ' v' + version : '' }}</p>
 
     <SettingsSheet
       v-if="showSettings || settingsLeaving"
@@ -268,30 +782,151 @@ async function logout() {
 
 <style scoped>
 .view {
+  --settings-filter-h: 50px;
   padding: 12px 16px 32px;
   max-width: 760px;
   margin: 0 auto;
+}
+
+/* ---------- 吸顶筛选栏：抵消 .app-main 顶部留白，滚动后贴安全区下沿 ---------- */
+/* 按钮规格对齐全站 FilterBar 的 .chip：--touch-secondary 高、--r-m 圆角、--fs-caption1 字号 */
+.settings-filterbar {
+  position: sticky;
+  /* 与全局 .sticky-bar 同口径：计入安全区，贴顶不压刘海 */
+  top: calc(var(--safe-t) - var(--main-pt));
+  z-index: var(--z-sticky);
+  box-sizing: border-box;
+  height: var(--settings-filter-h);
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-m);
+  background: var(--bg-1);
+}
+.settings-filter-inner {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: var(--touch-secondary);
+  min-width: 0;
+}
+.filter-arrow {
+  position: relative;
+  flex: none;
+  width: var(--touch-secondary);
+  height: var(--touch-secondary);
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-s);
+  background: transparent;
+  color: var(--tx-2);
+  font-size: var(--fs-title2);
+  line-height: 1;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.filter-arrow:active {
+  background: var(--bg-3);
+}
+.filter-row {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.filter-row::-webkit-scrollbar {
+  display: none;
+}
+.filter-chip {
+  flex: none;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: var(--touch-secondary);
+  min-height: 0;
+  padding: 0 11px;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-m);
+  background: var(--bg-1);
+  color: var(--tx-3);
+  font-size: var(--fs-caption1);
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease);
+}
+.filter-chip.on {
+  background: var(--ac-dim);
+  border-color: var(--ac-line);
+  color: var(--verd);
+  font-weight: 600;
+}
+@media (hover: hover) {
+  .filter-chip:hover:not(.on) {
+    background: var(--bg-3);
+  }
+}
+/* 手机端与 FilterBar 同步放大一档到 34px；筛选栏内层与总高同步抬高，分区标题吸顶随之对齐 */
+@media (max-width: 767px) {
+  .view {
+    --settings-filter-h: 52px;
+  }
+  .settings-filter-inner {
+    height: 34px;
+  }
+  .filter-chip {
+    height: 34px;
+    padding: 0 9px;
+  }
+  .filter-arrow {
+    width: 34px;
+    height: 34px;
+  }
 }
 
 /* ---------- 分组 + 设置项（档案索引语言，与全站 .card / FilterBar 同一套变量） ---------- */
 .groups {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
 }
-.account {
-  margin-top: 20px;
-}
-/* 档案索引标题：复用全局 .sec-title 的金条/发丝线几何 */
-.group-title {
-  padding-left: 0;
-  padding-right: 0;
-}
+/* 每个分区一张卡片：标题吸顶在筛选栏下，状态灯在卡头右侧 */
 .group-card {
-  background: var(--bg-2);
+  background: var(--bg-1);
   border: 1px solid var(--bd);
-  border-radius: var(--r-l);
-  overflow: hidden;
+  border-radius: var(--r-m);
+  overflow: clip;
+}
+.card-head {
+  position: sticky;
+  top: calc(var(--settings-filter-h) + var(--safe-t) - var(--main-pt));
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--bd);
+  background: var(--bg-2);
+}
+.card-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--fs-subhead);
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--tx-3);
 }
 
 .row {
@@ -299,11 +934,14 @@ async function logout() {
   align-items: center;
   gap: 12px;
   width: 100%;
-  min-height: var(--row-h-lg);
-  padding: 11px 14px;
+  min-height: var(--row-h);
+  padding: 8px 16px;
+  border: 0;
   border-bottom: 1px solid var(--bd);
   background: transparent;
+  color: var(--tx-1);
   text-align: left;
+  font-size: var(--fs-subhead);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition: background var(--t-fast) var(--ease);
@@ -316,33 +954,108 @@ async function logout() {
 }
 @media (hover: hover) {
   .row:hover {
-    background: var(--bg-3);
+    background: var(--bg-2);
+  }
+  .seg button:hover:not(:disabled),
+  .choice-chip:hover:not(:disabled) {
+    color: var(--tx-1);
   }
 }
 
-/* 状态灯：四态语义，外圈同色微光让状态在深底上更易辨认 */
+/* 常用行：控件在右，整行不高亮为可点击（开关行除外） */
+.common-row {
+  cursor: default;
+}
+.common-row > .row-label {
+  flex: 1;
+  min-width: 0;
+}
+.common-col {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  cursor: default;
+}
+.switch-row {
+  cursor: pointer;
+}
+
+/* 分段与点选 chip：对齐全站 .seg / .chip 规格（桌面 28px 分段钮 / 32px chip），
+   触屏命中区由全局 coarse 规则与 ::after 扩展保证 */
+.seg button {
+  cursor: pointer;
+}
+.choice-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.choice-chip {
+  position: relative;
+  height: var(--touch-secondary);
+  min-height: 0;
+  padding: 0 11px;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-m);
+  background: var(--bg-1);
+  color: var(--tx-3);
+  font-size: var(--fs-caption1);
+  font-weight: 500;
+  cursor: pointer;
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease);
+}
+.choice-chip.on {
+  background: var(--ac-dim);
+  border-color: var(--ac-line);
+  color: var(--verd);
+  font-weight: 600;
+}
+.choice-chip:disabled,
+.seg button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.switch-row:has(input:disabled) {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+/* 功能热更收进系统与维护卡片内，去掉内层重复卡片边框 */
+.update-wrap {
+  padding: 2px 0 8px;
+}
+.update-wrap :deep(.update) {
+  margin-top: 0;
+}
+.update-wrap :deep(.update > .sec-title) {
+  display: none;
+}
+.update-wrap :deep(.update-card) {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+/* 状态灯：四态语义 */
 .tone {
   flex: none;
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   transition: background var(--t-fast) var(--ease);
 }
 .tone-ok {
   background: var(--ok); /* 已配置且可用 = 绿 */
-  box-shadow: 0 0 0 3px var(--ok-dim);
 }
 .tone-warn {
   background: var(--lamp); /* 核心项待配置 / 配置异常 = 琥珀 */
-  box-shadow: 0 0 0 3px var(--lamp-dim);
 }
 .tone-err {
   background: var(--err); /* 真实错误 = 朱 */
-  box-shadow: 0 0 0 3px var(--err-dim);
 }
 .tone-idle {
   background: var(--tx-4); /* 可选增强项未配置 / 已关闭 = 低饱和 */
-  box-shadow: 0 0 0 3px var(--bg-3);
 }
 
 .row-main {
@@ -357,6 +1070,7 @@ async function logout() {
   font-weight: 500;
   color: var(--tx-1);
   line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 .row-value {
   font-size: var(--fs-caption1);
@@ -373,58 +1087,41 @@ async function logout() {
   color: var(--tx-4);
 }
 
-/* ---------- 账号操作 ---------- */
-.menu {
-  background: var(--bg-2);
-  border: 1px solid var(--bd);
-  border-radius: var(--r-l);
-  overflow: hidden;
-}
-.menu-item {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  grid-template-rows: auto auto;
-  column-gap: 10px;
-  width: 100%;
-  min-height: 54px;
-  padding: 11px 14px;
-  border-bottom: 1px solid var(--bd);
-  text-align: left;
-  background: transparent;
-  transition: background var(--t-fast) var(--ease);
-}
-.menu-item:last-child {
-  border-bottom: none;
-}
-.menu-item:active {
-  background: var(--bg-3);
-}
-.menu-label {
-  grid-column: 1;
-  font-size: var(--fs-subhead);
-  color: var(--tx-1);
-}
-.menu-hint {
-  grid-column: 1;
-  font-size: var(--fs-caption2);
-  color: var(--tx-4);
-  margin-top: 2px;
-}
-.menu-item .chev {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  align-self: center;
-}
-.menu-item.is-danger .menu-label {
-  color: var(--err);
+/* 与全站 chip 一致：触屏端只扩命中区，不放大视觉（视觉规格桌面/触屏一致） */
+@media (pointer: coarse) {
+  .choice-chip::after,
+  .filter-arrow::after {
+    content: "";
+    position: absolute;
+    inset: -8px -4px;
+  }
+  .filter-arrow::after {
+    left: 50%;
+    top: 50%;
+    width: var(--touch-min);
+    height: var(--touch-min);
+    transform: translate(-50%, -50%);
+  }
 }
 
-.foot {
-  margin-top: 28px;
-  text-align: center;
-  font-family: var(--font-code);
-  font-size: var(--fs-caption2);
-  color: var(--tx-4);
+/* 窄屏：摘要不再省略号截断，允许自然换行；内边距收紧避免挤压 */
+@media (max-width: 480px) {
+  .row {
+    gap: 10px;
+    padding: 11px 12px;
+  }
+  .card-head {
+    gap: 4px;
+    padding: 12px;
+  }
+  .row-value {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
+  .common-row {
+    flex-wrap: wrap;
+  }
 }
-
 </style>

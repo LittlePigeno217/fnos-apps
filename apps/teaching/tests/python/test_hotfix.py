@@ -191,7 +191,7 @@ class FetchTokenTests(unittest.TestCase):
             return _FakeResp(b"ok")
 
         with mock.patch.object(hotfix, "_open", fake_open):
-            self.assertEqual(hotfix._fetch("http://127.0.0.1/x", 100, token="fake-token-abc"), b"ok")
+            self.assertEqual(hotfix._fetch("https://127.0.0.1/x", 100, token="fake-token-abc"), b"ok")
             self.assertEqual(hotfix._fetch("http://127.0.0.1/y", 100), b"ok")
         with_token, no_token = captured
         self.assertEqual(with_token.get_header("Authorization"), "Bearer fake-token-abc")

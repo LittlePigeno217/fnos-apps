@@ -1,6 +1,7 @@
 """配置读取（环境变量 + 文件）。"""
 
 import os
+import fcntl
 import secrets
 from pathlib import Path
 from typing import Any, Dict, List
@@ -68,41 +69,41 @@ except Exception:  # pragma: no cover - 仅离线导入兜底
 VERSION = _APP_VERSION + (f"+{_BUILD_STAMP}" if _BUILD_STAMP else "")
 
 
-def token_file_path() -> Path:
-    """token 文件位置：优先 DATA_DIR/auth_token（fnOS 主入口生成），兼容原 auth_token.txt。"""
-    primary = DATA_DIR / "auth_token"
+def token_file_path(data_dir: Path | None = None) -> Path:
+    """优先 auth_token，兼容旧 auth_token.txt。"""
+    root = DATA_DIR if data_dir is None else Path(data_dir)
+    primary = root / "auth_token"
     if primary.exists():
         return primary
-    legacy = DATA_DIR / "auth_token.txt"
-    if legacy.exists():
-        return legacy
-    return primary
+    legacy = root / "auth_token.txt"
+    return legacy if legacy.exists() else primary
 
 
-def ensure_auth_token() -> str:
+def ensure_auth_token(data_dir: Path | None = None) -> str:
+    """唯一令牌入口：0600 创建后锁定读写，防止并发首次启动读到半成品。
+
+    环境变量优先；不缓存跨数据目录的令牌，兼容旧文件并统一 strip。
     """
-    确保有认证 token。没有则生成并落盘。
-
-    token 存 DATA_DIR/auth_token（兼容旧 auth_token.txt），权限 600。
-    """
-    global AUTH_TOKEN
-    if AUTH_TOKEN:
-        return AUTH_TOKEN
-
-    token_file = token_file_path()
-    if token_file.exists():
-        try:
-            AUTH_TOKEN = token_file.read_text().strip()
-            if AUTH_TOKEN:
-                return AUTH_TOKEN
-        except Exception:
-            pass
-
-    AUTH_TOKEN = secrets.token_urlsafe(32)
+    env_token = (os.environ.get("AUTH_TOKEN") or AUTH_TOKEN or "").strip()
+    if env_token:
+        return env_token
+    token_file = token_file_path(data_dir)
+    token_file.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(token_file, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
-        token_file.parent.mkdir(parents=True, exist_ok=True)
-        token_file.write_text(AUTH_TOKEN)
-        os.chmod(token_file, 0o600)
-    except Exception:
-        pass
-    return AUTH_TOKEN
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "r+", encoding="utf-8") as fh:
+            fd = -1  # 文件对象关闭描述符并释放锁。
+            token = fh.read().strip()
+            if not token:
+                token = secrets.token_urlsafe(32)
+                fh.seek(0)
+                fh.write(token + "\n")
+                fh.truncate()
+                fh.flush()
+                os.fsync(fh.fileno())
+            return token
+    finally:
+        if fd >= 0:
+            os.close(fd)

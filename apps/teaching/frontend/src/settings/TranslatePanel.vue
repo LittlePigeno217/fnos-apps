@@ -6,7 +6,8 @@
  * -------------------------------
  * 详情页本身要秒开（缓存命中），翻译是一次额外网络调用（0.3-3 秒）。
  * 用户很多时候只是想看种子，不该为每条详情都付这个代价。
- * 所以详情页标题旁放一个「译」按钮，点了才翻，翻完按原文缓存。
+ * 所以详情页标题旁放一个「译」按钮，点了才翻，翻完按「番号 + 字段」缓存，
+ * 同一番号在不同入口、不同写法下都只翻一次。
  *
  * 这里只配置「用哪个来源翻」，不负责翻本身。
  * 默认用 MyMemory 免费接口（无需注册）；百度翻译免费额度够个人用，需注册后
@@ -255,13 +256,13 @@ async function test() {
             <input v-model="form.enabled" type="checkbox" class="sw" />
             <span class="switch-text">
               <span class="switch-label">启用翻译</span>
-              <span class="switch-hint">关闭后详情页的「译成中文」按钮不可用</span>
+              <span class="switch-hint">关闭后不再自动翻译，已经翻好的中文标题仍会显示</span>
             </span>
           </label>
         </div>
 
         <div class="note">
-          自动把详情页的日文原名译成中文，译文按原文缓存，同一部片不用重翻。
+          自动把列表和详情里的日文原名译成中文，同一番号只翻一次，换入口也复用译文。
         </div>
       </section>
 
@@ -312,7 +313,7 @@ async function test() {
                 </div>
               </div>
             </div>
-            <span class="usage-hint">按字符数统计，每个邮箱每天 5 万字；额度按北京时间早 8 点重置（MyMemory 按 UTC 日结算）。</span>
+            <span class="usage-hint">按字符数统计，每个邮箱每天 5 万字；额度按 UTC 日结算重置。</span>
           </div>
         </div>
       </section>
@@ -476,7 +477,7 @@ async function test() {
 .card {
   background: var(--bg-2);
   border: 1px solid var(--bd);
-  border-radius: var(--r-l);
+  border-radius: var(--r-m);
   overflow: hidden;
 }
 
@@ -692,16 +693,15 @@ async function test() {
   font-weight: 500;
   color: var(--tx-2);
 }
-/* 对齐全局 .input：44px、6px 圆角、发丝边、聚焦金边 + 提亮底 */
+/* 对齐全局 .input：--input-h 高、8px 圆角、发丝边、聚焦金边 + 提亮底 */
 .inp {
   width: 100%;
-  min-height: var(--touch-min);
-  padding: 0 13px;
+  padding: 0 11px;
   border-radius: var(--r-m);
   border: 1px solid var(--bd);
   background: var(--bg-2);
   color: var(--tx-1);
-  font-size: var(--fs-subhead);
+  font-size: var(--fs-caption1);
   box-sizing: border-box;
   transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
 }

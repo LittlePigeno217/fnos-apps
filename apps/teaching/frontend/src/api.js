@@ -1,3 +1,12 @@
+import { pageVisible } from './composables/riskPolicy.js'
+import { updateRisk, riskState } from './composables/riskState.js'
+import {
+  TOKEN_KEY,
+  PAGE_KEY,
+  POSTER_ZH_KEY,
+  DETAIL_CACHE_KEY,
+} from './composables/storageKeys.js'
+import { notifySessionCleared } from './composables/sessionCache.js'
 /**
  * API 客户端。
  *
@@ -62,9 +71,38 @@ export function mediaUrl(url) {
   return imgUrl(url)
 }
 
-const TOKEN_KEY = 'avh_token'
+const storageMemory = new Map()
+let storageAvailable = true
 
-/** 会话失效（401）回调：由 App.vue 注册，用来退回令牌登录页。 */
+function safeStorageGet(key) {
+  if (storageAvailable) {
+    try {
+      const value = localStorage.getItem(key)
+      if (value === null) storageMemory.delete(key)
+      else storageMemory.set(key, value)
+      return value
+    } catch { storageAvailable = false }
+  }
+  return storageMemory.get(key) ?? null
+}
+
+function safeStorageSet(key, value) {
+  storageMemory.set(key, String(value))
+  if (storageAvailable) {
+    try { localStorage.setItem(key, String(value)) }
+    catch { storageAvailable = false }
+  }
+}
+
+function safeStorageRemove(key) {
+  storageMemory.delete(key)
+  if (storageAvailable) {
+    try { localStorage.removeItem(key) }
+    catch { storageAvailable = false }
+  }
+}
+
+/** 会话失效或访问被拒绝（401/403）回调：由 App.vue 注册，退回令牌登录页。 */
 let _onUnauthorized = null
 export function setUnauthorizedHandler(fn) {
   _onUnauthorized = typeof fn === 'function' ? fn : null
@@ -75,18 +113,29 @@ function _handleUnauthorized() {
   try {
     _onUnauthorized?.()
   } catch {
-    /* 回调异常不影响抛出 401 错误 */
+    /* 回调异常不影响抛出鉴权错误 */
   }
 }
 
 export function getToken() {
-  return localStorage.getItem(TOKEN_KEY) || ''
+  return safeStorageGet(TOKEN_KEY) || ''
 }
 export function setToken(t) {
-  localStorage.setItem(TOKEN_KEY, t)
+  safeStorageSet(TOKEN_KEY, t)
 }
 export function clearToken() {
-  localStorage.removeItem(TOKEN_KEY)
+  safeStorageRemove(TOKEN_KEY)
+  clearPageCache()
+  // 登出/切账号隔离（FE-03）：页面缓存之外，详情与海报译文一并清掉
+  safeStorageRemove(POSTER_ZH_KEY)
+  safeStorageRemove(DETAIL_CACHE_KEY)
+  notifySessionCleared()
+}
+/** 仅清页面缓存，不动令牌：403 同源/权限被拒时避免返回旧账号页面 */
+export function clearPageCache() {
+  pages.clear()
+  flights.clear()
+  safeStorageRemove(PAGE_KEY)
 }
 
 export class ApiError extends Error {
@@ -98,7 +147,10 @@ export class ApiError extends Error {
   }
 }
 
-async function req(path, { method = 'GET', body, params, timeout = 90000 } = {}) {
+async function reqOnce(
+  path,
+  { method = 'GET', body, params, timeout = 90000, signal } = {},
+) {
   let url = apiUrl(path)
 
   if (params) {
@@ -129,6 +181,14 @@ async function req(path, { method = 'GET', body, params, timeout = 90000 } = {})
 
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), timeout)
+  let onExternalAbort = null
+  if (signal) {
+    if (signal.aborted) ctrl.abort()
+    else {
+      onExternalAbort = () => ctrl.abort()
+      signal.addEventListener('abort', onExternalAbort, { once: true })
+    }
+  }
 
   try {
     const r = await fetch(url, {
@@ -141,6 +201,21 @@ async function req(path, { method = 'GET', body, params, timeout = 90000 } = {})
     if (r.status === 401) {
       _handleUnauthorized()
       throw new ApiError('登录已失效', 401, 'unauthorized')
+    }
+    if (r.status === 403) {
+      // 403 是权限/同源被拒（如跨站写请求、非管理员写），不是会话失效：
+      // 绝不能走 _handleUnauthorized 清令牌，否则会把普通拒绝升级成真 401。
+      clearPageCache()
+      let message = '访问被拒绝'
+      let code = 'forbidden'
+      try {
+        const body = JSON.parse(await r.text())
+        message = body?.error?.message || body?.message || message
+        code = body?.error?.code || code
+      } catch {
+        /* 非 JSON 响应用默认文案 */
+      }
+      throw new ApiError(message, 403, code)
     }
 
     const text = await r.text()
@@ -167,8 +242,25 @@ async function req(path, { method = 'GET', body, params, timeout = 90000 } = {})
       throw new ApiError(`响应异常 (HTTP ${r.status})${hint}`, r.status)
     }
 
+    if (r.status === 429 || d?.data?.reason) {
+      const reason = d?.data?.reason || 'rate_limited'
+      const scope = d?.data?.scope || (['warmup', 'serial_busy', 'prefetch_disabled'].includes(reason) ? 'request' : 'site')
+      const global = scope === 'site' && ['banned', 'rate_limited', 'quota_min', 'quota_hour', 'quota_day'].includes(reason)
+      const local = scope !== 'site'
+      if (global || local) updateRisk({ ...d.data, blocked: global,
+        reason, scope, reason_text: d.message || 'JavDB 暂停访问',
+        left_sec: Number(d?.data?.left_sec) || 0 })
+    }
+    if (d?.data?.javdb?.budget) updateRisk(d.data.javdb.budget)
+    if (path === '/javdb/settings' && d?.data?.risk_mode) riskState.mode = d.data.risk_mode
     if (!d) throw new ApiError('空响应', r.status)
-    if (d.success === false) throw new ApiError(d.message || '请求失败', r.status)
+    if (d.success === false) {
+      const error = new ApiError(d.message || '请求失败', r.status, d.data?.reason || '')
+      error.data = d.data
+      throw error
+    }
+    if (riskState.scope !== 'site' && riskState.reason)
+      updateRisk({ blocked: false, reason: '', reason_text: '', left_sec: 0, scope: 'site' })
 
     // 原生网关/auth 中间件用 {ok:false,error:{code,message}} 报错，
     // 例如未登录时吞掉 UI 头会返回「未登录：请从 fnOS 桌面打开应用」。
@@ -212,11 +304,80 @@ async function req(path, { method = 'GET', body, params, timeout = 90000 } = {})
     }
     return d.data
   } catch (e) {
-    if (e.name === 'AbortError') throw new ApiError('请求超时', 0)
+    if (e.name === 'AbortError') {
+      if (signal?.aborted) throw new ApiError('请求已取消', 0, 'aborted')
+      throw new ApiError('请求超时', 0)
+    }
     throw e
   } finally {
     clearTimeout(timer)
+    if (signal && onExternalAbort) signal.removeEventListener('abort', onExternalAbort)
   }
+}
+
+// 所有 GET 按路径/参数合并在途请求；写操作不合并。
+const flights = new Map()
+const pages = new Map()
+try {
+  for (const [key, row] of JSON.parse(safeStorageGet(PAGE_KEY) || '[]').slice(-20)) {
+    if (Date.now() - row.at < 7 * 86400000) pages.set(key, row)
+  }
+} catch { /* 无痕模式只使用内存 */ }
+
+/** FE-05：GET 遇到 5xx/网络抖动时的有限退避重试（429 已在响应处理里写入 riskState，不在这里空转）。 */
+const GET_RETRY_MAX = 2
+const GET_RETRY_BASE_MS = 150
+function getRetryable(error) {
+  if (!error || error.status === 401 || error.status === 403) return false
+  if (error.code === 'aborted') return false
+  const s = Number(error.status || 0)
+  if (s === 0 || s >= 500) return true
+  return false
+}
+async function reqGetWithRetry(path, options) {
+  let attempt = 0
+  for (;;) {
+    try {
+      return await reqOnce(path, options)
+    } catch (error) {
+      if (attempt >= GET_RETRY_MAX || !getRetryable(error)) throw error
+      if (options.signal?.aborted) throw error
+      await new Promise((resolve) => setTimeout(resolve, GET_RETRY_BASE_MS * (attempt + 1)))
+      attempt += 1
+    }
+  }
+}
+
+function req(path, options = {}) {
+  if (options.method && options.method !== 'GET') return reqOnce(path, options)
+  // 带外部 signal 的 GET（搜索页切词取消）：不合并到共享在途/页面缓存，避免取消影响其他调用方
+  if (options.signal) return reqOnce(path, options)
+  const key = path + JSON.stringify(options.params || {})
+  if (flights.has(key)) return flights.get(key)
+  const cachedRoute = ['/discover', '/discover-cli', '/discover-anon', '/rankings', '/search', '/tag-search'].includes(path)
+  const row = cachedRoute ? pages.get(key) : null
+  // 页面缓存仅作普通错误/暂停时的兜底，不能跳过后端鉴权。
+  if (cachedRoute && (riskState.blocked || !pageVisible())) {
+    if (row) return Promise.resolve({ ...row.data, stale: true, refresh_deferred: true })
+    return Promise.reject(new Error(riskState.reason_text || '页面已暂停，请手动操作'))
+  }
+  // 有旧页面可兜底时才重试（无缓存的新请求保持单次，错误直接反馈更快）
+  const request = () => (row ? reqGetWithRetry(path, options) : reqOnce(path, options))
+  const task = request().then(data => {
+    if (cachedRoute && data) {
+      pages.delete(key)
+      pages.set(key, { at: Date.now(), data })
+      if (pages.size > 20) pages.delete(pages.keys().next().value)
+      try { safeStorageSet(PAGE_KEY, JSON.stringify([...pages])) } catch { /* 序列化失败时只使用内存 */ }
+    }
+    return data
+  }).catch(error => {
+    if (error.status === 401 || error.status === 403) throw error
+    if (row) return { ...row.data, stale: true, refresh_deferred: true, refresh_failed: true }
+    throw error
+  }).finally(() => flights.delete(key))
+  flights.set(key, task)
+  return task
 }
 
 export const api = {
@@ -249,15 +410,14 @@ export const api = {
   rankings: (period = 'week', kind = 'censored') =>
     req('/rankings', { params: { period, kind } }),
   /**
-   * 发现页分类最新（可分页）：kind=censored/uncensored/western/fc2，page 从 1 起。
-   * filters 全部可选（year/month/has_magnets/sort/main/order/tag）；
+   * 发现页分类最新（分页）：kind=censored/uncensored/western/fc2/anime，page 从 1 起。
+   * filters 全部可选（year/has_magnets/sort/main/order/tag）；
    * main/tag 为数组可重复传参；不传筛选时请求与旧版一致。
    */
   discover: (kind = 'censored', page = 1, filters = {}) => {
     const f = filters || {}
-    const params = { kind, page }
+    const params = { kind, page, priority: 'discover' }
     if (f.year) params.year = String(f.year)
-    if (Number(f.month) > 0) params.month = Number(f.month)
     if (f.has_magnets) params.has_magnets = 'true'
     if (f.sort) params.sort = f.sort
     if (Array.isArray(f.main) && f.main.length) params.main = f.main
@@ -278,7 +438,7 @@ export const api = {
    * 搜索番号。filters 全部可选（type/zone/cnsub/hd/min_size/sort/page）；
    * 不传筛选时请求与旧版一致。
    */
-  search: (keyword, filters = {}) => {
+  search: (keyword, filters = {}, opts = {}) => {
     const f = filters || {}
     const params = { keyword }
     if (f.type) params.type = f.type
@@ -288,7 +448,8 @@ export const api = {
     if (f.min_size) params.min_size = f.min_size
     if (f.sort) params.sort = f.sort
     if (Number(f.page) > 1) params.page = Number(f.page)
-    return req('/search', { params })
+    // FE-02：支持外部 signal，切词/离开页面时可取消在途搜索
+    return req('/search', { params, ...(opts.signal ? { signal: opts.signal } : {}) })
   },
   /** 影片评论（命令行通道，按需分页）。 */
   comments: (number, page = 1, limit = 20, id = '') =>
@@ -350,20 +511,27 @@ export const api = {
   javdbCliUpdate: () => req('/javdb/cli-update', { timeout: 60000 }),
   javdbAccounts: () => req('/javdb/accounts'),
   /** 类别标签清单（搜索页热门标签入口）。 */
-  tags: () => req('/tags'),
+  tags: (refresh = false) => req('/tags', { params: { refresh: refresh ? 1 : 0 } }),
+  catalogCli: () => req('/tags-cli'),
+  tagsAnon: () => req('/tags-anon'),
+  discoverCli: (kind = 'censored', page = 1, filters = {}) =>
+    req('/discover-cli', { params: { ...filters, month: undefined, kind, page } }),
+  discoverAnon: (kind = 'censored', page = 1, filter = '') =>
+    req('/discover-anon', { params: { kind, page, filter } }),
   /** 按类别标签搜影片（叠加 kind 分类）。tag 形如「c2:158」。 */
   tagSearch: (tag, page = 1, kind = 'censored') =>
     req('/tag-search', { params: { tag, page, kind } }),
-  detail: (number, mid = '', withMagnets = false) =>
+  detail: (number, mid = '', withMagnets = false, priority = 'user') =>
     req('/detail', {
-      params: { number, mid, with_magnets: withMagnets ? 'true' : '' },
+      params: { number, mid, priority, with_magnets: withMagnets ? 'true' : '' },
+      timeout: 45000,
     }),
   /** 分段读取第一段：只读后端内存缓存（已加工成前端契约字段），不触发 javdb 网络请求。 */
   detailQuick: (number, mid = '', withMagnets = false) =>
     req('/detail/quick', {
       params: { number, mid, with_magnets: withMagnets ? 'true' : '' },
       // 纯内存命中应毫秒级返回；超时快速放弃，完整详情请求仍在进行
-      timeout: 8000,
+      timeout: 20000,
     }),
 
   /**
@@ -403,6 +571,9 @@ export const api = {
   downloadsClearDeleted: () => req('/downloads/clear-deleted', { method: 'POST', body: {} }),
 
   // PT 广场：跨站浏览最新发布（按番号聚合）
+  // 返回字段：items / sites / total / shown / page / has_more / messages / keyword；
+  // 传 tag 时追加 tag（规范键，如 role:158）/ tag_name / tag_group（中文组名）/
+  // tag_mode（固定 'title_keyword'，题材按标题关键词查找）。
   // 单番号补封面（前端串行队列用，见 composables/coverQueue.js）
   ptSquareCover: (number) =>
     req('/pt-square/cover', { params: { number }, timeout: 30000 }),
@@ -438,7 +609,7 @@ export const api = {
   // 只是前端不再暴露入口。
 
   // 系统
-  check: () => req('/check'),
+  check: (refresh = false) => req('/check', { params: { refresh: refresh ? 1 : 0 } }),
 
   // 任务 / 下载
   tasks: () => req('/tasks'),
@@ -536,11 +707,45 @@ export const api = {
     return d
   },
   testTranslate: (cfg) => req('/translate/test', { method: 'POST', body: cfg, timeout: 60000 }),
-  /** 翻译单个片名（详情页「译」按钮）。命中缓存时秒回。 */
-  translateTitle: (text, noCache = false, force = false) =>
-    req('/translate/title', {
+  /** 翻译单个片名（详情页「译」按钮）。按番号+字段缓存，命中时秒回。
+   *  FE-22：参数改 options 对象（{ noCache, force, number, field, cacheOnly }），
+   *  同时兼容旧的位置布尔调用（text, noCache, force, number, field, cacheOnly）。 */
+  translateTitle: (text, options = {}, forceLegacy, numberLegacy, fieldLegacy, cacheOnlyLegacy) => {
+    const opts =
+      options && typeof options === 'object'
+        ? options
+        : {
+            noCache: !!options,
+            force: !!forceLegacy,
+            number: numberLegacy || '',
+            field: fieldLegacy || 'title',
+            cacheOnly: !!cacheOnlyLegacy,
+          }
+    const {
+      noCache = false,
+      force = false,
+      number = '',
+      field = 'title',
+      cacheOnly = false,
+    } = opts
+    return req('/translate/title', {
       method: 'POST',
-      body: { text, no_cache: noCache, force },
+      body: {
+        text,
+        no_cache: !!noCache,
+        force: !!force,
+        ...(number ? { number } : {}),
+        field: field || 'title',
+        ...(cacheOnly ? { cache_only: true } : {}),
+      },
+      timeout: 60000,
+    })
+  },
+  /** 批量翻译（海报标题队列）。按番号+字段去重，同一番号只翻译一次。 */
+  translateBatch: (items) =>
+    req('/translate/batch', {
+      method: 'POST',
+      body: { items },
       timeout: 60000,
     }),
   siteCreate: (body) => req('/sites', { method: 'POST', body }),

@@ -528,6 +528,7 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 .un-close {
+  position: relative;
   flex: none;
   min-height: 36px;
   padding: 0 8px;
@@ -555,6 +556,20 @@ onUnmounted(() => {
   padding: 12px 16px 14px;
 }
 
+/* 触屏下保持 36/32px 视觉，命中区用 ::after 扩到 44px */
+@media (pointer: coarse) {
+  .un-close::after,
+  .un-tool-btn::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 100%;
+    min-width: var(--touch-min);
+    height: var(--touch-min);
+    transform: translate(-50%, -50%);
+  }
+}
 .un-cross {
   margin: 0 0 10px;
   font-size: var(--fs-caption1);
@@ -566,6 +581,7 @@ onUnmounted(() => {
   margin-bottom: 8px;
 }
 .un-tool-btn {
+  position: relative;
   min-height: 32px;
   padding: 0 10px;
   border: 1px solid var(--bd);

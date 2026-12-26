@@ -120,6 +120,19 @@ const props = defineProps({
     <path d="M6.2 3.5h11.6a1.3 1.3 0 0 1 1.3 1.3v15.4a.6.6 0 0 1-.94.5L12 16.4l-6.16 4.3a.6.6 0 0 1-.94-.5V4.8a1.3 1.3 0 0 1 1.3-1.3z" />
   </svg>
 
+  <!-- 片单：集合列表 -->
+  <svg
+    v-else-if="name === 'lists'"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
+    <path d="M4 6h16M4 12h16M4 18h10" />
+  </svg>
+
   <!-- 设置：gearshape（页签统一叫「设置」，齿轮图标，iOS 惯例） -->
   <svg
     v-else-if="name === 'settings'"

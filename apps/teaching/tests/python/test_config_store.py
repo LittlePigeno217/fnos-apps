@@ -58,7 +58,8 @@ class ConfigStoreTests(TempDirMixin):
         )
         self.assertNotIn("unknownTopLevel", saved)
         self.assertNotIn("evilField", saved["sites"][0])
-        raw_text = open(os.path.join(self.tmp, "config.json"), encoding="utf-8").read()
+        with open(os.path.join(self.tmp, "config.json"), encoding="utf-8") as fh:
+            raw_text = fh.read()
         self.assertNotIn("api-key-plain", raw_text)
         self.assertNotIn("qb-pass", raw_text)
         self.assertIn("enc:v1:", raw_text)
