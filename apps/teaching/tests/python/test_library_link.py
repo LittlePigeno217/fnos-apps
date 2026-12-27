@@ -557,6 +557,52 @@ class LibraryLinkTests(TempDirMixin):
         cached = library_link.get_cached_status(["MIDV-003"], db=runtime.db)
         self.assertFalse(cached["MIDV003"]["in_library"])
 
+
+    def test_media_roots_narrows_in_library_scope(self):
+        """入库口径收窄：media_roots 非空时只有网盘媒体库根下的命中算入库。
+
+        用户报障：本地盘残留（顶层散落 mp4）被 folder 扫描判「已入库」，
+        但网盘媒体库（Strm 根）里根本没有这部。
+        """
+        import backend.runtime as runtime
+
+        base = self._start_emby()
+        # 网盘媒体库根：真片在这里
+        strm_root = os.path.join(self.tmp, "strm_media")
+        _write(os.path.join(strm_root, "STRM-001", "STRM-001.strm"))
+        # 本地残留目录（不在 media_roots）
+        local_root = os.path.join(self.tmp, "local_media")
+        _write(os.path.join(local_root, "LOCAL-001", "LOCAL-001.mp4"))
+        self._save_conf(
+            {
+                "enabled": True,
+                "providers": ["folder", "emby"],
+                "folders": [strm_root, local_root],
+                "media_roots": [strm_root],
+                "emby_url": base,
+                "emby_api_key": _EmbyHandler.secret,
+            }
+        )
+        statuses = library_link.get_status(["STRM-001", "LOCAL-001"])
+        self.assertTrue(statuses["STRM001"]["in_library"], "网盘媒体库内的算入库")
+        self.assertFalse(statuses["LOCAL001"]["in_library"], "本地残留不算入库")
+
+        # 历史误报行（path 在本地残留目录）立即失效
+        now = library_link.now_iso()
+        runtime.db.execute(
+            "INSERT INTO media_item (item_key, key, display_number, emby_id, "
+            "file_path, library_state, last_synced_at, normalized_number, "
+            "provider, external_id, poster_tag, matched_by, updated_at, "
+            "title, path, in_library, manual) "
+            "VALUES ('LOCAL002','LOCAL002','LOCAL-002','','','in_library',?,"
+            "'LOCAL002','folder','','','folder:folder',?,'LOCAL-002',?,1,0)",
+            (now, now, os.path.join(local_root, "LOCAL-002")),
+        )
+        cached = library_link.get_cached_status(["LOCAL-002"], db=runtime.db)
+        self.assertFalse(cached["LOCAL002"]["in_library"])
+
+        # 已转存网盘的（本地路径缺失但 Strm 根有对应）仍算入库
+
     def test_library_link_error_envelope(self):
         resp = self.client.post(
             f"{PREFIX}/api/library/link", headers=AUTH, json={"number": ""}

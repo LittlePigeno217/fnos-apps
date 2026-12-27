@@ -1094,6 +1094,34 @@ class Scraper:
                     if detail and detail[0]:
                         target = detail[0]
 
+                # 简介兜底：命中源没有简介（JavBus 详情页长期无简介栏）时，
+                # 从 javdb 补一次详情拿 description/summary——简介是 nfo plot
+                # 的唯一源头，JavDB 上多数片子有中文简介。失败静默不影响主链路。
+                if not str(target.get("description") or "").strip():
+                    try:
+                        from .. import scrapers as _sc
+                        rows_j, _st = await _sc.javdb.search_list_status(
+                            code, "code", proxy, max_results=5
+                        )
+                        jurl = ""
+                        for rj in rows_j or []:
+                            if re.sub(r"[^A-Z0-9]", "", str(rj.get("code") or "").upper()) == re.sub(r"[^A-Z0-9]", "", want):
+                                jurl = str(rj.get("url") or "")
+                                break
+                        if jurl:
+                            jd = await _sc.javdb.fetch_detail(jurl, proxy=proxy)
+                            if jd:
+                                jd_desc = str(jd.get("description") or "").strip()
+                                if jd_desc and not str(target.get("description") or "").strip():
+                                    target["description"] = jd_desc
+                                # javdb 的演员/标签/导演等更全时补齐空字段
+                                for k in ("actors", "tags", "director", "studio", "series", "label"):
+                                    if not target.get(k) and jd.get(k):
+                                        target[k] = jd.get(k)
+                                logger.info(f"[刮削] {code} 简介从 javdb 兜底（{len(jd_desc)} 字）" if jd_desc else f"[刮削] {code} javdb 也无简介")
+                    except Exception as e:
+                        logger.warning(f"[刮削] {code} javdb 简介兜底失败（忽略）：{type(e).__name__}: {e}")
+
                 target.setdefault("code", code)
                 target["_source_used"] = src
                 logger.info(f"[刮削] {code} 命中 {src}")

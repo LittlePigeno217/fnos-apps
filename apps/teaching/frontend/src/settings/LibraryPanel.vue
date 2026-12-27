@@ -30,6 +30,7 @@ const form = ref({
   emby_api_key: '',
   emby_user_id: '',
   folders: [],
+  media_roots: [],
   refresh_minutes: 30,
   use_emby_poster: true,
 })
@@ -55,6 +56,7 @@ function applyConf(c) {
     emby_api_key: '',
     emby_user_id: c.emby_user_id || '',
     folders: Array.isArray(c.folders) ? [...c.folders] : [],
+    media_roots: Array.isArray(c.media_roots) ? [...c.media_roots] : [],
     refresh_minutes: Number(c.refresh_minutes || 30),
     use_emby_poster: c.use_emby_poster !== false,
   }
@@ -95,6 +97,19 @@ function addFolder() {
 
 function removeFolder(path) {
   form.value.folders = form.value.folders.filter((x) => x !== path)
+}
+
+const mediaRootInput = ref('')
+
+function addMediaRoot() {
+  const p = mediaRootInput.value.trim()
+  if (!p) return
+  if (!form.value.media_roots.includes(p)) form.value.media_roots = [...form.value.media_roots, p]
+  mediaRootInput.value = ''
+}
+
+function removeMediaRoot(path) {
+  form.value.media_roots = form.value.media_roots.filter((x) => x !== path)
 }
 
 async function browseFolder() {
@@ -332,6 +347,45 @@ async function save() {
                 class="dir-del"
                 :aria-label="`移除目录 ${f}`"
                 @click="removeFolder(f)"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M6 6l12 12M18 6L6 18" stroke-linecap="round" />
+                </svg>
+              </button>
+            </li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <div class="field">
+            <label class="field-label">网盘媒体库根（入库口径）</label>
+            <div class="dir-add">
+              <input
+                v-model="mediaRootInput"
+                class="inp"
+                style="flex: 1 1 auto; min-width: 0"
+                type="text"
+                placeholder="/vol1/1000/媒体库/Strm"
+                autocapitalize="off"
+                autocorrect="off"
+                spellcheck="false"
+                @keydown.enter.prevent="addMediaRoot"
+              />
+              <button type="button" class="dir-browse" @click="addMediaRoot">添加</button>
+            </div>
+            <span class="field-hint">
+              填了它，海报的「已入库」只认这些目录下的媒体（网盘 Strm 根）；本地盘残留不再算入库。留空保持旧口径。
+            </span>
+          </div>
+
+          <ul v-if="form.media_roots.length" class="dir-list">
+            <li v-for="mr in form.media_roots" :key="mr" class="dir-item">
+              <span class="dir-path" :title="mr">{{ mr }}</span>
+              <button
+                type="button"
+                class="dir-del"
+                :aria-label="`移除网盘媒体库根 ${mr}`"
+                @click="removeMediaRoot(mr)"
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                   <path d="M6 6l12 12M18 6L6 18" stroke-linecap="round" />

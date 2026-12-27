@@ -18,6 +18,7 @@ if "bs4" not in sys.modules:
     sys.modules["bs4"] = _bs4
 
 from backend.services import scrape, title_translate
+from backend import scrapers as scrapers_pkg
 
 
 class NamingTemplateTests(unittest.TestCase):
@@ -794,6 +795,112 @@ class ScrapeConfigAdapterTests(unittest.TestCase):
         with mock.patch.object(_avh_config, "_db", return_value=fake_db):
             cfg = _avh_config.load()
         self.assertEqual(cfg["proxy"], "http://global:7890")
+
+
+
+class JavbusDescriptionFallbackTests(unittest.TestCase):
+    """javbus 命中但无简介时，从 javdb 兜底补 description（BUGS 2026-12-27）。"""
+
+    def setUp(self):
+        self.scraper = scrape.Scraper()
+        self.conf = scrape.default_conf()
+
+    def _run(self, javbus_row, javdb_detail):
+        """mock：javbus 搜索+enrich 命中（无简介），javdb 列表/详情返回 javdb_detail。"""
+        async def fake_search_source_status(code, mode, src, proxy, max_results=5):
+            return ([javbus_row], "ok") if src == "javbus" else ([], "skip")
+
+        async def fake_enrich(items, proxy=None, **kw):
+            return [dict(items[0])] if items else [None]
+
+        async def fake_javdb_search(query, mode, proxy=None, max_results=300):
+            return ([{"code": javbus_row.get("code", "TEST-001"),
+                      "url": "https://javdb.test/v/abc"}], "ok")
+
+        async def fake_javdb_detail(url, proxy=None):
+            return javdb_detail
+
+        with mock.patch.object(scrapers_pkg, "search_source_status",
+                               side_effect=fake_search_source_status), \
+                mock.patch.object(scrapers_pkg, "enrich",
+                                  side_effect=fake_enrich), \
+                mock.patch.object(scrapers_pkg.javdb, "search_list_status",
+                                  side_effect=fake_javdb_search), \
+                mock.patch.object(scrapers_pkg.javdb, "fetch_detail",
+                                  side_effect=fake_javdb_detail):
+            # 直接驱动 asyncio
+            import asyncio
+            return asyncio.run(self.scraper._search("TEST-001", self.conf))
+
+    def test_javbus_hit_falls_back_to_javdb_description(self):
+        movie = self._run(
+            {"code": "TEST-001", "title": "TEST-001 テスト題名",
+             "url": "https://javbus.test/TEST-001", "cover": "c",
+             "actors": [], "tags": [], "description": ""},
+            {"code": "TEST-001", "title": "TEST-001 テスト題名",
+             "description": "これはテスト用のあらすじです", "actors": ["演者"],
+             "tags": ["タグ"], "director": "監督", "studio": "制作"},
+        )
+        self.assertIsNotNone(movie)
+        self.assertEqual(movie.get("_source_used"), "javbus")
+        self.assertEqual(movie.get("description"), "これはテスト用のあらすじです")
+        # 空字段从 javdb 补齐
+        self.assertEqual(movie.get("director"), "監督")
+        self.assertEqual(movie.get("studio"), "制作")
+        self.assertEqual(movie.get("actors"), ["演者"])
+
+    def test_javbus_with_description_skips_fallback(self):
+        # javbus 自带简介时不触发 javdb 兜底
+        called = []
+
+        async def fake_javdb_search(*a, **kw):
+            called.append("search")
+            return ([], "ok")
+
+        async def fake_search_source_status(code, mode, src, proxy, max_results=5):
+            return ([{"code": "TEST-001", "title": "TEST-001 題名",
+                      "url": "https://javbus.test/TEST-001", "cover": "c",
+                      "actors": [], "tags": [],
+                      "description": "既にある简介文本说明"}], "ok")
+
+        async def fake_enrich(items, proxy=None, **kw):
+            return [dict(items[0])] if items else [None]
+
+        with mock.patch.object(scrapers_pkg, "search_source_status",
+                               side_effect=fake_search_source_status), \
+                mock.patch.object(scrapers_pkg, "enrich",
+                                  side_effect=fake_enrich), \
+                mock.patch.object(scrapers_pkg.javdb, "search_list_status",
+                                  side_effect=fake_javdb_search):
+            import asyncio
+            movie = asyncio.run(self.scraper._search("TEST-001", self.conf))
+        self.assertEqual(movie.get("description"), "既にある简介文本说明")
+        self.assertEqual(called, [], "已有简介不应触发 javdb 兜底")
+
+    def test_javdb_failure_is_silent(self):
+        # javdb 兜底失败静默，主链路照常返回 javbus 结果
+        async def fake_search_source_status(code, mode, src, proxy, max_results=5):
+            return ([{"code": "TEST-001", "title": "TEST-001 題名",
+                      "url": "https://javbus.test/TEST-001", "cover": "c",
+                      "actors": [], "tags": [], "description": ""}], "ok")
+
+        async def fake_enrich(items, proxy=None, **kw):
+            return [dict(items[0])] if items else [None]
+
+        async def boom(*a, **kw):
+            raise RuntimeError("javdb 挂了")
+
+        with mock.patch.object(scrapers_pkg, "search_source_status",
+                               side_effect=fake_search_source_status), \
+                mock.patch.object(scrapers_pkg, "enrich",
+                                  side_effect=fake_enrich), \
+                mock.patch.object(scrapers_pkg.javdb, "search_list_status",
+                                  side_effect=boom):
+            import asyncio
+            movie = asyncio.run(self.scraper._search("TEST-001", self.conf))
+        self.assertIsNotNone(movie)
+        self.assertEqual(movie.get("_source_used"), "javbus")
+        self.assertEqual(movie.get("description"), "")
 
 
 if __name__ == "__main__":

@@ -364,6 +364,27 @@ def parse_detail(html: str, url: str, base_url: str, source: str) -> Optional[di
         if m:
             info["code"] = m.group(1)
 
+    # 简介。JavBus 主站详情页长期没有简介栏，但部分镜像/改版会在标题下方
+    # 放一段说明文字；多个常见选择器逐一尝试，命中才填，抓不到保持空串
+    # （刮削简介真正的兜底是 javdb/dmm 源的 description）。
+    if not info.get("description"):
+        for sel in (
+            "div.movie-description",
+            "div.panel-body p",
+            "div.card-body p",
+            "h3.title + p",
+            "div.outline",
+        ):
+            try:
+                node = soup.select_one(sel)
+            except Exception:
+                continue
+            if node:
+                text = node.get_text(" ", strip=True)
+                if text and len(text) > 10:
+                    info["description"] = text
+                    break
+
     # 演员 + 头像。JavBus 当前详情页把头像链接和 star-name 拆成兄弟节点：
     #   <a href=".../star/s0i"><img src="/pics/actress/s0i_a.jpg"></a>
     #   <div class="star-name"><a href=".../star/s0i">演员名</a></div>

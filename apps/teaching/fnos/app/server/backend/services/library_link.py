@@ -127,6 +127,9 @@ def default_conf() -> Dict[str, Any]:
         "emby_api_key": "",
         "emby_user_id": "",
         "folders": [],
+        # 网盘媒体库根（列表）：入库口径只认这些目录下的媒体；
+        # 空 = 兼容旧口径（本地扫到的都算入库）
+        "media_roots": [],
         "refresh_minutes": 30,
         "use_emby_poster": True,
     }
@@ -224,6 +227,7 @@ def get_conf() -> Dict[str, Any]:
     out["emby_url"] = str(saved.get("emby_url") or "").strip().rstrip("/")
     out["emby_user_id"] = str(saved.get("emby_user_id") or "").strip()
     out["folders"] = _clean_folders(saved.get("folders"))
+    out["media_roots"] = _clean_folders(saved.get("media_roots"))
     out["refresh_minutes"] = _to_int(
         saved.get("refresh_minutes"), base["refresh_minutes"], 1, 1440
     )
@@ -255,6 +259,7 @@ def save_conf(conf: Dict[str, Any]) -> Dict[str, Any]:
         "emby_url": str(raw.get("emby_url", old.get("emby_url")) or "").strip().rstrip("/"),
         "emby_user_id": str(raw.get("emby_user_id", old.get("emby_user_id")) or "").strip(),
         "folders": _clean_folders(raw.get("folders", old.get("folders"))),
+        "media_roots": _clean_folders(raw.get("media_roots", old.get("media_roots"))),
         "refresh_minutes": _to_int(
             raw.get("refresh_minutes", old.get("refresh_minutes")),
             base["refresh_minutes"], 1, 1440,
@@ -302,6 +307,7 @@ def get_public_config(conf: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         "emby_url": str(c.get("emby_url") or ""),
         "emby_user_id": str(c.get("emby_user_id") or ""),
         "folders": list(c.get("folders") or []),
+        "media_roots": list(c.get("media_roots") or []),
         "refresh_minutes": int(c.get("refresh_minutes") or 30),
         "use_emby_poster": bool(c.get("use_emby_poster", True)),
         "emby_api_key": "",
@@ -749,6 +755,24 @@ def _cache_roots() -> List[str]:
     return [p for p in out if p and p != "/app/data"]
 
 
+def _is_under_roots(path: str, roots: List[str]) -> bool:
+    """路径是否落在任一根目录下（入库口径收窄用）。"""
+    if not path:
+        return False
+    try:
+        real = os.path.realpath(path)
+    except Exception:
+        return False
+    for root in roots:
+        try:
+            root_real = os.path.realpath(root)
+        except Exception:
+            continue
+        if real == root_real or real.startswith(root_real.rstrip(os.sep) + os.sep):
+            return True
+    return False
+
+
 def _is_under_cache(path: str) -> bool:
     """路径是否落在应用缓存目录下（缓存行存在性校验用）。"""
     if not path:
@@ -818,16 +842,44 @@ def _folder_roots(conf: Dict[str, Any]) -> List[str]:
             roots.append(archive)
     except Exception:
         pass
+    media_roots_cfg = [str(x).strip() for x in (conf.get("media_roots") or []) if str(x).strip()]
     for p in conf.get("folders") or []:
         s = str(p or "").strip()
-        if s:
-            roots.append(s)
+        if not s:
+            continue
+        # 入库口径收窄（media_roots 非空）：显式 folders 只保留网盘媒体库根下的
+        if media_roots_cfg and not _is_under_roots(s, media_roots_cfg):
+            continue
+        roots.append(s)
     # 网盘媒体库（STRM）根：归档目录被其他应用清空后，影片以 .strm 存在这里
     roots.extend(_strm_roots(conf))
     # 用户授权给本应用的目录：用户常把影片放在已授权的网盘媒体库目录
     # （如 <媒体库>/data - other/成人库/番号），这些路径不在归档目录/
     # 媒体目录配置里，不并入扫描根会永远查不到入库状态。
-    roots.extend(_accessible_roots())
+    # 入库口径收窄（media_roots 非空）时：授权目录与显式 folders 只保留
+    # 落在网盘媒体库根下的部分——本地盘残留（如顶层散落的 mp4）不再算入库。
+    accessible = _accessible_roots()
+    media_roots = [str(x).strip() for x in (conf.get("media_roots") or []) if str(x).strip()]
+    if media_roots:
+        mr_reals = []
+        for mr in media_roots:
+            try:
+                mr_reals.append(os.path.realpath(mr))
+            except Exception:
+                continue
+
+        def _under_media_root(path: str) -> bool:
+            try:
+                rp = os.path.realpath(path)
+            except Exception:
+                return False
+            return any(
+                rp == mr or rp.startswith(mr.rstrip(os.sep) + os.sep)
+                for mr in mr_reals
+            )
+
+        accessible = [a for a in accessible if _under_media_root(a)]
+    roots.extend(accessible)
 
     out: List[str] = []
     seen: set[str] = set()
@@ -1662,6 +1714,14 @@ def _cached_row_alive(row: Dict[str, Any], conf: Optional[Dict[str, Any]] = None
         path = str(row.get("path") or row.get("file_path") or "").strip()
         if _is_under_cache(path):
             return False
+        # 入库口径收窄（media_roots 非空）：命中必须落在网盘媒体库根下，
+        # 本地盘残留（下载目录顶层散落的旧文件）不算入库。
+        conf_eff = conf or {}
+        media_roots = [str(x).strip() for x in ((conf_eff.get("media_roots") if isinstance(conf_eff, dict) else None) or []) if str(x).strip()]
+        if media_roots and not _is_under_roots(path, media_roots):
+            # 已转存网盘的（Strm 根有对应 .strm）仍算入库
+            if not _relocated_to_strm(path, conf):
+                return False
         if str(row.get("matched_by") or "") == "archive":
             if not path or not os.path.exists(path):
                 if not _relocated_to_strm(path, conf):
