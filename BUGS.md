@@ -95,3 +95,9 @@
 - [x] 根因：「免费优先」预设带 ANY 兜底行，FREE token 只认 0% 完全免费（scoring.is_free：download_factor==0），促销 50%（dvf=0.5）非 FREE 落 ANY 兜底档照样自动入队。rule_schema=2 下 onlyFree 硬门禁关闭，全靠规则行表达。
 - [x] 修复（用户拍板方案 B）：「免费优先」预设去掉 ANY 兜底行（前后端 rule_defaults/meta.js 同步）→ 没有免费种就不自动下载，等下个检查周期；手动点资源推送不走规则门禁，不受影响。RulePanel 兜底卡改为可选（不再强制追加），加删除按钮，文案说明删兜底的后果。新增回归测试 test_free_preset_no_any_promo_falls_through（促销 50% 不命中任何档位）。
 - [ ] 用户存量规则（db kv rule 仍是带 ANY 的旧预设展开）需在设置页重新点一次「免费优先」预设并保存，或下次热更后手动编辑规则行删掉「其余都保留」兜底卡。
+
+## 2026-12-27 四次盘点：海报「已入库」口径与网盘媒体库错位
+
+- [x] 根因：媒体库关联的 folder provider 扫描授权目录（/vol1/1000 整树），本地盘残留（data - other 顶层散落的 mp4）文件真实存在就被判「已入库」；但用户的网盘媒体库（p115assistant STRM 映射 → /vol1/1000/媒体库/Strm，飞牛影视扫此根）只有其中 5 部，34 部仅存在于本地盘。消费端（飞牛影视/网盘）看不到却标已入库。
+- [x] 修复（用户拍板「以网盘媒体库为准」）：library_link 新增 media_roots 配置（网盘媒体库根）；media_roots 非空时扫描根与入库判定收窄——授权目录/显式媒体目录只保留落在根下的部分，folder 缓存行 path 不在根下判未入库（已转存网盘 Strm 根有对应的仍算）。设置页媒体库面板新增「网盘媒体库根」编辑 UI。新增回归 test_media_roots_narrows_in_library_scope。
+- [x] 真机：media_roots=/vol1/1000/媒体库/Strm 配置后刷新，39 部中 6 部（Strm 根确有）保持已入库，33 部改未入库，与磁盘/Strm 实况完全一致。发布 1.3.7。
