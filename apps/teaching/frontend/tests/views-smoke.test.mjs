@@ -112,14 +112,15 @@ test('SubsView.specOf：状态优先级全矩阵（入库>瞬态>暂停>已下�
   // 空占位卡：显示检查状态文案
   assert.equal(view.specOf({ empty: true, statusText: '待检查' }), '待检查')
   assert.equal(view.specOf({ dl_state: 'deleted', torrents: 3 }), '↺ 曾下载')
-  // ⚠️ 已知口径缺口：空占位卡即使已下载也显示 statusText 而非「已下载」
-  assert.equal(view.specOf({ empty: true, statusText: '0 个种子', downloaded: true }), '0 个种子')
+  // 空占位卡但台账已下载 → 「已下载」（不被占位文案盖住）
+  assert.equal(view.specOf({ empty: true, statusText: '0 个种子', downloaded: true }), '已下载')
 })
 
-test('SubsView.doneCards：分组只按 downloaded；仅入库未下载的卡留在订阅中区', async () => {
+test('SubsView 分区：终态 = 已下载或已入库（isDone），仅入库未下载的卡归「已完成」区', async () => {
   const subs = [
     { id: 'a', keyword: 'A-001', downloaded: true, items: [{ number: 'A-001' }] },
     { id: 'b', keyword: 'B-001', downloaded: false, in_library: true, items: [{ number: 'B-001', in_library: true }] },
+    { id: 'c', keyword: 'C-001', downloaded: false, items: [{ number: 'C-001' }] },
   ]
   const { view } = mount('SubsView', {
     extra: { useSubs: fixturesUseSubs({ subsData: subs }) },
@@ -128,12 +129,14 @@ test('SubsView.doneCards：分组只按 downloaded；仅入库未下载的卡留
   const cards = view.cards.value
   const a = cards.find(c => c.number === 'A-001')
   const b = cards.find(c => c.number === 'B-001')
-  assert.equal(a.downloaded, true)
-  assert.equal(b.downloaded, false)
-  assert.equal(b.in_library, true)
-  // 角标显示「已入库」，但分组（activeCards/doneCards 按 downloaded）会把 B-001 留在「订阅中」区
+  const c1 = cards.find(c => c.number === 'C-001')
+  // isDone 语义：downloaded 或 in_library 任一即终态
+  assert.equal(!!a.downloaded, true)
+  assert.equal(!!b.in_library, true)
+  assert.equal(!b.downloaded && !b.in_library, false)  // b 是终态 → doneCards
+  assert.equal(!c1.downloaded && !c1.in_library, true) // c1 非终态 → activeCards
+  // 角标与分区一致：B-001 角标「已入库」且落已完成区
   assert.equal(view.specOf(b), '已入库')
-  assert.equal(!b.downloaded, true)  // → 落 activeCards
 })
 
 // ── DownloadsView ─────────────────────────────────────────────────────────

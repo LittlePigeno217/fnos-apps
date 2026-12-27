@@ -86,6 +86,6 @@
 
 - [x] 真机数据核验：当前 5 个订阅全部「已下载+已入库」，卡片墙角标显示「已入库」正确；PosterStatus 渲染顺序（已入库 > 已订阅+未入库双签）与 specOf/statusLabel 优先级一致，无渲染顺序错误。
 - [x] 口径缺口 1（订阅墙 deleted 态）：specOf 已补 `deleted → 「↺ 曾下载」` 分支（与 dlState.js 口径对齐），views-smoke 全矩阵断言同步更新，前端 99/99 绿。
-- [ ] 口径缺口 2（空占位卡已下载不显示）：empty 占位卡即使 downloaded=true 也显示 statusText（「0 个种子」）而非「已下载」——占位卡没有番号快照，downloaded 标志被 statusText 短路。触发条件：订阅关键词查无种子但番号已在台账（少见）。
-- [ ] 口径缺口 3（仅入库未下载的分区归属）：in_library=true 但 downloaded=false 的卡留在「订阅中」区（doneCards 只按 downloaded 分组），角标却显示「已入库」——「已完成」区按下载语义命名，仅入库（手动放入）的片子是否应归入完成区属产品决策，未改。
+- [x] 口径缺口 2（空占位卡已下载不显示）：specOf 的 empty 分支改为 `empty && !downloaded` 才显示 statusText，downloaded=true 显式标「已下载」（占位卡无 dl_state，直接看 downloaded 标志）。
+- [x] 口径缺口 3（仅入库未下载的分区归属）：SubsView 分组抽为 `isDone = downloaded || in_library`（终态语义：已下载或已入库都算完成），仅入库未下载的卡归「已完成」区，角标与分区一致。views-smoke 分区断言同步更新。
 - [x] 回归锚点：views-smoke.test.mjs specOf 用例扩为全矩阵（11 断言），把三处缺口以 ⚠️ 注释钉住——修复后改断言即可。

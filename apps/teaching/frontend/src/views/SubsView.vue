@@ -150,8 +150,13 @@ const displayCards = computed(() => {
   return cards.value.filter((c) => Array.isArray(c.sources) && c.sources.includes(src))
 })
 
-const activeCards = computed(() => displayCards.value.filter((c) => !c.downloaded))
-const doneCards = computed(() => displayCards.value.filter((c) => c.downloaded))
+/** 终态 = 已下载完成或已入库（手动放入媒体库也算完成） */
+function isDone(c) {
+  return !!c.downloaded || !!c.in_library
+}
+
+const activeCards = computed(() => displayCards.value.filter((c) => !isDone(c)))
+const doneCards = computed(() => displayCards.value.filter(isDone))
 
 watch(displayCards, (list) => { syncPosterTitleScope(list || []) }, { immediate: true })
 
@@ -184,7 +189,8 @@ function openSubDetail(c) {
 /** 卡片底部状态文案：下载状态优先于「N 个种子」，手动下载后能立刻看出来。 */
 function specOf(c) {
   if (c?.in_library) return '已入库'
-  if (c?.empty) return c.statusText
+  // 空占位卡（订阅关键词无种子快照）：已下载照标「已下载」（占位卡没有 dl_state，直接看 downloaded 标志）
+  if (c?.empty) return c?.downloaded ? '已下载' : c.statusText
   const st = String(c?.dl_state || '')
   if (st === 'downloading' || st === 'queued' || st === 'pushing') return '下载中'
   if (st === 'paused') return '已暂停'
