@@ -101,3 +101,10 @@
 - [x] 根因：媒体库关联的 folder provider 扫描授权目录（/vol1/1000 整树），本地盘残留（data - other 顶层散落的 mp4）文件真实存在就被判「已入库」；但用户的网盘媒体库（p115assistant STRM 映射 → /vol1/1000/媒体库/Strm，飞牛影视扫此根）只有其中 5 部，34 部仅存在于本地盘。消费端（飞牛影视/网盘）看不到却标已入库。
 - [x] 修复（用户拍板「以网盘媒体库为准」）：library_link 新增 media_roots 配置（网盘媒体库根）；media_roots 非空时扫描根与入库判定收窄——授权目录/显式媒体目录只保留落在根下的部分，folder 缓存行 path 不在根下判未入库（已转存网盘 Strm 根有对应的仍算）。设置页媒体库面板新增「网盘媒体库根」编辑 UI。新增回归 test_media_roots_narrows_in_library_scope。
 - [x] 真机：media_roots=/vol1/1000/媒体库/Strm 配置后刷新，39 部中 6 部（Strm 根确有）保持已入库，33 部改未入库，与磁盘/Strm 实况完全一致。发布 1.3.7。
+
+## 2026-12-28 JUY-996 刮削翻译链路跟踪（nfo 拒答标题与归档链路断点）
+
+- [x] 根因 1（飞牛显示「抱歉，系统检测…敏感内容」）：Strm 目录 6+2 部 nfo 的 <title> 写入了旧版翻译的拒答文本——翻译缓存 v1/v2 修复前的坏行已被清理重译，但 p115 复制进 Strm 的 sidecar nfo 是坏版本定格副本，不会自愈。已用缓存里的正常译文重写 8 部 nfo（备份 Backups/20261228-0300/），全网盘媒体库拒答残留清零。另发现并修复 _lookup_cache 同版本主键命中不过 _refusal_reason 的防线缺口：scrape._translate 拿到译文后二次校验拒答，命中丢弃并告警（1.3.8 已热更）。
+- [x] 根因 2（链路断点）：scrape conf archive=False（归档开关关闭）→ monitor 只刮不归档，JUY-996 文件留在 data - other（qB 保存位置），而 p115 upload 只监听 link/link - other → 不上传不生成 Strm。已开启 archive=True + archive_dir=link - other/成人库 + naming_template={actor}/{code}（对齐网盘既有结构）。JUY-996 手动移入 link - other/成人库/神宮寺ナオ/JUY-996 后 p15 自动上传并生成 JUY-996.strm（nfo 标题正确中文、无拒答）+ 补 poster.jpg。
+- [x] 链路核查结论：下载→归档(hardlink)→p115 监听上传→115 网盘→Strm 生成→删除硬链接→飞牛影视扫 Strm 根，配置闭环无断点（archive 开关曾关闭是本次唯一断因）；海报缺失为 javbus 封面 URL 不在 imgproxy 白名单所致（单例，已手动补）。
+- [ ] 观察项：新归档命名 {actor}/{code} 与网盘已有条目结构一致；后续新下载完成自动归档→上传→Strm 全自动，无需手动干预。
