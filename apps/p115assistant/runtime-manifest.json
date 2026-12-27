@@ -1,7 +1,7 @@
 {
   "version": "2.1.0",
-  "commit": "b9eb978",
-  "generated_at": "2026-12-22T09:02:26Z",
+  "commit": "3329ebc",
+  "generated_at": "2026-12-22T19:51:18Z",
   "files": {
     "server/auto_delete_runs.py": {
       "sha256": "be602ea1fc703ad083cd79291b75bc02ba8fec98c22315e0a71d3f23cd007ccd",
@@ -84,11 +84,11 @@
       "size": 5065
     },
     "server/server_common.py": {
-      "sha256": "888786ac92c40facac799dd411300d3a9152128d4e690fac72ba36955b0804f3",
-      "size": 23523
+      "sha256": "5d7762ae3960d5f0310b3d8fa3590095b6270a2538b50dc1bdc1c5d5956b05b1",
+      "size": 23589
     },
     "server/server_core.py": {
-      "sha256": "e1133f9c8269d177d21381d7e87464f3eb64f074f9e286e0a2613711f26ebc44",
+      "sha256": "16116987fb14e8794a370288eb7464c46a7bbda149af2b8b3e2ebdafb965d44e",
       "size": 87298
     },
     "server/server_dup.py": {
@@ -100,8 +100,8 @@
       "size": 61105
     },
     "server/server_manage.py": {
-      "sha256": "123640290e1fb1fb537e1563912706e74034381f0ae1a204dbbbe487090a8619",
-      "size": 94888
+      "sha256": "7e8347069fb35c82f5c1534912960503e1b4aa0722f70ff27fb7846ea558a49f",
+      "size": 96159
     },
     "server/server_misc.py": {
       "sha256": "7c2bfca2328923851c2a489e8f5603b5fdec253114d0dc648b80e037bb89a298",
@@ -112,8 +112,8 @@
       "size": 139767
     },
     "server/server_strmdelete.py": {
-      "sha256": "e68e6ad8671dee16626e649f3611449a868401e69dbc758270fd44af276179ca",
-      "size": 110413
+      "sha256": "8c0593e3d52bb186556996d3a52c7f7633b5ac8a560e42f2dceebb8d5e631164",
+      "size": 114390
     },
     "server/server_watchers.py": {
       "sha256": "4d022c868ce16ddcdbc15521cc50389097bcc3cdefea3ce17f3058ab0106dfb4",
@@ -144,8 +144,8 @@
       "size": 18
     },
     "www/index.html": {
-      "sha256": "ad8c7b22087522a53adbbcd852c3c77bdfc783ed40b070ef43084c377759ee9e",
-      "size": 491693
+      "sha256": "578e9fc3bff6817d1a9fc7bfff9bab2b7f7ed6e88c46b8f1a5640ef072952e2f",
+      "size": 493684
     }
   },
   "notes_schema": 1,

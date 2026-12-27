@@ -329,6 +329,7 @@ function onStrmFlagChange(which, ev) {
 }
 function onBaseUrlInput(ev) {
   strmBaseUrl.value = ev.target.value
+  markDirty('strm')
 }
 
 async function onSaveStrm() {

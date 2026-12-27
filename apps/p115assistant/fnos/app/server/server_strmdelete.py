@@ -1902,6 +1902,92 @@ class StrmDeleteWatcher:
 
     # ── 轮询（事件失败/停机兜底）──
 
+    async def _pruneStalePendingConfirm(self):
+        """人工已处理完的墓碑自动清退：本地 .strm 与网盘文件都不存在时不再占着「待处理」。
+
+        只清明确已不存在的条目；网络/鉴权异常一律保留，避免误删还在网盘的文件。
+        """
+        now = now_ms()
+        if now - _int_or0(getattr(self, "_lastStalePruneAt", 0)) < 60000:
+            return 0
+        self._lastStalePruneAt = now
+        tombstones = self._ensureTombstones()
+        candidates = []
+        for key, tombstone in list(tombstones.items()):
+            if not isinstance(tombstone, dict) or not self._isPendingConfirm(tombstone):
+                continue
+            try:
+                if os.path.exists(key):
+                    continue
+            except Exception:
+                continue
+            pickcode = _or_empty(tombstone.get("pickcode"))
+            if pickcode:
+                candidates.append((key, tombstone, pickcode))
+        try:
+            ledger = self._server._intents()
+            pending_intents = ledger.list({"state": "pending"}) or []
+        except Exception:
+            ledger = None
+            pending_intents = []
+        if not candidates and not pending_intents:
+            return 0
+        pruned = 0
+        for key, tombstone, pickcode in candidates[:100]:
+            try:
+                if not await self._cloudPickcodeAbsent(pickcode):
+                    continue
+                filePath = _or_empty(tombstone.get("path")) or key
+                self._deleteTombstone(key)
+                self._removeEntry(filePath)
+                self._removeRecordByPath(filePath)
+                pruned += 1
+            except Exception as err:
+                print(f"[STRM] 清理失效待处理项失败 {os.path.basename(key)}：{_err_message(err)}", flush=True)
+        # 台账类 pending 意图同样会进 confirm_queue：本地与网盘均不存在时降级为 absent 终态
+        if ledger is not None:
+            for entry in pending_intents[:100]:
+                if not isinstance(entry, dict):
+                    continue
+                key = _or_empty(entry.get("path")).strip()
+                pickcode = _or_empty(entry.get("pickcode"))
+                if not key or not pickcode:
+                    continue
+                try:
+                    if os.path.exists(key):
+                        continue
+                    if not await self._cloudPickcodeAbsent(pickcode):
+                        continue
+                    if ledger.mark(key, "absent", {"source": "stale_prune"}):
+                        pruned += 1
+                except Exception as err:
+                    print(f"[STRM] 清理失效待处理台账失败 {os.path.basename(key)}：{_err_message(err)}", flush=True)
+        if pruned:
+            try:
+                self._server._strmDeleteStatusCache = None
+            except Exception:
+                pass
+            self._server.recordLog(
+                f"已自动清除 {pruned} 条本地与网盘均已不存在的待处理记录（含台账）", "INFO", "STRM"
+            )
+        return pruned
+
+    async def _cloudPickcodeAbsent(self, pickcode):
+        """只读判定网盘文件是否已不存在；网络/鉴权异常返回 False（保守保留）。"""
+        try:
+            client = await _maybe_await(self._server._getClient())
+            fn = getattr(client, "getDownloadUrl", None) or getattr(client, "get_download_url", None)
+            if not callable(fn):
+                return False
+            try:
+                url = await _maybe_await(fn(pickcode))
+                return not _truthy(url)
+            except Exception as err:
+                msg = _err_message(err)
+                return any(k in msg for k in ("文件不存在", "已删除", "不存在或已删除", "not exist", "not found"))
+        except Exception:
+            return False
+
     async def _tick(self, reconcile=False):
         if not self._running:
             return
@@ -1922,6 +2008,7 @@ class StrmDeleteWatcher:
             config = self._server.store.getConfig()
             if config.get("strm_reverse_delete") is not True:
                 return
+            await self._pruneStalePendingConfirm()
             if not reconcile:
                 # 轻量维护：只处理待删除队列，不读目录树
                 total = await self._drainTombstones(STRM_DELETE_MAX_PER_TICK, False, set())

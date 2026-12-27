@@ -1,5 +1,5 @@
 <template>
-  <div id="uiDialog" class="qr-overlay" :hidden="!phraseDialog.visible" @click.self="closePhraseDialog(false)" @keydown="onKeydown">
+  <div id="uiDialog" class="qr-overlay confirm-overlay" :hidden="!phraseDialog.visible" @click.self="closePhraseDialog(false)" @keydown="onKeydown">
     <div
       class="qr-card ui-dialog"
       role="dialog"

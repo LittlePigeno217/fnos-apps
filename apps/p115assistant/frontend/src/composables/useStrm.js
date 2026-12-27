@@ -78,9 +78,9 @@ export async function saveStrmBase() {
   const rc = await api.strmStatus()
   if (!rc.success || !rc.data) return
   const d = rc.data
-  strmBaseUrl.value = d.manual_base_url || d.base_url || ''
-  strmRelayHint.value = `实际地址：${d.base_url || '未确定'}（播放代理端口 ${d.relay_port}）`
   const manual = d.manual_base_url || ''
+  strmBaseUrl.value = manual
+  strmRelayHint.value = `实际地址：${d.base_url || '未确定'}（播放代理端口 ${d.relay_port}）`
   strmOutboundHint.value = manual
     ? '外网播放：地址要能在外面打开，路由器也得放行这个端口。'
     : '外网播放：填一个在外面能打开的地址，路由器要放行这个端口。'

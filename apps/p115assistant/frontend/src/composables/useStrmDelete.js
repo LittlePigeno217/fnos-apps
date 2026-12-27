@@ -128,6 +128,35 @@ export async function strmPendingAct(action, pathText, label, isDelete) {
   await refreshStrmDeleteStatus()
 }
 
+export async function strmPendingBatch(group, action, label, isDelete) {
+  if (strmDelete.pendingBusy) return
+  const rows = group === 'confirm' ? pendingRows.value.confirm : pendingRows.value.rebuild
+  const paths = rows.map((r) => r.path).filter(Boolean)
+  if (!paths.length) return
+  const ok = await confirmAction({
+    title: label + '（共 ' + paths.length + ' 项）',
+    desc: isDelete
+      ? '将从网盘批量删掉这 ' + paths.length + ' 项及其字幕/海报，进 115 回收站（可找回）。\n本地 STRM 已经不见了，这次只是把网盘也清掉。'
+      : '不会删除网盘任何文件。\n会清掉这 ' + paths.length + ' 条处理记录，让下次生成把本地 STRM 补回来。',
+    okText: label + '（' + paths.length + '）',
+  })
+  if (!ok) return
+  strmDelete.pendingBusy = true
+  try {
+    const r = await api.strmDeleteResolve(action, paths)
+    if (!r || !r.success) {
+      await showNotice(
+        '原因：' + ((r && r.message) || '服务器没有返回具体原因') + '\n这些条目还没被处理，可以稍后重试。',
+        '批量处理失败：' + label
+      )
+      return
+    }
+    await refreshStrmDeleteStatus()
+  } finally {
+    strmDelete.pendingBusy = false
+  }
+}
+
 export async function strmPendingRetryQueued() {
   if (strmDelete.pendingBusy) return
   strmDelete.pendingBusy = true

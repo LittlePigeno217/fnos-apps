@@ -73,6 +73,44 @@ class ConfigAndMappingTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(r4["success"])
         self.assertEqual(s.getConfig()["feishu_webhook"], "https://open.feishu.cn/hook/keep")
 
+    async def test_strm_config_save_and_readback_roundtrip(self):
+        d, s, srv = mk_server()
+        payload = {
+            "strm_base_url": "http://10.10.10.3",
+            "strm_incremental": False,
+            "strm_copy_sidecar": False,
+            "upload_generate_strm": True,
+            "upload_delete_source": False,
+        }
+        r = await srv.saveConfig(payload)
+        self.assertTrue(r["success"])
+        cfg = Store(d).getConfig()
+        for key, value in payload.items():
+            self.assertEqual(cfg[key], value)
+        # 固定值必须与启动迁移/默认值一致（60 秒），不能被保存接口改回 10 秒
+        self.assertEqual(cfg["strm_delete_poll_seconds"], 60)
+        self.assertEqual(cfg["strm_intent_retention_days"], 90)
+        data = srv.getConfig()["data"]
+        for key, value in payload.items():
+            self.assertEqual(data[key], value)
+        # 只改开关（联动删网盘）同样不得把检查间隔改成 10
+        r2 = await srv.saveConfig({"strm_reverse_delete": True, "strm_auto_delete": True})
+        self.assertTrue(r2["success"])
+        cfg2 = Store(d).getConfig()
+        self.assertIs(cfg2["strm_reverse_delete"], True)
+        self.assertIs(cfg2["strm_auto_delete"], True)
+        self.assertEqual(cfg2["strm_delete_poll_seconds"], 60)
+        self.assertEqual(cfg2["strm_intent_retention_days"], 90)
+        # 清空播放地址保存后，读回仍为空（自动推导），不会被自动地址覆盖
+        r3 = await srv.saveConfig({"strm_base_url": ""})
+        self.assertTrue(r3["success"])
+        cfg3 = Store(d).getConfig()
+        self.assertEqual(cfg3["strm_base_url"], "")
+        self.assertEqual(srv.getConfig()["data"]["strm_base_url"], "")
+        status = srv.strmStatus()["data"]
+        self.assertEqual(status["manual_base_url"], "")
+        self.assertIs(status["auto_base_url"], True)
+
     def test_get_config_masks_secrets(self):
         d, s, srv = mk_server()
         s.updateConfig({

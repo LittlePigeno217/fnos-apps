@@ -2,6 +2,7 @@ import { reactive, ref } from 'vue'
 import { api, friendlyError, showErrorBar, hideErrorBar } from '../api'
 import { showToast } from './useToast'
 import { confirmAction, openPhraseDialog, showNotice } from './useDialog'
+import { strmDelete } from './useStrmDelete'
 import {
   dirtyAreas,
   saveAllBusy,
@@ -267,12 +268,16 @@ export async function saveStrmCfg(opts) {
     showErrorBar('strm', urlMsg, 'strmSave')
     return { ok: false, reason: urlMsg }
   }
+  const reverseEnabled = strmDelete.status?.enabled === true
+  const autoDeleteEnabled = !!(strmDelete.status?.auto_delete && strmDelete.status.auto_delete.enabled === true)
   const updates = {
     strm_base_url: String(strmBaseUrl.value || '').trim(),
     strm_incremental: strmIncremental.value === true,
     strm_copy_sidecar: strmAddSubtitles.value === true,
     upload_generate_strm: settingsForm.upGenStrm === true,
     upload_delete_source: settingsForm.upDelSrc === true,
+    strm_reverse_delete: reverseEnabled,
+    strm_auto_delete: autoDeleteEnabled,
   }
   if (updates.upload_delete_source) {
     const hit = await uploadDeleteSourceOverlap()
@@ -288,10 +293,15 @@ export async function saveStrmCfg(opts) {
   }
   const r = await api.saveConfig(updates)
   if (r.success) {
+    cfgSnapshot.strm_base_url = updates.strm_base_url
+    cfgSnapshot.strm_incremental = updates.strm_incremental
+    cfgSnapshot.strm_copy_sidecar = updates.strm_copy_sidecar
     cfgSnapshot.upload_delete_source = updates.upload_delete_source
     cfgSnapshot.upload_generate_strm = updates.upload_generate_strm
+    cfgSnapshot.strm_reverse_delete = updates.strm_reverse_delete
+    cfgSnapshot.strm_auto_delete = updates.strm_auto_delete
     clearDirty('strm', opts && opts.silent)
-    saveStrmBase()
+    await saveStrmBase()
     hideErrorBar('strm')
     return { ok: true }
   }

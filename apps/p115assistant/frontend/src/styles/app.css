@@ -2412,6 +2412,8 @@ body.has-savebar .content { padding-bottom: 118px; }
   overflow-y: auto;
 }
 .dialog-backdrop { z-index: 160; }
+/* 删除确认框必须压在所有业务弹窗之上（含待处理/重复页弹窗） */
+.confirm-overlay { z-index: 220; }
 .qr-card,
 .dialog {
   position: relative;
@@ -2665,6 +2667,10 @@ body.has-savebar .content { padding-bottom: 118px; }
 /* STRM 待处理弹窗 */
 #strmPendingDialog .dialog-body { color: var(--ink); }
 .strm-pending-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   margin: 14px 0 6px;
   color: var(--muted);
   font-size: 11.5px;

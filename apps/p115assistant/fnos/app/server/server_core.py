@@ -771,7 +771,7 @@ class CoreMixin:
             if key in EDITABLE_CONFIG_FIELDS:
                 updates[key] = value
         # 三个固定值不再暴露：每次保存都按固定值落库（外部传了也不认，历史旧值一并纠正）
-        updates["strm_delete_poll_seconds"] = 10
+        updates["strm_delete_poll_seconds"] = 60
         updates["strm_intent_retention_days"] = 90
         # A3：不认识的键不能"静默成功"
         ignoredKeys = [key for key in payload.keys() if key not in EDITABLE_CONFIG_FIELDS]
@@ -855,7 +855,7 @@ class CoreMixin:
             # 联动：STRM 基础连接变更 → 防抖 2s 自动触发一次同步重写（免等 watch）
             before = self.store.getConfig() or {}
             # 三个固定值：不再对外暴露，外部传什么都按固定值落库
-            updates["strm_delete_poll_seconds"] = 10
+            updates["strm_delete_poll_seconds"] = 60
             updates["strm_intent_retention_days"] = 90
             saved = self.store.updateConfig(updates)
             if saved is False:

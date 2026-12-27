@@ -7,6 +7,7 @@ STRM 基础地址 / 中转端口推导等。
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
 import math
@@ -1638,20 +1639,47 @@ class ManageMixin:
             return error(f"读取联动删网盘状态失败：{_err_text(err)}")
 
     async def _enrichConfirmCloud(self, queue):
-        """1.7.6：给确认队列里的「台账类」条目补网盘实况（只读，不触发任何删除）。"""
+        """1.7.6：给确认队列里的「台账类」条目补网盘实况（只读，不触发任何删除）。
+
+        网盘列目录很慢，状态接口不能串行查完所有条目；已缓存的立即回填，
+        未缓存的每轮只并发补最多 CONFIRM_CLOUD_MAX_PER_STATUS 条并轮转游标，
+        这样多次轮询后全部覆盖，且单次状态请求不会超时。
+        """
         if not _truthy(queue):
             return
         items = _jget(queue, "items")
         if not isinstance(items, list):
             return
+        cache = getattr(self, "_confirmCloudCache", None)
+        uncached = []
         for item in items:
             if not _truthy(item) or _jget(item, "kind") != "ledger":
                 continue
+            pathKey = _jget(item, "path")
+            hit = _cache_get(cache, pathKey)
+            if _truthy(hit) and now_ms() - _num_or0(_jget(hit, "at")) < CONFIRM_CLOUD_TTL_MS:
+                _jset(item, "cloud", _jget(hit, "value"))
+            else:
+                uncached.append(item)
+        if not uncached:
+            return
+        start = _int_or0(getattr(self, "_confirmCloudCursor", 0)) % len(uncached)
+        rotated = uncached[start:] + uncached[:start]
+        batch = rotated[:CONFIRM_CLOUD_MAX_PER_STATUS]
+        self._confirmCloudCursor = (start + len(batch)) % len(uncached)
+
+        async def _stat_one(entry):
             try:
-                cloud = await self._confirmCloudStat(_jget(item, "path"), item)
+                return await asyncio.wait_for(
+                    self._confirmCloudStat(_jget(entry, "path"), entry),
+                    timeout=CONFIRM_CLOUD_STAT_TIMEOUT_S,
+                )
             except Exception as err:
-                cloud = {"exists": None, "size": 0, "error": _err_text(err)}
-            _jset(item, "cloud", cloud)
+                return {"exists": None, "size": 0, "error": _err_text(err)}
+
+        results = await asyncio.gather(*(_stat_one(entry) for entry in batch))
+        for entry, cloud in zip(batch, results):
+            _jset(entry, "cloud", cloud)
 
     async def _confirmCloudStat(self, pathKey, entry):
         """逐级列网盘目录，确认该意图对应的网盘文件是否还在、多大。只读。"""
