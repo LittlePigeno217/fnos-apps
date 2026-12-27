@@ -54,7 +54,7 @@ function lineFromCard(card) {
 
 function cardsToLines() {
   const lines = ruleCards.value.filter((c) => !c.any).map(lineFromCard)
-  // 兜底卡片固定翻译成 ANY（后端规则必须显式带兜底，否则未命中会被过滤）
+  // 兜底卡片可选：带 ANY 表示未命中也保留其余候选；不带（如「免费优先」）则未命中直接过滤
   if (ruleCards.value.some((c) => c.any)) lines.push('ANY')
   return lines
 }
@@ -62,10 +62,10 @@ function cardsToLines() {
 function setFromRules(lines) {
   const cards = (Array.isArray(lines) ? lines : [])
     .filter((l) => String(l).trim() !== '')
-    // ANY 由最后一张固定兜底卡片表示，不再单独生成一张空卡
+    // ANY 由可选的兜底卡片表示：规则里没有 ANY（如「免费优先」）就不加兜底卡
     .filter((l) => String(l).trim().toUpperCase() !== 'ANY')
     .map(parseLine)
-  ruleCards.value = [...cards, { any: true }]
+  ruleCards.value = cards
 }
 
 /** 本地同口径校验：卡片空条件 + 后端同款 token 校验 */
@@ -231,6 +231,14 @@ async function save() {
           >
             <div class="rule-head">
               <span class="rule-order">{{ card.any ? '兜底' : `第 ${index + 1} 优先` }}</span>
+              <div v-if="card.any" class="rule-ops">
+                <button
+                  type="button"
+                  class="rule-op danger"
+                  aria-label="删除兜底（未命中任何规则的种子将被过滤）"
+                  @click="removeRule(index)"
+                >×</button>
+              </div>
               <div v-if="!card.any" class="rule-ops">
                 <button type="button" class="rule-op" :disabled="index === 0" aria-label="上移" @click="moveUp(index)">↑</button>
                 <button
@@ -243,7 +251,7 @@ async function save() {
                 <button type="button" class="rule-op danger" aria-label="删除这条" @click="removeRule(index)">×</button>
               </div>
             </div>
-            <p v-if="card.any" class="any-text">其余种子照常保留，再按下面的条件打分排序。</p>
+            <p v-if="card.any" class="any-text">其余种子（含非免费）照常保留，按条件打分排序；删掉这张卡，未命中任何规则的种子不会被自动下载。</p>
             <div v-else class="token-grid">
               <button
                 v-for="tok in EDIT_TOKENS"

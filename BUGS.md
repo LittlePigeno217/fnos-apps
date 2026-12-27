@@ -89,3 +89,9 @@
 - [x] 口径缺口 2（空占位卡已下载不显示）：specOf 的 empty 分支改为 `empty && !downloaded` 才显示 statusText，downloaded=true 显式标「已下载」（占位卡无 dl_state，直接看 downloaded 标志）。
 - [x] 口径缺口 3（仅入库未下载的分区归属）：SubsView 分组抽为 `isDone = downloaded || in_library`（终态语义：已下载或已入库都算完成），仅入库未下载的卡归「已完成」区，角标与分区一致。views-smoke 分区断言同步更新。
 - [x] 回归锚点：views-smoke.test.mjs specOf 用例扩为全矩阵（11 断言），把三处缺口以 ⚠️ 注释钉住——修复后改断言即可。
+
+## 2026-12-27 订阅规则「免费优先」不遵守（促销 50% 被自动下载）
+
+- [x] 根因：「免费优先」预设带 ANY 兜底行，FREE token 只认 0% 完全免费（scoring.is_free：download_factor==0），促销 50%（dvf=0.5）非 FREE 落 ANY 兜底档照样自动入队。rule_schema=2 下 onlyFree 硬门禁关闭，全靠规则行表达。
+- [x] 修复（用户拍板方案 B）：「免费优先」预设去掉 ANY 兜底行（前后端 rule_defaults/meta.js 同步）→ 没有免费种就不自动下载，等下个检查周期；手动点资源推送不走规则门禁，不受影响。RulePanel 兜底卡改为可选（不再强制追加），加删除按钮，文案说明删兜底的后果。新增回归测试 test_free_preset_no_any_promo_falls_through（促销 50% 不命中任何档位）。
+- [ ] 用户存量规则（db kv rule 仍是带 ANY 的旧预设展开）需在设置页重新点一次「免费优先」预设并保存，或下次热更后手动编辑规则行删掉「其余都保留」兜底卡。

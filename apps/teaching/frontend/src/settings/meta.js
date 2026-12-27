@@ -146,8 +146,8 @@ export const RULE_PRESETS = [
   {
     id: 'free',
     label: '免费优先',
-    rules: ['FREE & SEED', 'FREE', 'ANY'],
-    hint: '免费且做种多的排最前，其次是其它免费种子。',
+    rules: ['FREE & SEED', 'FREE'],
+    hint: '免费且做种多的排最前，其次是其它免费种子；没有免费种就不自动下载，等下次检查。手动点资源推送不受影响。',
   },
   {
     id: '1080p',

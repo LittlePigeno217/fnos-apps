@@ -70,10 +70,37 @@ class EngineTests(unittest.TestCase):
 class DefaultsTests(unittest.TestCase):
     def test_default_is_free_first(self):
         self.assertEqual(rule_defaults.DEFAULT_RULE["rule_schema"], 2)
-        self.assertEqual(rule_defaults.DEFAULT_RULE["priority"]["rules"], ["FREE & SEED", "FREE", "ANY"])
-        self.assertEqual(rule_defaults.RULE_PRESETS["free"], ["FREE & SEED", "FREE", "ANY"])
+        self.assertEqual(rule_defaults.DEFAULT_RULE["priority"]["rules"], ["FREE & SEED", "FREE"])
+        self.assertEqual(rule_defaults.RULE_PRESETS["free"], ["FREE & SEED", "FREE"])
         self.assertEqual(rule_defaults.RULE_PRESETS["1080p"][0], "FREE & SEED & 1080P")
         self.assertEqual(rule_defaults.RULE_PRESETS["av"][0], "FREE & SEED & UNCENSORED")
+
+    def test_free_preset_no_any_promo_falls_through(self):
+        """「免费优先」预设去掉 ANY 兜底后：促销 50%（非 FREE）全不命中 → None。
+
+        用户报障：选了免费优先，促销 50% 的资源也会被自动下载——
+        根因是旧预设带 ANY 兜底行，非免费种落兜底档照样入队。
+        """
+        from backend.core import rule_defaults, scoring, rule_engine
+
+        rules = rule_defaults.RULE_PRESETS["free"]
+        engine = rule_engine.RuleEngine(rules)
+        # 促销 50%：download_factor=0.5，不是 FREE
+        row = {"title": "TEST-001 1080p", "seeders": 50,
+               "promotion": {"download_factor": 0.5, "discount": "50%"}}
+        parsed = {"resolution": "1080p"}
+        attrs = engine.attributes(row, parsed)
+        self.assertFalse(attrs["FREE"], "促销 50% 不是免费")
+        self.assertIsNone(engine.first_match(attrs), "无 ANY 兜底时促销种不命中任何档位")
+        # 对照：完全免费种命中 FREE 档
+        free_row = {"title": "TEST-001 1080p", "seeders": 50,
+                    "promotion": {"download_factor": 0.0, "discount": "FREE"}}
+        attrs_free = engine.attributes(free_row, parsed)
+        self.assertTrue(attrs_free["FREE"])
+        self.assertIsNotNone(engine.first_match(attrs_free))
+        # scoring.is_free 对 50% 促销返回 False（口径不因本修复而变）
+        self.assertFalse(scoring.is_free(row))
+        self.assertTrue(scoring.is_free(free_row))
 
     def test_legacy_bt_terms_stripped(self):
         raw = {"rule_schema": 2, "priority": {"rules": ["FREE & BT", "!BT", "BT", "ANY"]}}
@@ -89,7 +116,7 @@ class DefaultsTests(unittest.TestCase):
             rule_defaults.normalize_rule({"onlyFree": True, "mustCnsub": True})["priority"]["rules"],
             ["FREE & CNSUB"],
         )
-        self.assertEqual(rule_defaults.normalize_rule({})["priority"]["rules"], ["FREE & SEED", "FREE", "ANY"])
+        self.assertEqual(rule_defaults.normalize_rule({})["priority"]["rules"], ["FREE & SEED", "FREE"])
 
     def test_v2_validation(self):
         raw = {"rule_schema": 2, "priority": {"rules": ["免费", "任意"]}}

@@ -15,7 +15,9 @@ from .rule_engine import RuleValidationError, validate_rules
 #: AV 订阅规则预置（与前端 settings/meta.js 的 RULE_PRESETS 保持一致）
 #: 数组顺序 = 优先级；ANY 兜底保留其余候选。
 RULE_PRESETS: Dict[str, List[str]] = {
-    "free": ["FREE & SEED", "FREE", "ANY"],
+    # 「免费优先」不带 ANY 兜底：没有免费种就不自动下载（等下个检查周期），
+    # 非免费（含促销 50%）不会被自动入队；手动点资源推送不受影响。
+    "free": ["FREE & SEED", "FREE"],
     "1080p": ["FREE & SEED & 1080P", "FREE & 1080P", "FREE", "1080P & CNSUB", "1080P", "ANY"],
     "av": [
         "FREE & SEED & UNCENSORED",
