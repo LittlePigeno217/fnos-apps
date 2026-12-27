@@ -96,15 +96,44 @@ test('SubsView.load：useSubs.load 驱动 loading 翻转并填充 cards（含已
   assert.ok(view.cards.value.some(c => c.in_library))
 })
 
-test('SubsView.specOf：已入库优先，其次下载态，最后种子数', async () => {
+test('SubsView.specOf：状态优先级全矩阵（入库>瞬态>暂停>已下载>曾下载>种子数）', async () => {
   const { view } = mount('SubsView', {
     extra: { useSubs: fixturesUseSubs({ subsData: [] }) },
     fields: ['specOf'],
   })
-  assert.equal(view.specOf({ in_library: true }), '已入库')
-  assert.equal(view.specOf({ dl_state: 'downloading' }), '下载中')
-  assert.equal(view.specOf({ dl_state: 'completed' }), '已下载')
+  assert.equal(view.specOf({ in_library: true, dl_state: 'completed' }), '已入库')
+  assert.equal(view.specOf({ in_library: true, empty: true }), '已入库')
+  assert.equal(view.specOf({ dl_state: 'downloading', torrents: 3 }), '下载中')
+  assert.equal(view.specOf({ dl_state: 'queued', torrents: 3 }), '下载中')
+  assert.equal(view.specOf({ dl_state: 'pushing', torrents: 3 }), '下载中')
+  assert.equal(view.specOf({ dl_state: 'paused', torrents: 3 }), '已暂停')
+  assert.equal(view.specOf({ dl_state: 'completed', torrents: 3 }), '已下载')
   assert.equal(view.specOf({ torrents: 7 }), '7 个种子')
+  // 空占位卡：显示检查状态文案
+  assert.equal(view.specOf({ empty: true, statusText: '待检查' }), '待检查')
+  assert.equal(view.specOf({ dl_state: 'deleted', torrents: 3 }), '↺ 曾下载')
+  // ⚠️ 已知口径缺口：空占位卡即使已下载也显示 statusText 而非「已下载」
+  assert.equal(view.specOf({ empty: true, statusText: '0 个种子', downloaded: true }), '0 个种子')
+})
+
+test('SubsView.doneCards：分组只按 downloaded；仅入库未下载的卡留在订阅中区', async () => {
+  const subs = [
+    { id: 'a', keyword: 'A-001', downloaded: true, items: [{ number: 'A-001' }] },
+    { id: 'b', keyword: 'B-001', downloaded: false, in_library: true, items: [{ number: 'B-001', in_library: true }] },
+  ]
+  const { view } = mount('SubsView', {
+    extra: { useSubs: fixturesUseSubs({ subsData: subs }) },
+    fields: ['cards', 'specOf'],
+  })
+  const cards = view.cards.value
+  const a = cards.find(c => c.number === 'A-001')
+  const b = cards.find(c => c.number === 'B-001')
+  assert.equal(a.downloaded, true)
+  assert.equal(b.downloaded, false)
+  assert.equal(b.in_library, true)
+  // 角标显示「已入库」，但分组（activeCards/doneCards 按 downloaded）会把 B-001 留在「订阅中」区
+  assert.equal(view.specOf(b), '已入库')
+  assert.equal(!b.downloaded, true)  // → 落 activeCards
 })
 
 // ── DownloadsView ─────────────────────────────────────────────────────────

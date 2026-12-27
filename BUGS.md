@@ -81,3 +81,11 @@
 - [x] p115assistant「STRM 同步→延迟兜底刷飞牛影视元数据」链路（fnos_meta 546 行，唯一零测试模块）：新增 `tests/python/test_fnos_meta_chain.py`（10 用例）——auto_sync_bg roots 去重保序/空入参/repair 异常不崩、read_nfo 真实 NFO 解析（标准/UTF-8 BOM/缺文件/坏 XML 降级）、_pu 参数串化与 _hu md5 签名稳定性、server_strm_run 调用点契约（同步后非阻塞调度 + 异常吞掉）。repair→飞牛 API 网络分支由真机验收承担。p115 全量 121 passed。
 - [x] teaching 17 条跨功能链路复检全绿：订阅→检查→自动选种→推送、订阅→入库门禁跳过/新命中过滤、下载→归档→入库→门禁（mark_archived→media_item→_terminal_numbers）、归档→转存 Strm→仍入库、刮削→命名→翻译、搜索→详情→翻译→磁力、媒体库 TTL→后台刷新、缓存清理→状态失效、手动关联覆盖、风险节流→429 信封、热更清单 sha、缓存根迁移、演员榜本地日更、imgproxy SSRF/ETag、配置加密回读脱敏——均有真实串联测试，无只测单点的裸链。
 - [x] checkin 跨链：登录→二维码→存储（qrcode_encoder 与 node 基准比对已有）、限流→通知、热更→重启均已覆盖。
+
+## 2026-12-27 订阅/下载状态角标顺序核查
+
+- [x] 真机数据核验：当前 5 个订阅全部「已下载+已入库」，卡片墙角标显示「已入库」正确；PosterStatus 渲染顺序（已入库 > 已订阅+未入库双签）与 specOf/statusLabel 优先级一致，无渲染顺序错误。
+- [x] 口径缺口 1（订阅墙 deleted 态）：specOf 已补 `deleted → 「↺ 曾下载」` 分支（与 dlState.js 口径对齐），views-smoke 全矩阵断言同步更新，前端 99/99 绿。
+- [ ] 口径缺口 2（空占位卡已下载不显示）：empty 占位卡即使 downloaded=true 也显示 statusText（「0 个种子」）而非「已下载」——占位卡没有番号快照，downloaded 标志被 statusText 短路。触发条件：订阅关键词查无种子但番号已在台账（少见）。
+- [ ] 口径缺口 3（仅入库未下载的分区归属）：in_library=true 但 downloaded=false 的卡留在「订阅中」区（doneCards 只按 downloaded 分组），角标却显示「已入库」——「已完成」区按下载语义命名，仅入库（手动放入）的片子是否应归入完成区属产品决策，未改。
+- [x] 回归锚点：views-smoke.test.mjs specOf 用例扩为全矩阵（11 断言），把三处缺口以 ⚠️ 注释钉住——修复后改断言即可。

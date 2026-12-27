@@ -189,6 +189,7 @@ function specOf(c) {
   if (st === 'downloading' || st === 'queued' || st === 'pushing') return '下载中'
   if (st === 'paused') return '已暂停'
   if (st === 'completed') return '已下载'
+  if (st === 'deleted') return '↺ 曾下载'
   return `${c.torrents} 个种子`
 }
 
