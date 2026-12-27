@@ -1183,7 +1183,12 @@ class Scraper:
                         raw_title, number=code, field="title", cache_only=cache_only
                     )
                     if r.get("ok") and r.get("zh"):
-                        title_zh = str(r["zh"]).strip()
+                        # 拒答二次校验：旧版本写进缓存的拒答文本行在同版本主键
+                        # 命中时不经 _refusal_reason 过滤，绝不能流进 nfo
+                        if not title_translate._refusal_reason(raw_title, r["zh"]):
+                            title_zh = str(r["zh"]).strip()
+                        else:
+                            logger.warning(f"[刮削] {code} 标题译文命中拒答文本，丢弃不写入")
                     elif r.get("error") and not self._last_translate_error:
                         self._last_translate_error = str(r["error"])
 
@@ -1201,7 +1206,10 @@ class Scraper:
                         clean_desc, number=code, field="plot", cache_only=cache_only
                     )
                     if r.get("ok") and r.get("zh"):
-                        plot_zh = str(r["zh"]).strip()
+                        if not title_translate._refusal_reason(clean_desc, r["zh"]):
+                            plot_zh = str(r["zh"]).strip()
+                        else:
+                            logger.warning(f"[刮削] {code} 简介译文命中拒答文本，丢弃不写入")
                     elif r.get("error") and not self._last_translate_error:
                         self._last_translate_error = str(r["error"])
 
