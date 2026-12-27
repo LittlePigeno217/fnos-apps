@@ -48,7 +48,7 @@ class HttpContractTests(unittest.IsolatedAsyncioTestCase):
             contract = json.load(fh)
         expect = {a["action"]: (a["http"], a["method"]) for a in contract["actions"]}
         self.assertEqual(m.ACTIONS, expect)
-        self.assertEqual(len(m.ACTIONS), 74)
+        self.assertEqual(len(m.ACTIONS), len(expect))
 
     async def test_static_and_prefix_strip(self):
         async with _ASGI(self.app) as c:

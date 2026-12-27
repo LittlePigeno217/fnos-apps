@@ -194,15 +194,18 @@ class HotfixGuardTests(unittest.IsolatedAsyncioTestCase):
         def fake_popen(args, **kw):
             calls.append(args)
             return mock.MagicMock()
+        # 实现的候选收敛为 APPCENTER_CLI_CANDIDATES（/usr/local/bin、/usr/bin）；
+        # mock 第一个候选存在，restartApp 应走 appcenter-cli 免凭据重启。
+        cli = "/usr/local/bin/appcenter-cli"
+        self.assertIn(cli, hotfix.APPCENTER_CLI_CANDIDATES)
         def fake_exists(path):
-            return path == "/usr/trim/bin/appcenter-cli"
+            return path == cli
         with mock.patch.object(hotfix.os.path, "exists", fake_exists):
             with mock.patch.object(hotfix.subprocess, "Popen", fake_popen):
                 res = await hotfix.restartApp(tempfile.mkdtemp())
         self.assertTrue(res["ok"])
         self.assertEqual(res["out"], "appcenter-cli")
-        self.assertIn("/usr/trim/bin/appcenter-cli", calls[0][2])
-        self.assertIn("/usr/trim/bin/appcenter-cli", hotfix.APPCENTER_CLI_CANDIDATES)
+        self.assertIn(cli, calls[0][2])
 
 
 class AccessLogAndRotationTests(unittest.IsolatedAsyncioTestCase):

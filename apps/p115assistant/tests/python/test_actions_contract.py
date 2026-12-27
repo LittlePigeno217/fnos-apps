@@ -82,7 +82,7 @@ class ActionsContractTests(unittest.IsolatedAsyncioTestCase):
         path = os.path.normpath(path)
         with open(path, encoding="utf-8") as fh:
             contract = json.load(fh)
-        self.assertEqual(len(contract["actions"]), 74)
+        self.assertEqual(len(contract["actions"]), len(m.ACTIONS))
         for a in contract["actions"]:
             self.assertEqual(m.ACTIONS[a["action"]], (a["http"], a["method"]))
             self.assertTrue(callable(getattr(self.api, a["method"], None)), a["method"])
