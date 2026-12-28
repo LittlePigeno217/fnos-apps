@@ -111,16 +111,57 @@ class SignatureTests(unittest.TestCase):
 
 
 class StrmRunContractTests(unittest.TestCase):
+    @staticmethod
+    def _server_src(name):
+        return open(os.path.join(
+            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+            "fnos", "app", "server", name,
+        ), encoding="utf-8").read()
+
     def test_strm_run_calls_auto_sync_bg_after_sync(self):
         # 调用点契约：server_strm_run 在同步完成后、非阻塞地调 auto_sync_bg
-        src = open(os.path.join(
-            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-            "fnos", "app", "server", "server_strm_run.py",
-        ), encoding="utf-8").read()
+        src = self._server_src("server_strm_run.py")
         self.assertIn("auto_sync_bg", src)
         self.assertIn("fnosSyncRoots", src)
         # 兜底调度失败必须吞异常，不影响同步结果
         self.assertIn("except Exception", src)
+
+    def test_upload_auto_strm_calls_auto_sync_bg(self):
+        # 上传后直接生成 STRM 的链路也须挂飞牛元数据兜底（只扫本目录、延迟执行）
+        src = self._server_src("server_misc.py")
+        self.assertIn("已生成 STRM", src)
+        self.assertIn("auto_sync_bg", src)
+        self.assertIn("[outDir]", src)
+        self.assertIn("delay=45", src)
+
+    def test_auto_sync_retries_when_fnos_has_not_scanned_yet(self):
+        # 飞牛还没扫到新 .strm 时延迟重试，扫到后即停；其余失败不重试
+        orig = fnos_meta.repair
+        orig_sleep = fnos_meta.time.sleep
+        calls = []
+        sleeps = []
+
+        def fake_repair(root, **kw):
+            calls.append(root)
+            # 第一次条目尚未入库，第二次已入库并写回成功
+            if len(calls) == 1:
+                return {"success": False, "message": "飞牛影视库里未找到该目录的条目"}
+            return {"success": True, "message": "写入完成：更新 1 / 失败 0"}
+
+        fnos_meta.repair = fake_repair
+        real_sleep = time.sleep
+        fnos_meta.time.sleep = lambda s: sleeps.append(s)
+        try:
+            fnos_meta.auto_sync_bg(["/strm/成人库/TEST-001"], log=lambda m: None,
+                                   delay=0, retries=2, retry_delay=60)
+            deadline = time.time() + 5
+            while time.time() < deadline and len(calls) < 2:
+                real_sleep(0.05)
+            self.assertEqual(calls, ["/strm/成人库/TEST-001"] * 2)
+            self.assertEqual(sleeps, [60])
+        finally:
+            fnos_meta.repair = orig
+            fnos_meta.time.sleep = real_sleep
 
 
 if __name__ == "__main__":

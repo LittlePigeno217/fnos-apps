@@ -861,6 +861,18 @@ class MiscMixin:
             if journalTx:
                 self._finishRetransfer(txId, {"ok": True, "strm": "written"})
             print(f"[上传] {outName} 已生成 STRM", flush=True)
+            # 上传后直接生成的 .strm 不经 STRM 同步任务，飞牛影视首扫时机
+            # 可能早于本地 nfo/海报到位 -> 条目定格旧资料。延迟后台幂等
+            # 兜底写回飞牛（只补空海报/与 nfo 不一致的标题），仅扫本目录。
+            try:
+                import fnos_meta as _fnos_meta
+                _fnos_meta.auto_sync_bg(
+                    [outDir],
+                    log=lambda msg: self.recordLog(msg, "INFO", "STRM"),
+                    delay=45,
+                )
+            except Exception as err:
+                print(f"[STRM] 飞牛影视兜底同步调度失败：{_err_msg(err)}", flush=True)
         except Exception as err:
             if tmpPath:
                 try:

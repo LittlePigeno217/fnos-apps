@@ -114,3 +114,9 @@
 - [x] DASS-681/IPX-570 等报「无法加载」实为飞牛 FirstScan 条目元数据定格：nfo 修复后旧条目不会自动更新。经 p115assistant fnos_repair（POST /api/fnos_repair，root=/vol1/1000/媒体库/Strm/成人库，write=true）将本地 nfo 标题/简介与海报写回 11 个飞牛条目（备份 /vol1/@appdata/p115assistant/fnos_meta_backups/20261228-085331.json），inspect 复核 12 条标题全部为正常中文。
 - [x] 经验：repair 先 upload_image 再 save_edit_detail，海报上传失败会连累标题不写——临时移走海报文件可单独写标题；JUY-996 的竖版海报（mllsh covers 大图、缩放后均一样）被飞牛 image/temp/upload 以 code=-4 拒绝（内容审核疑似），横版 fanart 可正常上传，暂以 fanart 顶海报位。
 - [ ] 观察项：JUY-996 竖版海报待飞牛接口放行后重跑 fnos_repair only_missing=true 即可补上。
+
+## 2026-12-28 飞牛影视元数据兜底漏触发（上传后自动生成 STRM 链路）
+
+- [x] 根因：`fnos_meta.auto_sync_bg` 只在 STRM 同步任务有 added/updated>0 时调度；而实际走「上传后自动生成 STRM」（upload_generate_strm=true），strm 由上传链路直接写，随后 STRM 同步每次都是 `[跳过]`，兜底从未运行，新片全靠飞牛首扫恰好读到本地 nfo，首扫错位就定格旧资料。
+- [x] 修复：`server_misc._maybeAutoStrmForFile` 在生成 STRM 后延迟 45s 后台调 `auto_sync_bg([outDir])`（只扫本目录、幂等）；`fnos_meta.auto_sync_bg` 增加 retries/retry_delay，库里尚未扫到该条目时延后重试（默认 60s×2），避免过早兜底落空。
+- [x] 验证：p115 回归 123 passed（新增 2 条链路契约+重试用例）；NAS 运行文件备份 Backups/20261228-0930/ 并 SHA-256 校验一致，restart_app 重启后 running、fnos_inspect 正常。新钩子在下一部新片上传时生效。

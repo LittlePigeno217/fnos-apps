@@ -507,12 +507,16 @@ def repair(root: str, write: bool = False, limit: int = 0,
     }
 
 
-def auto_sync_bg(roots, log=None, delay: int = 15) -> None:
-    """STRM 同步新增/更新条目后，延迟在后台把本地 NFO/海报兜底写进飞牛影视。
+def auto_sync_bg(roots, log=None, delay: int = 15,
+                 retries: int = 2, retry_delay: int = 60) -> None:
+    """STRM 新增/更新后，延迟在后台把本地 NFO/海报兜底写进飞牛影视。
 
     飞牛影视新扫到 .strm 后首次入库一般会自己读本地 NFO/封面；若首扫时机不巧
-    没读到，之后重扫不会补 —— 这里延迟兜底一次，只处理 posters 为空或标题与
+    没读到，之后重扫不会补 —— 这里延迟兜底，只处理 posters 为空或标题与
     NFO 不一致的条目（已一致的不动，幂等）。仅处理传入 root，不删库不改配置。
+
+    飞牛影视扫描新 .strm 有延迟：若兜底跑得太早、库里还没这个条目，按
+    retry_delay 延后重试（默认两次），避免条目刚入库就定格在旧资料上。
     """
     uniq = []
     for r in roots or []:
@@ -527,16 +531,26 @@ def auto_sync_bg(roots, log=None, delay: int = 15) -> None:
             if delay:
                 time.sleep(delay)
             for root in uniq:
-                try:
-                    res = repair(root, write=True, limit=0, only_missing=True)
-                    if log:
-                        log("飞牛影视元数据兜底同步 %s：%s" % (
-                            os.path.basename(root.rstrip("/")) or root,
-                            res.get("message") or res.get("success"),
-                        ))
-                except Exception as e:
-                    if log:
-                        log("飞牛影视元数据兜底同步失败 %s：%s" % (root, str(e)[:120]))
+                for attempt in range(max(1, retries + 1)):
+                    try:
+                        res = repair(root, write=True, limit=0, only_missing=True)
+                        msg = str(res.get("message") or "")
+                        if log:
+                            log("飞牛影视元数据兜底同步 %s：%s" % (
+                                os.path.basename(root.rstrip("/")) or root,
+                                msg or res.get("success"),
+                            ))
+                        # 飞牛还没扫到该目录的条目时等下一轮，其余结果（成功/
+                        # 无需修改/其它错误）直接收尾，避免无谓重试
+                        if res.get("success") is False and "未找到该目录的条目" in msg:
+                            if attempt < retries:
+                                time.sleep(retry_delay)
+                                continue
+                        break
+                    except Exception as e:
+                        if log:
+                            log("飞牛影视元数据兜底同步失败 %s：%s" % (root, str(e)[:120]))
+                        break
         except Exception:
             pass
 
