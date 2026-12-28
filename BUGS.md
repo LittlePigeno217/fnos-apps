@@ -108,3 +108,9 @@
 - [x] 根因 2（链路断点）：scrape conf archive=False（归档开关关闭）→ monitor 只刮不归档，JUY-996 文件留在 data - other（qB 保存位置），而 p115 upload 只监听 link/link - other → 不上传不生成 Strm。已开启 archive=True + archive_dir=link - other/成人库 + naming_template={actor}/{code}（对齐网盘既有结构）。JUY-996 手动移入 link - other/成人库/神宮寺ナオ/JUY-996 后 p15 自动上传并生成 JUY-996.strm（nfo 标题正确中文、无拒答）+ 补 poster.jpg。
 - [x] 链路核查结论：下载→归档(hardlink)→p115 监听上传→115 网盘→Strm 生成→删除硬链接→飞牛影视扫 Strm 根，配置闭环无断点（archive 开关曾关闭是本次唯一断因）；海报缺失为 javbus 封面 URL 不在 imgproxy 白名单所致（单例，已手动补）。
 - [ ] 观察项：新归档命名 {actor}/{code} 与网盘已有条目结构一致；后续新下载完成自动归档→上传→Strm 全自动，无需手动干预。
+
+## 2026-12-28 飞牛条目元数据写回（fnos_repair 首次实战）
+
+- [x] DASS-681/IPX-570 等报「无法加载」实为飞牛 FirstScan 条目元数据定格：nfo 修复后旧条目不会自动更新。经 p115assistant fnos_repair（POST /api/fnos_repair，root=/vol1/1000/媒体库/Strm/成人库，write=true）将本地 nfo 标题/简介与海报写回 11 个飞牛条目（备份 /vol1/@appdata/p115assistant/fnos_meta_backups/20261228-085331.json），inspect 复核 12 条标题全部为正常中文。
+- [x] 经验：repair 先 upload_image 再 save_edit_detail，海报上传失败会连累标题不写——临时移走海报文件可单独写标题；JUY-996 的竖版海报（mllsh covers 大图、缩放后均一样）被飞牛 image/temp/upload 以 code=-4 拒绝（内容审核疑似），横版 fanart 可正常上传，暂以 fanart 顶海报位。
+- [ ] 观察项：JUY-996 竖版海报待飞牛接口放行后重跑 fnos_repair only_missing=true 即可补上。
