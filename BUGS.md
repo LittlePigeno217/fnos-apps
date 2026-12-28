@@ -120,3 +120,9 @@
 - [x] 根因：`fnos_meta.auto_sync_bg` 只在 STRM 同步任务有 added/updated>0 时调度；而实际走「上传后自动生成 STRM」（upload_generate_strm=true），strm 由上传链路直接写，随后 STRM 同步每次都是 `[跳过]`，兜底从未运行，新片全靠飞牛首扫恰好读到本地 nfo，首扫错位就定格旧资料。
 - [x] 修复：`server_misc._maybeAutoStrmForFile` 在生成 STRM 后延迟 45s 后台调 `auto_sync_bg([outDir])`（只扫本目录、幂等）；`fnos_meta.auto_sync_bg` 增加 retries/retry_delay，库里尚未扫到该条目时延后重试（默认 60s×2），避免过早兜底落空。
 - [x] 验证：p115 回归 123 passed（新增 2 条链路契约+重试用例）；NAS 运行文件备份 Backups/20261228-0930/ 并 SHA-256 校验一致，restart_app 重启后 running、fnos_inspect 正常。新钩子在下一部新片上传时生效。
+
+## 2026-12-28 SAME-061 实测：上传后自动 STRM 缺 sidecar（飞牛无海报/刮削）
+
+- [x] 根因：`_maybeAutoStrmForFile` 上传后只写 .strm，随后 `upload_delete_source` 删掉本地归档硬链接及 sidecar；STRM 同步从 115 网盘回拉 sidecar 时，增量剪枝按父目录 uet 未变跳过新目录（日志「目录 扫 1/跳 6 文件 0、侧车下载 0 次」），导致本地 Strm 目录只有 .strm，飞牛首扫定格成「SAME-061.strm」、无海报无资料。
+- [x] 修复：`server_misc._copyAutoStrmSidecars` 在生成 STRM 后、删源前就近复制同目录本地 sidecar（nfo/海报/字幕，受 strm_copy_sidecar 与 upload_include_sidecars 开关控制，幂等+越界防护）；随后再调 fnos_meta.auto_sync_bg 延迟兜底写回飞牛。新增 `test_upload_auto_strm_sidecars.py` 4 用例，p115 回归 127 passed。
+- [x] SAME-061 补救与验证：全量 STRM 同步（mode=full, confirm_full=true, force_cleanup 未开）补齐 115 侧车；fnos_repair 写回飞牛条目（title+poster），inspect 复核标题为中文「SAME-061 如果你输了…」、posters 非空。部署前备份 Backups/20261228-1230/ 并校验 SHA-256，restart_app 后 running。

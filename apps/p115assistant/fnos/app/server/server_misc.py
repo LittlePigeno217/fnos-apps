@@ -667,6 +667,62 @@ class MiscMixin:
         except Exception:
             pass
 
+    def _copyAutoStrmSidecars(self, uploadMapping, cloudRelPath, outDir, config):
+        """上传后自动生成 STRM 时，就近复制同目录本地 sidecar（nfo/海报/字幕）。
+
+        上传成功后 upload_delete_source 会删除本地归档硬链接，sidecar 必须在
+        删源之前复制；否则只能等 STRM 同步从 115 网盘回拉，而增量剪枝在父
+        目录 uet 未变时会跳过新目录，导致飞牛影视首扫读不到 nfo/海报，条目
+        定格成「文件名.strm」。
+        """
+        if config.get("strm_copy_sidecar") is False:
+            return 0
+        if config.get("upload_include_sidecars") is False:
+            return 0
+        source = _orstr(
+            uploadMapping.get("source") or uploadMapping.get("sourceDir") or ""
+        ).strip()
+        if not source:
+            return 0
+        baseDir, _dirErr = self._authorizedLocalPath(source)
+        if baseDir is None:
+            return 0
+        localDir = os.path.dirname(os.path.join(baseDir, cloudRelPath))
+        if not localDir or not os.path.isdir(localDir):
+            return 0
+        try:
+            realBase = os.path.realpath(baseDir)
+            realDir = os.path.realpath(localDir)
+            if realDir != realBase and not realDir.startswith(realBase + os.sep):
+                return 0
+        except Exception:
+            return 0
+        sidecarExts = extensionSet(config.get("upload_sidecar_extensions"))
+        copied = 0
+        for fn in sorted(os.listdir(localDir)):
+            if os.path.splitext(fn)[1].lower() not in sidecarExts:
+                continue
+            src = os.path.join(localDir, fn)
+            dst = os.path.join(outDir, fn)
+            try:
+                if not os.path.isfile(src):
+                    continue
+                size = os.path.getsize(src)
+                if os.path.isfile(dst) and os.path.getsize(dst) == size:
+                    continue
+                tmp = f"{dst}.{os.getpid()}.tmp"
+                with open(src, "rb") as f_in, open(tmp, "wb") as f_out:
+                    while True:
+                        chunk = f_in.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        f_out.write(chunk)
+                os.replace(tmp, dst)
+                copied += 1
+            except Exception as err:
+                print(f"[STRM] 上传后 sidecar 复制失败 {fn}：{_err_msg(err)}", flush=True)
+        return copied
+
     def _maybeAutoStrmForFile(self, uploadMapping, cloudRelPath, fileInfo, txId=None):
         outName = ""
         tmpPath = ""
@@ -861,6 +917,16 @@ class MiscMixin:
             if journalTx:
                 self._finishRetransfer(txId, {"ok": True, "strm": "written"})
             print(f"[上传] {outName} 已生成 STRM", flush=True)
+            # 在 upload_delete_source 删掉本地归档硬链接之前，就近把同目录
+            # nfo/海报/字幕复制到 STRM 目录，避免等 STRM 同步回拉时被增量剪枝跳过
+            try:
+                copied = self._copyAutoStrmSidecars(
+                    uploadMapping, cloudRelPath, outDir, config
+                )
+                if copied:
+                    print(f"[上传] {outName} 已复制 {copied} 个刮削/字幕附件", flush=True)
+            except Exception as err:
+                print(f"[STRM] 上传后 sidecar 复制调度失败：{_err_msg(err)}", flush=True)
             # 上传后直接生成的 .strm 不经 STRM 同步任务，飞牛影视首扫时机
             # 可能早于本地 nfo/海报到位 -> 条目定格旧资料。延迟后台幂等
             # 兜底写回飞牛（只补空海报/与 nfo 不一致的标题），仅扫本目录。
