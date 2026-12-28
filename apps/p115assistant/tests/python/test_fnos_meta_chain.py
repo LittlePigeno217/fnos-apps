@@ -24,6 +24,14 @@ from update import trimCliPath  # noqa: F401 - 确认 update 模块可加载
 
 
 class AutoSyncBgTests(unittest.TestCase):
+    def setUp(self):
+        self._orig_scan = fnos_meta.scan_dirs
+        self.scanned = []
+        fnos_meta.scan_dirs = lambda paths, log=None: self.scanned.append(list(paths)) or {"success": True}
+
+    def tearDown(self):
+        fnos_meta.scan_dirs = self._orig_scan
+
     def test_empty_roots_no_thread(self):
         # 空入参直接返回，不派线程不写库
         fnos_meta.auto_sync_bg([])
@@ -40,12 +48,13 @@ class AutoSyncBgTests(unittest.TestCase):
             done = threading.Event()
             real_thread = threading.Thread
             # delay=0 让线程立即跑完
-            fnos_meta.auto_sync_bg(["/a", "/b", "/a", " /b "], log=lambda m: None, delay=0)
+            fnos_meta.auto_sync_bg(["/a", "/b", "/a", " /b "], log=lambda m: None, delay=0, scan_wait=0)
             # 等后台线程结束
             deadline = time.time() + 5
             while time.time() < deadline and len(calls) < 2:
                 time.sleep(0.05)
             self.assertEqual(calls, ["/a", "/b"], "去重保序：/a /b 各一次")
+            self.assertEqual(self.scanned, [["/a"], ["/b"]], "每个目录先触发飞牛扫描再写回")
         finally:
             fnos_meta.repair = orig
 
@@ -56,7 +65,7 @@ class AutoSyncBgTests(unittest.TestCase):
             raise RuntimeError("网络炸了")
         fnos_meta.repair = boom
         try:
-            fnos_meta.auto_sync_bg(["/x"], delay=0)
+            fnos_meta.auto_sync_bg(["/x"], delay=0, scan_wait=0)
             time.sleep(0.5)  # 给线程时间跑完异常路径
         finally:
             fnos_meta.repair = orig
@@ -137,7 +146,8 @@ class StrmRunContractTests(unittest.TestCase):
     def test_auto_sync_retries_when_fnos_has_not_scanned_yet(self):
         # 飞牛还没扫到新 .strm 时延迟重试，扫到后即停；其余失败不重试
         orig = fnos_meta.repair
-        orig_sleep = fnos_meta.time.sleep
+        orig_scan = fnos_meta.scan_dirs
+        orig_sleep = time.sleep
         calls = []
         sleeps = []
 
@@ -149,11 +159,12 @@ class StrmRunContractTests(unittest.TestCase):
             return {"success": True, "message": "写入完成：更新 1 / 失败 0"}
 
         fnos_meta.repair = fake_repair
+        fnos_meta.scan_dirs = lambda paths, log=None: {"success": True}
         real_sleep = time.sleep
         fnos_meta.time.sleep = lambda s: sleeps.append(s)
         try:
             fnos_meta.auto_sync_bg(["/strm/成人库/TEST-001"], log=lambda m: None,
-                                   delay=0, retries=2, retry_delay=60)
+                                   delay=0, retries=2, retry_delay=60, scan_wait=0)
             deadline = time.time() + 5
             while time.time() < deadline and len(calls) < 2:
                 real_sleep(0.05)
@@ -161,7 +172,70 @@ class StrmRunContractTests(unittest.TestCase):
             self.assertEqual(sleeps, [60])
         finally:
             fnos_meta.repair = orig
+            fnos_meta.scan_dirs = orig_scan
             fnos_meta.time.sleep = real_sleep
+
+
+class ScanDirsTests(unittest.TestCase):
+    def test_matches_longest_mdb_prefix_and_groups_by_guid(self):
+        orig_client = fnos_meta.pick_client
+        orig_request = fnos_meta._request
+        calls = []
+
+        class _FakeClient:
+            token = "fake-token"
+
+        fnos_meta.pick_client = lambda: _FakeClient()
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                adult = os.path.join(d, "成人库", "希島あいり", "TEST-001")
+                other = os.path.join(d, "动漫库", "TEST-002")
+                os.makedirs(adult)
+                os.makedirs(other)
+
+                def fake_request(method, path, token, body=None, query=None):
+                    calls.append((method, path, body))
+                    if path.endswith("/mdb/list"):
+                        return {"code": 0, "data": [
+                            {"guid": "g-root", "dir_list": [d + "/"]},
+                            {"guid": "g-adult", "dir_list": [os.path.join(d, "成人库") + "/"]},
+                        ]}
+                    return {"code": 0, "data": True}
+
+                fnos_meta._request = fake_request
+                res = fnos_meta.scan_dirs([adult, other])
+                self.assertTrue(res["success"])
+                self.assertEqual(len(calls), 3)
+                posts = [c for c in calls if c[0] == "POST"]
+                self.assertEqual(len(posts), 2)
+                by_guid = {p[1].rsplit("/", 1)[-1]: p[2]["dir_list"] for p in posts}
+                self.assertTrue(any("TEST-001" in x for ds in by_guid.values() for x in ds))
+                self.assertTrue(any("TEST-002" in x for ds in by_guid.values() for x in ds))
+        finally:
+            fnos_meta.pick_client = orig_client
+            fnos_meta._request = orig_request
+
+    def test_duplicate_scan_is_ignored(self):
+        orig_client = fnos_meta.pick_client
+        orig_request = fnos_meta._request
+
+        class _FakeClient:
+            token = "fake-token"
+
+        def fake_request(method, path, token, body=None, query=None):
+            if path.endswith("/mdb/list"):
+                return {"code": 0, "data": [{"guid": "g1", "dir_list": ["/vol1/1000/媒体库/Strm/"]}]}
+            return {"code": -14, "msg": "Task duplicate"}
+
+        fnos_meta.pick_client = lambda: _FakeClient()
+        fnos_meta._request = fake_request
+        try:
+            res = fnos_meta.scan_dirs(["/vol1/1000/媒体库/Strm/成人库/TEST-001"])
+            self.assertTrue(res["success"])
+            self.assertEqual(res["data"], [])
+        finally:
+            fnos_meta.pick_client = orig_client
+            fnos_meta._request = orig_request
 
 
 if __name__ == "__main__":

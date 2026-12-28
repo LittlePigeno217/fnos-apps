@@ -507,8 +507,73 @@ def repair(root: str, write: bool = False, limit: int = 0,
     }
 
 
+def scan_dirs(paths, log=None) -> dict:
+    """触发飞牛影视仅扫描给定本地目录所属的媒体库（不扫全库）。
+
+    飞牛影视不会实时感知 Strm 目录里新增的文件；在 .strm 与 sidecar 落盘后
+    主动调用官方 /v/api/v1/mdb/scan/{guid} 精确扫描受影响的子目录，让新片
+    立即入库。重复扫描（-14 Task duplicate）视为已有任务在跑，直接跳过。
+    """
+    c = pick_client()
+    if c is None:
+        return {"success": False, "message": "取不到飞牛影视管理员令牌"}
+    try:
+        dl = _request("GET", API + "/mdb/list", c.token)
+    except Exception as e:
+        return {"success": False, "message": "读媒体库列表失败：%s" % e}
+    if dl.get("code") != 0:
+        return {"success": False, "message": "读媒体库列表失败：%s" % dl.get("msg")}
+    libs = []
+    for m in (dl.get("data") or []):
+        if not isinstance(m, dict):
+            continue
+        guid = str(m.get("guid") or "")
+        dirs = m.get("dir_list") or []
+        if isinstance(dirs, str):
+            dirs = [dirs]
+        for d in dirs:
+            if guid and d:
+                libs.append((guid, str(d).rstrip("/") + "/"))
+    grouped = {}
+    for p in paths or []:
+        raw = str(p or "").strip()
+        if not raw:
+            continue
+        try:
+            rp = os.path.realpath(raw)
+        except Exception:
+            rp = os.path.normpath(raw)
+        best = None
+        for guid, prefix in libs:
+            if rp == prefix.rstrip("/") or rp.startswith(prefix):
+                if best is None or len(prefix) > len(best[1]):
+                    best = (guid, prefix)
+        if best:
+            grouped.setdefault(best[0], set()).add(
+                (rp if rp.endswith("/") else rp + "/")
+            )
+    results = []
+    for guid, dirs in grouped.items():
+        path = API + "/mdb/scan/" + guid
+        try:
+            d = _request("POST", path, c.token, body={"dir_list": sorted(dirs)})
+        except Exception as e:
+            results.append({"guid": guid, "code": -1, "msg": repr(e)[:120]})
+            continue
+        code = d.get("code")
+        if code == -14:  # 已有扫描任务在跑
+            continue
+        results.append({"guid": guid, "code": code, "msg": d.get("msg")})
+        if log:
+            log("飞牛影视媒体库扫描 %s：%s" % (
+                guid[:8], "完成" if code == 0 else str(d.get("msg") or code)
+            ))
+    return {"success": True, "data": results}
+
+
 def auto_sync_bg(roots, log=None, delay: int = 15,
-                 retries: int = 2, retry_delay: int = 60) -> None:
+                 retries: int = 2, retry_delay: int = 60,
+                 scan_wait: int = 5) -> None:
     """STRM 新增/更新后，延迟在后台把本地 NFO/海报兜底写进飞牛影视。
 
     飞牛影视新扫到 .strm 后首次入库一般会自己读本地 NFO/封面；若首扫时机不巧
@@ -533,6 +598,15 @@ def auto_sync_bg(roots, log=None, delay: int = 15,
             for root in uniq:
                 for attempt in range(max(1, retries + 1)):
                     try:
+                        # 飞牛影视不会实时感知新增 .strm：先按受影响目录精确
+                        # 触发一次媒体库扫描，落库后再兜底写回 nfo/海报
+                        try:
+                            scan_dirs([root], log=log)
+                        except Exception as e:
+                            if log:
+                                log("飞牛影视媒体库扫描失败 %s：%s" % (root, str(e)[:120]))
+                        if scan_wait:
+                            time.sleep(scan_wait)
                         res = repair(root, write=True, limit=0, only_missing=True)
                         msg = str(res.get("message") or "")
                         if log:

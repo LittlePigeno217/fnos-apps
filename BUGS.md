@@ -126,3 +126,10 @@
 - [x] 根因：`_maybeAutoStrmForFile` 上传后只写 .strm，随后 `upload_delete_source` 删掉本地归档硬链接及 sidecar；STRM 同步从 115 网盘回拉 sidecar 时，增量剪枝按父目录 uet 未变跳过新目录（日志「目录 扫 1/跳 6 文件 0、侧车下载 0 次」），导致本地 Strm 目录只有 .strm，飞牛首扫定格成「SAME-061.strm」、无海报无资料。
 - [x] 修复：`server_misc._copyAutoStrmSidecars` 在生成 STRM 后、删源前就近复制同目录本地 sidecar（nfo/海报/字幕，受 strm_copy_sidecar 与 upload_include_sidecars 开关控制，幂等+越界防护）；随后再调 fnos_meta.auto_sync_bg 延迟兜底写回飞牛。新增 `test_upload_auto_strm_sidecars.py` 4 用例，p115 回归 127 passed。
 - [x] SAME-061 补救与验证：全量 STRM 同步（mode=full, confirm_full=true, force_cleanup 未开）补齐 115 侧车；fnos_repair 写回飞牛条目（title+poster），inspect 复核标题为中文「SAME-061 如果你输了…」、posters 非空。部署前备份 Backups/20261228-1230/ 并校验 SHA-256，restart_app 后 running。
+
+## 2026-12-28 飞牛影视媒体库不实时更新（补自动触发扫描）
+
+- [x] 根因：飞牛影视不会实时感知 Strm 目录新增文件，需显式调用官方 `POST /v/api/v1/mdb/scan/{guid}` 才会入库；此前链路只写本地 strm+sidecar 并兜底写元数据，没有触发飞牛扫描，新片要等手动扫描。
+- [x] 验证（PoC 真机）：用 fnos_meta 的 authx 签名 `GET /v/api/v1/mdb/list` 取到 6 个媒体库（成人库 guid 81434723…、dir_list=/vol1/1000/媒体库/Strm/成人库/）；`POST /v/api/v1/mdb/scan/{guid}` 带 `{"dir_list":[".../SAME-061/"]}` 返回 `code:0, data:true`。
+- [x] 修复：`fnos_meta.scan_dirs(paths)` 按最长 dir_list 前缀匹配媒体库、按 guid 分组精确扫描受影响子目录（忽略 -14 Task duplicate）；`auto_sync_bg` 每轮先 scan_dirs 再等 5s 落库后 repair，库里尚无条目时延后重试。新增 3 条回归用例，p115 全量 129 passed。
+- [x] 部署：备份 Backups/20261228-1245/ 并校验 SHA-256，restart_app 后 running。
