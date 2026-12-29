@@ -111,6 +111,12 @@ class StageUpgradeGateTests(unittest.TestCase):
         self.assertLess(max(v["size"] for v in main["files"].values()),
                         8 * 1024 * 1024,
                         "旧客户端升级入口清单所有文件都须小于其 8MB 上限")
+        # 主清单里必须是当前带 latest 路由的 hotfix.py：旧 1.3.9 客户端才会把它
+        # 当作待更新文件拉下来，从而解锁 latest 清单（1.4.0+）
+        import hashlib
+        self.assertEqual(
+            main["files"]["server/hotfix.py"]["sha256"],
+            hashlib.sha256((APP / "fnos" / "app" / "server" / "hotfix.py").read_bytes()).hexdigest())
         latest = json.loads((APP / "runtime-manifest-latest.json").read_text(encoding="utf-8"))
         self.assertEqual(latest["version"], "1.4.1")
         self.assertIn("server/bin/javdb", latest["files"])
