@@ -279,7 +279,7 @@ class TokenPassthroughTests(unittest.TestCase):
 
         seen = []
 
-        def fake_fetch_manifest(token=""):
+        def fake_fetch_manifest(token="", local_version=""):
             seen.append(("manifest", token))
             return {"version": "0.1.1", "files": {}}
 

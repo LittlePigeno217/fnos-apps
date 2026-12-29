@@ -100,6 +100,22 @@ class StageUpgradeGateTests(unittest.TestCase):
         self.assertEqual(self.mod.stage_upgrade_block_reason("1.3.9", "1.4.0"), "")
         self.assertEqual(self.mod.stage_upgrade_block_reason("1.4.0", "1.4.1"), "")
 
+    def test_old_client_gets_stage_manifest_url(self):
+        stage = self.mod.manifest_url("1.3.8")
+        self.assertTrue(stage.endswith(self.mod.STAGE_MANIFEST_FILE), stage)
+        self.assertTrue(self.mod.manifest_url("1.3.9").endswith("runtime-manifest.json"))
+        self.assertTrue(self.mod.manifest_url("1.4.0").endswith("runtime-manifest.json"))
+
+    def test_stage_manifest_file_valid(self):
+        p = APP / "runtime-manifest-1.3.9.json"
+        self.assertTrue(p.is_file(), "应提供 1.3.9 过渡清单作为旧客户端升级入口")
+        m = json.loads(p.read_text(encoding="utf-8"))
+        self.assertEqual(m["version"], "1.3.9")
+        self.assertNotIn("server/bin/javdb", m["files"])
+        self.assertLess(max(v["size"] for v in m["files"].values()),
+                        8 * 1024 * 1024,
+                        "过渡清单所有文件都必须小于旧热更器 8MB 上限")
+
 
 class JavdbBinStartupTests(unittest.TestCase):
     """cmd/main 启动脚本：数据目录优先、随包回退、执行位兜底。"""

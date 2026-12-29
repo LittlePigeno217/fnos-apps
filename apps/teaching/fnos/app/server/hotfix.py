@@ -51,6 +51,7 @@ FILE_MAX_BYTES = 32 * 1024 * 1024
 # 未升过 1.3.9 的旧客户端禁止直接升到 1.4.0 及以上，否则旧热更器的 8MB 上限会必现失败。
 STAGE_VERSION = "1.3.9"
 LARGE_FILE_FROM = "1.4.0"
+STAGE_MANIFEST_FILE = "runtime-manifest-1.3.9.json"
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 _UA = f"{APP_NAME}-hotfix/1.0"
@@ -115,8 +116,18 @@ class HotfixFilesPendingError(HotfixError):
     """所有下载源都未就绪（404 / SHA256 不匹配），通常是 CDN 还在传播。"""
 
 
-def manifest_url() -> str:
-    return os.environ.get("TEACHING_MANIFEST_URL") or _DEFAULT_MANIFEST_URL
+def manifest_url(local_version: str = "") -> str:
+    """按本地版本选择清单：未升过 1.3.9 的旧客户端先走 1.3.9 过渡清单。
+
+    1.3.9 清单只有小文件（热更器修复 + 闸门），旧客户端下载不会撞 8MB 上限；
+    升级到 1.3.9 后下一次检查自动切回主清单（1.4.0+ 含 18MB 随包 CLI）。
+    """
+    base = os.environ.get("TEACHING_MANIFEST_URL") or _DEFAULT_MANIFEST_URL
+    if (is_version(local_version)
+            and _version_tuple(local_version) < _version_tuple(STAGE_VERSION)
+            and "runtime-manifest.json" in base):
+        return base.replace("runtime-manifest.json", STAGE_MANIFEST_FILE)
+    return base
 
 
 def safe_rel(rel) -> str:
@@ -384,9 +395,9 @@ def _fetch_from_mirrors(url: str, max_bytes: int) -> bytes:
     raise HotfixError(f"镜像下载失败：{last}")
 
 
-def fetch_manifest(token: str = "") -> dict:
+def fetch_manifest(token: str = "", local_version: str = "") -> dict:
     """拉取并严格校验远程清单（仅主源，不走镜像）。"""
-    url = _bust(manifest_url())
+    url = _bust(manifest_url(local_version))
     if token and (urllib.parse.urlsplit(url).hostname or "") not in ALLOWED_TOKEN_HOSTS:
         raise HotfixError("令牌仅允许发送至 GitHub raw 主源")
     try:
@@ -474,9 +485,9 @@ def _relation(current: str, remote: str) -> str:
 
 def _check_hotfix_uncached(app_dir: str, data_dir: str, token: str = "") -> dict:
     """真正执行远程清单比对；不做缓存。"""
-    manifest = fetch_manifest(token)
-    changed = _diff(manifest, app_dir)
     current = _local_version(data_dir)
+    manifest = fetch_manifest(token, current)
+    changed = _diff(manifest, app_dir)
     remote = manifest["version"]
     relation = _relation(current, remote)
     block_reason = stage_upgrade_block_reason(current, remote)
@@ -659,9 +670,9 @@ def apply_hotfix(app_dir: str, data_dir: str, creds: dict | None = None, token: 
             "notes": [],
         }
     try:
-        manifest = fetch_manifest(token)
-        remote_version = manifest["version"]
         local_version = _local_version(data_dir)
+        manifest = fetch_manifest(token, local_version)
+        remote_version = manifest["version"]
         # 版本单调性：远端版本低于本地 = 降级，拒绝（防止清单被回滚/误发）
         if _version_tuple(remote_version) < _version_tuple(local_version):
             raise HotfixError(

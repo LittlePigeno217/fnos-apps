@@ -1,7 +1,7 @@
 {
-  "version": "1.4.0",
-  "commit": "ec1d29c",
-  "generated_at": "2026-12-29T14:11:04Z",
+  "version": "1.4.1",
+  "commit": "9ddd997",
+  "generated_at": "2026-12-29T14:39:06Z",
   "files": {
     "server/config_store.py": {
       "sha256": "1d0450fbc8911b219366901932ec677119782116918cecf8554897567e31d8c8",
@@ -12,8 +12,8 @@
       "size": 5902
     },
     "server/hotfix.py": {
-      "sha256": "2f25cb5c5054f1b16e94ef02027c86ed64f55615c7eb6c5ed90424050b26d42d",
-      "size": 38842
+      "sha256": "e6d9d746bdeb981acd48cbc29c4af90934461fcd36abb6a7ecec567b59ff190b",
+      "size": 39538
     },
     "server/main.py": {
       "sha256": "996696dec1bbc233eb3295590fac5e3e5974a4e7563f8f69aae66922df17c6a5",
@@ -32,7 +32,7 @@
       "size": 24901
     },
     "server/version.py": {
-      "sha256": "49e115f38e04390c987736c70ddac6f28fe3a93e0ccb1b2e971548e5beb66a71",
+      "sha256": "f4841d5225abb3f3e53168d5383bd0d7f19504432636464006400f894b9c2e67",
       "size": 231
     },
     "server/backend/__init__.py": {
@@ -299,6 +299,22 @@
   "notes_schema": 1,
   "notes_url": "https://github.com/LittlePigeno217/fnos-apps/blob/main/apps/teaching/release-notes.json",
   "notes": [
+    {
+      "version": "1.4.1",
+      "date": "2026-12-29",
+      "title": "旧版本升级通道优化",
+      "summary": "旧版本先升到过渡版本再获取新能力",
+      "items": [
+        {
+          "kind": "improve",
+          "text": "旧版本会先自动升到过渡版本"
+        },
+        {
+          "kind": "fix",
+          "text": "避免旧版本直接更新时中断"
+        }
+      ]
+    },
     {
       "version": "1.4.0",
       "date": "2026-12-29",
