@@ -1,7 +1,7 @@
 {
-  "version": "1.4.1",
-  "commit": "9ddd997",
-  "generated_at": "2026-12-29T14:39:06Z",
+  "version": "1.3.9",
+  "commit": "d9b9c46",
+  "generated_at": "2026-12-29T14:41:49Z",
   "files": {
     "server/config_store.py": {
       "sha256": "1d0450fbc8911b219366901932ec677119782116918cecf8554897567e31d8c8",
@@ -12,12 +12,12 @@
       "size": 5902
     },
     "server/hotfix.py": {
-      "sha256": "e6d9d746bdeb981acd48cbc29c4af90934461fcd36abb6a7ecec567b59ff190b",
-      "size": 39538
+      "sha256": "a64f369f271888ce9490156535f9a3764587e6a2ee8c3fd46c446cd141fd8cb2",
+      "size": 39649
     },
     "server/main.py": {
-      "sha256": "996696dec1bbc233eb3295590fac5e3e5974a4e7563f8f69aae66922df17c6a5",
-      "size": 31969
+      "sha256": "af40809aa0167a7a2eea63c0bb178e01a3c189a0f18a80d56067b58f7e09bfe3",
+      "size": 32068
     },
     "server/ptsearch.py": {
       "sha256": "1b7f3df363e73ef82a4bc8d6d25171fd1e7f574cd4a5895f111fc809e509754f",
@@ -32,8 +32,8 @@
       "size": 24901
     },
     "server/version.py": {
-      "sha256": "f4841d5225abb3f3e53168d5383bd0d7f19504432636464006400f894b9c2e67",
-      "size": 231
+      "sha256": "9fddbd74ffc5e4c31fbd2a7db3952ed86ae168647f98944ebdbb54ce3dc5b263",
+      "size": 18
     },
     "server/backend/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -286,10 +286,6 @@
     "server/backend/services/title_translate.py": {
       "sha256": "47b4562c19c0acb5bd037a7cddf2a51acfd2ed739a11f1f59fe4105ae7542aa1",
       "size": 100044
-    },
-    "server/bin/javdb": {
-      "sha256": "dbcee7245138de64ce5d361ec6a653e8280d03114bed5d73c8e8d8e8b77ac9cf",
-      "size": 18333959
     },
     "www/index.html": {
       "sha256": "10672bfdeef507ff0e6ea21a76d3b8b19df623177aad0ab6d00f46e4a33a91bf",

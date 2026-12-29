@@ -408,10 +408,11 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
 
     @app.get("/api/health")
     async def health():
+        applied = hotfix._local_version(str(data_path))
         return ok(
             {
                 "service": APP_NAME,
-                "version": VERSION,
+                "version": applied if hotfix.is_version(applied) else VERSION,
                 "node": None,
                 "python": platform.python_version(),
             }

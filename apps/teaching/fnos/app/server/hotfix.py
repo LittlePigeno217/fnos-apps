@@ -52,6 +52,7 @@ FILE_MAX_BYTES = 32 * 1024 * 1024
 STAGE_VERSION = "1.3.9"
 LARGE_FILE_FROM = "1.4.0"
 STAGE_MANIFEST_FILE = "runtime-manifest-1.3.9.json"
+LATEST_MANIFEST_FILE = "runtime-manifest-latest.json"
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 _UA = f"{APP_NAME}-hotfix/1.0"
@@ -117,16 +118,18 @@ class HotfixFilesPendingError(HotfixError):
 
 
 def manifest_url(local_version: str = "") -> str:
-    """按本地版本选择清单：未升过 1.3.9 的旧客户端先走 1.3.9 过渡清单。
+    """按本地版本选择清单入口：
 
-    1.3.9 清单只有小文件（热更器修复 + 闸门），旧客户端下载不会撞 8MB 上限；
-    升级到 1.3.9 后下一次检查自动切回主清单（1.4.0+ 含 18MB 随包 CLI）。
+    - 未升过 1.3.9 的旧客户端固定读主清单 runtime-manifest.json（1.3.9 过渡版，
+      只含小文件，旧热更器 8MB 上限不会拦住），升级入口天然存在；
+    - 已到 1.3.9 的客户端读 runtime-manifest-latest.json（1.4.1+，含 18MB 随包 CLI）。
     """
     base = os.environ.get("TEACHING_MANIFEST_URL") or _DEFAULT_MANIFEST_URL
+    if "runtime-manifest.json" not in base:
+        return base
     if (is_version(local_version)
-            and _version_tuple(local_version) < _version_tuple(STAGE_VERSION)
-            and "runtime-manifest.json" in base):
-        return base.replace("runtime-manifest.json", STAGE_MANIFEST_FILE)
+            and _version_tuple(local_version) >= _version_tuple(STAGE_VERSION)):
+        return base.replace("runtime-manifest.json", LATEST_MANIFEST_FILE)
     return base
 
 

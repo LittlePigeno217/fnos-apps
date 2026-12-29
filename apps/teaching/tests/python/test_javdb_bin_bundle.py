@@ -35,18 +35,17 @@ class JavdbBinManifestTests(unittest.TestCase):
         self.assertGreater(len(data), 5 * 1024 * 1024, "二进制体积异常（过小）")
 
     def test_manifest_contains_javdb_bin(self):
-        bundled = "bin/*" in self.runtime_files["server"]["include"]
-        has_bin = "server/bin/javdb" in self.manifest["files"]
-        self.assertEqual(has_bin, bundled,
-                         "清单是否含 server/bin/javdb 应与 runtime-files.json 的 bin/* 收录策略一致")
+        latest = json.loads((APP / "runtime-manifest-latest.json").read_text(encoding="utf-8"))
+        # 主清单给旧客户端（小文件过渡版 1.3.9），最新清单给已过渡客户端（含随包 CLI）
+        self.assertIn("server/bin/javdb", latest["files"])
+        self.assertNotIn("server/bin/javdb", self.manifest["files"])
 
     def test_manifest_javdb_sha_matches_repo(self):
         import hashlib
-        if "bin/*" not in self.runtime_files["server"]["include"]:
-            return
+        latest = json.loads((APP / "runtime-manifest-latest.json").read_text(encoding="utf-8"))
         expected = hashlib.sha256(
             (APP / "fnos" / "app" / "server" / "bin" / "javdb").read_bytes()).hexdigest()
-        entry = self.manifest["files"]["server/bin/javdb"]
+        entry = latest["files"]["server/bin/javdb"]
         self.assertEqual(entry["sha256"], expected)
         self.assertEqual(entry["size"],
                          (APP / "fnos" / "app" / "server" / "bin" / "javdb").stat().st_size)
@@ -100,21 +99,23 @@ class StageUpgradeGateTests(unittest.TestCase):
         self.assertEqual(self.mod.stage_upgrade_block_reason("1.3.9", "1.4.0"), "")
         self.assertEqual(self.mod.stage_upgrade_block_reason("1.4.0", "1.4.1"), "")
 
-    def test_old_client_gets_stage_manifest_url(self):
-        stage = self.mod.manifest_url("1.3.8")
-        self.assertTrue(stage.endswith(self.mod.STAGE_MANIFEST_FILE), stage)
-        self.assertTrue(self.mod.manifest_url("1.3.9").endswith("runtime-manifest.json"))
-        self.assertTrue(self.mod.manifest_url("1.4.0").endswith("runtime-manifest.json"))
+    def test_manifest_routing_by_local_version(self):
+        self.assertTrue(self.mod.manifest_url("1.3.8").endswith("runtime-manifest.json"))
+        self.assertTrue(self.mod.manifest_url("1.3.9").endswith(self.mod.LATEST_MANIFEST_FILE))
+        self.assertTrue(self.mod.manifest_url("1.4.1").endswith(self.mod.LATEST_MANIFEST_FILE))
 
-    def test_stage_manifest_file_valid(self):
-        p = APP / "runtime-manifest-1.3.9.json"
-        self.assertTrue(p.is_file(), "应提供 1.3.9 过渡清单作为旧客户端升级入口")
-        m = json.loads(p.read_text(encoding="utf-8"))
-        self.assertEqual(m["version"], "1.3.9")
-        self.assertNotIn("server/bin/javdb", m["files"])
-        self.assertLess(max(v["size"] for v in m["files"].values()),
+    def test_stage_and_latest_manifests_valid(self):
+        main = json.loads((APP / "runtime-manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(main["version"], "1.3.9")
+        self.assertNotIn("server/bin/javdb", main["files"])
+        self.assertLess(max(v["size"] for v in main["files"].values()),
                         8 * 1024 * 1024,
-                        "过渡清单所有文件都必须小于旧热更器 8MB 上限")
+                        "旧客户端升级入口清单所有文件都须小于其 8MB 上限")
+        latest = json.loads((APP / "runtime-manifest-latest.json").read_text(encoding="utf-8"))
+        self.assertEqual(latest["version"], "1.4.1")
+        self.assertIn("server/bin/javdb", latest["files"])
+        self.assertEqual(latest["files"]["server/bin/javdb"]["size"],
+                         (APP / "fnos" / "app" / "server" / "bin" / "javdb").stat().st_size)
 
 
 class JavdbBinStartupTests(unittest.TestCase):
