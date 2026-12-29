@@ -1,7 +1,7 @@
 {
-  "version": "1.4.2",
-  "commit": "807ea73",
-  "generated_at": "2026-12-29T16:17:27Z",
+  "version": "1.4.3",
+  "commit": "2948d7d",
+  "generated_at": "2026-12-29T17:00:22Z",
   "files": {
     "server/config_store.py": {
       "sha256": "1d0450fbc8911b219366901932ec677119782116918cecf8554897567e31d8c8",
@@ -12,12 +12,12 @@
       "size": 5902
     },
     "server/hotfix.py": {
-      "sha256": "ffe5246dfc80dd54952fa098196cd5abec7d367eb8030633d56248a0547a45b7",
-      "size": 40284
+      "sha256": "6151a58527f0113d4b8f52ca363374ada40dc3728654b7beaa4bf08d7cef5cc7",
+      "size": 42495
     },
     "server/main.py": {
-      "sha256": "af40809aa0167a7a2eea63c0bb178e01a3c189a0f18a80d56067b58f7e09bfe3",
-      "size": 32068
+      "sha256": "77072ca690c8aff17d1fff11e488276098ebbd754580d70737ea1e9c70c5965e",
+      "size": 32316
     },
     "server/ptsearch.py": {
       "sha256": "1b7f3df363e73ef82a4bc8d6d25171fd1e7f574cd4a5895f111fc809e509754f",
@@ -32,7 +32,7 @@
       "size": 24901
     },
     "server/version.py": {
-      "sha256": "9fddbd74ffc5e4c31fbd2a7db3952ed86ae168647f98944ebdbb54ce3dc5b263",
+      "sha256": "72391987a280bcd5926c2a73311a0a6bf0f95a7dda36568d1b5ef908e2d323c4",
       "size": 18
     },
     "server/backend/__init__.py": {
@@ -288,8 +288,8 @@
       "size": 100044
     },
     "www/index.html": {
-      "sha256": "10672bfdeef507ff0e6ea21a76d3b8b19df623177aad0ab6d00f46e4a33a91bf",
-      "size": 842133
+      "sha256": "f1ddbb595fc34ccefd524046b0855322098068f2a4d93c84b31e0b0e5b39d869",
+      "size": 842420
     },
     "server/bin/javdb": {
       "sha256": "dbcee7245138de64ce5d361ec6a653e8280d03114bed5d73c8e8d8e8b77ac9cf",
@@ -299,6 +299,26 @@
   "notes_schema": 1,
   "notes_url": "https://github.com/LittlePigeno217/fnos-apps/blob/main/apps/teaching/release-notes.json",
   "notes": [
+    {
+      "version": "1.4.3",
+      "date": "2026-12-29",
+      "title": "功能热更稳定性优化",
+      "summary": "统一版本号显示、增强更新重试与缓存一致性",
+      "items": [
+        {
+          "kind": "fix",
+          "text": "设置与关于页显示的版本号改为实际运行版本。"
+        },
+        {
+          "kind": "fix",
+          "text": "网络波动或文件未同步时更容易自动恢复，不再误报失败。"
+        },
+        {
+          "kind": "improve",
+          "text": "更新后立刻刷新检查缓存，减少重复备份占用。"
+        }
+      ]
+    },
     {
       "version": "1.4.2",
       "date": "2026-12-29",

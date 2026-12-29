@@ -72,7 +72,9 @@ const hasNotes = computed(() => remoteNotes.value.length > 0)
 const topNote = computed(() => remoteNotes.value[0] || null)
 const isStale = computed(() => upd.value?.stale === true)
 const isOlder = computed(() => upd.value?.relation === 'older')
-const canApply = computed(() => hasUpdate.value && !isStale.value && !pollingRestart.value)
+const canApply = computed(() =>
+  hasUpdate.value && !isStale.value && !pollingRestart.value && !upd.value?.blocked,
+)
 
 const applyTitle = computed(() => {
   if (!hasUpdate.value) return '先检查有没有新版本'
@@ -102,6 +104,11 @@ async function checkUpdate({ quiet = false } = {}) {
     if (quiet) return
     if (older) {
       updMsg.value = `当前版本 v${upd.value?.current_version || store.version || '?'} 高于远端 v${upd.value?.remote_version || '?'}，不提供降级`
+    } else if (upd.value?.blocked) {
+      const reason = upd.value.blocked === 'needs_stage_upgrade'
+        ? '需要先完成过渡版本更新，再继续升级'
+        : String(upd.value.blocked)
+      updMsg.value = reason
     } else if (upd.value?.stale) {
       updMsg.value = '网络不稳，显示的是上次检查结果，可能不是最新'
     } else if (upd.value?.up_to_date) {
@@ -178,8 +185,7 @@ async function doApply() {
     }
     const n = (d?.applied || []).length
     if (d?.noop || (!n && d?.restarting !== true)) {
-      // 没有文件被替换（已是最新/无需更新）：不是「待重启」
-      pending.value = null
+      // 没有文件被替换（已是最新/无需更新）：保留已有的「重试重启」提示
       updMsg.value = d?.message || '已是最新功能版本'
       hasUpdate.value = false
       upd.value = null
@@ -211,7 +217,9 @@ async function doApply() {
       return
     }
     if (code === 'hotfix_failed') {
-      updErr.value = '更新失败，当前版本未改动，已回滚'
+      updErr.value = (e?.message && e.message !== 'hotfix_failed')
+        ? e.message
+        : '更新失败，当前版本未改动，已回滚'
       return
     }
     if (isTransientUpdateError(e)) {

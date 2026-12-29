@@ -118,7 +118,7 @@ class StageUpgradeGateTests(unittest.TestCase):
             main["files"]["server/hotfix.py"]["sha256"],
             hashlib.sha256((APP / "fnos" / "app" / "server" / "hotfix.py").read_bytes()).hexdigest())
         latest = json.loads((APP / "runtime-manifest-latest.json").read_text(encoding="utf-8"))
-        self.assertEqual(latest["version"], "1.4.2")
+        self.assertEqual(latest["version"], (APP / "VERSION").read_text(encoding="utf-8").strip())
         self.assertIn("server/bin/javdb", latest["files"])
         self.assertEqual(latest["files"]["server/bin/javdb"]["size"],
                          (APP / "fnos" / "app" / "server" / "bin" / "javdb").stat().st_size)

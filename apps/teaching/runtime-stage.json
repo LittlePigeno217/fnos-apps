@@ -1,0 +1,8 @@
+{
+  "stage_version": "1.3.9",
+  "latest_manifest": "runtime-manifest-latest.json",
+  "latest_notes_min": "1.4.0",
+  "extra_files": {
+    "server/bin/javdb": "fnos/app/server/bin/javdb"
+  }
+}

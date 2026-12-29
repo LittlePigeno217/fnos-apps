@@ -412,7 +412,10 @@ def create_app(data_dir: str | os.PathLike | None = None, ui_dir: str | os.PathL
         return ok(
             {
                 "service": APP_NAME,
-                "version": applied if hotfix.is_version(applied) else VERSION,
+                # version 反映当前运行代码（前端重启轮询看它），
+                # applied_version 反映磁盘上已落地的清单版本。
+                "version": VERSION if hotfix.is_version(VERSION) else applied,
+                "applied_version": applied if hotfix.is_version(applied) else VERSION,
                 "node": None,
                 "python": platform.python_version(),
             }

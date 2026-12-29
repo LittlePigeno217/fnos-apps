@@ -86,7 +86,7 @@ _SECRET_RULES = (
 
 _apply_lock = threading.Lock()
 _check_lock = threading.Lock()
-_check_cache: dict[tuple[str, str, str], tuple[float, dict]] = {}
+_check_cache: dict[tuple[str, str, str, str], tuple[float, dict]] = {}
 CHECK_CACHE_TTL = 30
 
 # 应用全局代理（由 main.py 在 check/apply 前从「网络代理」设置注入）。
@@ -115,6 +115,26 @@ class HotfixError(Exception):
 
 class HotfixFilesPendingError(HotfixError):
     """所有下载源都未就绪（404 / SHA256 不匹配），通常是 CDN 还在传播。"""
+
+
+def _effective_local_version(data_dir: str, app_dir: str = "") -> str:
+    """运行中的有效版本：仅处理「过渡清单 + 新代码」这一特定状态。
+
+    旧 1.3.9 客户端热更主清单时会拿到 1.4.x 的 server/version.py，但主清单的
+    version 字段固定为 STAGE_VERSION=1.3.9 以兼容过渡；此时以运行代码版本为准，
+    才能立刻切到 latest 清单。其余情况一律以数据目录清单为准。
+    """
+    saved = _local_version(data_dir)
+    if (saved == STAGE_VERSION and app_dir
+            and is_version(version.VERSION)
+            and _version_tuple(version.VERSION) > _version_tuple(saved)):
+        try:
+            with open(os.path.join(app_dir, "server", "version.py"), encoding="utf-8") as fh:
+                if f'VERSION = "{version.VERSION}"' in fh.read():
+                    return version.VERSION
+        except OSError:
+            pass
+    return saved
 
 
 def manifest_url(local_version: str = "") -> str:
@@ -405,11 +425,9 @@ def fetch_manifest(token: str = "", local_version: str = "") -> dict:
         raise HotfixError("令牌仅允许发送至 GitHub raw 主源")
     try:
         buf = _fetch(url, MANIFEST_MAX_BYTES, token)
-    except HotfixError:
-        raise
     except Exception as first_exc:  # noqa: BLE001 - 清单仍只走主源，超时重试一次
         try:
-            buf = _fetch(_bust(manifest_url()), MANIFEST_MAX_BYTES, token)
+            buf = _fetch(url, MANIFEST_MAX_BYTES, token)
         except Exception as second_exc:  # noqa: BLE001
             raise HotfixError(f"拉取热更清单失败：{first_exc}") from second_exc
     try:
@@ -488,7 +506,7 @@ def _relation(current: str, remote: str) -> str:
 
 def _check_hotfix_uncached(app_dir: str, data_dir: str, token: str = "") -> dict:
     """真正执行远程清单比对；不做缓存。"""
-    current = _local_version(data_dir)
+    current = _effective_local_version(data_dir, app_dir)
     manifest = fetch_manifest(token, current)
     changed = _diff(manifest, app_dir)
     remote = manifest["version"]
@@ -566,7 +584,11 @@ def check_hotfix(app_dir: str, data_dir: str, token: str = "", use_cache: bool =
     """
     if not use_cache:
         return _check_hotfix_uncached(app_dir, data_dir, token)
-    key = (str(app_dir), str(data_dir), hashlib.sha256(token.encode()).hexdigest())
+    try:
+        proxy = _resolve_proxy_url()
+    except Exception:  # pragma: no cover - 代理配置损坏时按无代理处理
+        proxy = ""
+    key = (str(app_dir), str(data_dir), hashlib.sha256(token.encode()).hexdigest(), proxy)
     now = time.monotonic()
     with _check_lock:
         cached = _check_cache.get(key)
@@ -607,8 +629,22 @@ def _atomic_replace(path: str, data: bytes) -> None:
 
 
 def _backup(app_dir: str, data_dir: str, rels: list[str]) -> str:
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    backup_dir = os.path.join(data_dir, "patches", "backup", stamp)
+    root = os.path.join(data_dir, "patches", "backup")
+    # 只保留最近 3 次备份，防止长期运行后积累大量历史目录
+    try:
+        old = sorted(
+            (os.path.join(root, name) for name in os.listdir(root)
+             if os.path.isdir(os.path.join(root, name))),
+            key=os.path.getmtime,
+        )
+        for stale in old[:-3]:
+            shutil.rmtree(stale, ignore_errors=True)
+    except OSError:
+        pass
+    if not rels:
+        return ""
+    stamp = time.strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}"
+    backup_dir = os.path.join(root, stamp)
     for rel in rels:
         src = os.path.join(app_dir, rel)
         if not os.path.isfile(src):
@@ -620,6 +656,8 @@ def _backup(app_dir: str, data_dir: str, rels: list[str]) -> str:
 
 
 def _rollback(app_dir: str, backup_dir: str, rels: list[str]) -> list[str]:
+    if not backup_dir:
+        return []
     rolled = []
     for rel in rels:
         dst = os.path.join(app_dir, rel)
@@ -636,7 +674,10 @@ def _rollback(app_dir: str, backup_dir: str, rels: list[str]) -> list[str]:
 
 
 def _is_missing_error(exc: Exception) -> bool:
-    return "HTTP 404" in str(exc)
+    """兼容 urllib 的 HTTPError('HTTP Error 404: Not Found') 与自定义 'HTTP 404'。"""
+    if getattr(exc, "code", None) == 404:
+        return True
+    return bool(re.search(r"HTTP(?:\s+Error)?\s+404\b", str(exc)))
 
 
 def _download_verified(rel: str, expected_sha: str, token: str = "") -> bytes:
@@ -650,9 +691,13 @@ def _download_verified(rel: str, expected_sha: str, token: str = "") -> bytes:
             raise HotfixFilesPendingError(f"新版本文件未同步：{exc}") from exc
         raise
     if _sha256_bytes(data) != expected_sha:
-        # CDN 传播窗口：清单与文件异步传播时可能短暂不一致 → 这次只走镜像，不重试旧主源
+        # CDN 传播窗口：清单与文件异步传播时可能短暂不一致 → 不重试旧主源。
+        # 带令牌时绝不发给无鉴权镜像，改为对主源强制 no-cache 重试一次。
         try:
-            data = _fetch_from_mirrors(url, FILE_MAX_BYTES)
+            if token:
+                data = _fetch(_bust(url), FILE_MAX_BYTES, token)
+            else:
+                data = _fetch_from_mirrors(url, FILE_MAX_BYTES)
         except HotfixError as exc:
             if _is_missing_error(exc):
                 raise HotfixFilesPendingError(f"新版本文件未同步：{exc}") from exc
@@ -678,7 +723,10 @@ def apply_hotfix(app_dir: str, data_dir: str, creds: dict | None = None, token: 
             "notes": [],
         }
     try:
-        local_version = _local_version(data_dir)
+        # 更新与重启会改变版本/文件状态，立即清掉 check 缓存，避免界面拿旧结论
+        with _check_lock:
+            _check_cache.clear()
+        local_version = _effective_local_version(data_dir, app_dir)
         manifest = fetch_manifest(token, local_version)
         remote_version = manifest["version"]
         # 版本单调性：远端版本低于本地 = 降级，拒绝（防止清单被回滚/误发）
@@ -981,6 +1029,8 @@ def restart_apply(data_dir: str, creds: dict | None = None, app_dir: str = "") -
     if not _apply_lock.acquire(timeout=5):
         return {"success": False, "restarting": False, "message": "已有热更任务在执行"}
     try:
+        with _check_lock:
+            _check_cache.clear()
         state = pending_restart(data_dir)
         if not state:
             return {"success": False, "restarting": False, "message": "没有待重启的更新"}

@@ -769,7 +769,7 @@ export const api = {
   // from_version、noop、notes_url 等）由 reqRaw 原样透传。
   updateCheck: () => updateCheckWithRetry(),
   updateApply: (creds = null) =>
-    reqRaw('/update/apply', { method: 'POST', body: creds || undefined }),
+    reqRaw('/update/apply', { method: 'POST', body: creds || undefined, timeout: 180000 }),
   updateRestart: (creds = null) =>
     reqRaw('/update/restart', { method: 'POST', body: creds || undefined }),
   /** 本地只读：读取已应用清单里的更新说明（离线可用，不访问网络） */

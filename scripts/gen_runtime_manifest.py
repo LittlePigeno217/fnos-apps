@@ -500,9 +500,13 @@ def write_version(slug, v):
         f.write(v + "\n")
 
 
-def verify_manifest(expected, slug):
+def _version_tuple(v):
+    return tuple(int(x) for x in str(v or "0").split(".") if x.isdigit())
+
+
+def verify_manifest(expected, slug, manifest_path=None, check_notes=True):
     """校验本地清单与仓库现状一致（CI/发布前调用）。返回错误列表。"""
-    manifest_path = app_paths(slug)["MANIFEST_PATH"]
+    manifest_path = manifest_path or app_paths(slug)["MANIFEST_PATH"]
     errors = []
     if not os.path.isfile(manifest_path):
         return [f"缺少 runtime-manifest.json（先运行 python3 scripts/gen_runtime_manifest.py --app {slug} <VERSION>）"]
@@ -524,7 +528,7 @@ def verify_manifest(expected, slug):
                 errors.append(f"清单非法路径（不在 server/ www/ 白名单）：{rel}")
             elif not os.path.isfile(os.path.join(app_paths(slug)["ROOT"], repo_rel)):
                 errors.append(f"清单指向仓库不存在文件：{rel} → {repo_rel}")
-    if "notes" in expected:
+    if "notes" in expected and check_notes:
         if m.get("notes_schema") != expected["notes_schema"]:
             errors.append("清单更新说明 schema 与仓库 release-notes.json 不一致（重新生成清单）")
         if m.get("notes_url") != expected["notes_url"]:
@@ -532,10 +536,118 @@ def verify_manifest(expected, slug):
         if m.get("notes") != expected["notes"]:
             errors.append("清单更新说明（notes）与仓库 release-notes.json 不一致（重新生成清单）")
     else:
-        for key in ("notes_schema", "notes_url", "notes"):
-            if key in m:
-                errors.append(f"清单含 {key}，但仓库没有 release-notes.json（重新生成清单）")
+        if check_notes:
+            for key in ("notes_schema", "notes_url", "notes"):
+                if key in m:
+                    errors.append(f"清单含 {key}，但仓库没有 release-notes.json（重新生成清单）")
     return errors
+
+
+def load_stage_config(slug):
+    """双清单发布配置（仅启用过渡入口的应用需要）：apps/<slug>/runtime-stage.json。"""
+    fp = os.path.join(REPO_ROOT, "apps", slug, "runtime-stage.json")
+    if not os.path.isfile(fp):
+        return None
+    with open(fp, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def verify_dual_stage(slug, version):
+    """校验主清单(过渡版)与 latest 清单都和仓库现状一致。"""
+    cfg = load_stage_config(slug)
+    if cfg is None:
+        return [f"缺少 apps/{slug}/runtime-stage.json（无法执行双清单校验）"]
+    errors = []
+    base = os.path.join(REPO_ROOT, "apps", slug)
+    expected = build_manifest("check", slug)
+    stage_version = cfg["stage_version"]
+
+    main_path = os.path.join(base, "runtime-manifest.json")
+    latest_path = os.path.join(base, cfg["latest_manifest"])
+    main = json.load(open(main_path, encoding="utf-8")) if os.path.isfile(main_path) else {}
+    latest = json.load(open(latest_path, encoding="utf-8")) if os.path.isfile(latest_path) else {}
+
+    # 主清单：版本恒为过渡版（兼容旧客户端 8MB 上限），文件只含当前源码小文件
+    if main.get("version") != stage_version:
+        errors.append(f"主清单版本应为过渡版 {stage_version}，实际 {main.get('version')}")
+    expected_main = dict(expected)
+    expected_main["version"] = stage_version
+    errors.extend(verify_manifest(expected_main, slug))
+    if any(v["size"] > 8 * 1024 * 1024 for v in main.get("files", {}).values()):
+        errors.append("主清单含超过 8MB 的文件（旧客户端会拒收）")
+
+    # latest 清单：版本等于本次发布版本，文件 = 主清单文件 + 随包二进制
+    if latest.get("version") != version:
+        errors.append(f"latest 清单版本应为 {version}，实际 {latest.get('version')}")
+    exp_latest_files = dict(expected["files"])
+    for rel, repo_rel in cfg.get("extra_files", {}).items():
+        p = os.path.join(base, repo_rel)
+        if not os.path.isfile(p):
+            errors.append(f"latest 额外文件缺失：{repo_rel}")
+            continue
+        exp_latest_files[rel] = {"sha256": sha256_file(p), "size": os.path.getsize(p)}
+    latest_expected = {**expected, "version": version, "files": exp_latest_files}
+    errors.extend(verify_manifest(latest_expected, slug, manifest_path=latest_path, check_notes=False))
+    if "notes" in expected:
+        floor = _version_tuple(cfg.get("latest_notes_min", "0.0.0"))
+        exp_notes = [r for r in expected["notes"]
+                     if _version_tuple(r.get("version", "0.0.0")) >= floor]
+        if latest.get("notes") != exp_notes:
+            errors.append("latest 清单更新说明与仓库 release-notes.json 不一致（重新生成清单）")
+        if latest.get("notes_schema") != expected.get("notes_schema"):
+            errors.append("latest 清单说明 schema 与仓库不一致")
+        if latest.get("notes_url") != expected.get("notes_url"):
+            errors.append("latest 清单说明地址与仓库不一致")
+    notes = latest.get("notes") or []
+    if version not in [r.get("version") for r in notes]:
+        errors.append(f"latest 清单更新说明缺少版本 {version}")
+    return errors
+
+
+def write_dual_stage(slug, version):
+    """生成过渡主清单与 latest 清单（统一入口，保证两份清单哈希全量一致）。"""
+    cfg = load_stage_config(slug)
+    if cfg is None:
+        print(f"❌ 缺少 apps/{slug}/runtime-stage.json，无法使用 --dual-stage")
+        sys.exit(1)
+    base = os.path.join(REPO_ROOT, "apps", slug)
+    try:
+        notes = load_release_notes(slug)
+    except ReleaseNotesError as e:
+        print(f"❌ {e}")
+        sys.exit(1)
+    if notes is not None:
+        missing = verify_release_note_for_version(version, notes)
+        if missing:
+            print("❌ " + "；".join(missing) + "（请先补齐说明再发布）")
+            sys.exit(1)
+    common = build_manifest(version, slug)
+    stage_version = cfg["stage_version"]
+
+    # 主清单：版本字段固定过渡版，文件与当前源码一致（含新版 hotfix.py / version.py）
+    main = {**common, "version": stage_version}
+    with open(os.path.join(base, "runtime-manifest.json"), "w", encoding="utf-8") as f:
+        json.dump(main, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+
+    # latest 清单：当前版本 + 随包二进制 + 近期说明
+    latest_files = dict(common["files"])
+    for rel, repo_rel in cfg.get("extra_files", {}).items():
+        p = os.path.join(base, repo_rel)
+        if not os.path.isfile(p):
+            print(f"❌ latest 额外文件缺失：{repo_rel}")
+            sys.exit(1)
+        latest_files[rel] = {"sha256": sha256_file(p), "size": os.path.getsize(p)}
+    latest = {**common, "version": version, "files": latest_files}
+    if "notes" in latest:
+        floor = _version_tuple(cfg.get("latest_notes_min", "0.0.0"))
+        latest["notes"] = [r for r in latest["notes"]
+                           if _version_tuple(r.get("version", "0.0.0")) >= floor]
+    with open(os.path.join(base, cfg["latest_manifest"]), "w", encoding="utf-8") as f:
+        json.dump(latest, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    print(f"已生成双清单：runtime-manifest.json（{stage_version}，{len(main['files'])} 文件）"
+          f" + {cfg['latest_manifest']}（{version}，{len(latest['files'])} 文件）")
 
 
 def main():
@@ -548,6 +660,8 @@ def main():
         action="store_true",
         help="已停用，版本由 VERSION 单一事实源维护（保留仅为兼容旧命令）",
     )
+    parser.add_argument("--dual-stage", action="store_true",
+                        help="双清单发布模式：生成/校验过渡主清单 + runtime-manifest-latest.json")
     parser.add_argument("version", nargs="?", default=None, help="显式版本（写入 VERSION 并同步源码字面量）")
     args = parser.parse_args()
 
@@ -558,6 +672,31 @@ def main():
         sys.exit(1)
 
     version_env = slug_to_env(slug)
+
+    if args.dual_stage:
+        cfg = load_stage_config(slug)
+        if cfg is None:
+            print(f"❌ 缺少 apps/{slug}/runtime-stage.json（双清单模式需要配置）")
+            sys.exit(1)
+        version = args.version or load_version(slug)
+        verr = validate_version_line(version)
+        if verr:
+            print(f"❌ {verr}")
+            sys.exit(1)
+        if args.check:
+            errors = verify_dual_stage(slug, version)
+            if errors:
+                print("❌ 双清单校验失败：")
+                for e in errors:
+                    print("  - " + e)
+                sys.exit(1)
+            print(f"✅ 双清单与仓库一致（{cfg['stage_version']} 过渡 + {version} latest）")
+            return
+        if args.version:
+            write_version(slug, version)
+            sync_source_literals(version, slug, version_env)
+        write_dual_stage(slug, version)
+        return
 
     if args.check:
         try:
