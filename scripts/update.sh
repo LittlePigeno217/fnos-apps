@@ -14,8 +14,9 @@
 #   4. 功能版本 = apps/<slug>/VERSION（单一事实源，构建流程不写它）
 #   5. 公共构建函数 scripts/lib/build-app.sh → app.tgz（不注入源码版本）
 #   6. scripts/build-fpk.sh → dist/<file_prefix>_<ver>_all.fpk
-#   7. gen_runtime_manifest.py --app <slug> 重生成热更清单（用 VERSION 文件）
-#   8. 校验清单 version == VERSION
+#   7. gen_runtime_manifest.py --app <slug> [--dual-stage] 重生成热更清单（用 VERSION 文件）
+#      双清单应用（runtime-stage.json 存在）自动加 --dual-stage，主清单固定过渡版、latest 为功能版本
+#   8. gen_runtime_manifest.py --app <slug> [--dual-stage] --check 校验清单与仓库一致
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -133,14 +134,18 @@ build_one() {
     info "[${slug}] 构建完成: dist/${fpk_name}"
 
     # 7. 重生成热更清单（用 VERSION 文件，功能版本；不覆盖 VERSION）
-    python3 "${SCRIPT_DIR}/gen_runtime_manifest.py" --app "${slug}"
+    #    双清单应用（存在 runtime-stage.json）必须走 --dual-stage：主清单固定过渡版本，
+    #    latest 清单才是功能版本，避免旧 1.3.9 客户端被 8MB 上限挡住。
+    local manifest_args=("--app" "${slug}")
+    if [ -f "${app_dir}/runtime-stage.json" ]; then
+        manifest_args+=("--dual-stage")
+    fi
+    python3 "${SCRIPT_DIR}/gen_runtime_manifest.py" "${manifest_args[@]}"
 
-    # 8. 校验清单版本与 VERSION 一致
-    local manifest_version
-    manifest_version=$(grep '"version"' "${app_dir}/runtime-manifest.json" | head -1 | sed 's/.*: "\([^"]*\)".*/\1/')
-    [ "${manifest_version}" = "${feature_version}" ] \
-        || error "[${slug}] runtime-manifest.json version=${manifest_version} ≠ VERSION=${feature_version}"
-    info "[${slug}] 热更清单已生成: apps/${slug}/runtime-manifest.json（v${manifest_version}）"
+    # 8. 校验清单与仓库一致（双清单同时校验主清单 + latest，且 latest 版本 == VERSION）
+    python3 "${SCRIPT_DIR}/gen_runtime_manifest.py" "${manifest_args[@]}" --check \
+        || error "[${slug}] 热更清单校验失败（发布前必须修复）"
+    info "[${slug}] 热更清单已生成并校验通过: apps/${slug}/runtime-manifest.json（v${feature_version}）"
 
     info "[${slug}] ✅ 完成"
 }

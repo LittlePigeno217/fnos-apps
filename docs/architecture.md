@@ -282,8 +282,10 @@ checksum        =
       → 产出 <slug>_<fpk_version>_all.fpk（build-fpk.sh 自取 appname/platform 命名）
 7. mv 产物 → dist/<file_prefix>_<ver>_all.fpk
 8. rm app.tgz（中间产物不留在仓库根）
-9. python3 scripts/gen_runtime_manifest.py --app <slug>   # 用 VERSION 文件重新生成清单
-10. 校验 runtime-manifest.json 的 version == VERSION 文件
+9. python3 scripts/gen_runtime_manifest.py --app <slug> [--dual-stage]
+      # runtime-stage.json 存在时自动/必须加 --dual-stage：主清单固定过渡版 + latest 清单为功能版本
+10. python3 scripts/gen_runtime_manifest.py --app <slug> [--dual-stage] --check
+      # 双清单：主清单版本 == 过渡版且无 >8MB 文件、latest 版本 == VERSION、两份 sha/size 与仓库一致
 ```
 
 ### 5.4 各应用差异如何表达（meta.env）

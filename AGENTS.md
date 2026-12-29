@@ -88,13 +88,19 @@ fnos-apps/
 **平时修改不更新版本号**：开发/改动过程中保持 `VERSION` 和清单版本不变，不递增。
 **到用户要求提交/推送时**再自动按仓库版本机制提升（`bump_version` 规则：patch +1，1.2.3 → 1.2.4；patch 达 9 进位 minor，永不 `.10+`）：
 
+双清单应用（`apps/<app>/runtime-stage.json` 存在，如 teaching）所有清单命令必须带 `--dual-stage`：
+主清单固定过渡版本（兼容旧客户端 8MB 上限），`runtime-manifest-latest.json` 才是功能版本。
+`scripts/update.sh` 已自动检测该文件，构建后自动执行 `--dual-stage` 生成与 `--dual-stage --check` 校验。
+发布前须跑单测 `env -u PYTHONPATH python3 -m pytest apps/teaching/tests/python/test_hotfix_dual_stage_chain.py -q`；
+真机双阶段升级回归（旧 1.3.8 → 主清单 1.3.9 → latest 1.4.3）：`bash apps/teaching/tests/real_device/hotfix_chain_regression.sh nas`（自动备份并校验 SHA-256，失败自动恢复）。
+
 ```bash
 # 1. 提交推送时：先写好/合并 release-notes.json 该新版本的更新说明，再显式传新版本号生成清单（同步 VERSION 与 version.py）
-python3 scripts/gen_runtime_manifest.py --app <app> <新版本号>
-# 2. 构建（可选，纯热更可不做）
+python3 scripts/gen_runtime_manifest.py --app <app> [--dual-stage] <新版本号>
+# 2. 构建（可选，纯热更可不做；双清单应用会自动生成并校验两份清单）
 ./scripts/update.sh <app>
-# 3. 校验清单与仓库一致
-python3 scripts/gen_runtime_manifest.py --app <app> --check
+# 3. 校验清单与仓库一致（双清单应用务必带 --dual-stage，同时校验主清单与 latest）
+python3 scripts/gen_runtime_manifest.py --app <app> [--dual-stage] --check
 # 4. 提交（提交信息一律简体中文）
 git add apps/<app> scripts/apps/<app> scripts/gen_runtime_manifest.py scripts/update.sh
 git commit -m "简体中文总结"
