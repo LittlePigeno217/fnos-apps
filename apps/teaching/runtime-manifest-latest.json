@@ -12,8 +12,8 @@
       "size": 5902
     },
     "server/hotfix.py": {
-      "sha256": "a64f369f271888ce9490156535f9a3764587e6a2ee8c3fd46c446cd141fd8cb2",
-      "size": 39649
+      "sha256": "ffe5246dfc80dd54952fa098196cd5abec7d367eb8030633d56248a0547a45b7",
+      "size": 40284
     },
     "server/main.py": {
       "sha256": "af40809aa0167a7a2eea63c0bb178e01a3c189a0f18a80d56067b58f7e09bfe3",

@@ -508,7 +508,12 @@ def _check_hotfix_uncached(app_dir: str, data_dir: str, token: str = "") -> dict
             "blocked": True,
             "block_reason": block_reason,
         }
-    up_to_date = len(changed) == 0 or relation == "older"
+    # 文件无差异但远端版本更高（例如上一次更新落了文件却没写版本清单）：
+    # 必须继续显示可更新，让用户点「立即更新」把版本清单追平；
+    # 若已在等待重启，则维持原语义（不重复触发下载）。
+    pending = pending_restart(data_dir)
+    up_to_date = ((len(changed) == 0 and (relation != "newer" or pending is not None))
+                  or relation == "older")
     notes: list[dict] = []
     versions_between: list[str] = []
     if relation == "newer" and not up_to_date:
@@ -685,7 +690,7 @@ def apply_hotfix(app_dir: str, data_dir: str, creds: dict | None = None, token: 
         if block_reason:
             raise HotfixError(block_reason)
         changed = _diff(manifest, app_dir)
-        if not changed:
+        if not changed and _version_tuple(remote_version) <= _version_tuple(local_version):
             return {
                 "success": True,
                 "applied": [],
@@ -696,6 +701,8 @@ def apply_hotfix(app_dir: str, data_dir: str, creds: dict | None = None, token: 
                 "noop": True,
                 "notes": [],
             }
+        # 文件已一致但本地版本清单落后：追平版本清单并重启，避免界面永远显示
+        # "已是最新功能版本"却与远端版本号不一致。
         cleaned_notes = sanitize_notes(manifest.get("notes"))
         notes, _ = _notes_between(cleaned_notes, local_version, remote_version)
         backup_dir = _backup(app_dir, data_dir, [item["rel"] for item in changed])
