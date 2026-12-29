@@ -44,9 +44,13 @@ RAW_BASE = f"https://raw.githubusercontent.com/{REPO_OWNER}/{REPO_NAME}/main/app
 MIRRORS = ("https://ghproxy.net/", "https://ghproxy.com/")
 ALLOWED_TOKEN_HOSTS = ("raw.githubusercontent.com",)
 RESTART_STATE_FILE = "hotfix-restart.json"
-FETCH_TIMEOUT = 10
+FETCH_TIMEOUT = 45
 MANIFEST_MAX_BYTES = 2 * 1024 * 1024
-FILE_MAX_BYTES = 8 * 1024 * 1024
+FILE_MAX_BYTES = 32 * 1024 * 1024
+# 1.3.9 起热更器支持大文件（32MB / 45s）；1.4.0 起清单含随包 CLI 二进制。
+# 未升过 1.3.9 的旧客户端禁止直接升到 1.4.0 及以上，否则旧热更器的 8MB 上限会必现失败。
+STAGE_VERSION = "1.3.9"
+LARGE_FILE_FROM = "1.4.0"
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 _UA = f"{APP_NAME}-hotfix/1.0"
@@ -147,6 +151,16 @@ def is_version(value) -> bool:
 
 def _version_tuple(value: str) -> tuple[int, ...]:
     return tuple(int(part) for part in str(value).split("."))
+
+
+def stage_upgrade_block_reason(current: str, remote: str) -> str:
+    """未升过 1.3.9 的旧客户端不得直接跨到 1.4.0+（含 18MB 随包 CLI）。"""
+    if not (is_version(current) and is_version(remote)):
+        return ""
+    if (_version_tuple(remote) >= _version_tuple(LARGE_FILE_FROM)
+            and _version_tuple(current) < _version_tuple(STAGE_VERSION)):
+        return f"请先更新到 {STAGE_VERSION}，再升级到 {LARGE_FILE_FROM} 及以上版本"
+    return ""
 
 
 def _clean_note_text(value, limit: int) -> str:
@@ -465,6 +479,21 @@ def _check_hotfix_uncached(app_dir: str, data_dir: str, token: str = "") -> dict
     current = _local_version(data_dir)
     remote = manifest["version"]
     relation = _relation(current, remote)
+    block_reason = stage_upgrade_block_reason(current, remote)
+    if block_reason:
+        return {
+            "current_version": current,
+            "remote_version": remote,
+            "changed": [],
+            "up_to_date": False,
+            "pending_restart": pending_restart(data_dir),
+            "relation": relation,
+            "notes": [],
+            "versions_between": [],
+            "notes_url": NOTES_URL,
+            "blocked": True,
+            "block_reason": block_reason,
+        }
     up_to_date = len(changed) == 0 or relation == "older"
     notes: list[dict] = []
     versions_between: list[str] = []
@@ -631,13 +660,16 @@ def apply_hotfix(app_dir: str, data_dir: str, creds: dict | None = None, token: 
         }
     try:
         manifest = fetch_manifest(token)
-        # 版本单调性：远端版本低于本地 = 降级，拒绝（防止清单被回滚/误发）
         remote_version = manifest["version"]
         local_version = _local_version(data_dir)
+        # 版本单调性：远端版本低于本地 = 降级，拒绝（防止清单被回滚/误发）
         if _version_tuple(remote_version) < _version_tuple(local_version):
             raise HotfixError(
                 f"远端版本低于本地，拒绝降级（本地 v{local_version}，远端 v{remote_version}）"
             )
+        block_reason = stage_upgrade_block_reason(local_version, remote_version)
+        if block_reason:
+            raise HotfixError(block_reason)
         changed = _diff(manifest, app_dir)
         if not changed:
             return {

@@ -57,8 +57,21 @@ class LegacyBackendTests(TempDirMixin):
         self.assertIn("/api/bootstrap", paths)
         self.assertIn("/api/sites", paths)
         self.assertIn("/api/downloads", paths)
-        # 静态 catch-all 必须排在 compat 之后，否则 /api/* 会被它吃掉
-        route_paths = [getattr(r, "path", "") for r in self.app.routes]
+        # 静态 catch-all 必须排在 compat 之后，否则 /api/* 会被它吃掉。
+        # FastAPI 0.133 起 include_router 以 _IncludedRouter 包装挂载（original_router），
+        # 旧版直接展开为扁平 app.routes；两种形态都要能按顺序展开检查。
+        def flatten(routes):
+            out = []
+            for r in routes:
+                if hasattr(r, "original_router"):
+                    out.extend(flatten(getattr(r.original_router, "routes", [])))
+                elif hasattr(r, "routes"):
+                    out.extend(flatten(r.routes))
+                else:
+                    out.append(getattr(r, "path", ""))
+            return out
+
+        route_paths = flatten(self.app.routes)
         self.assertLess(
             route_paths.index("/api/bootstrap"), route_paths.index("/{full_path:path}")
         )

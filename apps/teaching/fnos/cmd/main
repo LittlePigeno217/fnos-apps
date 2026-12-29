@@ -57,8 +57,14 @@ fi
 # JAVDB_WEB_MODE=only  仍可应急强制只用网页；=1 强制网页优先；默认 0 = CLI 主线。
 export JAVDB_WEB_MODE="${JAVDB_WEB_MODE:-0}"
 
-# JavDB CLI（可选）：二进制放持久化数据目录，升级/重装不会被清掉
+# JavDB CLI（可选）：优先用持久化数据目录（手动放置/升级保留），回退随包分发的 bin/
+# 随包二进制由热更清单分发（server/bin/javdb → app_dir/server/bin/javdb），
+# 落盘无执行位时启动前补上；数据目录版本存在时优先（用户手动更新优先于随包版本）。
 JAVDB_BIN_PATH="$VAR_DIR/bin/javdb"
+if [ ! -x "$JAVDB_BIN_PATH" ] && [ -f "$APP_DIR/server/bin/javdb" ]; then
+  chmod 0755 "$APP_DIR/server/bin/javdb" 2>/dev/null || true
+  JAVDB_BIN_PATH="$APP_DIR/server/bin/javdb"
+fi
 if [ -x "$JAVDB_BIN_PATH" ]; then
   export JAVDB_BIN="$JAVDB_BIN_PATH"
   export JAVDB_CONFIG_DIR="${JAVDB_CONFIG_DIR:-$VAR_DIR/javdb-home}"
