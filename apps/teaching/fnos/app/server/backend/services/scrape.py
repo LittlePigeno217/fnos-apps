@@ -1135,14 +1135,54 @@ class Scraper:
 
     # ---------------------------------------------------------------- 翻译
 
+    def _read_existing_nfo_zh(self, path: Optional[Path], code: str = ""
+                              ) -> Tuple[str, str]:
+        """从已有 NFO 复用中文标题与简介，避免重刮时重复调用翻译接口花额度。
+
+        只取确定是中文（无假名）且非占位/拒答文本的内容；标题会剥掉番号前缀，
+        避免 _compose_title 再拼一次造成重复。
+        """
+        if not path or not path.is_file():
+            return "", ""
+        try:
+            import xml.etree.ElementTree as ET
+            root = ET.parse(path).getroot()
+        except Exception:
+            return "", ""
+        from . import title_translate
+
+        def _usable(text: str, is_title: bool) -> str:
+            text = str(text or "").strip()
+            if not text or title_translate.has_kana(text):
+                return ""
+            if any(flag in text for flag in ("请填写", "待填写", "未翻译", "TODO", "TBD")):
+                return ""
+            if is_title and code:
+                text = _strip_code_prefix(text, code).strip()
+                if not text or text.upper() == safe_name(code).upper():
+                    return ""
+            # 拒答/占位文本绝不复用
+            try:
+                if title_translate._refusal_reason("", text):
+                    return ""
+            except Exception:
+                pass
+            if not any("\u4e00" <= ch <= "\u9fff" for ch in text):
+                return ""
+            return text
+
+        title = _usable(root.findtext("title") or "", True)
+        plot = _usable(root.findtext("plot") or "", False)
+        return title, plot
+
+
     def _translate(self, movie: Dict[str, Any], conf: Dict[str, Any],
-                   code: str = "") -> Tuple[str, str]:
+                       code: str = "", existing_nfo: Optional[Path] = None) -> Tuple[str, str]:
         """
         翻译标题和简介。返回 (title_zh, plot_zh)。
 
-        翻译源复用应用内「标题翻译」设置（MyMemory / 百度 / 自定义接口），
-        走 title_translate 现有缓存与限速；番号本身绝不送翻：
-        传了 code 时先把标题里的番号前缀剥掉，剥完为空就跳过。
+        复用优先级：已有 NFO 中文产物 → 源站自带中文 → title_translate 缓存
+        → 翻译接口；番号本身绝不送翻：传了 code 时先把标题里的番号前缀剥掉。
         """
         if not conf.get("translate", True):
             return "", ""
@@ -1153,6 +1193,16 @@ class Scraper:
 
         try:
             from . import title_translate
+
+            # 同一部片重刮时先复用已生成 NFO 的中文标题/简介，彻底免翻译额度
+            nfo_title, nfo_plot = self._read_existing_nfo_zh(existing_nfo, code)
+            if nfo_title or nfo_plot:
+                title_zh, plot_zh = nfo_title, nfo_plot
+                logger.info(
+                    f"[刮削] {code} 复用已有 NFO 中文"
+                    f"{'标题' if title_zh else ''}{'、' if title_zh and plot_zh else ''}"
+                    f"{'简介' if plot_zh else ''}（免翻译额度）"
+                )
 
             # 源数据自带可用中文标题（不含假名）直接采用，不再花额度自动翻译
             movie_title_zh = str(movie.get("title_zh") or "").strip()
@@ -1165,7 +1215,9 @@ class Scraper:
                 self._last_translate_error = str(info.get("reason") or "标题翻译不可用")
                 logger.info(f"[刮削] 仅复用已有译文：{info.get('reason') or '标题翻译不可用'}")
 
-            if movie_title_zh:
+            if title_zh:
+                pass
+            elif movie_title_zh:
                 title_zh = movie_title_zh
             else:
                 raw_title = str(movie.get("title") or "").strip()
@@ -1196,7 +1248,7 @@ class Scraper:
             # 简介已经是中文（无假名）不翻；中日混杂含假名仍翻。
             # 超长简介（>1500 字）按标点截到 ~1000 字再翻：常规简介保持完整（NFO 完整度优先），
             # 只防极端长文本一次吃掉太多免费额度。
-            if raw_desc and len(raw_desc) > 10:
+            if not plot_zh and raw_desc and len(raw_desc) > 10:
                 if len(raw_desc) > 1500:
                     raw_desc = _clip_overlong_desc(raw_desc, 1000)
                 clean_desc = title_translate.clean_source_for_translate(raw_desc)
@@ -1240,6 +1292,20 @@ class Scraper:
         """
         if not url:
             return False
+        # ---- 目标文件已存在且有效：直接复用，免回源下载海报/剧照/头像 ----
+        try:
+            if dest.exists() and dest.stat().st_size >= 1024:
+                if number or slot:
+                    try:
+                        from . import imgproxy
+
+                        imgproxy.store(url, dest.read_bytes(), number=number, slot=slot)
+                    except Exception:
+                        logger.debug("[刮削] 复用本地图回写缓存失败", exc_info=True)
+                logger.info(f"[刮削] 图片复用本地文件 {dest.name}（{dest.stat().st_size // 1024}KB，免回源）")
+                return True
+        except Exception:
+            logger.debug("[刮削] 本地图片复用检查失败，回源", exc_info=True)
         try:
             from . import imgproxy
         except Exception:
@@ -1470,8 +1536,30 @@ class Scraper:
         result["source"] = movie.get("_source_used", "")
         result["title"] = str(movie.get("title") or "")
 
-        # 3) 翻译（番号不送翻）
-        title_zh, plot_zh = self._translate(movie, conf, code=code)
+        # 3) 翻译（番号不送翻；优先复用已有 NFO 的中文产物省翻译额度）
+        existing_nfo = None
+        try:
+            candidate = video.parent / f"{code}.nfo"
+            if candidate.is_file():
+                existing_nfo = candidate
+            elif conf.get("archive"):
+                archive_root = Path(conf["archive_dir"])
+                reused_dir = _find_existing_archive_dir(archive_root, code)
+                if reused_dir is not None:
+                    nfo_cand = reused_dir / f"{code}.nfo"
+                    if nfo_cand.is_file():
+                        existing_nfo = nfo_cand
+                    sidecar_root = str(conf.get("sidecar_dir") or "").strip()
+                    if sidecar_root and existing_nfo is None:
+                        try:
+                            mirror = Path(sidecar_root) / reused_dir.relative_to(archive_root) / f"{code}.nfo"
+                            if mirror.is_file():
+                                existing_nfo = mirror
+                        except ValueError:
+                            pass
+        except Exception:
+            existing_nfo = None
+        title_zh, plot_zh = self._translate(movie, conf, code=code, existing_nfo=existing_nfo)
         if conf.get("translate", True):
             try:
                 from . import title_translate
