@@ -36,9 +36,14 @@ export function mappingStatus(m) {
   const idKey = m.id != null ? String(m.id) : ''
   const watched = idKey !== '' && Object.prototype.hasOwnProperty.call(watchState.pendingByMapping, idKey)
   const starting = idKey !== '' && watchState.startingByMapping[idKey] === true
+  const meta = watchState.mappingMeta[idKey] || {}
+  const err = watchState.mappingErrors.find(
+    (it) => (it && String(it.id) === idKey) || (it && it.source && it.source === m.source)
+  )
   let text = '未监听'
   let cls = 'b-off'
   let lead = 'off'
+  let title = ''
   if (m._saved === false) {
     text = '未保存'
     cls = 'b-warn'
@@ -47,6 +52,16 @@ export function mappingStatus(m) {
     text = '已停用'
     cls = 'b-off'
     lead = 'off'
+  } else if (err) {
+    text = '● 监听异常'
+    cls = 'b-err'
+    lead = 'err'
+    title = err.error || '配对目录不可访问'
+  } else if (watchState.running && watched && meta.baselineOnly) {
+    text = '● 待上传存量'
+    cls = 'b-warn'
+    lead = 'warn'
+    title = '首次扫描只建立文件基线，点「立即上传全部」可上传现有文件'
   } else if (watchState.running && watched) {
     text = '● 监听中'
     cls = 'b-ok'
@@ -57,7 +72,11 @@ export function mappingStatus(m) {
     lead = 'warn'
   }
   const p = Number(watchState.pendingByMapping[idKey] || 0)
-  const title = p > 0 ? `待稳定 ${p} 个文件（接口未提供逐文件进度）` : ''
+  if (!title) title = p > 0 ? `待稳定 ${p} 个文件（接口未提供逐文件进度）` : ''
+  if (!err && meta.skippedDirs > 0) {
+    const skipText = `本轮跳过 ${meta.skippedDirs} 个未变化目录，已检查 ${meta.files} 个文件`
+    title = title ? `${title}；${skipText}` : skipText
+  }
   return { text, cls, lead, title }
 }
 

@@ -1,7 +1,7 @@
 {
-  "version": "2.1.0",
-  "commit": "3329ebc",
-  "generated_at": "2026-12-22T19:51:18Z",
+  "version": "2.1.1",
+  "commit": "25f9ad1",
+  "generated_at": "2026-12-30T06:44:11Z",
   "files": {
     "server/auto_delete_runs.py": {
       "sha256": "be602ea1fc703ad083cd79291b75bc02ba8fec98c22315e0a71d3f23cd007ccd",
@@ -16,8 +16,8 @@
       "size": 11723
     },
     "server/client.py": {
-      "sha256": "4e0408822bbfe75ea09d6ccf4c5601d7c3af0bcb1794cd89c080d18f9d62a98c",
-      "size": 135187
+      "sha256": "ac60303845c3d4daf8b50fa378179d964835b86079757cae996f3279db923cf0",
+      "size": 136950
     },
     "server/crypto.py": {
       "sha256": "7041b802c284e08f6b3b84fe781a96ee89a8e204312eddd13f13bc100894eba2",
@@ -28,8 +28,8 @@
       "size": 6745
     },
     "server/fnos_meta.py": {
-      "sha256": "6a9a80e3c88252566cc3c64a07b4de70e07859abcbf5f105ccb295ccc04d9d86",
-      "size": 20616
+      "sha256": "e8223fbb54a5dab5627961ab0b27bfcbcd300157ad048e9d1e9baea04a1e51a3",
+      "size": 24605
     },
     "server/hotfix.py": {
       "sha256": "436780609599000570fe28e7aac886712aba985dbee90d56fb0dc0c672637878",
@@ -88,44 +88,44 @@
       "size": 23589
     },
     "server/server_core.py": {
-      "sha256": "16116987fb14e8794a370288eb7464c46a7bbda149af2b8b3e2ebdafb965d44e",
-      "size": 87298
+      "sha256": "0b0fa83bfd41f9931459dca6540ff4a0306ce08ff84b23392301d24f43f195a6",
+      "size": 87893
     },
     "server/server_dup.py": {
       "sha256": "d841e18a0d5c09db7d63ab6ecb274213228770e0904f3797cb15837df003beca",
       "size": 115774
     },
     "server/server_intents.py": {
-      "sha256": "f9f6ee25cad00b75f47604597106e407075fbef5522e6de9fed8e325c466dc28",
-      "size": 61105
+      "sha256": "5ef71f98c4b6e159c6db1463073c0304f7be528a6f9d49241359c6363fe965e2",
+      "size": 61464
     },
     "server/server_manage.py": {
-      "sha256": "7e8347069fb35c82f5c1534912960503e1b4aa0722f70ff27fb7846ea558a49f",
-      "size": 96159
+      "sha256": "708ae8fe2be4843c7a00b34b644a96a537f783f14caf6d913405e91a2f6cee42",
+      "size": 98948
     },
     "server/server_misc.py": {
-      "sha256": "7c2bfca2328923851c2a489e8f5603b5fdec253114d0dc648b80e037bb89a298",
-      "size": 99563
+      "sha256": "657e9fe0a9c6b5ee87f7ac73ffc4273a28b5386ebed33af3808f757c27a2c926",
+      "size": 103753
     },
     "server/server_strm_run.py": {
-      "sha256": "59213f048ce5e66c41121c2d8b99536106b8c780705be724ae5b520c1e504e70",
-      "size": 139767
+      "sha256": "6d24a5ff2bcd9d2f34c34f55fd7968c8cd046dcf9251a983f8683944d49ab448",
+      "size": 143878
     },
     "server/server_strmdelete.py": {
       "sha256": "8c0593e3d52bb186556996d3a52c7f7633b5ac8a560e42f2dceebb8d5e631164",
       "size": 114390
     },
     "server/server_watchers.py": {
-      "sha256": "4d022c868ce16ddcdbc15521cc50389097bcc3cdefea3ce17f3058ab0106dfb4",
-      "size": 24379
+      "sha256": "79b01e4bdbf9ab35c5c44f64646ccbb40b6c5e26ad853ee6e279e8396f103a2c",
+      "size": 33265
     },
     "server/shadow.py": {
       "sha256": "f1eeaa5add9fec374e0f10bbe5750edf4f13591904ac56da5a0877aeac3ef3ab",
       "size": 38829
     },
     "server/store.py": {
-      "sha256": "e10d34e17f48797ea5c904eb461c63547ad1fd513f961b77a6bc0b170a5be27d",
-      "size": 20513
+      "sha256": "95808b316c847052339203e80752b537bcb986467912fb924f27dff29a7cd763",
+      "size": 21467
     },
     "server/strm_dir_state.py": {
       "sha256": "cc1fb42404762480acabf813ce9327c397cd8d21acaaec9b0470b6e063fc41a3",
@@ -136,21 +136,57 @@
       "size": 4008
     },
     "server/upload_incremental.py": {
-      "sha256": "7e48dcd2a0dd3b52c89c5d1741315a2355954fd3f45b48a897f9f84f5704f3b2",
-      "size": 15554
+      "sha256": "2e4d7b3d48c1d2951669f0ab8d4bf8e60ee5c6c81cded3e9fd9df948a87b6a1e",
+      "size": 16091
     },
     "server/version.py": {
-      "sha256": "35460d6bb3e1aae988139cd197e2cfacbec73ed57a5a4071f187fddde6bb704b",
+      "sha256": "a614f8a4f80ed9c4ab8d3cd3c483c0d8f5feabf42451f1b2f2477f644222e000",
       "size": 18
     },
     "www/index.html": {
-      "sha256": "578e9fc3bff6817d1a9fc7bfff9bab2b7f7ed6e88c46b8f1a5640ef072952e2f",
-      "size": 493684
+      "sha256": "387128dcfa179a0fc8ed04cfbded6146c8cabffb2e064c0805135f4f835a0572",
+      "size": 496487
     }
   },
   "notes_schema": 1,
   "notes_url": "https://github.com/LittlePigeno217/fnos-apps/blob/main/apps/p115assistant/release-notes.json",
   "notes": [
+    {
+      "version": "2.1.1",
+      "date": "2026-12-30",
+      "title": "监听与上传稳定性优化",
+      "summary": "监听异常看得见，上传更稳，避免误传。",
+      "items": [
+        {
+          "kind": "new",
+          "text": "监听异常会在页面直接提示。"
+        },
+        {
+          "kind": "improve",
+          "text": "目录失效不再拖累其他配对。"
+        },
+        {
+          "kind": "improve",
+          "text": "新增配对先记现状，不误传旧文件。"
+        },
+        {
+          "kind": "improve",
+          "text": "上传中断后更容易自动续上。"
+        },
+        {
+          "kind": "fix",
+          "text": "修复同名文件误覆盖的问题。"
+        },
+        {
+          "kind": "fix",
+          "text": "修复旧记录卡住上传的问题。"
+        },
+        {
+          "kind": "fix",
+          "text": "手动上传必须指定目录，防止误传。"
+        }
+      ]
+    },
     {
       "version": "2.1.0",
       "date": "2026-12-19",

@@ -352,6 +352,24 @@ class UploadDirty:
 
     mappingIds = mapping_ids
 
+    def prune_missing(self):
+        """移除本地文件已不存在的脏记录，返回被移除的路径列表。"""
+        d = self._load()
+        removed = []
+        for key in list(d["files"].keys()):
+            try:
+                exists = os.path.exists(key)
+            except Exception:
+                exists = False
+            if not exists:
+                del d["files"][key]
+                removed.append(key)
+        if removed:
+            self.flush()
+        return removed
+
+    pruneMissing = prune_missing
+
     def stats(self):
         d = self._load()
         entries = list(d["files"].values())

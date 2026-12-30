@@ -1043,6 +1043,23 @@ input[type="radio"] { accent-color: var(--accent); width: 16px; height: 16px; ma
   border-color: var(--danger-edge-soft);
   color: var(--err);
 }
+.watch-notice {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.watch-notice.muted { color: var(--muted); }
+.watch-notice-err {
+  background: var(--danger-tint);
+  border-color: var(--danger-edge-soft);
+  color: var(--err);
+}
+.watch-notice-line + .watch-notice-line { margin-top: 4px; }
 .hist-alert {
   padding: 14px 16px;
   margin-bottom: 12px;

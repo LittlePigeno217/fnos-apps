@@ -1403,7 +1403,8 @@ class IntentsMixin:
                 "running": running,
                 "wanted": _truthy(_mget(config, "enabled")) and self._hasWatchableMappings(config),
                 "has_mappings": self._hasWatchableMappings(config),
-                "watch": self._fileWatcher.status(),
+                "watch": running_status,
+                "mapping_errors": _mget(running_status, "mapping_errors") or [],
                 "risk": self._riskStatus(),
             })
         except Exception as err:
@@ -1441,9 +1442,16 @@ class IntentsMixin:
             ]
             if not enabled:
                 return error("没有已启用的配对")
+            ids = []
             for mapping in enabled:
                 mappingId = _s(_mget(mapping, "id")) or "default"
+                ids.append(mappingId)
                 self._uploadWorker.submit(mappingId)
+            try:
+                # 用户主动点了扫描上传 → 首次基线的「存量未上传」提示随之解除
+                self._fileWatcher.confirmBaseline(ids)
+            except Exception:
+                pass
             self.recordLog(f"上传扫描已开始（{len(enabled)} 个配对加入）", "INFO", "UPLOAD")
             return ok({"queued": len(enabled)}, "上传扫描已开始")
         except Exception as err:

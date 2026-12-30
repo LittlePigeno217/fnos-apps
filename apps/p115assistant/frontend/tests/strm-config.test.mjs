@@ -72,3 +72,56 @@ test('strm config readback and save', async () => {
     await server.close()
   }
 })
+
+test('watcher errors, baseline hint and dirty count are shown', async () => {
+  const server = await createServer({
+    root,
+    server: { middlewareMode: true },
+    appType: 'custom',
+    logLevel: 'silent',
+  })
+  try {
+    const api = (await server.ssrLoadModule('/src/api.js')).api
+    const useUpload = await server.ssrLoadModule('/src/composables/useUpload.js')
+    const useMappings = await server.ssrLoadModule('/src/composables/useMappings.js')
+
+    api.uploadStatus = async () => ({
+      success: true,
+      data: { active: 0, pending: 0, dirty: { total: 3 } },
+    })
+    api.uploadFailures = async () => ({ success: true, data: { count: 0, items: [] } })
+    await useUpload.uploadStatus()
+    assert.equal(useUpload.upload.dirty, 3)
+
+    api.watcherStatus = async () => ({
+      success: true,
+      data: {
+        running: true,
+        risk: {},
+        mapping_errors: [
+          { id: 'm1', name: '坏配对', source: '/bad', error: '配对目录不可访问：目录不存在' },
+        ],
+        watch: {
+          mappings: [
+            { id: 'm1', pending: 0, last_error: '配对目录不可访问：目录不存在' },
+            { id: 'm2', pending: 1, baseline_only: true, baseline_count: 5, skipped_dirs: 2, files_total: 10 },
+          ],
+        },
+      },
+    })
+    await useUpload.refreshWatchStatus()
+    assert.equal(useUpload.watchState.mappingErrors.length, 1)
+    assert.match(useUpload.uploadWatchText.value, /1 个配对异常/)
+    assert.match(useUpload.watchBaselineHint.value, /立即上传全部/)
+    assert.match(useUpload.watchScanHint.value, /跳过 2 个未变化目录/)
+
+    const bad = useMappings.mappingStatus({ id: 'm1', enabled: true, _saved: true, source: '/bad' })
+    assert.equal(bad.cls, 'b-err')
+    assert.match(bad.text, /异常/)
+    const base = useMappings.mappingStatus({ id: 'm2', enabled: true, _saved: true, source: '/ok' })
+    assert.equal(base.cls, 'b-warn')
+    assert.match(base.text, /待上传存量/)
+  } finally {
+    await server.close()
+  }
+})

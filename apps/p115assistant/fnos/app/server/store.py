@@ -36,6 +36,7 @@ DEFAULT_CONFIG = {
     "upload_generate_strm": False,
     "upload_delete_source": False,
     "upload_conflict_policy": "ask",
+    "upload_deep_scan_minutes": 360,
     "upload_media_extensions":
         ".mp4,.mkv,.ts,.iso,.rmvb,.avi,.mov,.mpeg,.mpg,.wmv,.3gp,.asf,.m4v,.m4a,.flv,.m2ts,.tp,.f4v",
     "upload_sidecar_extensions": ".nfo,.jpg,.jpeg,.png,.webp,.srt,.ass,.ssa,.sup",
@@ -356,8 +357,24 @@ class Store:
 
     getConfig = get_config
 
-    def save_config(self, config: dict) -> bool:
-        return self._write_json(CONFIG_KEY, self._encrypt_config(config)) is not False
+    def save_config(self, config: dict, preserve_unknown: bool = True,
+                    drop_unknown_keys=None):
+        encrypted = self._encrypt_config(config)
+        if preserve_unknown:
+            raw = self._read_json(CONFIG_KEY)
+            drop = set(drop_unknown_keys or ())
+            if isinstance(raw, dict):
+                for key, value in raw.items():
+                    if (
+                        key in DEFAULT_CONFIG
+                        or key in encrypted
+                        or key in drop
+                    ):
+                        continue
+                    # 旧版/未知键原样保留（不解密、不通过 get_config 暴露），
+                    # 避免迁移或更新时把监听相关配置静默丢掉。
+                    encrypted[key] = copy.deepcopy(value)
+        return self._write_json(CONFIG_KEY, encrypted) is not False
 
     saveConfig = save_config
 
@@ -381,7 +398,9 @@ class Store:
         stale = [key for key in (keys or []) if key in raw]
         if not stale:
             return False
-        self.save_config(self.get_config())
+        # 显式丢弃指定旧键，不能走「保留未知键」的默认合并路径
+        self.save_config(self.get_config(), preserve_unknown=True,
+                         drop_unknown_keys=stale)
         return True
 
     dropConfigKeys = drop_config_keys

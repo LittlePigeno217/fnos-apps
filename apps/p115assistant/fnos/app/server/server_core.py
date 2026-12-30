@@ -286,7 +286,24 @@ class CoreMixin:
         # 取消强耦合：不依赖事务记录开关，重传进行中用内存集合自证（journal 只是附加来源）
         self._retransferInFlight = {}   # path -> 过期时间（10 分钟兜底，防漏清）
         self._uploadDirty = UploadDirty({"dataDir": store.dir})
-        self._uploadDirState = UploadDirState({"dataDir": store.dir})
+        def _upload_deep_scan_wheel_ms():
+            raw = None
+            try:
+                cfg = self.store.getConfig() or {}
+                raw = cfg.get("upload_deep_scan_minutes")
+            except Exception:
+                raw = None
+            num = _number_js(raw)
+            finite = not (
+                isinstance(num, float) and (math.isnan(num) or math.isinf(num))
+            )
+            minutes = num if (finite and num >= 1) else 360
+            return max(60 * 1000, minutes * 60 * 1000)
+
+        self._uploadDirState = UploadDirState({
+            "dataDir": store.dir,
+            "wheelMs": _upload_deep_scan_wheel_ms(),
+        })
         self._logAppendCount = 0     # 自上次压实以来的追加条数（达 _logMax 触发压实）
         self._logPersistErr = False  # 落盘失败仅静默记一次标记，绝不经 console 输出（会递归回 recordLog）
         # 统一记录模型旁路 sink（批 1，灰度）：开关关闭时 _recordsSink 为 null，recordLog 走原路径零新增 IO。

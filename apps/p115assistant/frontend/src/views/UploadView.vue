@@ -22,6 +22,8 @@
             <span class="up-sep" aria-hidden="true">·</span>
             <span id="upMetricPending" class="up-metric"><span class="up-metric-label">待处理</span><b id="upStatPending" :class="{ 'up-num-tick': uploadTicks.pending }">{{ upload.pending }}</b></span>
             <span id="upSepPending" class="up-sep" aria-hidden="true">·</span>
+            <span id="upMetricDirty" class="up-metric" title="本地已改动、等待续传的文件数"><span class="up-metric-label">待续传</span><b id="upStatDirty">{{ upload.dirty }}</b></span>
+            <span class="up-sep" aria-hidden="true">·</span>
             <span id="upMetricRisk" class="up-metric" :class="{ 'is-bad': upload.failCount > 0 }" title="失败清单条数"><span class="up-metric-label">风险</span><b id="upStatFail">{{ upload.failCount }}</b></span>
             <span class="grow"></span>
             <span id="upStatWatch" class="up-watch muted" :class="{ on: watchState.running }">{{ uploadWatchText }}</span>
@@ -87,6 +89,13 @@
           </div>
         </div>
 
+        <div id="watchErrorsBox" class="watch-notice watch-notice-err" v-if="watchState.mappingErrors.length">
+          <div v-for="(it, idx) in watchState.mappingErrors" :key="idx" class="watch-notice-line">
+            {{ it.name || it.id }}：{{ it.error || '配对目录不可访问' }}
+          </div>
+        </div>
+        <div id="watchBaselineHint" class="watch-notice" v-if="watchBaselineHint">{{ watchBaselineHint }}</div>
+        <div id="watchScanHint" class="watch-notice muted" v-if="watchScanHint">{{ watchScanHint }}</div>
         <div id="riskBar" class="risk-bar" :class="{ 'is-danger': upload.riskBarColor === 'var(--danger)' }" :hidden="!upload.riskBarVisible" :style="{ color: upload.riskBarColor }">{{ upload.riskBarText }}</div>
         <ErrorBar host="upload" />
       </div>
@@ -217,6 +226,8 @@ import {
   watchState,
   uploadMainBusy,
   uploadWatchText,
+  watchBaselineHint,
+  watchScanHint,
   jumpToUploadFailures,
   toggleFailures,
   retryAllFailures,

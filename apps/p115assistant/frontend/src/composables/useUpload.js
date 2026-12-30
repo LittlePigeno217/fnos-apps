@@ -7,6 +7,7 @@ import { activeTab } from './useAppState'
 export const upload = reactive({
   active: 0,
   pending: 0,
+  dirty: 0,
   failCount: 0,
   failItems: [],
   failVisible: false,
@@ -28,16 +29,49 @@ export const watchState = reactive({
   running: false,
   pendingByMapping: {},
   startingByMapping: {},
+  mappingMeta: {},
+  mappingErrors: [],
   risk: {},
 })
 
 export const uploadMainBusy = computed(() => (Number(upload.active) || 0) + (Number(upload.pending) || 0) > 0)
 
 export const uploadWatchText = computed(() => {
-  if (!watchState.running) return '未监听'
+  const errs = watchState.mappingErrors.length
+  if (!watchState.running) return errs ? `未监听 · ${errs} 个配对异常` : '未监听'
   let total = 0
   for (const k in watchState.pendingByMapping) total += watchState.pendingByMapping[k]
-  return `● 监听中${total ? ' · ' + total + ' 个待稳定' : ''}`
+  const parts = []
+  if (total) parts.push(`${total} 个待稳定`)
+  if (errs) parts.push(`${errs} 个配对异常`)
+  return `● 监听中${parts.length ? ' · ' + parts.join(' · ') : ''}`
+})
+
+export const watchBaselineHint = computed(() => {
+  let count = 0
+  let files = 0
+  for (const k in watchState.mappingMeta) {
+    const meta = watchState.mappingMeta[k]
+    if (meta && meta.baselineOnly) {
+      count += 1
+      files += Number(meta.baselineCount) || 0
+    }
+  }
+  if (!count) return ''
+  return `首次扫描只记下现有文件，尚未上传：${count} 个配对共 ${files} 个文件。点「立即上传全部」即可上传这些存量文件。`
+})
+
+export const watchScanHint = computed(() => {
+  let files = 0
+  let skipped = 0
+  for (const k in watchState.mappingMeta) {
+    const meta = watchState.mappingMeta[k]
+    if (!meta) continue
+    files += Number(meta.files) || 0
+    skipped += Number(meta.skippedDirs) || 0
+  }
+  if (!files && !skipped) return ''
+  return `本轮已检查 ${files} 个文件${skipped ? `，跳过 ${skipped} 个未变化目录` : ''}`
 })
 
 export function bumpStat(kind, next) {
@@ -85,6 +119,8 @@ export async function uploadStatus() {
     }
     bumpStat('active', act)
     bumpStat('pending', pend)
+    const dirty = r.data.dirty
+    upload.dirty = Number(dirty && typeof dirty === 'object' ? dirty.total : dirty) || 0
   }
   await refreshUploadFailures()
 }
@@ -212,14 +248,28 @@ export async function refreshWatchStatus() {
   watchState.running = !!d.running
   const pend = {}
   const start = {}
+  const meta = {}
   if (Array.isArray(w.mappings)) {
     for (const mp of w.mappings) {
       if (mp && mp.id != null) pend[String(mp.id)] = Number(mp.pending) || 0
       if (mp && mp.id != null && mp.starting === true) start[String(mp.id)] = true
+      if (mp && mp.id != null) {
+        meta[String(mp.id)] = {
+          files: Number(mp.files_total != null ? mp.files_total : mp.files) || 0,
+          skippedDirs: Number(mp.skipped_dirs) || 0,
+          baselineOnly: mp.baseline_only === true,
+          baselineCount: Number(mp.baseline_count) || 0,
+          lastError: mp.last_error || '',
+        }
+      }
     }
   }
   watchState.pendingByMapping = pend
   watchState.startingByMapping = start
+  watchState.mappingMeta = meta
+  watchState.mappingErrors = Array.isArray(d.mapping_errors)
+    ? d.mapping_errors.filter((it) => it && typeof it === 'object')
+    : []
   const rk = d.risk || {}
   watchState.risk = rk
   if (rk.limited) {

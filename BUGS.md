@@ -133,3 +133,11 @@
 - [x] 验证（PoC 真机）：用 fnos_meta 的 authx 签名 `GET /v/api/v1/mdb/list` 取到 6 个媒体库（成人库 guid 81434723…、dir_list=/vol1/1000/媒体库/Strm/成人库/）；`POST /v/api/v1/mdb/scan/{guid}` 带 `{"dir_list":[".../SAME-061/"]}` 返回 `code:0, data:true`。
 - [x] 修复：`fnos_meta.scan_dirs(paths)` 按最长 dir_list 前缀匹配媒体库、按 guid 分组精确扫描受影响子目录（忽略 -14 Task duplicate）；`auto_sync_bg` 每轮先 scan_dirs 再等 5s 落库后 repair，库里尚无条目时延后重试。新增 3 条回归用例，p115 全量 129 passed。
 - [x] 部署：备份 Backups/20261228-1245/ 并校验 SHA-256，restart_app 后 running。
+
+## 2026-12-30 成人库 8 个 STRM NFO 拒答标题复发（115 云端坏侧车回灌）
+
+- [x] 现象：8 个 NFO（IPX-850 / IPZZ-003 / PRED-769-C / JUL-665 / JUR-699 / IPX-570 / DASS-891 / DASS-681）`<title>` 又变为「抱歉，系统检测到您当前输入的信息存在敏感内容…」，mtime 2026-12-28 12:24；本地 bad 副本大小与 115 云端侧车逐一吻合。
+- [x] 根因：12/28 全量 STRM 同步时 `_copySidecarFile` 仅按本地 size==云端 size 跳过，本地修复后 size 不同 → 从 115 云端重新下载旧拒答 NFO 覆盖本地；teaching 侧翻译缓存（10492 行）与 1.4.2 `_read_existing_nfo_zh` 均无拒答行，新刮削不会再产生拒答标题。
+- [x] 修复：先备份 8 个坏 NFO 到 `WorkSpace/Nas/teaching/Backups/20261230-0300-refusal-repair/`（含 SHA256SUMS.bad），用 `20261228-0300/*.nfo.fixed` 修复本地 8 个 NFO；经用户确认后删除 115 云端 8 个对应坏侧车 NFO（`disk_delete` 返回已删除 8 项，云路径复查为空）；`fnos_repair` 写回飞牛影视，dry-run 13 条全部 `same`。
+- [x] 验证：全 Strm 本地 NFO 拒答标题数 0；云端 8 个坏侧车路径 0；飞牛条目 dry-run `changed=0 failed=0`。
+- [x] 后续加固：`server_strm_run._copySidecarFile` 下载 .nfo 后校验 `<title>` 拒答特征，命中则保留本地好版本并丢弃云端副本；部署见 `WorkSpace/Nas/p115assistant/Backups/20261230-0415-refusal-guard/`，新增 `test_strm_sidecar_refusal.py` 5 用例通过。

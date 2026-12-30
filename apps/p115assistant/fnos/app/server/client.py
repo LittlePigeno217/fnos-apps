@@ -2214,7 +2214,11 @@ class U115Client(JsCompat):
         request_headers["Authorization"] = authorization
         request_headers["Content-Length"] = 0
         res = await http_request(
-            "POST", url, {"headers": request_headers, "body": ""}
+            "POST", url, {
+                "headers": request_headers,
+                "body": "",
+                "timeout": self._upload_timeout_ms(),
+            }
         )
         upload_id = ""
         res_data = _field(res, "data")
@@ -2274,7 +2278,11 @@ class U115Client(JsCompat):
         request_headers = dict(headers)
         request_headers["Authorization"] = authorization
         res = await http_request(
-            "PUT", url, {"headers": request_headers, "body": buf}
+            "PUT", url, {
+                "headers": request_headers,
+                "body": buf,
+                "timeout": self._upload_timeout_ms(),
+            }
         )
         res_headers = _field(res, "headers")
         etag = _js_string(_get_header(res_headers, "etag") or "")
@@ -2328,7 +2336,11 @@ class U115Client(JsCompat):
         request_headers = dict(headers)
         request_headers["Authorization"] = authorization
         res = await http_request(
-            "POST", url, {"headers": request_headers, "body": body}
+            "POST", url, {
+                "headers": request_headers,
+                "body": body,
+                "timeout": self._upload_timeout_ms(),
+            }
         )
         return res
 
@@ -2356,7 +2368,11 @@ class U115Client(JsCompat):
             request_headers = dict(headers)
             request_headers["Authorization"] = authorization
             await http_request(
-                "DELETE", url, {"headers": request_headers, "body": ""}
+                "DELETE", url, {
+                    "headers": request_headers,
+                    "body": "",
+                    "timeout": self._upload_timeout_ms(),
+                }
             )
         except Exception as err:
             logger.warning(
@@ -2380,6 +2396,42 @@ class U115Client(JsCompat):
             return code in ("SecurityTokenExpired", "InvalidAccessKeyId")
         return False
 
+    def _upload_timeout_ms(self):
+        seconds = _js_number(self.upload_request_timeout)
+        if not seconds or math.isnan(seconds) or seconds <= 0:
+            seconds = 120.0
+        return int(seconds * 1000)
+
+    def _is_upload_retryable_error(self, err):
+        """只有超时、429/5xx 和可刷新凭据的错误才重试；访问上限等原样上抛。"""
+        if isinstance(err, U115AccessLimitError):
+            return False
+        if getattr(err, "noRetry", False) is True or getattr(
+            err, "no_retry", False
+        ) is True:
+            return False
+        if isinstance(err, RequestTimeoutError):
+            return True
+        if self.is_credential_error(err):
+            return True
+        status = None
+        for attr in ("status", "statusCode", "status_code"):
+            raw = getattr(err, attr, None)
+            if raw is not None:
+                try:
+                    status = int(raw)
+                except Exception:
+                    status = None
+                break
+        if status is None and is_http_status_error(err):
+            response = getattr(err, "response", None)
+            raw = getattr(response, "status", None) if response else None
+            try:
+                status = int(raw) if raw is not None else None
+            except Exception:
+                status = None
+        return status in (408, 425, 429, 500, 502, 503, 504)
+
     async def _retry_with_delay(self, fn, attempts):
         attempts = max(1, attempts)
         last_error = None
@@ -2391,9 +2443,7 @@ class U115Client(JsCompat):
                 return result
             except Exception as err:
                 last_error = err
-                if getattr(err, "noRetry", False) is True or getattr(
-                    err, "no_retry", False
-                ) is True:
+                if not self._is_upload_retryable_error(err):
                     raise
                 if attempt < attempts:
                     backoff = self.upload_part_retry_delay * (

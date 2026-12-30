@@ -579,11 +579,16 @@ class MiscMixin:
         config = self.store.getConfig() or {}
         if config.get("enabled") is not True:
             return _AwaitableDict(error("应用未启用：请先在设置 →「运行」里打开总开关，再手动上传"))
+        sourceInput = _orstr(data.get("source")).strip()
+        if not sourceInput:
+            return _AwaitableDict(error("缺少必填参数 source：请指定要上传的本地目录，不使用默认路径"))
+        targetCid = _orstr(data.get("target_cid")).strip()
+        if not targetCid or not targetCid.isdigit():
+            return _AwaitableDict(error("缺少或无效的必填参数 target_cid：请指定 115 目标目录 cid（根目录为 0）"))
         try:
-            source, sourceErr = self._authorizedLocalPath(data.get("source"))
+            source, sourceErr = self._authorizedLocalPath(sourceInput)
             if source is None:
                 return _AwaitableDict(error(f"本地目录不可用：{sourceErr}"))
-            targetCid = _orstr(data.get("target_cid")).strip() or "0"
             targetPath = (
                 normalizeUploadOnceTargetPath(data.get("target_path"))
                 if "target_path" in data else ""

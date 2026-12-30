@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import html
 import inspect
 import math
 import os
@@ -30,6 +31,41 @@ from strm_dir_state import StrmDirState, fingerprintOf
 # 事件循环延迟监控（Node perf_hooks.monitorEventLoopDelay 的对应位；Python 侧未启用时为 None，
 # `_loopStats()` 返回 None，等价 JS 的「监控不可用」分支）。
 _loopHist = None
+
+
+#: 云端侧车 NFO 拒答标题识别（多字组合，避免裸词「敏感/抱歉/无法」误伤正常片名）。
+#: 与 teaching title_translate._REFUSAL_PATTERNS 对齐，命中时拒绝覆盖本地好版本。
+_NFO_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
+_NFO_REFUSAL_PATTERNS = (
+    re.compile(r"(?:系统|内容)(?:检测|审核|安全).{0,20}(?:敏感|违规|不当|不符合)"),
+    re.compile(r"(?:输入|内容|请求).{0,20}(?:敏感|违规|不当).{0,12}(?:无法|不能|拒绝)"),
+    re.compile(r"(?:抱歉|对不起|很抱歉).{0,20}(?:无法|不能|拒绝).{0,12}(?:翻译|协助|回答|提供|处理|完成)"),
+    re.compile(r"(?:无法|不能)(?:为您)?(?:翻译|协助|回答|提供翻译|翻译该|翻译这)"),
+    re.compile(r"(?:内容|请求).{0,12}(?:违反|不符合|触犯).{0,12}(?:政策|规定|准则|安全)"),
+    re.compile(r"(?:出于|根据).{0,10}(?:安全|内容|政策|合规).{0,10}(?:无法|不能|拒绝)"),
+    re.compile(r"作为(?:一个)?(?:AI|人工智能|语言模型).{0,20}(?:无法|不能|不便)", re.IGNORECASE),
+    re.compile(r"I(?:'m| am) sorry.{0,30}(?:can(?:'t|not)|unable|cannot)", re.IGNORECASE),
+    re.compile(r"I (?:can(?:'t|not)|cannot|am unable to|won't).{0,25}(?:translate|assist|help|comply|provide)", re.IGNORECASE),
+    re.compile(r"(?:content|input|request).{0,25}(?:sensitive|inappropriate|violates?|policy)", re.IGNORECASE),
+    re.compile(r"申し訳(?:ありません|ございません).{0,20}(?:翻訳|お答え|対応).{0,10}(?:でき|致し)"),
+    re.compile(r"(?:翻訳|お答え)(?:できません|いたしかねます|することができません)"),
+)
+
+
+def _nfo_refusal_title(path: str) -> bool:
+    """NFO <title> 命中上游拒答文本时返回 True；读取失败或正常标题返回 False。"""
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read(16384)
+    except Exception:
+        return False
+    match = _NFO_TITLE_RE.search(raw.decode("utf-8", "replace"))
+    if not match:
+        return False
+    title = html.unescape(re.sub(r"<[^>]+>", "", match.group(1))).strip()
+    if len(title) < 8:
+        return False
+    return any(rx.search(title) for rx in _NFO_REFUSAL_PATTERNS)
 
 
 # ── JS 语义小工具 ────────────────────────────────────────────────────────────
@@ -2418,6 +2454,14 @@ class StrmRunMixin:
         # 键取 pickcode + 期望大小，而不是路径：网盘同名文件被替换后（pickcode / size 变）必须重试。
         failKey = f"{sidecar.get('pickcode') or ''}\u0000{sidecar.get('size') or 0}"
         outPath = os.path.join(outDir, sidecar["name"])
+        is_nfo = sidecar["name"].lower().endswith(".nfo")
+        oldBytes = None
+        if is_nfo:
+            try:
+                with open(outPath, "rb") as fh:
+                    oldBytes = fh.read()
+            except Exception:
+                oldBytes = None
         skip = False
         tSide = now_ms() if timing else 0
         try:
@@ -2446,6 +2490,31 @@ class StrmRunMixin:
             if timing:
                 timing["dlMs"] += now_ms() - tDl
                 timing["dlN"] += 1
+            # 2026-12-30：云端坏侧车曾把翻译拒答文本覆盖回本地已修好的 NFO；
+            # 下载后校验 <title>，命中拒答则原子恢复本地好版本，无好版本则删除坏文件。
+            if is_nfo and _nfo_refusal_title(outPath):
+                tmpPath = outPath + ".tmp-refusal"
+                try:
+                    restored = False
+                    if oldBytes is not None:
+                        with open(tmpPath, "wb") as fh:
+                            fh.write(oldBytes)
+                        if not _nfo_refusal_title(tmpPath):
+                            os.replace(tmpPath, outPath)
+                            restored = True
+                        else:
+                            os.unlink(tmpPath)
+                    if not restored:
+                        os.unlink(outPath)
+                    print(f"[STRM] 拒绝云端拒答 NFO 覆盖 {outPath}", flush=True)
+                except Exception as err:
+                    try:
+                        if os.path.exists(tmpPath):
+                            os.unlink(tmpPath)
+                    except Exception:
+                        pass
+                    print(f"[STRM] 恢复本地 NFO 失败 {outPath}：{_err_msg(err)}", flush=True)
+                return 0
             if sidecar.get("kind") == "subtitle":
                 counts["subtitles"] += 1
             else:
@@ -2636,8 +2705,15 @@ class StrmRunMixin:
                 if inspect.isawaitable(res):
                     res = await res
                 verdict = res
-            except Exception:
-                verdict = {"proceed": True}   # 判定本身出错就走原路径，绝不因此卡住上传
+            except Exception as err:
+                # 判定本身出错时不再无条件放行，交给冲突策略处理（默认挂起询问），
+                # 避免身份不明时直接覆盖网盘同名文件。
+                verdict = {
+                    "proceed": False,
+                    "reason": "identity_check_failed",
+                    "policy": "error",
+                }
+                _ = err
             if verdict and _mget(verdict, "proceed") is False:
                 return {
                     "ok": False,

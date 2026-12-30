@@ -313,6 +313,17 @@ class ManageMixin:
             if not _truthy(targetDir) or _jget(targetDir, "type") != "dir":
                 return f"配对「{mapping_name()}」的输出目录不可用"
             records = self.store.getUploadRecords()
+            # 清理本地文件早已不存在的孤儿脏条目，避免长期滞留重试
+            try:
+                removed_orphans = self._uploadDirty.prune_missing()
+                if removed_orphans:
+                    self._uploadDirty.flush()
+                    self.recordLog(
+                        f"已清理 {len(removed_orphans)} 条本地文件已删除的待重传记录",
+                        "INFO", "UPLOAD",
+                    )
+            except Exception:
+                pass
             uploaded = 0
             reused = 0
             failed = 0
@@ -392,14 +403,14 @@ class ManageMixin:
                             conflicts += 1
                             await self._handleIdentityConflict(
                                 None, filePath, fileTarget, record,
-                                {"pickcode": remotePickcode},
+                                {"pickcode": remotePickcode}, records,
                             )
                     except Exception as err:
                         # getItem 对不存在的路径返回 null；其余异常（限流/授权等）按参考插件
                         # 的兜底挂清单，不中断整个扫描。
                         conflicts += 1
                         await self._handleIdentityConflict(
-                            err, filePath, fileTarget, record, None
+                            err, filePath, fileTarget, record, None, records
                         )
                     continue
                 # 显式目标的子目录也必须解析到正确位置；失败走批级异常，不发上传请求。
@@ -494,6 +505,30 @@ class ManageMixin:
                     self._markRetransferBusy(filePath)
                     slot = {"ok": True, "parked": None, "skipped": True}
 
+                    def _fingerprint_matches():
+                        """pickcode 缺失/非法时，用文件名+大小+mtime 做保守指纹比对。"""
+                        if not _truthy(remote) or not isinstance(remote, dict):
+                            return False
+                        try:
+                            if U115Client._isDirectory(remote) is True:
+                                return False
+                            if U115Client._itemName(remote) != _basename(filePath):
+                                return False
+                            remote_size = U115Client._itemSize(remote)
+                            if remote_size is None:
+                                return False
+                            st = os.stat(filePath)
+                            if int(remote_size) != int(st.st_size):
+                                return False
+                            remote_mtime = int(U115Client._item_mtime(remote) or 0)
+                            if remote_mtime <= 0:
+                                return False
+                            if remote_mtime > 10 ** 12:
+                                remote_mtime = remote_mtime // 1000
+                            return abs(remote_mtime - int(st.st_mtime)) <= 1
+                        except Exception:
+                            return False
+
                     def _on_same_name(remote=None, remotePickcode=None, sameCount=None, *_args):
                         # C7：同名文件多于一个 → 不猜、不删、不上传，交给用户处理
                         if js_number(sameCount, 0) > 1:
@@ -506,11 +541,21 @@ class ManageMixin:
                                 "reason": "identity_conflict_multiple",
                                 "policy": "multiple",
                             }
-                        # 记录里没有身份或远端没有身份 → 无从判定，按原路径上传
-                        if not recordedPickcode or not remotePickcode:
+                        recPc = recordedPickcode if re.match(r"^[0-9A-Za-z]{17}$", recordedPickcode or "") else ""
+                        remPc = _s(remotePickcode).strip()
+                        if not re.match(r"^[0-9A-Za-z]{17}$", remPc):
+                            remPc = ""
+                        if recPc and remPc:
+                            if remPc == recPc:
+                                return {"proceed": True}
+                        elif _fingerprint_matches():
+                            # 身份缺失/非法：指纹一致才视为同一文件，继续原路径上传
+                            _maybe_call(
+                                self, "_skipTrace", "UPLOAD", "上传", _s(filePath),
+                                "S_IDENTITY_FINGERPRINT", "pickcode 缺失，指纹一致",
+                            )
                             return {"proceed": True}
-                        if remotePickcode == recordedPickcode:
-                            return {"proceed": True}
+                        # 身份对不上或无法判定：不再无条件放行，按配置的冲突策略处理
                         if conflictPolicy == "ask":
                             _maybe_call(
                                 self, "_skipTrace", "UPLOAD", "上传", _s(filePath),
@@ -594,13 +639,13 @@ class ManageMixin:
                             await self._handleIdentityConflict(
                                 RuntimeError("网盘同一目录有多个同名文件，无法确定要替换哪一个"),
                                 filePath, fileTargetPath, currentRecord,
-                                {"pickcode": ""},
+                                {"pickcode": ""}, records,
                             )
                         else:
                             await self._handleIdentityConflict(
                                 RuntimeError("文件已变化，且网盘同名文件的身份与记录对不上"),
                                 filePath, fileTargetPath, currentRecord,
-                                {"pickcode": remotePc},
+                                {"pickcode": remotePc}, records,
                             )
                         continue
                     if not _truthy(slot) or _jget(slot, "ok") is not True:
@@ -931,15 +976,9 @@ class ManageMixin:
                         )
                     records.updateMetadata(p, {"pickcode": remotePickcode})
                 elif action == "reupload":
-                    fileItem = None
-                    if _truthy(target):
-                        fileItem = await self._getClient().getItem(target)
-                    fileId = (
-                        _s(_jget(fileItem, "fileid")).strip()
-                        if _truthy(fileItem) else ""
-                    )
-                    if fileId:
-                        await self._getClient().deleteFile(fileId)
+                    # 与自动上传路径保持一致：这里不提前删除远端旧文件，只清掉本地记录，
+                    # 交给上传流程「先改名备份 → 上传成功再删备份 → 失败恢复」。
+                    # 若本地文件已不存在，远端旧文件保持原样，不会丢数据。
                     records.remove(p)
                 # dismiss 不需要任何动作：只把条目摘掉
             except Exception as err:
@@ -1003,7 +1042,8 @@ class ManageMixin:
 
     # 身份冲突默认策略处理（与插件 _handle_upload_conflict 对齐）：
     # ask 挂清单等拍板；adopt 认远端；reupload 删远端重传。
-    async def _handleIdentityConflict(self, err, filePath, target, record, remote):
+    async def _handleIdentityConflict(self, err, filePath, target, record, remote,
+                                      records=None):
         filePath = _s(filePath)
         policy = _s(
             _jget(self.store.getConfig(), "upload_conflict_policy") or "ask"
@@ -1040,7 +1080,9 @@ class ManageMixin:
                     "INFO", "UPLOAD",
                 )
                 # 远端是权威：把记录的 Pickcode 改成远端现状。
-                adrecords = self.store.getUploadRecords()
+                # 必须复用调用方正在使用的 records 实例并在同一台账上落盘，
+                # 否则本轮回写外层 records 时会把这次修改覆盖掉。
+                adrecords = records if records is not None else self.store.getUploadRecords()
                 adrecords.updateMetadata(filePath, {"pickcode": remotePickcode})
                 self.store.saveUploadRecords(adrecords)
                 print(
@@ -1058,7 +1100,7 @@ class ManageMixin:
                 # 本地是权威：清掉本地记录，让下一轮增量重新上传。
                 # 不再预先删除远端——上传时会先把同名旧文件改名备份，成功后再删、失败回滚，
                 # 避免「旧的已经没了、新的又没传上去」的空窗。
-                rurecords = self.store.getUploadRecords()
+                rurecords = records if records is not None else self.store.getUploadRecords()
                 rurecords.remove(filePath)
                 self.store.saveUploadRecords(rurecords)
                 print(
