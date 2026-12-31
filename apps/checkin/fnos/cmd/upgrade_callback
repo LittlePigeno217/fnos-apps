@@ -96,6 +96,12 @@ if [ -n "${TRIM_USERNAME:-}" ]; then
     else
         log_msg "chmod -R 750 ${VAR_DIR} -> FAILED (exit=$?)"
     fi
+    # 凭据/令牌与配置仅限属主读写（ recursive chmod 会放宽文件权限）
+    for f in "auth_token.txt" "checkin_config.json" "checkin_history.json"; do
+        if [ -f "${VAR_DIR}/${f}" ]; then
+            chmod 600 "${VAR_DIR}/${f}" 2>>"${LOG_FILE}" || true
+        fi
+    done
 
     log_msg "--- 权限修复后目录状态 ---"
     ls -la "${APP_DIR}" 2>&1 | while IFS= read -r line; do log_msg "  $line"; done

@@ -1,22 +1,21 @@
 #!/bin/sh
-# 自用签到 安装初始化：安装应用文件前执行。
+# 自用签到 安装初始化：依赖 python312 应用（install_dep_apps 在本阶段前准备好）。
 set -u
 
-# 依赖 nodejs_v24 运行时；install_dep_apps 会在本阶段之前准备好。
-# 这里只做占位校验，真正的解释器解析发生在 start 阶段。
-if ! command -v node >/dev/null 2>&1; then
-  # 兜底：fnOS 的 nodejs_v24 可能不并入 PATH，探测常见运行时目录
-  for cand in \
-    "$TRIM_APPDEST/.runtime/nodejs_v24/bin/node" \
-    /vol*/@appcenter/nodejs_v24/bin/node \
-    /opt/nodejs_v24/bin/node \
-    /usr/lib/nodejs_v24/bin/node \
-    /usr/local/lib/nodejs_v24/bin/node; do
-    if [ -x "$cand" ]; then
-      exit 0
-    fi
-  done
-  echo "未检测到 node（依赖 nodejs_v24），自用签到无法运行。" > "${TRIM_TEMP_LOGFILE:-/tmp/checkin-install.err}"
-  exit 1
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
+
+for cand in \
+  /vol*/@appcenter/python312/bin/python3 \
+  /opt/python312/bin/python3 \
+  /usr/local/python312/bin/python3; do
+  if [ -x "$cand" ]; then
+    exit 0
+  fi
+done
+
+if command -v python3 >/dev/null 2>&1; then
+  exit 0
 fi
-exit 0
+
+echo "未检测到 python312 运行时（依赖 python312 应用），自用签到无法运行。" > "${TRIM_TEMP_LOGFILE:-/tmp/checkin-install.err}"
+exit 1

@@ -1,63 +1,71 @@
 {
-  "version": "2.1.7",
-  "commit": "5d557c0",
-  "generated_at": "2026-12-15T18:29:02Z",
+  "version": "2.1.8",
+  "commit": "c4ef840",
+  "generated_at": "2026-12-31T00:24:41Z",
   "files": {
-    "server/argv.js": {
-      "sha256": "ac8ce881b15290d0d334643167783a18b4074ca4f495bc6cfaff546a8b522869",
-      "size": 1736
+    "server/config_store.py": {
+      "sha256": "049cb915d0aaef91a6af48a62979511df800369d50ef55969bc284f3fd31f30a",
+      "size": 11109
     },
-    "server/hotfix.js": {
-      "sha256": "fa801ced81106476dfe02a528f0d54c93fbd7188fdc77632d1466c7cf7018f69",
-      "size": 14302
+    "server/crypto.py": {
+      "sha256": "bd45b948c041619d29ef9d6017bedc6a325d3c0bdf6ee7b4d415db71bfc53c47",
+      "size": 4026
     },
-    "server/httpc.js": {
-      "sha256": "587e6584a29f51c5c5390adca822be8053f03137020ba3c0e2f76e88ee6e6b52",
-      "size": 13083
+    "server/main.py": {
+      "sha256": "887c44425fa1d653ec38ee1b685b37a2f2c4b66df013540c19c4308345274474",
+      "size": 10185
     },
-    "server/main.js": {
-      "sha256": "749a92a18226e7bb1693d8d14f0793102ba724f499bfffe828292bfb623acbba",
-      "size": 27150
+    "server/version.py": {
+      "sha256": "8c285c12bd1a2a0f62f52cc2ce6d0e47a29702cf644c4e833f2844baabb305e3",
+      "size": 91
     },
-    "server/notify.js": {
-      "sha256": "fbbf8bee81cc15627a0f677f26983887089dd6538c43303e4873cb9b3a8ac2ac",
-      "size": 1630
+    "server/backend/__init__.py": {
+      "sha256": "bdbec4104be2ded63da3e170d2afb6e5a4f7be79ac68c327378b9adc45492310",
+      "size": 28
     },
-    "server/qrcode.js": {
-      "sha256": "18ae399f81182bc9de916e9c77b195df20cc58d6f2d55a62b085a299f1bf1780",
-      "size": 56694
+    "server/backend/auth.py": {
+      "sha256": "d700e8ad5b910561459576c8a6678cd837b948b67812105c3b13b654ea9005eb",
+      "size": 5218
     },
-    "server/router.js": {
-      "sha256": "415ce3174b46dea949ab6afc97728d24efbd99020c95aa2cad4865493bfd7430",
-      "size": 3123
+    "server/sites/__init__.py": {
+      "sha256": "b26e818bbf175e1c97ab452a876e866014ecf90e7b9adf5c522664b4b5a7357a",
+      "size": 28
     },
-    "server/secret.js": {
-      "sha256": "f7a956ff337d5a6e99195f058c474114617d9a5cb7ca67b1def0f40ab2d65149",
-      "size": 3309
-    },
-    "server/server.js": {
-      "sha256": "09c203f424c0f096562663eaad43c3280a767a1f46a3661ab3e033e47900b638",
-      "size": 79963
-    },
-    "server/sites.js": {
-      "sha256": "db8c8c9cf00e2abbbb98f24c062400885d9f59ae95a608bb41174e07db966cf5",
-      "size": 31461
-    },
-    "server/store-crypto.js": {
-      "sha256": "1dc7a12d66216792f942d26ad40db78ebe870c2d587c87d01b306b243d59aa23",
-      "size": 3663
-    },
-    "server/store.js": {
-      "sha256": "bf83aeb8caeb3c3ea144bf6f113960d3f40c11092b74f61ff76bf80d2c54a2ac",
-      "size": 28032
-    },
-    "server/update.js": {
-      "sha256": "38cec777803b4087d5d851cbd56ba9659d664726867d4225dc3642330287ce9c",
-      "size": 19825
+    "server/sites/right_forum.py": {
+      "sha256": "ed558a0e2c9861f66bc3134aaeef11a2406fc31a1d7404d31381c4edd2e23edd",
+      "size": 15595
     },
     "www/index.html": {
-      "sha256": "97f9b1bc2a42d364789cdacda04d85c3d3f0d92560a7c59a94766cc55209521a",
-      "size": 134397
+      "sha256": "5abc79d16674f8708bb7ce78980dce9a59fc5e3e04785426e4d255ecdee20186",
+      "size": 131312
     }
-  }
+  },
+  "notes_schema": 1,
+  "notes_url": "https://github.com/LittlePigeno217/fnos-apps/blob/main/apps/checkin/release-notes.json",
+  "notes": [
+    {
+      "version": "2.1.8",
+      "date": "2026-12-31",
+      "title": "签到防重与安全验证适配",
+      "summary": "同一天重复签到直接跳过，不再白跑",
+      "items": [
+        {
+          "kind": "new",
+          "text": "当天已签到直接显示「今日已领」"
+        },
+        {
+          "kind": "new",
+          "text": "重复签到不再访问网站，秒回结果"
+        },
+        {
+          "kind": "fix",
+          "text": "签到时遇到网站安全验证自动重试"
+        },
+        {
+          "kind": "improve",
+          "text": "登录成功更快确认积分到账"
+        }
+      ]
+    }
+  ]
 }

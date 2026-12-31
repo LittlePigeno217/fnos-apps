@@ -1,116 +1,141 @@
 #!/bin/sh
-# 自用签到 生命周期脚本（Node.js 版）
+# 自用签到 生命周期脚本（Python + FastAPI / micro_app 版）。
+# 依赖 NAS 的 python312 应用，第三方依赖安装到应用数据目录 $VAR_DIR/pydeps；
+# 服务只监听 Unix Socket $APP_DIR/app.sock，不监听 TCP。
 set -u
 
-# 服务是 node 脚本。解释器由 install_dep_apps=nodejs_v24 提供，但不同 fnOS
-# 版本可能把 node 放进不同 PATH；这里按依赖顺序探测常见位置。
-find_node() {
-  if command -v node >/dev/null 2>&1; then
-    printf '%s' "node"
-    return
-  fi
-  # nodejs_v24 依赖应用装好的典型路径（含 fnOS 应用中心目录）
-  for cand in \
-    "$TRIM_APPDEST/.runtime/nodejs_v24/bin/node" \
-    /vol*/@appcenter/nodejs_v24/bin/node \
-    /opt/nodejs_v24/bin/node \
-    /usr/lib/nodejs_v24/bin/node \
-    /usr/local/lib/nodejs_v24/bin/node; do
-    if [ -x "$cand" ]; then
-      printf '%s' "$cand"
-      return
-    fi
-  done
-  return 1
-}
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 
-NODE_BIN="${NODE_BIN:-}"
-if [ -z "$NODE_BIN" ]; then
-  NODE_BIN="$(find_node 2>/dev/null)" || NODE_BIN=""
-fi
-
-APP_DIR="${TRIM_APPDEST:-.}"
+APP_DIR="${TRIM_APPDEST:-/vol1/@appcenter/checkin}"
 SERVER_DIR="$APP_DIR/server"
-SERVER_JS="$SERVER_DIR/main.js"
-VAR_DIR="${TRIM_PKGVAR:-/tmp/checkin_data}"
+VAR_DIR="${TRIM_PKGVAR:-/vol1/@appdata/checkin}"
+PYDEPS="$VAR_DIR/pydeps"
 PID_FILE="$VAR_DIR/checkin.pid"
 LOG_FILE="$VAR_DIR/app.log"
 SOCKET_FILE="$APP_DIR/app.sock"
+REQ_FILE="$SERVER_DIR/requirements.txt"
+ERR_FILE="${TRIM_TEMP_LOGFILE:-/tmp/checkin-start.err}"
 
-mkdir -p "$VAR_DIR"
+find_python() {
+  for cand in \
+    /vol*/@appcenter/python312/bin/python3 \
+    /opt/python312/bin/python3 \
+    /usr/local/python312/bin/python3; do
+    if [ -x "$cand" ]; then
+      echo "$cand"
+      return 0
+    fi
+  done
+  if command -v python3 >/dev/null 2>&1; then
+    command -v python3
+    return 0
+  fi
+  return 1
+}
+
+fail_msg() {
+  echo "$1" > "$ERR_FILE"
+  echo "自用签到：$1" >&2
+}
+
+ensure_deps() {
+  if [ -d "$PYDEPS/fastapi" ] && [ -d "$PYDEPS/cryptography" ] && [ -d "$PYDEPS/httpx" ]; then
+    return 0
+  fi
+  if [ ! -f "$REQ_FILE" ]; then
+    fail_msg "自用签到 启动失败：依赖清单缺失（$REQ_FILE）。"
+    return 1
+  fi
+  mkdir -p "$PYDEPS"
+  uv_bin=""
+  for cand in /vol*/@appcenter/python312/bin/uv /opt/python312/bin/uv; do
+    if [ -x "$cand" ]; then uv_bin="$cand"; break; fi
+  done
+  echo "自用签到：首次安装 Python 依赖到 $PYDEPS ..." >> "$LOG_FILE" 2>&1 || true
+  if [ -n "$uv_bin" ]; then
+    "$uv_bin" pip install --python "$PY_BIN" --target "$PYDEPS" -r "$REQ_FILE" >> "$LOG_FILE" 2>&1
+  else
+    "$PY_BIN" -m pip install --disable-pip-version-check --target "$PYDEPS" -r "$REQ_FILE" >> "$LOG_FILE" 2>&1
+  fi
+  if [ ! -d "$PYDEPS/fastapi" ]; then
+    fail_msg "自用签到 启动失败：Python 依赖安装失败，详见 $LOG_FILE。"
+    return 1
+  fi
+  return 0
+}
 
 is_running() {
-  [ -f "$PID_FILE" ] || return 1
-  pid="$(cat "$PID_FILE" 2>/dev/null || true)"
-  [ -n "$pid" ] || return 1
-  kill -0 "$pid" 2>/dev/null
+  if [ -f "$PID_FILE" ]; then
+    pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      return 0
+    fi
+  fi
+  return 1
 }
 
 start_serve() {
   if is_running; then
     return 0
   fi
-  if [ -z "$NODE_BIN" ] || [ ! -f "$SERVER_JS" ]; then
-    echo "自用签到启动失败：找不到 node（依赖 nodejs_v24）或后端入口缺失。" > "${TRIM_TEMP_LOGFILE:-/tmp/checkin-start.err}"
+  PY_BIN="$(find_python)" || { fail_msg "自用签到 启动失败：找不到 python312 运行时（依赖 python312 应用）。"; return 1; }
+  if [ ! -f "$SERVER_DIR/main.py" ]; then
+    fail_msg "自用签到 启动失败：后端入口缺失（$SERVER_DIR/main.py）。"
     return 1
   fi
-  # 上一次异常退出可能遗留 pid/socket
+  mkdir -p "$VAR_DIR"
+  ensure_deps || return 1
   rm -f "$PID_FILE" "$SOCKET_FILE"
-  nohup "$NODE_BIN" "$SERVER_JS" \
-    --socket "$SOCKET_FILE" \
-    --data "$VAR_DIR" \
-    --log "$LOG_FILE" \
-    >> "$LOG_FILE" 2>&1 &
-  pid=$!
-  echo "$pid" > "$PID_FILE"
-  # 等待 socket 出现，最多约 5 秒
+  cd "$SERVER_DIR" || { fail_msg "自用签到 启动失败：无法进入 $SERVER_DIR。"; return 1; }
+  CHECKIN_DATA_DIR="$VAR_DIR" PYTHONPATH="$PYDEPS:$SERVER_DIR${PYTHONPATH:+:$PYTHONPATH}" \
+    nohup "$PY_BIN" -m uvicorn main:app --uds "$SOCKET_FILE" --log-level info >> "$LOG_FILE" 2>&1 &
+  echo "$!" > "$PID_FILE"
   i=0
-  while [ ! -S "$SOCKET_FILE" ] 2>/dev/null && [ "$i" -lt 25 ]; do
+  while [ "$i" -lt 75 ]; do
+    if [ -S "$SOCKET_FILE" ]; then
+      chmod 0660 "$SOCKET_FILE" 2>/dev/null || true
+      return 0
+    fi
+    if ! is_running; then
+      fail_msg "自用签到 启动失败：进程未存活，详见 $LOG_FILE。"
+      return 1
+    fi
     sleep 0.2
     i=$((i + 1))
   done
-  if ! kill -0 "$pid" 2>/dev/null; then
-    rm -f "$PID_FILE" "$SOCKET_FILE"
-    echo "自用签到启动失败：进程未存活，见 $LOG_FILE" > "${TRIM_TEMP_LOGFILE:-/tmp/checkin-start.err}"
-    return 1
-  fi
-  return 0
+  fail_msg "自用签到 启动失败：socket 未就绪（$SOCKET_FILE），详见 $LOG_FILE。"
+  return 1
 }
 
 stop_serve() {
-  if ! is_running; then
-    rm -f "$PID_FILE" "$SOCKET_FILE"
-    return 0
-  fi
-  pid="$(cat "$PID_FILE")"
-  kill "$pid" 2>/dev/null || true
-  count=0
-  while kill -0 "$pid" 2>/dev/null && [ "$count" -lt 20 ]; do
-    sleep 0.5
-    count=$((count + 1))
-  done
-  if kill -0 "$pid" 2>/dev/null; then
+  pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+  if [ -n "$pid" ]; then
+    kill "$pid" 2>/dev/null || true
+    i=0
+    while [ "$i" -lt 20 ]; do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.5
+      i=$((i + 1))
+    done
     kill -9 "$pid" 2>/dev/null || true
   fi
   rm -f "$PID_FILE" "$SOCKET_FILE"
+  return 0
+}
+
+status_serve() {
+  if is_running && [ -S "$SOCKET_FILE" ]; then
+    echo "running"
+    exit 0
+  fi
+  echo "stopped"
+  exit 3
 }
 
 case "${1:-}" in
-  start)
-    start_serve
-    ;;
-  stop)
-    stop_serve
-    ;;
-  status)
-    if is_running; then
-      exit 0
-    fi
-    exit 3
-    ;;
-  *)
-    echo "用法: $0 {start|stop|status}" >&2
-    exit 1
-    ;;
+  start) start_serve ;;
+  stop) stop_serve ;;
+  restart) stop_serve; start_serve ;;
+  status) status_serve ;;
+  *) echo "用法：$0 {start|stop|restart|status}" >&2; exit 1 ;;
 esac
-exit 0

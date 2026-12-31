@@ -1,0 +1,135 @@
+:root {
+  color-scheme: dark;
+  --bg: #0e1117;
+  --card: #171c26;
+  --border: #2b3445;
+  --text: #eef2f8;
+  --muted: #c6d0df;
+  --primary: #3b82f6;
+  --accent: #16a34a;
+  --ok: #15803d;
+  --fail: #b91c1c;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.page { max-width: 880px; margin: 0 auto; padding: 28px 20px 48px; }
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 28px;
+}
+.brand { display: flex; align-items: center; gap: 12px; }
+.logo {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #3b82f6, #16a34a);
+  display: grid;
+  place-items: center;
+  font-size: 22px;
+  font-weight: 700;
+}
+h1 { font-size: 24px; margin: 0; }
+h2 { font-size: 20px; margin: 0; }
+.meta { display: flex; align-items: center; gap: 10px; }
+.version, .stage {
+  font-size: 14px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--card);
+}
+.content { display: grid; gap: 20px; }
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 24px;
+}
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+.site-title { display: flex; align-items: center; gap: 10px; }
+.site-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: #1d4ed8;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+}
+.pill { font-size: 14px; padding: 5px 12px; border-radius: 999px; }
+.pill-ok { background: #14532d; color: #dcfce7; }
+.pill-idle { background: #334155; color: #e2e8f0; }
+.rule { margin: 0 0 18px; font-size: 16px; color: var(--muted); }
+.mode-tabs { display: flex; gap: 8px; margin-bottom: 18px; }
+.mode-tabs button {
+  flex: 1;
+  padding: 10px 14px;
+  font-size: 15px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+.mode-tabs button.active { background: #1d4ed8; border-color: #3b82f6; }
+.form-grid { display: grid; gap: 14px; }
+.field { display: grid; gap: 8px; font-size: 15px; }
+.field input, .field textarea {
+  width: 100%;
+  padding: 11px 13px;
+  font-size: 16px;
+  font-family: inherit;
+  color: var(--text);
+  background: #0e1117;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.field input:focus, .field textarea:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+.btn {
+  padding: 11px 18px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  background: #263043;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.btn-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+.btn-accent { background: var(--accent); border-color: var(--accent); color: #fff; }
+.result { margin-top: 20px; padding: 16px; border-radius: 12px; border: 1px solid var(--border); }
+.result-ok { border-color: #166534; background: #052e16; }
+.result-fail { border-color: #991b1b; background: #450a0a; }
+.result-info { border-color: #1e40af; background: #172554; }
+.result-main { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 16px; }
+.reward { color: #86efac; font-weight: 700; }
+.hold { color: #bfdbfe; }
+.result-message, .result-log { margin: 8px 0 0; font-size: 15px; white-space: pre-wrap; word-break: break-all; }
+.result-log { color: var(--muted); }
+.error { margin-top: 16px; padding: 14px 16px; border-radius: 10px; background: #450a0a; color: #fecaca; font-size: 15px; }
+.pending-list { margin: 0; padding-left: 22px; display: flex; flex-wrap: wrap; gap: 10px 24px; list-style: disc; font-size: 15px; }
+
+@media (max-width: 340px) {
+  .topbar { flex-direction: column; align-items: flex-start; }
+  .meta { flex-wrap: wrap; }
+  .card { padding: 18px 16px; }
+  .mode-tabs button { padding: 10px 8px; }
+}
+
