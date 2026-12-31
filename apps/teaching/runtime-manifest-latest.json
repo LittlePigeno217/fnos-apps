@@ -1,7 +1,7 @@
 {
-  "version": "1.4.3",
-  "commit": "ed14ea6",
-  "generated_at": "2026-12-29T17:12:17Z",
+  "version": "1.4.4",
+  "commit": "18b694d",
+  "generated_at": "2026-12-31T09:32:48Z",
   "files": {
     "server/config_store.py": {
       "sha256": "1d0450fbc8911b219366901932ec677119782116918cecf8554897567e31d8c8",
@@ -32,7 +32,7 @@
       "size": 24901
     },
     "server/version.py": {
-      "sha256": "72391987a280bcd5926c2a73311a0a6bf0f95a7dda36568d1b5ef908e2d323c4",
+      "sha256": "6a4e3f466a96ace4fe3dc33011a75324905f9158fcb84b366911eb3eb3d3559e",
       "size": 18
     },
     "server/backend/__init__.py": {
@@ -288,8 +288,8 @@
       "size": 100044
     },
     "www/index.html": {
-      "sha256": "f1ddbb595fc34ccefd524046b0855322098068f2a4d93c84b31e0b0e5b39d869",
-      "size": 842420
+      "sha256": "927376b8730231b7197bbe7e29378f37d58b13b467c6062891c8b34da99d956e",
+      "size": 846127
     },
     "server/bin/javdb": {
       "sha256": "dbcee7245138de64ce5d361ec6a653e8280d03114bed5d73c8e8d8e8b77ac9cf",
@@ -299,6 +299,22 @@
   "notes_schema": 1,
   "notes_url": "https://github.com/LittlePigeno217/fnos-apps/blob/main/apps/teaching/release-notes.json",
   "notes": [
+    {
+      "version": "1.4.4",
+      "date": "2026-12-31",
+      "title": "设置页吸顶显示修复",
+      "summary": "分类栏与分组标题在手机上滚动时稳稳钉住",
+      "items": [
+        {
+          "kind": "fix",
+          "text": "设置页分类栏在手机上钉得更稳。"
+        },
+        {
+          "kind": "fix",
+          "text": "分组标题滚动时也会跟着钉住。"
+        }
+      ]
+    },
     {
       "version": "1.4.3",
       "date": "2026-12-29",

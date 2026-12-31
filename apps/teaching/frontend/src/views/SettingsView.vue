@@ -403,6 +403,192 @@ const filterBar = ref(null)
 const filterRow = ref(null)
 const showPrevArrow = ref(false)
 const showNextArrow = ref(false)
+/* sticky 兜底：bar 应钉在滚动容器顶部而不在时（旧内核不认 position:sticky），改用 fixed 定位 */
+const filterBarFixed = ref(false)
+const filterBarPosStyle = ref({})
+const filterBarSlotH = ref(0)
+let stickyProbeDone = false
+let stickySupported = true
+let pinFailStreak = 0 // 连续失钉计数：≥2 才启用 fixed 兜底
+
+function stickySupportedOnce() {
+  if (stickyProbeDone) return stickySupported
+  stickyProbeDone = true
+  try {
+    const probe = document.createElement('i')
+    probe.style.position = 'sticky'
+    stickySupported = probe.style.position === 'sticky'
+  } catch {
+    stickySupported = false
+  }
+  return stickySupported
+}
+
+let filterBarSlotTop = 0 // bar 在滚动内容中的自然 top（相对 .app-main 内容顶）
+
+function barNaturalTopInRoot(root) {
+  // bar 被固定后不在文档流里，用占位槽的顶部作为自然位置
+  const slot = document.querySelector('.settings-filterbar-slot')
+  const rect = (filterBarFixed.value && slot ? slot : bar).getBoundingClientRect()
+  return rect.top + root.scrollTop - root.getBoundingClientRect().top
+}
+
+function rootViewportTop(root) {
+  // 滚动根是文档时，可视顶就是视口顶（0）；是元素容器时取容器 rect.top
+  return root === document.scrollingElement || root === document.documentElement
+    ? 0
+    : root.getBoundingClientRect().top
+}
+
+function updateFilterBarPin() {
+  const bar = filterBar.value
+  if (!bar) return
+  const root = getScrollRoot()
+  if (!root) return
+  const rootRect = { top: rootViewportTop(root) }
+  if (filterBarFixed.value) {
+    // fixed 模式：跟随容器左右位置；滚回自然位置以上时解除（兼容任意滚动源：
+    // 比较占位槽的视口 top 与容器顶——槽顶回到容器可视顶之上即回原文档流）
+    filterBarPosStyle.value = {
+      position: 'fixed',
+      top: rootRect.top + 'px',
+      left: bar.getBoundingClientRect().left + 'px',
+      width: bar.getBoundingClientRect().width + 'px',
+    }
+    const slot = document.querySelector('.settings-filterbar-slot')
+    if (!slot) {
+      releaseFixedBar()
+      return
+    }
+    const slotTop = slot.getBoundingClientRect().top
+    if (slotTop >= rootRect.top - 2) releaseFixedBar()
+    return
+  }
+  if (stickySupportedOnce()) {
+    // 原生 sticky：自检——bar 的自然位置已滚出容器可视顶（无论滚动源是 .app-main 还是
+    // window/iframe 外层文档），bar 却远远没钉在容器顶 → 内核不认 sticky，启用 fixed 兜底
+    const barRect = bar.getBoundingClientRect()
+    // sticky 生效时 bar 应钉在容器可视顶附近（top 允许负的安全区偏移）
+    // 兜底两形态：A) bar 停在钉点下方（半生效/未钉）；B) bar 完全随内容滚走（自然文档流）。
+    // 只要 bar 自然位置已滚过可视顶且 bar 不在钉点附近，就接管为 fixed。
+    const slotProbe = document.querySelector('.settings-filterbar-slot')
+    const natViewportTop = (filterBarFixed.value && slotProbe ? slotProbe : bar).getBoundingClientRect().top
+    const scrolledPast = natViewportTop < rootRect.top - 4
+    const pinnedBand = barRect.top >= rootRect.top - 40 && barRect.top <= rootRect.top + 24
+    // 需要连续两次判定都失钉才接管：避开布局切换瞬间（如 keep-alive 恢复、样式重算）的瞬时误判，
+    // 保证原生 sticky 正常的环境永远不会被 fixed 兜底打扰
+    if (scrolledPast && !pinnedBand) {
+      pinFailStreak += 1
+      if (pinFailStreak >= 2) engageFixedBar(bar, rootRect)
+    } else {
+      pinFailStreak = 0
+    }
+    return
+  }
+  engageFixedBar(bar, rootRect)
+}
+
+function engageFixedBar(bar, rootRect) {
+  const rect = bar.getBoundingClientRect()
+  filterBarFixed.value = true
+  filterBarSlotH.value = bar.offsetHeight + 12 // 占位含 margin-bottom 12px，防跳动
+  filterBarPosStyle.value = {
+    position: 'fixed',
+    top: rootRect.top + 'px',
+    left: rect.left + 'px',
+    width: rect.width + 'px',
+  }
+  // 栏刚切换为 fixed：本帧几何已变，等 Vue 渲染后重算卡片头钉挂
+  requestAnimationFrame(() => requestAnimationFrame(updateCardHeadFallback))
+}
+// filterBarSlotTop 旧字段已由占位槽 rect 实时替代，保留变量避免外部引用报错
+
+function releaseFixedBar() {
+  filterBarFixed.value = false
+  filterBarPosStyle.value = {}
+  filterBarSlotH.value = 0
+  pinFailStreak = 0
+}
+
+/* ---------- 分组卡片头 sticky 兜底（仅在不支持 sticky 的内核启用） ---------- */
+/* 只钉「当前滚动到」的分区头：头部滚过筛选栏底且分区还没滚完时，以 fixed 钉在栏下方 */
+const pinnedHeadKey = ref('')
+const headPosStyle = ref({})
+const pinnedHeadH = ref(0) // 被钉头部的高度，占位槽用
+
+function updateCardHeadFallback() {
+  // 触发条件：内核不支持 sticky，或 sticky 因滚动根错位失效（表现为筛选栏兜底已接管）。
+  // 原生 sticky 正常的环境不做任何接管，并清掉可能残留的接管态。
+  if (!filterBarFixed.value && stickySupportedOnce()) {
+    if (pinnedHeadKey.value) {
+      pinnedHeadKey.value = ''
+      headPosStyle.value = {}
+      pinnedHeadH.value = 0
+    }
+    return
+  }
+  const bar = filterBar.value
+  if (!bar) return
+  // 栏兜底刚接管的当帧，fixed 样式尚未渲染：直接用目标几何（视口顶 + 栏高），
+  // 避免读到文档流里的旧位置导致头部晚一拍才钉住
+  const barBottom = filterBarFixed.value
+    ? rootViewportTop(getScrollRoot() || document.scrollingElement) + bar.offsetHeight
+    : bar.getBoundingClientRect().bottom
+  let desired = ''
+  for (const g of GROUPS) {
+    const sec = document.getElementById('sec-' + g.key)
+    if (!sec) continue
+    const head = sec.querySelector('.card-head')
+    if (!head) continue
+    const slot = sec.querySelector('.card-head-slot')
+    const wasPinned = pinnedHeadKey.value === g.key
+    const naturalTop = (wasPinned && slot ? slot : head).getBoundingClientRect().top
+    const headH = head.offsetHeight
+    const secBottom = sec.getBoundingClientRect().bottom
+    // 头部自然位置已滚过栏底，且分区尾部还没把头部顶出去 → 该分区头部应钉住
+    const shouldPin = naturalTop < barBottom - 1 && secBottom > barBottom + headH + 1
+    if (shouldPin && !desired) {
+      desired = g.key
+      break
+    }
+  }
+  if (desired !== pinnedHeadKey.value) {
+    pinnedHeadKey.value = desired
+    if (desired) {
+      const sec = document.getElementById('sec-' + desired)
+      const head = sec?.querySelector('.card-head')
+      if (head) {
+        const rect = head.getBoundingClientRect()
+        pinnedHeadH.value = head.offsetHeight
+        headPosStyle.value = {
+          position: 'fixed',
+          top: barBottom + 'px',
+          left: rect.left + 'px',
+          width: rect.width + 'px',
+        }
+      } else {
+        pinnedHeadH.value = 0
+        headPosStyle.value = {}
+      }
+    } else {
+      pinnedHeadH.value = 0
+      headPosStyle.value = {}
+    }
+  } else if (desired) {
+    // 持续跟随栏底与卡片实时位置（栏兜底切换、旋转屏等都会改变几何）
+    const sec = document.getElementById('sec-' + desired)
+    const head = sec?.querySelector('.card-head')
+    if (head) {
+      const rect = head.getBoundingClientRect()
+      headPosStyle.value = {
+        position: 'fixed',
+        top: barBottom + 'px',
+        left: rect.left + 'px',
+        width: rect.width + 'px',
+      }
+    }
+  }
+}
 
 let scrollRoot = null
 let boundRoot = null
@@ -414,7 +600,19 @@ let spyLocked = false
 let lastSpyAt = 0
 
 function getScrollRoot() {
-  if (!scrollRoot) scrollRoot = document.querySelector('.app-main')
+  // 滚动根动态判定：.app-main 可滚时用它；高度链被打断（老内核 100dvh 失效等）导致
+  // body/文档成为真实滚动源时，改用文档滚动元素，保证 spy/跳转/吸顶都跟得上
+  const main = scrollRoot || document.querySelector('.app-main')
+  if (main && main.scrollHeight > main.clientHeight + 2) {
+    scrollRoot = main
+    return scrollRoot
+  }
+  const doc = document.scrollingElement || document.documentElement
+  if (doc && doc.scrollHeight > (window.innerHeight || 0) + 2) {
+    scrollRoot = doc
+    return scrollRoot
+  }
+  scrollRoot = main
   return scrollRoot
 }
 
@@ -464,6 +662,9 @@ function updateActiveFromScroll() {
 }
 
 function onSettingsScroll() {
+  // 吸顶兜底必须在任何提前返回之前执行：滚动期间无论 spy 是否锁定都要保证 bar 钉住
+  updateFilterBarPin()
+  updateCardHeadFallback()
   if (spyLocked) {
     if (spyLockTimer) clearTimeout(spyLockTimer)
     spyLockTimer = setTimeout(() => {
@@ -485,6 +686,8 @@ function onSettingsScroll() {
 function onSettingsResize() {
   updateFilterArrows()
   ensureActiveChipVisible()
+  updateFilterBarPin()
+  updateCardHeadFallback()
 }
 
 function jumpToSection(key) {
@@ -551,6 +754,7 @@ onMounted(() => {
   nextTick(() => {
     updateFilterArrows()
     updateActiveFromScroll()
+    updateFilterBarPin()
   })
 })
 onActivated(() => {
@@ -558,6 +762,7 @@ onActivated(() => {
   nextTick(() => {
     updateFilterArrows()
     updateActiveFromScroll()
+    updateFilterBarPin()
   })
 })
 onDeactivated(unbindSettingsScroll)
@@ -567,7 +772,9 @@ onBeforeUnmount(unbindSettingsScroll)
 <template>
   <div class="view">
     <!-- 吸顶筛选栏：9 个分类只做分区跳转，滚动时高亮当前分区 -->
-    <div ref="filterBar" class="settings-filterbar">
+    <!-- 部分安卓 WebView（X5 等）不支持 position:sticky，由 updateFilterBarPin() 以 fixed 定位兜底 -->
+    <div v-show="filterBarSlotH > 0" class="settings-filterbar-slot" :style="{ height: filterBarSlotH + 'px' }"></div>
+    <div ref="filterBar" class="settings-filterbar" :class="{ 'settings-filterbar-fixed': filterBarFixed }" :style="filterBarFixed ? filterBarPosStyle : null">
       <div class="settings-filter-inner">
         <button
           v-if="showPrevArrow"
@@ -617,7 +824,16 @@ onBeforeUnmount(unbindSettingsScroll)
         :data-section="g.key"
       >
         <div class="group-card">
-          <div class="card-head">
+          <div
+            class="card-head-slot"
+            v-show="pinnedHeadKey === g.key"
+            :style="{ height: pinnedHeadH + 'px' }"
+          ></div>
+          <div
+            class="card-head"
+            :class="{ 'card-head-fixed': pinnedHeadKey === g.key }"
+            :style="pinnedHeadKey === g.key ? headPosStyle : null"
+          >
             <h2 class="card-title">{{ g.title }}</h2>
             <span class="tone" :class="'tone-' + panelTone[g.key]" aria-hidden="true"></span>
           </div>
@@ -790,6 +1006,14 @@ onBeforeUnmount(unbindSettingsScroll)
 
 /* ---------- 吸顶筛选栏：抵消 .app-main 顶部留白，滚动后贴安全区下沿 ---------- */
 /* 按钮规格对齐全站 FilterBar 的 .chip：--touch-secondary 高、--r-m 圆角、--fs-caption1 字号 */
+.settings-filterbar-slot {
+  /* sticky 兜底占位：fixed 模式下补回 bar 的文档流高度，防内容跳动 */
+  height: 0;
+}
+.settings-filterbar-fixed {
+  /* fixed 兜底态：与 sticky 视觉一致，位置由 JS 每帧写入 */
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+}
 .settings-filterbar {
   position: sticky;
   /* 与全局 .sticky-bar 同口径：计入安全区，贴顶不压刘海 */
@@ -918,6 +1142,12 @@ onBeforeUnmount(unbindSettingsScroll)
   padding: 14px 16px;
   border-bottom: 1px solid var(--bd);
   background: var(--bg-2);
+}
+.card-head-slot {
+  height: 0;
+}
+.card-head-fixed {
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
 }
 .card-title {
   flex: 1;
