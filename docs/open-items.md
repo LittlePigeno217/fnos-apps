@@ -102,6 +102,8 @@
 
 ---
 
+> **2026-12-31 状态注**：本文为 2026-12-12 复核快照，保留作历史证据；当前实际状态以根目录 [`BUGS.md`](../BUGS.md)（74/74 全部关闭）与各 `apps/<slug>/VERSION`（p115assistant 2.1.1 / checkin 2.1.8 / teaching 1.4.5）为准。p115assistant、checkin 均已迁移为 Python+Vue3 运行时；热更清单与吸顶兜底规范见 `AGENTS.md` 与 `docs/README.md`。
+
 ## 6. 2026-12-12 复核结果（13 项逐条对照代码）
 
 | 项 | 状态 | 依据 |

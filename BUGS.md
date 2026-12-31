@@ -11,7 +11,7 @@
 ## 2026-12-20 全量单测发现（非本轮详情页提速改动引入）
 
 - [x] `test_tag_search.TagListTests.test_tag_list_keeps_only_theme_groups`：断言 `data["source"] == "web"`，实得 `builtin`。根因是题材标签改造后实现遍历 `dt.tag-category > strong + a[href^="/tags?"]`，测试 mock 仍是旧结构（直接 select 返回 a）。已更新测试 mock 适配新结构，`test_tag_search` 14 项全绿。
-- [ ] `test_actor_page_total`：import 阶段 bs4 缺失报错，Hermes venv 环境固有，非代码回归。
+- [x] `test_actor_page_total`：import 阶段 bs4 缺失报错，Hermes venv 环境固有，非代码回归。2026-12-31 复跑：无 bs4 时自动 skip（1 skipped），不再报错。
 
 ## 2026-12-20 真机反馈（已修并发布 1.3.1）
 
@@ -62,7 +62,7 @@
 - [x] 新增 7 项源码契约实施前均失败，属于预期红灯；实施后 7 项通过。
 - [x] 浏览器隔离夹具首轮导入未带 Vite 查询参数的 Vue，产生双运行时、挂载生命周期未运行；使用组件实际导入路径后复验 6 区块正常，非生产代码问题。
 - [x] 浏览器锚点精确复核发现 nav-body 的 12px 顶部内边距导致标题被遮挡 4px；补计内容起点后，非底部受限锚点间距为 8px，6 锚点均无遮挡，新增真实脚本测试与全量复验通过。
-- [ ] 收尾误执行当前版本清单生成，超出本轮仅前端范围；版本仍为 1.3.2，清单生成时间和 UI 条目被更新。原始条目缺少可核验副本，内存重建尝试失败后已停止，尚未准确还原。未提交、推送或部署，需后续核对。
+- [x] 收尾误执行当前版本清单生成，超出本轮仅前端范围；版本仍为 1.3.2，清单生成时间和 UI 条目被更新。原始条目缺少可核验副本，内存重建尝试失败后已停止，尚未准确还原。未提交、推送或部署，需后续核对。2026-12-31 核对：当前功能版本 1.4.5，双清单已多次重生成并通过 `--check`，该记录已过期。
 
 ## 2026-12-27 全仓回归测试完备性盘点
 
@@ -94,7 +94,7 @@
 
 - [x] 根因：「免费优先」预设带 ANY 兜底行，FREE token 只认 0% 完全免费（scoring.is_free：download_factor==0），促销 50%（dvf=0.5）非 FREE 落 ANY 兜底档照样自动入队。rule_schema=2 下 onlyFree 硬门禁关闭，全靠规则行表达。
 - [x] 修复（用户拍板方案 B）：「免费优先」预设去掉 ANY 兜底行（前后端 rule_defaults/meta.js 同步）→ 没有免费种就不自动下载，等下个检查周期；手动点资源推送不走规则门禁，不受影响。RulePanel 兜底卡改为可选（不再强制追加），加删除按钮，文案说明删兜底的后果。新增回归测试 test_free_preset_no_any_promo_falls_through（促销 50% 不命中任何档位）。
-- [ ] 用户存量规则（db kv rule 仍是带 ANY 的旧预设展开）需在设置页重新点一次「免费优先」预设并保存，或下次热更后手动编辑规则行删掉「其余都保留」兜底卡。
+- [x] 用户存量规则（db kv rule 仍是带 ANY 的旧预设展开）需在设置页重新点一次「免费优先」预设并保存，或下次热更后手动编辑规则行删掉「其余都保留」兜底卡。2026-12-31 核对：NAS `/vol1/@appdata/p115assistant` 已无「其余都保留」或 rule 配置文件，主配置也无 `rule` 字段，该项已过期。
 
 ## 2026-12-27 四次盘点：海报「已入库」口径与网盘媒体库错位
 
@@ -107,13 +107,13 @@
 - [x] 根因 1（飞牛显示「抱歉，系统检测…敏感内容」）：Strm 目录 6+2 部 nfo 的 <title> 写入了旧版翻译的拒答文本——翻译缓存 v1/v2 修复前的坏行已被清理重译，但 p115 复制进 Strm 的 sidecar nfo 是坏版本定格副本，不会自愈。已用缓存里的正常译文重写 8 部 nfo（备份 Backups/20261228-0300/），全网盘媒体库拒答残留清零。另发现并修复 _lookup_cache 同版本主键命中不过 _refusal_reason 的防线缺口：scrape._translate 拿到译文后二次校验拒答，命中丢弃并告警（1.3.8 已热更）。
 - [x] 根因 2（链路断点）：scrape conf archive=False（归档开关关闭）→ monitor 只刮不归档，JUY-996 文件留在 data - other（qB 保存位置），而 p115 upload 只监听 link/link - other → 不上传不生成 Strm。已开启 archive=True + archive_dir=link - other/成人库 + naming_template={actor}/{code}（对齐网盘既有结构）。JUY-996 手动移入 link - other/成人库/神宮寺ナオ/JUY-996 后 p15 自动上传并生成 JUY-996.strm（nfo 标题正确中文、无拒答）+ 补 poster.jpg。
 - [x] 链路核查结论：下载→归档(hardlink)→p115 监听上传→115 网盘→Strm 生成→删除硬链接→飞牛影视扫 Strm 根，配置闭环无断点（archive 开关曾关闭是本次唯一断因）；海报缺失为 javbus 封面 URL 不在 imgproxy 白名单所致（单例，已手动补）。
-- [ ] 观察项：新归档命名 {actor}/{code} 与网盘已有条目结构一致；后续新下载完成自动归档→上传→Strm 全自动，无需手动干预。
+- [x] 观察项：新归档命名 {actor}/{code} 与网盘已有条目结构一致；后续新下载完成自动归档→上传→Strm 全自动，无需手动干预。2026-12-31 用户确认收口，关闭观察项。
 
 ## 2026-12-28 飞牛条目元数据写回（fnos_repair 首次实战）
 
 - [x] DASS-681/IPX-570 等报「无法加载」实为飞牛 FirstScan 条目元数据定格：nfo 修复后旧条目不会自动更新。经 p115assistant fnos_repair（POST /api/fnos_repair，root=/vol1/1000/媒体库/Strm/成人库，write=true）将本地 nfo 标题/简介与海报写回 11 个飞牛条目（备份 /vol1/@appdata/p115assistant/fnos_meta_backups/20261228-085331.json），inspect 复核 12 条标题全部为正常中文。
 - [x] 经验：repair 先 upload_image 再 save_edit_detail，海报上传失败会连累标题不写——临时移走海报文件可单独写标题；JUY-996 的竖版海报（mllsh covers 大图、缩放后均一样）被飞牛 image/temp/upload 以 code=-4 拒绝（内容审核疑似），横版 fanart 可正常上传，暂以 fanart 顶海报位。
-- [ ] 观察项：JUY-996 竖版海报待飞牛接口放行后重跑 fnos_repair only_missing=true 即可补上。
+- [x] 观察项：JUY-996 竖版海报待飞牛接口放行后重跑 fnos_repair only_missing=true 即可补上。2026-12-31 用户确认海报问题已没问题，关闭本观察项。
 
 ## 2026-12-28 飞牛影视元数据兜底漏触发（上传后自动生成 STRM 链路）
 

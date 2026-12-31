@@ -164,9 +164,10 @@ fnos-apps/
 ### 3.4 热更 tag 前缀模式（未来 GitHub Release 约定）
 
 - 格式：`<slug>/v<feature_version>`，例如 `p115assistant/v1.0.4`、`checkin/v1.0.6`。
-- 应用内 `update.js` 的 `UPDATE_REPO` 与 tag 前缀由应用自身维护；当前**仅 checkin 还保留**
-  `UPDATE_REPO`（`apps/checkin/fnos/app/server/update.js`）。**p115assistant 的 `update.js` 已无
-  `UPDATE_REPO`**（FPK 自更新 2026-09-21 下线，仅剩 trim-cli 会话能力），其 FPK 升级只走应用中心。
+- 应用内 `update.js` 的 `UPDATE_REPO` 与 tag 前缀由应用自身维护；当前**仅 checkin 的 Node 版遗留 `update.js` 仍保留**
+  `UPDATE_REPO`（`apps/checkin/fnos/app/server/update.js`；checkin 2.1.8 已迁移 Python+Vue3 运行时，
+  该 JS 文件不再参与运行）。**p115assistant 的 `update.js` 已无 `UPDATE_REPO`**（FPK 自更新 2026-09-21 下线，
+  仅剩 trim-cli 会话能力），两应用的 FPK 升级只走应用中心。
 - 上述 tag 前缀是启用 GitHub Release 时才生效的约定，当前未接入发布通道。
 
 ### 3.5 VERSION 与 runtime-manifest.json 约定
@@ -355,6 +356,11 @@ git add -A && git commit
 ---
 
 ## 8. p115assistant 运行时架构
+
+> **2026-12-31 状态注**：本节表格与文件名记录的是 **Node 版历史架构**（2.0.x 基线），保留作追溯。
+> 当前 p115assistant 已迁移为 **Python FastAPI + Vue3**（功能版本 2.1.1，入口 `apps/p115assistant/fnos/app/server/main.py`，
+> 依赖见 `requirements.txt`；迁移与核验结论见 `docs/migration/p115-python-vue-result.md`）。
+> 核对当前实现请以源码为准，不要按本节的 `.js` 文件名与「零第三方依赖」描述判断现状。
 
 > 路径约定：源码根 `apps/p115assistant/fnos/app/`；部署 `/vol1/@appcenter/p115assistant/`；数据 `/vol1/@appdata/p115assistant/`；脚本根 `scripts/`。
 > 本文 `server/…`、`ui/…` 均相对源码根；`www/…` 为部署后路径。

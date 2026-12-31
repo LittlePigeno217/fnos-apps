@@ -33,12 +33,23 @@
 | [`fnnas-app-framework.md`](fnnas-app-framework.md) | 官方应用框架页原文（包结构 / 目录 / 生命周期脚本 / 运行控制；来源 developer.fnnas.com/docs/core-concepts/framework） |
 | [`add-app.md`](add-app.md) | 新增应用的脚手架与接入步骤 |
 
+## 当前版本与状态（2026-12-31）
+
+| App | 功能版本 | FPK 版本 | 真机状态 |
+| --- | --- | --- | --- |
+| `p115assistant` | 以 `VERSION` 为准（当前 2.1.1） | 1.0.0 | Python+Vue3 运行；Strm 与自动归档闭环已确认无断点 |
+| `checkin` | 以 `VERSION` 为准（当前 2.1.8） | 1.0.0 | Python+Vue3 新基线，已在 NAS 运行并热更到 2.1.8；本地防重签到与恩山 WAF 适配生效 |
+| `teaching` | 以 `VERSION` 为准（当前 1.4.5） | 1.0.0 | 双清单（1.3.9 过渡 + latest）；全站吸顶 `v-sticky-fallback` 统一兜底与 `.githooks/pre-commit` 检查已推送并应用 |
+
+- 问题台账 [`BUGS.md`](../BUGS.md)：74/74 全部关闭，无未解决项。
+- NAS 运维已接入 `fnos` MCP（`~/Magpie/mcp/fnos-mcp`），优先用 MCP 操作应用与文件。
+
 ## 当前待办
 
 | 文件 | 内容 |
 | --- | --- |
-| [`open-items.md`](open-items.md) | 未完成事项合并版：p115assistant 3 项 + checkin 10 项；已修项集中在文末，只留结论与出处 |
-| [`audit-teaching-20261216.md`](audit-teaching-20261216.md) | teaching 全面审计（2026-12-16，只读）：部署链路健康；7 项 P1（鉴权信任头、热更兜底崩溃、设置丢改等）+ 20 项 P2；含应用真实技术栈用词对照，待整改 |
+| [`open-items.md`](open-items.md) | 历史未完成事项合并版（2026-12-12 复核快照）；当前状态以 `BUGS.md` 与各 `apps/<slug>/VERSION` 为准 |
+| [`audit-teaching-20261216.md`](audit-teaching-20261216.md) | teaching 全面审计快照（2026-12-16，只读）：7 项 P1 + 20 项 P2；历史审计记录，不按它核对现状 |
 
 > 旧的两份待办（`audit-open-items.md` 与 `generated/115pan-open-defects.md`）已合并进 `open-items.md`：
 > 前者归档为 [`archive/audit-open-items-20261208.md`](archive/audit-open-items-20261208.md)，
