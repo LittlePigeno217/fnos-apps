@@ -432,7 +432,7 @@ async function doClearDeleted() {
           </li>
         </ul>
 
-        <div v-if="selectMode" class="mng-batch-bar">
+        <div v-if="selectMode" v-sticky-fallback class="mng-batch-bar">
           <div class="mng-batch-top">
             <span class="mng-batch-count">已选 {{ selectedCount }} 个</span>
             <button class="btn btn-sm btn-ghost" type="button" @click="toggleSelectAll">

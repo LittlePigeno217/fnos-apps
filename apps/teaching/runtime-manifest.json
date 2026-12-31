@@ -1,7 +1,7 @@
 {
   "version": "1.3.9",
-  "commit": "18b694d",
-  "generated_at": "2026-12-31T09:32:48Z",
+  "commit": "dd528e6",
+  "generated_at": "2026-12-31T10:33:55Z",
   "files": {
     "server/config_store.py": {
       "sha256": "1d0450fbc8911b219366901932ec677119782116918cecf8554897567e31d8c8",
@@ -32,7 +32,7 @@
       "size": 24901
     },
     "server/version.py": {
-      "sha256": "6a4e3f466a96ace4fe3dc33011a75324905f9158fcb84b366911eb3eb3d3559e",
+      "sha256": "6510a1228e5d53d18a689b5d39badeebba88033fcaf021cb497bb2fdc274fdbd",
       "size": 18
     },
     "server/backend/__init__.py": {
@@ -288,13 +288,33 @@
       "size": 100044
     },
     "www/index.html": {
-      "sha256": "927376b8730231b7197bbe7e29378f37d58b13b467c6062891c8b34da99d956e",
-      "size": 846127
+      "sha256": "9f198d4cffad482c8e22b8bf2e4eced7c6582f26689c289ebfa211ded5ee4db5",
+      "size": 849200
     }
   },
   "notes_schema": 1,
   "notes_url": "https://github.com/LittlePigeno217/fnos-apps/blob/main/apps/teaching/release-notes.json",
   "notes": [
+    {
+      "version": "1.4.5",
+      "date": "2026-12-31",
+      "title": "全站吸顶显示加固",
+      "summary": "各页面筛选栏与保存按钮在手机上滚动时稳稳钉住",
+      "items": [
+        {
+          "kind": "fix",
+          "text": "筛选栏在手机上钉得更稳。"
+        },
+        {
+          "kind": "fix",
+          "text": "保存按钮滚动时不再跑偏。"
+        },
+        {
+          "kind": "fix",
+          "text": "批量操作栏也能贴底显示。"
+        }
+      ]
+    },
     {
       "version": "1.4.4",
       "date": "2026-12-31",
@@ -736,30 +756,6 @@
         {
           "kind": "fix",
           "text": "广场题材与刷新按钮大小对齐。"
-        }
-      ]
-    },
-    {
-      "version": "1.2.5",
-      "date": "2026-12-19",
-      "title": "下载体验与归档优化",
-      "summary": "下载进度和订阅整理更清楚了。",
-      "items": [
-        {
-          "kind": "improve",
-          "text": "下载时能实时看到网速。"
-        },
-        {
-          "kind": "improve",
-          "text": "鼠标移上去才显示按钮。"
-        },
-        {
-          "kind": "fix",
-          "text": "下载完成会自动整理资料。"
-        },
-        {
-          "kind": "fix",
-          "text": "完成的作品留在已订阅。"
         }
       ]
     }

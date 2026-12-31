@@ -50,7 +50,7 @@ function pick(i) {
 </script>
 
 <template>
-  <nav ref="rootNav" class="section-nav" aria-label="分区导航">
+  <nav v-sticky-fallback ref="rootNav" class="section-nav" aria-label="分区导航">
     <div class="section-nav-track">
       <button
         v-for="(s, i) in sections"

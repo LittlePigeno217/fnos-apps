@@ -798,7 +798,7 @@ async function subscribeWork(m) {
   <div class="actors-view">
     <!-- ========== 作品史 ========== -->
     <template v-if="picked">
-      <header class="av-head sticky-bar">
+      <header v-sticky-fallback class="av-head sticky-bar">
         <button class="av-back" type="button" @click="backToList">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
             <path d="M15 5l-7 7 7 7" stroke-linecap="round" stroke-linejoin="round" />
@@ -992,7 +992,7 @@ async function subscribeWork(m) {
         <button class="btn btn-primary av-btn av-add" type="button" @click="openPicker">添加演员</button>
       </header>
 
-      <div v-if="!loading && !loadError && favs.length" class="av-toolbar sticky-bar">
+      <div v-if="!loading && !loadError && favs.length" v-sticky-fallback class="av-toolbar sticky-bar">
         <div class="av-field">
           <label class="av-field-label" for="av-q">搜索演员</label>
           <span class="av-input-wrap">

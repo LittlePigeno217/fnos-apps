@@ -148,6 +148,13 @@ git push origin main
 - **删除功能必须同步删除其对应回归测试**：功能删了，专测它的用例一起删，不留死测试；测试覆盖的是被改动行为时，随改动同步更新断言。
 - 修复 bug 时优先先补复现测试再修（regression-first）；委派 claude/codex 时任务描述里要写明该纪律与验收标准（回归通过）。
 
+## 吸顶栏规范（硬性规则）
+
+- fnOS 手机 WebView 可能出现高度链断裂，真实滚动发生在 body/文档层而非 `.app-main`，原生 `position: sticky` 会失效。
+- **新增任何吸顶元素必须挂 `v-sticky-fallback`**（全局指令，见 `apps/teaching/frontend/src/utils/stickyFallback.js`）；用 transform 平移兜底，不插占位、不改 flex/grid 结构。
+- `apps/teaching/frontend/tests/sticky-fallback.test.mjs` 全站扫描漏挂位点；`.githooks/pre-commit` 在提交前自动运行该测试。新克隆需先执行 `git config core.hooksPath .githooks` 启用钩子。
+- 遇到吸顶相关 bug 时先按「机制问题」全站排查所有 sticky 位点，不要只修报错的那一页。
+
 ## 代码改动
 
 本仓库（含 `.git`）的代码改动**不强制委托**，由 Hermes **自主判断**处理方式，无需逐次询问用户：

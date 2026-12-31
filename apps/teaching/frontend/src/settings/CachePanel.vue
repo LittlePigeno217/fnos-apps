@@ -335,7 +335,7 @@ onMounted(load)
         </div>
 
         <div v-if="saveError" id="cache-save-error" class="err-box" role="alert">{{ saveError }}</div>
-        <div class="btn-row" data-savebar :class="{ 'dirty-dock': dirty }">
+        <div v-sticky-fallback class="btn-row" data-savebar :class="{ 'dirty-dock': dirty }">
           <button class="btn btn-primary btn-block" :disabled="saving" @click="save">
             {{ saving ? '保存中…' : '保存设置' }}
           </button>

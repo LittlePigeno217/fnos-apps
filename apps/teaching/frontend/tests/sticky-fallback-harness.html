@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>sticky fallback harness</title>
+<style id="broken-env">
+  html, body { overflow: auto !important; height: auto !important; margin: 0; }
+  #app { height: auto !important; overflow: visible !important; }
+  .wrap { height: auto !important; overflow: visible !important; }
+  .topbar { position: sticky; top: 8px; z-index: 10; height: 48px; background: #1d4ed8; color: #fff; }
+  .bottombar { position: sticky; bottom: 0; z-index: 10; height: 48px; background: #15803d; color: #fff; }
+  .spacer { height: 2400px; background: linear-gradient(#111, #333); }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script type="module">
+import { createApp } from '../node_modules/vue/dist/vue.esm-browser.js'
+import { installStickyFallback } from '../src/utils/stickyFallback.js'
+
+createApp({
+  template: `<div class="wrap">
+    <div v-sticky-fallback class="topbar">顶部吸顶栏</div>
+    <div class="spacer"></div>
+    <div v-sticky-fallback class="bottombar">底部吸底栏</div>
+  </div>`,
+}).use(installStickyFallback).mount('#app')
+
+window.__probe = () => {
+  const t = document.querySelector('.topbar')
+  const b = document.querySelector('.bottombar')
+  const s = (e) => e ? {
+    top: Math.round(e.getBoundingClientRect().top),
+    bottom: Math.round(e.getBoundingClientRect().bottom),
+    transform: getComputedStyle(e).transform,
+    fallback: e.getAttribute('data-sticky-fallback'),
+  } : null
+  return { scrollY: window.scrollY, top: s(t), bottom: s(b) }
+}
+</script>
+</body>
+</html>

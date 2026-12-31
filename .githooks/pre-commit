@@ -1,0 +1,12 @@
+#!/bin/sh
+# 提交前检查：全站吸顶元素必须挂 v-sticky-fallback，防止手机 WebView 不吸顶
+set -eu
+ROOT="$(git rev-parse --show-toplevel)"
+TEST="$ROOT/apps/teaching/frontend/tests/sticky-fallback.test.mjs"
+if [ -f "$TEST" ]; then
+  if ! node --test "$TEST" >/dev/null 2>&1; then
+    echo "❌ 吸顶兜底检查失败：新增吸顶元素需挂 v-sticky-fallback" >&2
+    node --test "$TEST" >&2
+    exit 1
+  fi
+fi

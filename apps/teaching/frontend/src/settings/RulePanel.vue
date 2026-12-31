@@ -322,7 +322,7 @@ async function save() {
         </div>
       </div>
 
-      <div class="actions" data-savebar :class="{ 'dirty-dock': dirty }">
+      <div v-sticky-fallback class="actions" data-savebar :class="{ 'dirty-dock': dirty }">
         <button class="btn btn-primary btn-block" :disabled="saving || ruleErrors.length > 0" @click="save">
           {{ saving ? '保存中…' : ruleErrors.length ? '规则有误，先改好再保存' : '保存设置' }}
         </button>

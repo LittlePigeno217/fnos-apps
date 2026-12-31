@@ -92,7 +92,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="filters" :class="{ stuck, 'sticky-bar': stuck, 'expand-open': expandOpen }">
+  <div v-sticky-fallback class="filters" :class="{ stuck, 'sticky-bar': stuck, 'expand-open': expandOpen }">
     <div class="filters-inner" :class="{ 'type-row-full': typeRowFull }">
       <slot />
     </div>
