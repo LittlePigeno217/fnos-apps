@@ -2,7 +2,7 @@
 
 本仓库是 115网盘助手（p115assistant）、签到工具（checkin）与 教材管理（teaching）的 fnOS 应用统一维护仓库，
 由 `scripts/update.sh` 统一引擎驱动。结构权威文档见 `docs/architecture.md`。
-受 WorkSpace 根项目规则（`~/WorkSpace/AGENTS.md`）约束。
+受 WorkSpace 根规则（`~/WorkSpace/README.md` 与 `Shared/Documentation/storage-policy.md`）约束。
 
 ## 官方要求（权威）
 
@@ -24,12 +24,12 @@
 - 旧仓归档已清理；如需追溯旧版本，见 git 历史。
 - GitHub 远端：`LittlePigeno217/fnos-apps`（默认分支 main）。发布需用户显式确认。
 
-## 目录架构（与 fnos-apps 的关键差异）
+## 目录架构
 
 ```
 fnos-apps/
 ├── apps/<slug>/            # 应用自身：fnos/ 包内容 + VERSION + runtime-manifest.json
-│   ├── VERSION             # 功能版本单一事实源（--bump 递增）
+│   ├── VERSION              # 功能版本单一事实源（显式传版本号递增）
 │   ├── runtime-manifest.json # 热更清单（gen_runtime_manifest.py 生成，不手工改）
 │   └── fnos/
 │       ├── manifest        # appname/display_name/version(=FPK 版本，取 manifest 实值：p115assistant 1.0.0、checkin 1.0.0、teaching 1.0.0；纯热更模型稳定不递增，见下)/...
@@ -70,9 +70,7 @@ fnos-apps/
 - 版本号不接受 `.10+` 段：`gen_runtime_manifest.py` 直接拒绝 patch ≥10；超标时应进位到
   下一个 minor（如 1.6.9 之后是 1.7.0，而非 1.6.10）。历史上曾出现 `1.6.12`，正是靠跳到
   `1.7.0` 才回到合规版本线。
-- 运行时源码中 `store.js` 的 `version` 与 `ui/index.html` 的版本徽标必须与 VERSION 一致
-  （`--bump` 自动同步，保证热更下载 sha 校验通过）。`update.js` 已无版本字面量（自更新下线），
-  无需同步。
+- 运行时源码中的版本字面量（`server/version.py`、`config_store.py` 的 `version`、`ui/index.html` 的版本徽标等）必须与 VERSION 一致（生成器显式传版本时自动同步，保证热更下载 sha 校验通过）。`update.js` 已无有效版本同步职责（自更新下线），无需维护。
 - 构建流程**不向源码注入版本**（保证清单 sha 与源码一致）。
 
 ## 统一引擎用法
@@ -92,7 +90,7 @@ fnos-apps/
 主清单固定过渡版本（兼容旧客户端 8MB 上限），`runtime-manifest-latest.json` 才是功能版本。
 `scripts/update.sh` 已自动检测该文件，构建后自动执行 `--dual-stage` 生成与 `--dual-stage --check` 校验。
 发布前须跑单测 `env -u PYTHONPATH python3 -m pytest apps/teaching/tests/python/test_hotfix_dual_stage_chain.py -q`；
-真机双阶段升级回归（旧 1.3.8 → 主清单 1.3.9 → latest 1.4.3）：`bash apps/teaching/tests/real_device/hotfix_chain_regression.sh nas`（自动备份并校验 SHA-256，失败自动恢复）。
+真机双阶段升级回归：`bash apps/teaching/tests/real_device/hotfix_chain_regression.sh nas`（从旧版本经主清单过渡到 latest；自动备份并校验 SHA-256，失败自动恢复）。
 
 ```bash
 # 1. 提交推送时：先写好/合并 release-notes.json 该新版本的更新说明，再显式传新版本号生成清单（同步 VERSION 与 version.py）
@@ -106,7 +104,7 @@ git add apps/<app> scripts/apps/<app> scripts/gen_runtime_manifest.py scripts/up
 git commit -m "简体中文总结"
 # 5. 推送（仅用户明确要求时）
 git push origin main
-# 6. NAS 热更：等 CDN 传播（1-3 分钟）→ POST /apply_hotfix → 自动重启（root + appcenter-cli）
+# 6. NAS 热更：等 CDN 传播（1-3 分钟）→ POST /apply_hotfix 或 fnos__app_restart → 应用重启
 ```
 
 注意：发布前必须 `--check` 通过；`--bump` 已停用，必须用位置参数显式写版本号。
@@ -162,7 +160,7 @@ git push origin main
 - 简单、局部、需精确控制的改动（文档、单行小修、配置、方案已明确的小改）：Hermes 直接编辑文件。
 - 体量大、可整体交接的任务（如前端整体重构、批量改造）：Hermes 可自主决定把任务**直接交给本机 claude（Claude Code CLI）**执行；不经 paseo，也不必先征得用户同意。
 
-本机 claude 调用：`claude "<完整任务描述>"`（当前版本无 `--title` 参数，`--title` 会报 unknown option）；需要异步时放后台运行、完成后回收结果。委派前写清验收标准。
+委派 coding agent 统一走 `skills/claude-code/scripts/delegate_claude.sh <slug> <workdir> <task-file> [max-turns] [title]`（会话标题「委派·中文任务简述」），不要裸写 `cd <项目> && claude -p`（会受 `TERMINAL_CWD` 注入影响而写错会话目录）。需要异步时放后台运行、完成后回收结果。委派前写清验收标准。
 
 README、规范文档、单行小修等也都可以直接改。涉及 NAS 运行文件的改动仍遵守下方「纪律与安全」。
 

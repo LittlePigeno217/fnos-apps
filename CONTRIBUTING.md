@@ -2,35 +2,41 @@
 
 ## 新增应用
 
-完整操作指南见 [`docs/add-app.md`](docs/add-app.md)。流程要点：
+完整步骤见 [`docs/add-app.md`](docs/add-app.md)，要点如下：
 
 ```bash
-# 1. 脚手架：生成 apps/<slug>/ 与 scripts/apps/<slug>/meta.env
+# 1. 生成 apps/<slug>/ 与 scripts/apps/<slug>/meta.env
 ./scripts/new-app.sh <slug> "<显示名>" <port>
 
-# 2. 按 docs/add-app.md 填充 fnos/ 包内容（manifest / app 运行时 / cmd / config / ui / wizard / ICON*）
+# 2. 按 docs/add-app.md 填充 fnos/ 包内容
+#    manifest、app/server、app/ui、cmd、config、ui、wizard、ICON*
 
-# 3. 检查是否可构建
+# 3. 校验是否可构建、清单是否自洽
 ./scripts/update.sh <slug>
 python3 scripts/gen_runtime_manifest.py --app <slug> --check
 ```
 
 ## 修改应用代码
 
-改 `apps/<slug>/fnos/app/` 下运行时源码后，按功能热更发布流程：
+改动 `apps/<slug>/fnos/app/` 下运行时源码后，先跑该应用测试，再走功能热更发布流程：
 
 ```bash
-python3 scripts/gen_runtime_manifest.py --app <slug> --bump   # 递增功能版本 + 同步字面量
-./scripts/update.sh <slug>                                    # 构建 fpk + 重生成清单
-python3 scripts/gen_runtime_manifest.py --app <slug> --check  # 校验
+# 显式传新版本号（--bump 已停用），同步 VERSION、version.py 与清单
+python3 scripts/gen_runtime_manifest.py --app <slug> [--dual-stage] <新版本号>
+
+# 构建并校验
+./scripts/update.sh <slug>
+python3 scripts/gen_runtime_manifest.py --app <slug> [--dual-stage] --check
 ```
 
-改完代码先跑该应用的测试，再进发布流程。测试分两类：
+测试分两类，以各应用目录实际文件为准：
 
-- 构建合约测试：`scripts/apps/<slug>/*.test.js`（当前 p115assistant 5 个、checkin 4 个）。
-- 应用功能测试：`apps/<slug>/tests/`（Python `unittest` 为主；如 teaching 一次全量约 180+ 用例）。
+| 类别 | 位置 | 说明 |
+| --- | --- | --- |
+| 构建合约测试 | `scripts/apps/<slug>/*.test.js` | 校验构建契约与清单生成 |
+| 应用功能测试 | `apps/<slug>/tests/` | Python `unittest` / `pytest` 为主 |
 
-以各应用目录实际文件为准，上文数量仅为参考。
+新增功能必须补对应回归测试并跑全量回归全绿；删除功能同步删除其专测用例。详细规范见 [`AGENTS.md`](AGENTS.md)。
 
 ## 行为准则
 
@@ -40,5 +46,7 @@ python3 scripts/gen_runtime_manifest.py --app <slug> --check  # 校验
 
 ## 提交纪律
 
+- 提交信息一律使用简体中文。
 - 不得提交：`dist/`、`app.tgz`、`*.fpk`、`*.env`、`Backups/`、`backups/`。
-- 未经明确要求，不创建提交、不推送远程仓库。
+- 未经用户明确要求，不创建提交、不推送远程仓库。
+- 提交前运行 `.githooks/pre-commit`（新克隆先执行 `git config core.hooksPath .githooks`），检查全站吸顶元素是否挂 `v-sticky-fallback`。
